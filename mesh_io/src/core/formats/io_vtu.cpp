@@ -312,6 +312,7 @@ void write(const Mesh<T_INDEX, T_COORDS, T_DATA>& mesh, const std::filesystem::p
     vtk_file.append_attribute("type") = "UnstructuredGrid";
     vtk_file.append_attribute("version") = "0.1";
     vtk_file.append_attribute("byte_order") = "LittleEndian";
+    vtk_file.append_attribute("header_type") = "UInt32";
     vtk_file.append_attribute("compressor") = "vtkZLibDataCompressor";
 
     pugi::xml_node grid = vtk_file.append_child("UnstructuredGrid");
