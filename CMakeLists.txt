@@ -5,7 +5,7 @@ project(mesh_tools)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Nanobind strictly requires C++17
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ==============================================================================
@@ -15,6 +15,7 @@ find_package(Python 3.8 COMPONENTS Interpreter Development.Module REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(Vulkan REQUIRED)
 find_package(glfw3 REQUIRED)
+find_package(ZLIB REQUIRED)
 
 # ==============================================================================
 # FetchContent: Nanobind

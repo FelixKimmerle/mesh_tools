@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<catalog>
+    <book id="101">
+        <title>C++23 in Action</title>
+        <author>Jane Doe</author>
+        <price>49.99</price>
+    </book>
+    <book id="102">
+        <title>Mastering pugixml</title>
+        <author>John Smith</author>
+        <price>29.99</price>
+    </book>
+</catalog>
