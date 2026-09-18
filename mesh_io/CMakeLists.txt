@@ -8,6 +8,8 @@ file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS
 )
 
 add_library(mesh_io_core STATIC ${CORE_SOURCES})
+target_link_libraries(mesh_io_core PRIVATE ZLIB::ZLIB)
+set_target_properties(mesh_io_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_include_directories(mesh_io_core PUBLIC 
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core"
@@ -37,4 +39,4 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(mesh_io_test ${TEST_SOURCES})
 
 # Link the test executable to your core C++ library and ZLIB
-target_link_libraries(mesh_io_test PRIVATE mesh_io_core ZLIB::ZLIB)
+target_link_libraries(mesh_io_test PRIVATE mesh_io_core)

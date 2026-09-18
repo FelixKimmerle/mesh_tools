@@ -1,37 +1,48 @@
-#include <base64.h>
-#include <cstring>
-#include <formats/io_vtu.hpp>
+#include <cstdint>
+#include <print>
+#include <string>
+
 #include <mesh.hpp>
 #include <mesh_io.hpp>
-#include <print>
-#include <pugixml.hpp>
-#include <sstream>
-#include <string>
+// Including the VTU format registers it automatically via the static block
+#include <formats/io_vtu.hpp>
 
 int main()
 {
-    mesh_tools::io::vtu::register_format<int64_t, double>();
-    auto mesh = mesh_tools::io::read<int64_t, double>("res/cube_meshio.vtu");
+    mesh_tools::io::vtu::register_format();
+    
+    // Read dynamic, then explicitly cast topology and geometry to static types
+    auto mesh = mesh_tools::io::read("res/vox8.vtu").cast<int64_t, float>();
+    
     std::println("Mesh: {}", mesh);
-    mesh_tools::io::write(mesh, "res/out.vtu");
+    
+    // Write works seamlessly on the static mesh via automatic to_dynamic() conversion
+    mesh_tools::io::write(mesh, "res/out_static.vtu", {{"format", "ascii"}});
+
+    // mesh_tools::io::write(m, "res/out_app.vtu", {{"format", "appended"}, {"compress", true}});
+    // mesh_tools::io::write(static_mesh, "res/out_bin.vtu", {{"format", "binary"}, {"compress", true}});
+    // mesh_tools::io::write(mesh, "res/out_ascii.vtu", {{"format", "ascii"}});
+
+    // mesh_tools::io::write(mesh, "res/out_app.vtu", {{"format", "appended"}, {"compress", true}});
+    // mesh_tools::io::write(mesh, "res/out_bin.vtu", {{"format", "binary"}, {"compress", true}});
+    // mesh_tools::io::write(mesh, "res/out_ascii.vtu", {{"format", "ascii"}});
 
     using namespace mesh_tools;
     using namespace mesh_tools::elements;
 
     std::println("--- 0D / 1D ---");
-    std::println("Point:       {}", Point);
-    std::println("Line:        {}", Line);
+    std::println("{}", Point);
+    std::println("{}", Line);
 
     std::println("\n--- 2D Elements ---");
-    std::println("Triangle:    {}", Triangle);
-    std::println("Quad:        {}", Quad);
+    std::println("{}", Triangle);
+    std::println("{}", Quad);
 
     std::println("\n--- 3D Elements ---");
-    std::println("Tetrahedron: {}", Tet);
-    std::println("Pyramid:     {}", Pyramid);
-    std::println("Wedge:       {}", Wedge);
-    std::println("Hexahedron:  {}", Hex);
-   
+    std::println("{}", Tet);
+    std::println("{}", Pyramid);
+    std::println("{}", Wedge);
+    std::println("{}", Hex);
 
     return 0;
 }

@@ -1,0 +1,165 @@
+#pragma once
+#include <cstdint>
+#include <format>
+#include <ostream>
+#include <string>
+#include <string_view>
+
+namespace mesh_tools
+{
+
+class ElementType
+{
+  public:
+    uint8_t topology_bits;
+    uint8_t dim;
+    uint8_t order = 1;
+    uint8_t num_linear_nodes;
+
+    constexpr ElementType() : topology_bits(0), dim(0), order(1), num_linear_nodes(1)
+    {
+    }
+
+    /* Element type describes a primitive element type
+     * topology bits describe an action that is performed for each dimension transition above 1D
+     * Bit 0: 1D -> 2D transformation
+     * Bit 1: 2D -> 3D transformation
+     *
+     * 0: Cone (C): Add one point and connect all existing points to it
+     * 1: Prism (P): Extrude all points
+     *
+     * The transition from 0D to 1D is redundant (always yields a 2-node line),
+     * so it is not stored. The canonical name is built left-to-right (1D upwards).
+     */
+    constexpr ElementType(uint8_t bits, uint8_t dim, uint8_t order = 1)
+        : topology_bits(bits), dim(dim), order(order), num_linear_nodes(0)
+    {
+        num_linear_nodes = get_linear_nodes(bits, dim);
+    }
+
+    static constexpr uint8_t get_linear_nodes(uint8_t bits, uint8_t d)
+    {
+        if (d == 0)
+        {
+            return 1;
+        }
+
+        uint8_t nodes = 2; // 1D base is always a Line (2 nodes)
+
+        for (uint8_t i = 0; i < d - 1; ++i)
+        {
+            bool is_prism = (bits >> i) & 1;
+            nodes = is_prism ? (nodes * 2) : (nodes + 1);
+        }
+        return nodes;
+    }
+
+    constexpr std::string get_friendly_name() const
+    {
+        if (dim == 0)
+        {
+            return "Point";
+        }
+        if (dim == 1)
+        {
+            return "Line";
+        }
+        if (dim == 2)
+        {
+            if (topology_bits == 0)
+            {
+                return "Triangle";
+            }
+            if (topology_bits == 1)
+            {
+                return "Quad";
+            }
+        }
+        if (dim == 3)
+        {
+            if (topology_bits == 0)
+            {
+                return "Tetrahedron";
+            }
+            if (topology_bits == 1)
+            {
+                return "Pyramid";
+            }
+            if (topology_bits == 2)
+            {
+                return "Wedge";
+            }
+            if (topology_bits == 3)
+            {
+                return "Hexahedron";
+            }
+        }
+        return "Unknown";
+    }
+
+    constexpr std::string get_canonical_name() const
+    {
+        if (dim == 0)
+        {
+            return "";
+        }
+        if (dim == 1)
+        {
+            return "P";
+        }
+
+        std::string name;
+        for (uint8_t i = 0; i < dim - 1; ++i)
+        {
+            name += ((topology_bits >> i) & 1) ? 'P' : 'C';
+        }
+        return "P" + name;
+    }
+
+    friend std::ostream& operator<<(std::ostream& os, const ElementType& el)
+    {
+        os << el.get_friendly_name() << ": dim: " << +el.dim << " num nodes: " << +el.num_linear_nodes << " ("
+           << el.get_canonical_name() << ")";
+        return os;
+    }
+
+    bool operator==(const ElementType other) const
+    {
+        return (this->dim == other.dim) && (this->topology_bits == other.topology_bits) && (this->order == other.order);
+    }
+};
+
+namespace elements
+{
+// 0D
+constexpr ElementType Point(0, 0);
+
+// 1D
+constexpr ElementType Line(0, 1);
+
+// 2D
+constexpr ElementType Triangle(0b0, 2); // 1D -> Cone
+constexpr ElementType Quad(0b1, 2);     // 1D -> Prism
+
+// 3D
+constexpr ElementType Tet(0b00, 3);     // Triangle -> Cone
+constexpr ElementType Pyramid(0b01, 3); // Quad -> Cone
+constexpr ElementType Wedge(0b10, 3);   // Triangle -> Prism
+constexpr ElementType Hex(0b11, 3);     // Quad -> Prism
+
+} // namespace elements
+} // namespace mesh_tools
+
+template <> struct std::formatter<mesh_tools::ElementType>
+{
+    constexpr auto parse(std::format_parse_context& ctx)
+    {
+        return ctx.begin();
+    }
+
+    auto format(const mesh_tools::ElementType& el, std::format_context& ctx) const
+    {
+        return std::format_to(ctx.out(), "{}: dim: {} num nodes: {} ({})", el.get_friendly_name(),
+                              static_cast<int>(el.dim), static_cast<int>(el.num_linear_nodes), el.get_canonical_name());
+    }
+};
