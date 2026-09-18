@@ -1,0 +1,999 @@
+\documentclass[tikz,border=5mm]{standalone}
+
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{amssymb}
+
+\usetikzlibrary{arrows.meta}
+
+% -----------------------------------------------------------------------------
+% Colors
+% -----------------------------------------------------------------------------
+
+\definecolor{new_vertex_color}{RGB}{168,60,190}
+\definecolor{prism_color}{RGB}{20,105,175}
+\definecolor{axis_x_color}{RGB}{205,55,55}
+\definecolor{axis_y_color}{RGB}{40,145,80}
+\definecolor{axis_z_color}{RGB}{40,95,190}
+\definecolor{separator_color}{RGB}{175,175,175}
+\definecolor{hidden_color}{RGB}{130,130,130}
+
+\definecolor{face_green}{RGB}{218,238,223}
+\definecolor{face_blue}{RGB}{216,231,244}
+\definecolor{face_orange}{RGB}{247,229,202}
+
+% -----------------------------------------------------------------------------
+% Styles
+% -----------------------------------------------------------------------------
+
+\tikzset{
+  mesh edge/.style={
+    draw=black,
+    line width=0.8pt,
+    line cap=round,
+    line join=round
+  },
+  hidden edge/.style={
+    draw=hidden_color,
+    line width=0.65pt,
+    densely dashed,
+    line cap=round
+  },
+  old vertex/.style={
+    circle,
+    draw=black,
+    fill=white,
+    line width=0.75pt,
+    inner sep=1.55pt
+  },
+  new vertex/.style={
+    circle,
+    draw=new_vertex_color,
+    fill=new_vertex_color!12,
+    line width=1.15pt,
+    inner sep=1.65pt
+  },
+  vertex label/.style={
+    font=\scriptsize,
+    text=black,
+    inner sep=1pt
+  },
+  primitive name/.style={
+    font=\small\bfseries,
+    text=black,
+    align=center
+  },
+  dimension label/.style={
+    font=\small\bfseries,
+    text=black!75
+  },
+  axis/.style={
+    -{Stealth[length=1.8mm,width=1.3mm]},
+    line width=0.65pt
+  },
+  x axis/.style={
+    axis,
+    draw=axis_x_color
+  },
+  y axis/.style={
+    axis,
+    draw=axis_y_color
+  },
+  z axis/.style={
+    axis,
+    draw=axis_z_color
+  },
+  cone arrow/.style={
+    -{Stealth[length=2.4mm,width=1.65mm]},
+    draw=new_vertex_color,
+    line width=0.9pt
+  },
+  prism arrow/.style={
+    -{Stealth[length=2.4mm,width=1.65mm]},
+    draw=prism_color,
+    line width=0.9pt
+  },
+  operation label/.style={
+    font=\small\bfseries,
+    inner sep=0pt
+  }
+}
+
+% -----------------------------------------------------------------------------
+% Coordinate systems
+% -----------------------------------------------------------------------------
+
+\newcommand{\axeszero}[1]{%
+  \node[
+    anchor=west,
+    font=\scriptsize,
+    text=black!55
+  ] at (#1) {\(\mathbb{R}^{0}\)};
+}
+
+\newcommand{\axesone}[1]{%
+  \draw[x axis]
+    (#1) -- ++(0.68,0)
+    node[
+      right,
+      font=\scriptsize,
+      text=axis_x_color
+    ] {\(x\)};
+}
+
+\newcommand{\axestwo}[1]{%
+  \draw[x axis]
+    (#1) -- ++(0.65,0)
+    node[
+      right,
+      font=\scriptsize,
+      text=axis_x_color
+    ] {\(x\)};
+
+  \draw[y axis]
+    (#1) -- ++(0,-0.65)
+    node[
+      below,
+      font=\scriptsize,
+      text=axis_y_color
+    ] {\(y\)};
+}
+
+\newcommand{\axesthree}[1]{%
+  \draw[x axis]
+    (#1) -- ++(0.62,0)
+    node[
+      right,
+      font=\scriptsize,
+      text=axis_x_color
+    ] {\(x\)};
+
+  \draw[y axis]
+    (#1) -- ++(-0.43,-0.43)
+    node[
+      below left,
+      font=\scriptsize,
+      text=axis_y_color
+    ] {\(y\)};
+
+  \draw[z axis]
+    (#1) -- ++(0,0.68)
+    node[
+      above,
+      font=\scriptsize,
+      text=axis_z_color
+    ] {\(z\)};
+}
+
+% -----------------------------------------------------------------------------
+% Document
+% -----------------------------------------------------------------------------
+
+\begin{document}
+
+\begin{tikzpicture}[
+  x=1cm,
+  y=1cm,
+  font=\sffamily
+]
+
+% Table dimensions:
+%   left label column: x = 0 ... 1.3
+%   content region:    x = 1.3 ... 18.5
+%   rows:              y = 0 ... 14
+
+% -----------------------------------------------------------------------------
+% Table
+% -----------------------------------------------------------------------------
+
+\draw[
+  black,
+  line width=0.75pt
+]
+  (0,0) rectangle (18.5,14);
+
+\draw[
+  black,
+  line width=0.65pt
+]
+  (1.3,0) -- (1.3,14);
+
+\foreach \rowy in {3.8,7.6,10.8} {
+  \draw[
+    separator_color,
+    line width=0.5pt
+  ]
+    (0,\rowy) -- (18.5,\rowy);
+}
+
+% Dimension labels
+
+\node[
+  dimension label,
+  rotate=90
+] at (0.65,12.4) {
+  dimension \(0\)
+};
+
+\node[
+  dimension label,
+  rotate=90
+] at (0.65,9.2) {
+  dimension \(1\)
+};
+
+\node[
+  dimension label,
+  rotate=90
+] at (0.65,5.7) {
+  dimension \(2\)
+};
+
+\node[
+  dimension label,
+  rotate=90
+] at (0.65,1.9) {
+  dimension \(3\)
+};
+
+% -----------------------------------------------------------------------------
+% Operation arrows
+%
+% All arrows are straight. Labels are offset from the arrows and have no
+% background or bounding rectangle.
+% -----------------------------------------------------------------------------
+
+% Point -> line
+
+\draw[cone arrow]
+  (9.05,11.72) -- (9.05,10.30);
+
+\node[
+  operation label,
+  text=new_vertex_color,
+  anchor=east
+] at (8.91,11.02) {
+  \(C\)
+};
+
+\draw[prism arrow]
+  (9.35,11.72) -- (9.35,10.30);
+
+\node[
+  operation label,
+  text=prism_color,
+  anchor=west
+] at (9.49,11.02) {
+  \(P\)
+};
+
+% Line -> triangle
+
+\draw[cone arrow]
+  (8.65,8.35) -- (5.70,7.08);
+
+\node[
+  operation label,
+  text=new_vertex_color,
+  above left=1pt
+] at (7.17,7.72) {
+  \(C\)
+};
+
+% Line -> quadrilateral
+
+\draw[prism arrow]
+  (9.75,8.35) -- (12.70,7.08);
+
+\node[
+  operation label,
+  text=prism_color,
+  above right=1pt
+] at (11.23,7.72) {
+  \(P\)
+};
+
+% Triangle -> tetrahedron
+
+\draw[cone arrow]
+  (5.00,4.38) -- (3.15,3.42);
+
+\node[
+  operation label,
+  text=new_vertex_color,
+  above left=1pt
+] at (4.08,3.90) {
+  \(C\)
+};
+
+% Triangle -> wedge
+
+\draw[prism arrow]
+  (6.10,4.38) -- (7.20,3.42);
+
+\node[
+  operation label,
+  text=prism_color,
+  above right=1pt
+] at (6.65,3.90) {
+  \(P\)
+};
+
+% Quadrilateral -> pyramid
+
+\draw[cone arrow]
+  (12.30,4.38) -- (11.20,3.42);
+
+\node[
+  operation label,
+  text=new_vertex_color,
+  above left=1pt
+] at (11.75,3.90) {
+  \(C\)
+};
+
+% Quadrilateral -> hexahedron
+
+\draw[prism arrow]
+  (13.40,4.38) -- (15.25,3.42);
+
+\node[
+  operation label,
+  text=prism_color,
+  above right=1pt
+] at (14.33,3.90) {
+  \(P\)
+};
+
+% -----------------------------------------------------------------------------
+% Dimension 0: point
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(9.2,12.65)}]
+
+  \node[old vertex] (point_0) at (0,0) {};
+
+  \node[
+    vertex label,
+    above=2pt
+  ] at (point_0) {
+    \(0\)
+  };
+
+  \axeszero{0.35,0}
+
+  \node[primitive name] at (0,-0.52) {
+    point
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Dimension 1: line
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(9.2,9.35)}]
+
+  \coordinate (line_0) at (-0.78,0);
+  \coordinate (line_1) at ( 0.78,0);
+
+  \draw[mesh edge]
+    (line_0) -- (line_1);
+
+  \node[old vertex] at (line_0) {};
+  \node[new vertex] at (line_1) {};
+
+  \node[
+    vertex label,
+    above=2pt
+  ] at (line_0) {
+    \(0\)
+  };
+
+  \node[
+    vertex label,
+    above=2pt
+  ] at (line_1) {
+    \(1\)
+  };
+
+  \axesone{-1.35,0.55}
+
+  \node[primitive name] at (0,-0.58) {
+    line
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Dimension 2: triangle
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(5.55,5.75)}]
+
+  \coordinate (triangle_0) at (-0.82, 0.48);
+  \coordinate (triangle_1) at ( 0.82, 0.48);
+  \coordinate (triangle_2) at (-0.82,-0.72);
+
+  \fill[
+    face_green
+  ]
+    (triangle_0)
+    -- (triangle_1)
+    -- (triangle_2)
+    -- cycle;
+
+  \draw[mesh edge]
+    (triangle_0)
+    -- (triangle_1)
+    -- (triangle_2)
+    -- cycle;
+
+  \node[old vertex] at (triangle_0) {};
+  \node[old vertex] at (triangle_1) {};
+  \node[new vertex] at (triangle_2) {};
+
+  \node[
+    vertex label,
+    above left=1pt
+  ] at (triangle_0) {
+    \(0\)
+  };
+
+  \node[
+    vertex label,
+    above right=1pt
+  ] at (triangle_1) {
+    \(1\)
+  };
+
+  \node[
+    vertex label,
+    below left=1pt
+  ] at (triangle_2) {
+    \(2\)
+  };
+
+  \axestwo{-1.38,1.02}
+
+  \node[primitive name] at (0,-1.15) {
+    triangle
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Dimension 2: quadrilateral
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(12.85,5.75)}]
+
+  % Original line: vertices 0 and 1.
+  \coordinate (quad_0) at (-0.82, 0.48);
+  \coordinate (quad_1) at ( 0.82, 0.48);
+
+  % Extruded copy: vertices 2 and 3.
+  \coordinate (quad_2) at (-0.82,-0.72);
+  \coordinate (quad_3) at ( 0.82,-0.72);
+
+  \fill[
+    face_blue
+  ]
+    (quad_0)
+    -- (quad_1)
+    -- (quad_3)
+    -- (quad_2)
+    -- cycle;
+
+  \draw[mesh edge]
+    (quad_0)
+    -- (quad_1)
+    -- (quad_3)
+    -- (quad_2)
+    -- cycle;
+
+  \node[old vertex] at (quad_0) {};
+  \node[old vertex] at (quad_1) {};
+
+  \node[new vertex] at (quad_2) {};
+  \node[new vertex] at (quad_3) {};
+
+  \node[
+    vertex label,
+    above left=1pt
+  ] at (quad_0) {
+    \(0\)
+  };
+
+  \node[
+    vertex label,
+    above right=1pt
+  ] at (quad_1) {
+    \(1\)
+  };
+
+  \node[
+    vertex label,
+    below left=1pt
+  ] at (quad_2) {
+    \(2\)
+  };
+
+  \node[
+    vertex label,
+    below right=1pt
+  ] at (quad_3) {
+    \(3\)
+  };
+
+  \axestwo{-1.38,1.02}
+
+  \node[primitive name] at (0,-1.15) {
+    quadrilateral
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Dimension 3: tetrahedron
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(3.15,1.90)}]
+
+  \coordinate (tetra_0) at (-0.28, 0.05);
+  \coordinate (tetra_1) at ( 0.95, 0.05);
+  \coordinate (tetra_2) at (-0.95,-0.65);
+  \coordinate (tetra_3) at (-0.15, 1.25);
+
+  \fill[face_orange]
+    (tetra_0)
+    -- (tetra_1)
+    -- (tetra_3)
+    -- cycle;
+
+  \fill[face_green]
+    (tetra_0)
+    -- (tetra_2)
+    -- (tetra_3)
+    -- cycle;
+
+  \fill[face_blue]
+    (tetra_1)
+    -- (tetra_2)
+    -- (tetra_3)
+    -- cycle;
+
+  \draw[mesh edge]
+    (tetra_0)
+    -- (tetra_1)
+    -- (tetra_2)
+    -- cycle;
+
+  \draw[mesh edge]
+    (tetra_0) -- (tetra_3);
+
+  \draw[mesh edge]
+    (tetra_1) -- (tetra_3);
+
+  \draw[mesh edge]
+    (tetra_2) -- (tetra_3);
+
+  \node[old vertex] at (tetra_0) {};
+  \node[old vertex] at (tetra_1) {};
+  \node[old vertex] at (tetra_2) {};
+  \node[new vertex] at (tetra_3) {};
+
+  \node[
+    vertex label,
+    above right=1pt
+  ] at (tetra_0) {
+    \(0\)
+  };
+
+  \node[
+    vertex label,
+    right=2pt
+  ] at (tetra_1) {
+    \(1\)
+  };
+
+  \node[
+    vertex label,
+    below left=1pt
+  ] at (tetra_2) {
+    \(2\)
+  };
+
+  \node[
+    vertex label,
+    above right=1pt
+  ] at (tetra_3) {
+    \(3\)
+  };
+
+  \axesthree{-1.28,1.02}
+
+  \node[primitive name] at (0,-1.03) {
+    tetrahedron
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Dimension 3: wedge
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(7.20,1.90)}]
+
+  % Original triangle in z = 0.
+  \coordinate (wedge_0) at (-0.28,-0.08);
+  \coordinate (wedge_1) at ( 0.95,-0.08);
+  \coordinate (wedge_2) at (-0.95,-0.70);
+
+  % Extruded triangle in z = 1.
+  \coordinate (wedge_3) at (-0.28, 1.02);
+  \coordinate (wedge_4) at ( 0.95, 1.02);
+  \coordinate (wedge_5) at (-0.95, 0.40);
+
+  \fill[face_orange]
+    (wedge_0)
+    -- (wedge_1)
+    -- (wedge_4)
+    -- (wedge_3)
+    -- cycle;
+
+  \fill[face_green]
+    (wedge_0)
+    -- (wedge_2)
+    -- (wedge_5)
+    -- (wedge_3)
+    -- cycle;
+
+  \fill[face_blue]
+    (wedge_2)
+    -- (wedge_1)
+    -- (wedge_4)
+    -- (wedge_5)
+    -- cycle;
+
+  \draw[mesh edge]
+    (wedge_0)
+    -- (wedge_1)
+    -- (wedge_2)
+    -- cycle;
+
+  \draw[mesh edge]
+    (wedge_3)
+    -- (wedge_4)
+    -- (wedge_5)
+    -- cycle;
+
+  \draw[mesh edge]
+    (wedge_0) -- (wedge_3);
+
+  \draw[mesh edge]
+    (wedge_1) -- (wedge_4);
+
+  \draw[mesh edge]
+    (wedge_2) -- (wedge_5);
+
+  \node[old vertex] at (wedge_0) {};
+  \node[old vertex] at (wedge_1) {};
+  \node[old vertex] at (wedge_2) {};
+
+  \node[new vertex] at (wedge_3) {};
+  \node[new vertex] at (wedge_4) {};
+  \node[new vertex] at (wedge_5) {};
+
+  \node[
+    vertex label,
+    below right=1pt
+  ] at (wedge_0) {
+    \(0\)
+  };
+
+  \node[
+    vertex label,
+    right=2pt
+  ] at (wedge_1) {
+    \(1\)
+  };
+
+  \node[
+    vertex label,
+    below left=1pt
+  ] at (wedge_2) {
+    \(2\)
+  };
+
+  \node[
+    vertex label,
+    above=2pt
+  ] at (wedge_3) {
+    \(3\)
+  };
+
+  \node[
+    vertex label,
+    above right=1pt
+  ] at (wedge_4) {
+    \(4\)
+  };
+
+  \node[
+    vertex label,
+    left=2pt
+  ] at (wedge_5) {
+    \(5\)
+  };
+
+  \axesthree{-1.28,1.25}
+
+  \node[primitive name] at (0,-1.03) {
+    wedge
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Dimension 3: pyramid
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(11.20,1.90)}]
+
+  \coordinate (pyramid_0) at (-0.28, 0.04);
+  \coordinate (pyramid_1) at ( 0.95, 0.04);
+  \coordinate (pyramid_2) at (-0.95,-0.65);
+  \coordinate (pyramid_3) at ( 0.28,-0.65);
+  \coordinate (pyramid_4) at (-0.15, 1.27);
+
+  \fill[face_orange]
+    (pyramid_0)
+    -- (pyramid_1)
+    -- (pyramid_4)
+    -- cycle;
+
+  \fill[face_green]
+    (pyramid_0)
+    -- (pyramid_2)
+    -- (pyramid_4)
+    -- cycle;
+
+  \fill[face_blue]
+    (pyramid_1)
+    -- (pyramid_3)
+    -- (pyramid_4)
+    -- cycle;
+
+  \draw[mesh edge]
+    (pyramid_0)
+    -- (pyramid_1)
+    -- (pyramid_3)
+    -- (pyramid_2)
+    -- cycle;
+
+  \draw[mesh edge]
+    (pyramid_0) -- (pyramid_4);
+
+  \draw[mesh edge]
+    (pyramid_1) -- (pyramid_4);
+
+  \draw[mesh edge]
+    (pyramid_2) -- (pyramid_4);
+
+  \draw[mesh edge]
+    (pyramid_3) -- (pyramid_4);
+
+  \node[old vertex] at (pyramid_0) {};
+  \node[old vertex] at (pyramid_1) {};
+  \node[old vertex] at (pyramid_2) {};
+  \node[old vertex] at (pyramid_3) {};
+  \node[new vertex] at (pyramid_4) {};
+
+  \node[
+    vertex label,
+    above left=1pt
+  ] at (pyramid_0) {
+    \(0\)
+  };
+
+  \node[
+    vertex label,
+    right=2pt
+  ] at (pyramid_1) {
+    \(1\)
+  };
+
+  \node[
+    vertex label,
+    below left=1pt
+  ] at (pyramid_2) {
+    \(2\)
+  };
+
+  \node[
+    vertex label,
+    below right=1pt
+  ] at (pyramid_3) {
+    \(3\)
+  };
+
+  \node[
+    vertex label,
+    above right=1pt
+  ] at (pyramid_4) {
+    \(4\)
+  };
+
+  \axesthree{-1.28,1.02}
+
+  \node[primitive name] at (0,-1.03) {
+    pyramid
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Dimension 3: hexahedron
+% -----------------------------------------------------------------------------
+
+\begin{scope}[shift={(15.25,1.90)}]
+
+  % Original quadrilateral in z = 0.
+  \coordinate (hex_0) at (-0.28,-0.08);
+  \coordinate (hex_1) at ( 0.95,-0.08);
+  \coordinate (hex_2) at (-0.95,-0.70);
+  \coordinate (hex_3) at ( 0.28,-0.70);
+
+  % Extruded quadrilateral in z = 1.
+  \coordinate (hex_4) at (-0.28, 1.02);
+  \coordinate (hex_5) at ( 0.95, 1.02);
+  \coordinate (hex_6) at (-0.95, 0.40);
+  \coordinate (hex_7) at ( 0.28, 0.40);
+
+  \fill[face_orange]
+    (hex_0)
+    -- (hex_1)
+    -- (hex_5)
+    -- (hex_4)
+    -- cycle;
+
+  \fill[face_green]
+    (hex_0)
+    -- (hex_2)
+    -- (hex_6)
+    -- (hex_4)
+    -- cycle;
+
+  \fill[face_blue]
+    (hex_2)
+    -- (hex_3)
+    -- (hex_7)
+    -- (hex_6)
+    -- cycle;
+
+  \draw[mesh edge]
+    (hex_0)
+    -- (hex_1)
+    -- (hex_3)
+    -- (hex_2)
+    -- cycle;
+
+  \draw[mesh edge]
+    (hex_4)
+    -- (hex_5)
+    -- (hex_7)
+    -- (hex_6)
+    -- cycle;
+
+  \draw[mesh edge]
+    (hex_0) -- (hex_4);
+
+  \draw[mesh edge]
+    (hex_1) -- (hex_5);
+
+  \draw[mesh edge]
+    (hex_2) -- (hex_6);
+
+  \draw[mesh edge]
+    (hex_3) -- (hex_7);
+
+  \node[old vertex] at (hex_0) {};
+  \node[old vertex] at (hex_1) {};
+  \node[old vertex] at (hex_2) {};
+  \node[old vertex] at (hex_3) {};
+
+  \node[new vertex] at (hex_4) {};
+  \node[new vertex] at (hex_5) {};
+  \node[new vertex] at (hex_6) {};
+  \node[new vertex] at (hex_7) {};
+
+  \node[
+    vertex label,
+    below right=1pt
+  ] at (hex_0) {
+    \(0\)
+  };
+
+  \node[
+    vertex label,
+    right=2pt
+  ] at (hex_1) {
+    \(1\)
+  };
+
+  \node[
+    vertex label,
+    below left=1pt
+  ] at (hex_2) {
+    \(2\)
+  };
+
+  \node[
+    vertex label,
+    below right=1pt
+  ] at (hex_3) {
+    \(3\)
+  };
+
+  \node[
+    vertex label,
+    above=2pt
+  ] at (hex_4) {
+    \(4\)
+  };
+
+  \node[
+    vertex label,
+    above right=1pt
+  ] at (hex_5) {
+    \(5\)
+  };
+
+  \node[
+    vertex label,
+    left=2pt
+  ] at (hex_6) {
+    \(6\)
+  };
+
+  \node[
+    vertex label,
+    right=2pt
+  ] at (hex_7) {
+    \(7\)
+  };
+
+  \axesthree{-1.28,1.25}
+
+  \node[primitive name] at (0,-1.03) {
+    hexahedron
+  };
+
+\end{scope}
+
+% -----------------------------------------------------------------------------
+% Minimal legend inside unused table space
+% -----------------------------------------------------------------------------
+
+\node[old vertex] at (16.65,12.85) {};
+
+\node[
+  anchor=west,
+  font=\scriptsize
+] at (16.88,12.85) {
+  old vertex
+};
+
+\node[new vertex] at (16.65,12.35) {};
+
+\node[
+  anchor=west,
+  font=\scriptsize
+] at (16.88,12.35) {
+  new vertex
+};
+
+\end{tikzpicture}
+
+\end{document}

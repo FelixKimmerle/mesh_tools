@@ -1,0 +1,648 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 1600 1120"
+  role="img"
+  aria-labelledby="title description"
+>
+  <title id="title">Mesh primitive generation hierarchy</title>
+  <desc id="description">
+    Supported mesh primitives generated recursively using cone and prism
+    operations: point, line, triangle, quadrilateral, tetrahedron, wedge,
+    pyramid, and hexahedron.
+  </desc>
+
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071426" />
+      <stop offset="55%" stop-color="#0b1e35" />
+      <stop offset="100%" stop-color="#10263d" />
+    </linearGradient>
+
+    <linearGradient id="card-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#162d49" />
+      <stop offset="100%" stop-color="#10243b" />
+    </linearGradient>
+
+    <linearGradient id="point-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f9a8d4" />
+      <stop offset="100%" stop-color="#c084fc" />
+    </linearGradient>
+
+    <linearGradient id="line-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+
+    <linearGradient id="surface-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6ee7b7" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+
+    <linearGradient id="volume-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#fb7185" />
+    </linearGradient>
+
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow
+        dx="0"
+        dy="12"
+        stdDeviation="14"
+        flood-color="#020617"
+        flood-opacity="0.38"
+      />
+    </filter>
+
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <marker
+      id="cone-arrow"
+      markerWidth="12"
+      markerHeight="12"
+      refX="10"
+      refY="6"
+      orient="auto"
+      markerUnits="strokeWidth"
+    >
+      <path d="M 0 0 L 12 6 L 0 12 Z" fill="#c084fc" />
+    </marker>
+
+    <marker
+      id="prism-arrow"
+      markerWidth="12"
+      markerHeight="12"
+      refX="10"
+      refY="6"
+      orient="auto"
+      markerUnits="strokeWidth"
+    >
+      <path d="M 0 0 L 12 6 L 0 12 Z" fill="#38bdf8" />
+    </marker>
+
+    <style>
+      .title {
+        fill: #f8fafc;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 42px;
+        font-weight: 750;
+        letter-spacing: -1px;
+      }
+
+      .subtitle {
+        fill: #a9bbce;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 18px;
+      }
+
+      .dimension {
+        fill: #7f96ad;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 3px;
+      }
+
+      .card {
+        fill: url(#card-gradient);
+        stroke: #294663;
+        stroke-width: 1.5;
+        filter: url(#shadow);
+      }
+
+      .card-title {
+        fill: #f8fafc;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 22px;
+        font-weight: 700;
+      }
+
+      .card-meta {
+        fill: #91a6ba;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 14px;
+      }
+
+      .edge {
+        fill: none;
+        stroke: #dce9f5;
+        stroke-width: 4;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .hidden-edge {
+        fill: none;
+        stroke: #71879d;
+        stroke-width: 3;
+        stroke-dasharray: 7 7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .face-2d {
+        fill: #34d399;
+        fill-opacity: 0.15;
+        stroke: none;
+      }
+
+      .face-3d-a {
+        fill: #fbbf24;
+        fill-opacity: 0.16;
+        stroke: none;
+      }
+
+      .face-3d-b {
+        fill: #fb7185;
+        fill-opacity: 0.13;
+        stroke: none;
+      }
+
+      .face-3d-c {
+        fill: #38bdf8;
+        fill-opacity: 0.11;
+        stroke: none;
+      }
+
+      .vertex {
+        fill: #f8fafc;
+        stroke: #38bdf8;
+        stroke-width: 4;
+        filter: url(#glow);
+      }
+
+      .vertex-new {
+        fill: #fdf4ff;
+        stroke: #c084fc;
+        stroke-width: 4;
+        filter: url(#glow);
+      }
+
+      .vertex-label {
+        fill: #c8d7e5;
+        font-family: "JetBrains Mono", "SFMono-Regular", monospace;
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      .connector-cone {
+        fill: none;
+        stroke: #c084fc;
+        stroke-width: 4;
+        marker-end: url(#cone-arrow);
+      }
+
+      .connector-prism {
+        fill: none;
+        stroke: #38bdf8;
+        stroke-width: 4;
+        marker-end: url(#prism-arrow);
+      }
+
+      .operation-label {
+        fill: #f8fafc;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 15px;
+        font-weight: 800;
+      }
+
+      .operation-cone {
+        fill: #c084fc;
+      }
+
+      .operation-prism {
+        fill: #38bdf8;
+      }
+
+      .legend-title {
+        fill: #f8fafc;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 16px;
+        font-weight: 750;
+      }
+
+      .legend-text {
+        fill: #a9bbce;
+        font-family: Inter, "Segoe UI", sans-serif;
+        font-size: 14px;
+      }
+
+      .legend-code {
+        fill: #f8fafc;
+        font-family: "JetBrains Mono", "SFMono-Regular", monospace;
+        font-size: 15px;
+        font-weight: 800;
+      }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1600" height="1120" fill="url(#background)" />
+  <circle cx="125" cy="130" r="240" fill="#c084fc" opacity="0.045" />
+  <circle cx="1480" cy="870" r="320" fill="#38bdf8" opacity="0.04" />
+
+  <!-- Header -->
+  <text x="70" y="70" class="title">Mesh primitive hierarchy</text>
+  <text x="70" y="104" class="subtitle">
+    All supported primitives are generated recursively by two operations.
+  </text>
+
+  <!-- Legend -->
+  <g transform="translate(970 34)">
+    <rect
+      width="560"
+      height="92"
+      rx="18"
+      fill="#0b192b"
+      stroke="#294663"
+      stroke-width="1.5"
+    />
+
+    <circle cx="28" cy="29" r="10" class="operation-cone" />
+    <text x="48" y="35" class="legend-code">C</text>
+    <text x="70" y="35" class="legend-text">
+      Cone: add one vertex and connect it to every vertex
+    </text>
+
+    <circle cx="28" cy="64" r="10" class="operation-prism" />
+    <text x="48" y="70" class="legend-code">P</text>
+    <text x="70" y="70" class="legend-text">
+      Prism: extrude all vertices and connect corresponding vertices
+    </text>
+  </g>
+
+  <!-- Dimension labels -->
+  <text x="70" y="218" class="dimension">0D</text>
+  <text x="70" y="408" class="dimension">1D</text>
+  <text x="70" y="618" class="dimension">2D</text>
+  <text x="70" y="874" class="dimension">3D</text>
+
+  <!-- Connectors: point to line -->
+  <path
+    d="M 800 330 C 800 345, 800 360, 800 374"
+    class="connector-cone"
+  />
+  <g transform="translate(813 343)">
+    <rect width="30" height="26" rx="8" class="operation-cone" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">C</text>
+  </g>
+
+  <path
+    d="M 835 330 C 852 346, 852 360, 837 374"
+    class="connector-prism"
+    opacity="0.9"
+  />
+  <g transform="translate(856 343)">
+    <rect width="30" height="26" rx="8" class="operation-prism" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">P</text>
+  </g>
+
+  <!-- Connectors: line to 2D -->
+  <path
+    d="M 755 520 C 720 552, 570 554, 490 584"
+    class="connector-cone"
+  />
+  <g transform="translate(605 545)">
+    <rect width="30" height="26" rx="8" class="operation-cone" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">C</text>
+  </g>
+
+  <path
+    d="M 845 520 C 880 552, 1030 554, 1110 584"
+    class="connector-prism"
+  />
+  <g transform="translate(965 545)">
+    <rect width="30" height="26" rx="8" class="operation-prism" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">P</text>
+  </g>
+
+  <!-- Connectors: triangle to tetrahedron/wedge -->
+  <path
+    d="M 410 754 C 395 778, 300 790, 250 824"
+    class="connector-cone"
+  />
+  <g transform="translate(310 779)">
+    <rect width="30" height="26" rx="8" class="operation-cone" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">C</text>
+  </g>
+
+  <path
+    d="M 490 754 C 505 778, 570 790, 610 824"
+    class="connector-prism"
+  />
+  <g transform="translate(540 779)">
+    <rect width="30" height="26" rx="8" class="operation-prism" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">P</text>
+  </g>
+
+  <!-- Connectors: quad to pyramid/hexahedron -->
+  <path
+    d="M 1110 754 C 1090 778, 1025 790, 990 824"
+    class="connector-cone"
+  />
+  <g transform="translate(1030 779)">
+    <rect width="30" height="26" rx="8" class="operation-cone" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">C</text>
+  </g>
+
+  <path
+    d="M 1190 754 C 1210 778, 1300 790, 1350 824"
+    class="connector-prism"
+  />
+  <g transform="translate(1260 779)">
+    <rect width="30" height="26" rx="8" class="operation-prism" />
+    <text x="15" y="18" text-anchor="middle" class="operation-label">P</text>
+  </g>
+
+  <!-- Point card -->
+  <g transform="translate(680 180)">
+    <rect width="240" height="150" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="114"
+      rx="3"
+      fill="url(#point-gradient)"
+    />
+
+    <circle cx="120" cy="67" r="12" class="vertex-new" />
+    <text x="139" y="62" class="vertex-label">0</text>
+
+    <text x="120" y="112" text-anchor="middle" class="card-title">Point</text>
+    <text x="120" y="135" text-anchor="middle" class="card-meta">
+      1 vertex
+    </text>
+  </g>
+
+  <!-- Line card -->
+  <g transform="translate(680 374)">
+    <rect width="240" height="146" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="110"
+      rx="3"
+      fill="url(#line-gradient)"
+    />
+
+    <line x1="75" y1="58" x2="165" y2="58" class="edge" />
+    <circle cx="75" cy="58" r="8" class="vertex" />
+    <circle cx="165" cy="58" r="8" class="vertex-new" />
+    <text x="63" y="43" class="vertex-label">0</text>
+    <text x="172" y="43" class="vertex-label">1</text>
+
+    <text x="120" y="105" text-anchor="middle" class="card-title">Line</text>
+    <text x="120" y="128" text-anchor="middle" class="card-meta">
+      2 vertices · 1 edge
+    </text>
+  </g>
+
+  <!-- Triangle card -->
+  <g transform="translate(310 584)">
+    <rect width="280" height="170" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="134"
+      rx="3"
+      fill="url(#surface-gradient)"
+    />
+
+    <polygon points="80,91 200,91 80,37" class="face-2d" />
+    <path d="M 80 91 L 200 91 L 80 37 Z" class="edge" />
+
+    <circle cx="80" cy="37" r="7" class="vertex" />
+    <circle cx="200" cy="91" r="7" class="vertex" />
+    <circle cx="80" cy="91" r="7" class="vertex-new" />
+
+    <text x="66" y="31" class="vertex-label">0</text>
+    <text x="207" y="96" class="vertex-label">1</text>
+    <text x="64" y="111" class="vertex-label">2</text>
+
+    <text x="140" y="130" text-anchor="middle" class="card-title">
+      Triangle
+    </text>
+    <text x="140" y="153" text-anchor="middle" class="card-meta">
+      3 vertices · simplex
+    </text>
+  </g>
+
+  <!-- Quadrilateral card -->
+  <g transform="translate(1010 584)">
+    <rect width="280" height="170" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="134"
+      rx="3"
+      fill="url(#surface-gradient)"
+    />
+
+    <polygon points="78,36 202,36 202,94 78,94" class="face-2d" />
+    <path d="M 78 36 L 202 36 L 202 94 L 78 94 Z" class="edge" />
+
+    <circle cx="78" cy="36" r="7" class="vertex" />
+    <circle cx="202" cy="36" r="7" class="vertex" />
+    <circle cx="78" cy="94" r="7" class="vertex" />
+    <circle cx="202" cy="94" r="7" class="vertex" />
+
+    <text x="63" y="30" class="vertex-label">0</text>
+    <text x="209" y="30" class="vertex-label">1</text>
+    <text x="62" y="114" class="vertex-label">2</text>
+    <text x="209" y="114" class="vertex-label">3</text>
+
+    <text x="140" y="130" text-anchor="middle" class="card-title">
+      Quadrilateral
+    </text>
+    <text x="140" y="153" text-anchor="middle" class="card-meta">
+      4 vertices · tensor product
+    </text>
+  </g>
+
+  <!-- Tetrahedron card -->
+  <g transform="translate(100 824)">
+    <rect width="300" height="240" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="204"
+      rx="3"
+      fill="url(#volume-gradient)"
+    />
+
+    <polygon points="82,140 222,140 150,50" class="face-3d-a" />
+    <polygon points="82,140 150,50 115,100" class="face-3d-b" />
+    <polygon points="115,100 222,140 150,50" class="face-3d-c" />
+
+    <path d="M 115 100 L 222 140 L 82 140 Z" class="edge" />
+    <path d="M 82 140 L 150 50 L 222 140" class="edge" />
+    <path d="M 150 50 L 115 100" class="edge" />
+    <path d="M 115 100 L 82 140" class="hidden-edge" />
+
+    <circle cx="115" cy="100" r="7" class="vertex" />
+    <circle cx="222" cy="140" r="7" class="vertex" />
+    <circle cx="82" cy="140" r="7" class="vertex" />
+    <circle cx="150" cy="50" r="7" class="vertex-new" />
+
+    <text x="101" y="94" class="vertex-label">0</text>
+    <text x="229" y="145" class="vertex-label">1</text>
+    <text x="65" y="158" class="vertex-label">2</text>
+    <text x="157" y="45" class="vertex-label">3</text>
+
+    <text x="150" y="191" text-anchor="middle" class="card-title">
+      Tetrahedron
+    </text>
+    <text x="150" y="215" text-anchor="middle" class="card-meta">
+      4 vertices · cone(triangle)
+    </text>
+  </g>
+
+  <!-- Wedge card -->
+  <g transform="translate(430 824)">
+    <rect width="300" height="240" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="204"
+      rx="3"
+      fill="url(#volume-gradient)"
+    />
+
+    <polygon points="76,142 150,96 225,142" class="face-3d-a" />
+    <polygon points="76,82 150,36 225,82 225,142 150,96 76,142"
+      class="face-3d-c"
+    />
+
+    <path d="M 76 142 L 150 96 L 225 142 Z" class="edge" />
+    <path d="M 76 82 L 150 36 L 225 82 Z" class="edge" />
+    <path d="M 76 82 L 76 142" class="edge" />
+    <path d="M 150 36 L 150 96" class="hidden-edge" />
+    <path d="M 225 82 L 225 142" class="edge" />
+
+    <circle cx="150" cy="96" r="7" class="vertex" />
+    <circle cx="225" cy="142" r="7" class="vertex" />
+    <circle cx="76" cy="142" r="7" class="vertex" />
+    <circle cx="150" cy="36" r="7" class="vertex" />
+    <circle cx="225" cy="82" r="7" class="vertex" />
+    <circle cx="76" cy="82" r="7" class="vertex" />
+
+    <text x="136" y="111" class="vertex-label">0</text>
+    <text x="232" y="148" class="vertex-label">1</text>
+    <text x="59" y="159" class="vertex-label">2</text>
+    <text x="153" y="27" class="vertex-label">3</text>
+    <text x="232" y="78" class="vertex-label">4</text>
+    <text x="59" y="78" class="vertex-label">5</text>
+
+    <text x="150" y="191" text-anchor="middle" class="card-title">Wedge</text>
+    <text x="150" y="215" text-anchor="middle" class="card-meta">
+      6 vertices · prism(triangle)
+    </text>
+  </g>
+
+  <!-- Pyramid card -->
+  <g transform="translate(870 824)">
+    <rect width="300" height="240" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="204"
+      rx="3"
+      fill="url(#volume-gradient)"
+    />
+
+    <polygon points="77,143 220,143 188,104 112,104" class="face-3d-c" />
+    <polygon points="77,143 150,38 112,104" class="face-3d-a" />
+    <polygon points="220,143 150,38 188,104" class="face-3d-b" />
+
+    <path d="M 112 104 L 188 104 L 220 143 L 77 143 Z" class="edge" />
+    <path d="M 77 143 L 150 38 L 220 143" class="edge" />
+    <path d="M 150 38 L 112 104" class="edge" />
+    <path d="M 150 38 L 188 104" class="edge" />
+    <path d="M 112 104 L 188 104" class="hidden-edge" />
+
+    <circle cx="112" cy="104" r="7" class="vertex" />
+    <circle cx="188" cy="104" r="7" class="vertex" />
+    <circle cx="77" cy="143" r="7" class="vertex" />
+    <circle cx="220" cy="143" r="7" class="vertex" />
+    <circle cx="150" cy="38" r="7" class="vertex-new" />
+
+    <text x="97" y="99" class="vertex-label">0</text>
+    <text x="194" y="99" class="vertex-label">1</text>
+    <text x="60" y="159" class="vertex-label">2</text>
+    <text x="227" y="159" class="vertex-label">3</text>
+    <text x="157" y="33" class="vertex-label">4</text>
+
+    <text x="150" y="191" text-anchor="middle" class="card-title">
+      Pyramid
+    </text>
+    <text x="150" y="215" text-anchor="middle" class="card-meta">
+      5 vertices · cone(quadrilateral)
+    </text>
+  </g>
+
+  <!-- Hexahedron card -->
+  <g transform="translate(1200 824)">
+    <rect width="300" height="240" rx="22" class="card" />
+    <rect
+      x="18"
+      y="18"
+      width="6"
+      height="204"
+      rx="3"
+      fill="url(#volume-gradient)"
+    />
+
+    <polygon points="77,103 190,103 225,65 112,65" class="face-3d-a" />
+    <polygon points="190,103 225,65 225,137 190,175" class="face-3d-b" />
+    <polygon points="77,103 190,103 190,175 77,175" class="face-3d-c" />
+
+    <path d="M 77 103 L 190 103 L 190 175 L 77 175 Z" class="edge" />
+    <path d="M 112 65 L 225 65 L 225 137 L 190 175" class="edge" />
+    <path d="M 77 103 L 112 65" class="edge" />
+    <path d="M 190 103 L 225 65" class="edge" />
+    <path d="M 77 175 L 112 137" class="hidden-edge" />
+    <path d="M 112 65 L 112 137 L 225 137" class="hidden-edge" />
+
+    <circle cx="77" cy="103" r="7" class="vertex" />
+    <circle cx="190" cy="103" r="7" class="vertex" />
+    <circle cx="77" cy="175" r="7" class="vertex" />
+    <circle cx="190" cy="175" r="7" class="vertex" />
+    <circle cx="112" cy="65" r="7" class="vertex" />
+    <circle cx="225" cy="65" r="7" class="vertex" />
+    <circle cx="112" cy="137" r="7" class="vertex" />
+    <circle cx="225" cy="137" r="7" class="vertex" />
+
+    <text x="61" y="98" class="vertex-label">0</text>
+    <text x="196" y="98" class="vertex-label">1</text>
+    <text x="60" y="194" class="vertex-label">2</text>
+    <text x="196" y="194" class="vertex-label">3</text>
+    <text x="97" y="59" class="vertex-label">4</text>
+    <text x="232" y="60" class="vertex-label">5</text>
+    <text x="97" y="155" class="vertex-label">6</text>
+    <text x="232" y="155" class="vertex-label">7</text>
+
+    <text x="150" y="211" text-anchor="middle" class="card-title">
+      Hexahedron
+    </text>
+    <text x="150" y="232" text-anchor="middle" class="card-meta">
+      8 vertices · prism(quadrilateral)
+    </text>
+  </g>
+
+  <!-- Footer -->
+  <text x="70" y="1093" class="subtitle">
+    Purple vertices denote vertices introduced by the cone operation.
+  </text>
+</svg>
