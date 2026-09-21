@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <ostream>
@@ -52,6 +53,32 @@ class ElementType
             nodes = is_prism ? (nodes * 2) : (nodes + 1);
         }
         return nodes;
+    }
+
+    uint8_t static get_lsb_mask_u8(int n)
+    {
+        if (n <= 0)
+        {
+            return 0;
+        }
+        if (n >= 8)
+        {
+            return 0xFF; // All 8 bits set to 1
+        }
+        return static_cast<uint8_t>((1 << n) - 1);
+    }
+
+    ElementType next() const
+    {
+        if (dim == 0)
+        {
+            return ElementType(0, 1);
+        }
+        if (topology_bits >= get_lsb_mask_u8(dim - 1))
+        {
+            return ElementType(0, dim + 1);
+        }
+        return ElementType(topology_bits + 1, dim);
     }
 
     constexpr std::string get_friendly_name() const

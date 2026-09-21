@@ -76,7 +76,7 @@ enum class VTK_ElementType : uint8_t
     return std::nullopt;
 }
 
-ElementType vtk_to_element(VTK_ElementType vtk_type)
+[[nodiscard]] ElementType vtk_to_element(VTK_ElementType vtk_type)
 {
     using namespace elements;
     switch (vtk_type)
@@ -138,21 +138,27 @@ VTK_ElementType element_to_vtk(const ElementType& el, bool use_pixel_voxel)
 // Define the Reordering Lookups (VTK layout -> Your internal layout)
 std::span<const int> get_vtk_to_mesh_order(VTK_ElementType vtk_type)
 {
-    // VTK Pixel is (0,1,3,2) of a Quad.
-    static constexpr int pixel_to_quad[] = {0, 1, 3, 2};
-    // VTK Voxel is (0,1,3,2,4,5,7,6) of a Hexahedron.
-    static constexpr int voxel_to_hex[] = {0, 1, 3, 2, 4, 5, 7, 6};
-
-    // NOTE: You can add your custom internal numbering systems here.
-    // e.g., static constexpr int hex_to_custom[] = { ... };
+    static constexpr int pixel_inv[] = {0, 1, 2, 3};
+    static constexpr int voxel_inv[] = {2, 3, 6, 7, 0, 1, 4, 5};
+    static constexpr int quad_inv[] = {0, 1, 3, 2};
+    static constexpr int hex_inv[] = {3, 2, 7, 6, 0, 1, 4, 5};
+    static constexpr int pyramid_inv[] = {0, 1, 3, 2, 4};
+    static constexpr int wedge_inv[] = {1, 0, 2, 4, 3, 5};
 
     switch (vtk_type)
     {
     case VTK_ElementType::PIXEL:
-        return pixel_to_quad;
+        return pixel_inv;
     case VTK_ElementType::VOXEL:
-        return voxel_to_hex;
-    // case VTK_ElementTypes::HEXAHEDRON: return hex_to_custom;
+        return voxel_inv;
+    case VTK_ElementType::QUAD:
+        return quad_inv;
+    case VTK_ElementType::HEXAHEDRON:
+        return hex_inv;
+    case VTK_ElementType::PYRAMID:
+        return pyramid_inv;
+    case VTK_ElementType::WEDGE:
+        return wedge_inv;
     default:
         return {}; // Empty span means "Identity" (no reordering needed)
     }
@@ -161,17 +167,27 @@ std::span<const int> get_vtk_to_mesh_order(VTK_ElementType vtk_type)
 // Define the Inverse Reordering Lookups (Your internal layout -> VTK layout)
 std::span<const int> get_mesh_to_vtk_order(VTK_ElementType target_vtk_type)
 {
-    // Coincidentally, Pixel<->Quad and Voxel<->Hex permutations are their own inverses.
-    static constexpr int quad_to_pixel[] = {0, 1, 3, 2};
-    static constexpr int hex_to_voxel[] = {0, 1, 3, 2, 4, 5, 7, 6};
+    static constexpr int pixel[] = {0, 1, 2, 3};
+    static constexpr int voxel[] = {4, 5, 0, 1, 6, 7, 2, 3};
+    static constexpr int quad[] = {0, 1, 3, 2};
+    static constexpr int hex[] = {4, 5, 1, 0, 6, 7, 3, 2};
+    static constexpr int pyramid[] = {0, 1, 3, 2, 4};
+    static constexpr int wedge[] = {1, 0, 2, 4, 3, 5};
 
     switch (target_vtk_type)
     {
     case VTK_ElementType::PIXEL:
-        return quad_to_pixel;
+        return pixel;
     case VTK_ElementType::VOXEL:
-        return hex_to_voxel;
-    // case VTK_ElementTypes::HEXAHEDRON: return custom_to_hex;
+        return voxel;
+    case VTK_ElementType::QUAD:
+        return quad;
+    case VTK_ElementType::HEXAHEDRON:
+        return hex;
+    case VTK_ElementType::PYRAMID:
+        return pyramid;
+    case VTK_ElementType::WEDGE:
+        return wedge;
     default:
         return {};
     }
@@ -557,7 +573,8 @@ DynamicMesh read_vtu(const std::string& path, const IOArgs& args)
 
         // TODO: special handling for POLY_VERTEX, POLY_LINE, TRIANGLE_STRIP, POLYGON, PENTAGONAL_PRISM, HEXAGONAL_PRISM
         //       they must be decomposed in available primitives
-        //       i also have to think about cell_data since we create new cells, both children should have the value of the parent cell
+        //       i also have to think about cell_data since we create new cells, both children should have the value of
+        //       the parent cell
 
         ElementType el_type = vtk_to_element(vtk_type.value());
         int64_t offset = flat_offsets[i];
