@@ -35,6 +35,62 @@ struct Field
     DataVariant data;
 };
 
+// VTU has no complex type, so complex fields are stored as two plain
+// '<name>_real' / '<name>_imag' arrays. This merges such a pair back into a
+// single complex<double> field under the base name. Both parts must be
+// Float64 (or both Float32) with the same size and component count.
+inline void merge_complex_fields(std::unordered_map<std::string, Field>& fields)
+{
+    std::vector<std::string> bases;
+    for (const auto& [name, field] : fields)
+    {
+        constexpr std::string_view suffix = "_real";
+        if (name.size() > suffix.size() && name.ends_with(suffix))
+        {
+            std::string base = name.substr(0, name.size() - suffix.size());
+            if (fields.count(base + "_imag"))
+                bases.push_back(std::move(base));
+        }
+    }
+
+    for (const auto& base : bases)
+    {
+        Field& re = fields.at(base + "_real");
+        Field& im = fields.at(base + "_imag");
+        if (re.num_components != im.num_components)
+            throw std::runtime_error("Cannot merge complex field '" + base + "': component counts differ.");
+
+        const auto* re_d = std::get_if<std::vector<double>>(&re.data);
+        const auto* im_d = std::get_if<std::vector<double>>(&im.data);
+        const auto* re_f = std::get_if<std::vector<float>>(&re.data);
+        const auto* im_f = std::get_if<std::vector<float>>(&im.data);
+
+        std::vector<std::complex<double>> merged;
+        auto fill = [&merged, &base](const auto& rv, const auto& iv) {
+            if (rv.size() != iv.size())
+                throw std::runtime_error("Cannot merge complex field '" + base + "': size mismatch.");
+            merged.reserve(rv.size());
+            for (size_t i = 0; i < rv.size(); ++i)
+                merged.emplace_back(rv[i], iv[i]);
+        };
+        if (re_d && im_d)
+            fill(*re_d, *im_d);
+        else if (re_f && im_f)
+            fill(*re_f, *im_f);
+        else
+            throw std::runtime_error("Cannot merge complex field '" + base +
+                                     "': parts must both be Float64 or both be Float32.");
+
+        Field field;
+        field.name = base;
+        field.num_components = re.num_components;
+        field.data = DataVariant{std::move(merged)};
+        fields.erase(base + "_real");
+        fields.erase(base + "_imag");
+        fields[base] = std::move(field);
+    }
+}
+
 template <typename T, typename DynamicVariant>
 using StorageFor = std::conditional_t<std::is_same_v<T, Dynamic>, DynamicVariant, std::vector<T>>;
 
@@ -129,6 +185,16 @@ template <typename T_INDEX = Dynamic, typename T_COORDS = Dynamic> class Mesh
             res.field_data = this->field_data;
             return res;
         }
+    }
+
+    // Merges '<name>_real' / '<name>_imag' field pairs (as written by the VTU
+    // writer for complex data) back into complex<double> fields, for point
+    // data and every cell block.
+    void merge_complex()
+    {
+        merge_complex_fields(point_data);
+        for (auto& block : cell_blocks)
+            merge_complex_fields(block.cell_data);
     }
 
   private:
@@ -231,7 +297,7 @@ inline Mesh<int64_t, double> generate_primitive_mesh(ElementType element_type)
         return result;
     }
 
-    result.points[3] = 1;
+    result.points[0] = 1;
     if (element_type.dim == 1)
     {
         result.cell_blocks.push_back(cellblock);
