@@ -86,6 +86,8 @@ add_executable(mesh_viewer ${VIEWER_SOURCES})
 
 target_include_directories(mesh_viewer PUBLIC 
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/../mesh_proc/src"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/../mesh_io/src/core"
 )
 
 target_link_libraries(mesh_viewer PRIVATE 

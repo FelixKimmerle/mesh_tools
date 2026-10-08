@@ -21,6 +21,9 @@
 #include <stdio.h>  // printf, fprintf
 #include <stdlib.h> // abort
 
+#include "mesh.hpp"
+#include "core/geometry.hpp"
+
 #include "imgui_internal.h"
 
 // This example doesn't compile with Emscripten yet! Awaiting SDL3 support.
@@ -755,7 +758,7 @@ int main(int, char**)
         ImGui::Begin("Information");
         ImGui::TextWrapped("Mesh Entity Browser");
         ImGuiIO& io = ImGui::GetIO();
-ImGui::Text("FR: %5.1f FPS | FT: %5.2f ms", io.Framerate, 1000.0f / io.Framerate);
+        ImGui::Text("FR: %5.1f FPS | FT: %5.2f ms", io.Framerate, 1000.0f / io.Framerate);
         ImGui::End();
 
         ImGui::Begin("Settings");

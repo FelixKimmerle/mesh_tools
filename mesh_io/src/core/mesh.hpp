@@ -21,7 +21,7 @@ struct Dynamic
 {
 };
 
-using IndexVariant = std::variant<std::vector<int32_t>, std::vector<int64_t>>;
+using IndexVariant = std::variant<std::vector<int32_t>, std::vector<int64_t>, std::vector<uint64_t>, std::vector<uint32_t>>;
 using CoordsVariant = std::variant<std::vector<float>, std::vector<double>>;
 using DataVariant = std::variant<std::vector<int8_t>, std::vector<uint8_t>, std::vector<int32_t>, std::vector<int64_t>,
                                  std::vector<float>, std::vector<double>, std::vector<std::complex<double>>>;
