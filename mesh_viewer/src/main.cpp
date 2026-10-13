@@ -21,10 +21,12 @@
 #include <stdio.h>  // printf, fprintf
 #include <stdlib.h> // abort
 
-#include "mesh.hpp"
 #include "core/geometry.hpp"
+#include "mesh.hpp"
 
 #include "imgui_internal.h"
+
+#include "ViewportRenderer.hpp"
 
 // This example doesn't compile with Emscripten yet! Awaiting SDL3 support.
 #ifdef __EMSCRIPTEN__
@@ -237,7 +239,7 @@ static void SetupVulkanWindow(ImGui_ImplVulkanH_Window* wd, VkSurfaceKHR surface
         ImGui_ImplVulkanH_SelectSurfaceFormat(g_PhysicalDevice, wd->Surface, requestSurfaceImageFormat,
                                               (size_t)IM_COUNTOF(requestSurfaceImageFormat), requestSurfaceColorSpace);
 // #define APP_USE_UNLIMITED_FRAME_RATE
-    // Select Present Mode
+// Select Present Mode
 #ifdef APP_USE_UNLIMITED_FRAME_RATE
     VkPresentModeKHR present_modes[] = {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR,
                                         VK_PRESENT_MODE_FIFO_KHR};
@@ -275,7 +277,7 @@ static void CleanupVulkanWindow(ImGui_ImplVulkanH_Window* wd)
     vkDestroySurfaceKHR(g_Instance, wd->Surface, g_Allocator);
 }
 
-static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
+static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data, ViewportRenderer* renderer = nullptr)
 {
     VkSemaphore image_acquired_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].ImageAcquiredSemaphore;
     VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
@@ -305,6 +307,11 @@ static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
         info.flags |= VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         err = vkBeginCommandBuffer(fd->CommandBuffer, &info);
         check_vk_result(err);
+
+        if (renderer)
+        {
+            renderer->RecordCommands(fd->CommandBuffer);
+        }
     }
     {
         VkRenderPassBeginInfo info = {};
@@ -372,145 +379,143 @@ void SetupGlassCockpitTheme()
     // -----------------------------------------------------------
     // SIZING & GEOMETRY (Zero Rounding, High Density)
     // -----------------------------------------------------------
-    style.WindowRounding    = 0.0f;
-    style.ChildRounding     = 0.0f;
-    style.FrameRounding     = 0.0f;
-    style.PopupRounding     = 0.0f;
+    style.WindowRounding = 0.0f;
+    style.ChildRounding = 0.0f;
+    style.FrameRounding = 0.0f;
+    style.PopupRounding = 0.0f;
     style.ScrollbarRounding = 0.0f;
-    style.GrabRounding      = 0.0f;
-    style.TabRounding       = 0.0f;
+    style.GrabRounding = 0.0f;
+    style.TabRounding = 0.0f;
 
-    style.WindowBorderSize  = 1.0f;
-    style.ChildBorderSize   = 1.0f;
-    style.PopupBorderSize   = 1.0f;
-    style.FrameBorderSize   = 1.0f;
-    style.TabBorderSize     = 1.0f;
+    style.WindowBorderSize = 1.0f;
+    style.ChildBorderSize = 1.0f;
+    style.PopupBorderSize = 1.0f;
+    style.FrameBorderSize = 1.0f;
+    style.TabBorderSize = 1.0f;
 
-    style.WindowPadding     = ImVec2(6.0f, 6.0f);
-    style.FramePadding      = ImVec2(4.0f, 3.0f);
-    style.ItemSpacing       = ImVec2(4.0f, 4.0f);
-    style.ItemInnerSpacing  = ImVec2(4.0f, 4.0f);
-    style.IndentSpacing     = 12.0f;
-    style.ScrollbarSize     = 12.0f;
-    style.GrabMinSize       = 10.0f;
+    style.WindowPadding = ImVec2(6.0f, 6.0f);
+    style.FramePadding = ImVec2(4.0f, 3.0f);
+    style.ItemSpacing = ImVec2(4.0f, 4.0f);
+    style.ItemInnerSpacing = ImVec2(4.0f, 4.0f);
+    style.IndentSpacing = 12.0f;
+    style.ScrollbarSize = 12.0f;
+    style.GrabMinSize = 10.0f;
 
     // -----------------------------------------------------------
     // BASE MONOCHROME PALETTE (The UI Scaffolding)
     // -----------------------------------------------------------
     // const ImVec4 black       = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
     const ImVec4 black = ImVec4(0.03f, 0.03f, 0.03f, 1.00f);
-    const ImVec4 bg_dim      = ImVec4(0.05f, 0.05f, 0.05f, 1.00f);
-    const ImVec4 gray_dark   = ImVec4(0.12f, 0.12f, 0.12f, 1.00f);
-    const ImVec4 gray_mid    = ImVec4(0.25f, 0.25f, 0.25f, 1.00f);
-    const ImVec4 gray_light  = ImVec4(0.40f, 0.40f, 0.40f, 1.00f);
-    
-    const ImVec4 text_white  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    const ImVec4 text_dim    = ImVec4(0.50f, 0.50f, 0.50f, 1.00f);
+    const ImVec4 bg_dim = ImVec4(0.05f, 0.05f, 0.05f, 1.00f);
+    const ImVec4 gray_dark = ImVec4(0.12f, 0.12f, 0.12f, 1.00f);
+    const ImVec4 gray_mid = ImVec4(0.25f, 0.25f, 0.25f, 1.00f);
+    const ImVec4 gray_light = ImVec4(0.40f, 0.40f, 0.40f, 1.00f);
+
+    const ImVec4 text_white = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+    const ImVec4 text_dim = ImVec4(0.50f, 0.50f, 0.50f, 1.00f);
 
     // -----------------------------------------------------------
     // SEMANTIC COLOR PALETTE
     // Change these underlying values when you finalize your language
     // -----------------------------------------------------------
-    
+
     // Concept 1: Action & Focus (Where the user is looking/clicking)
-    const ImVec4 col_action       = ImVec4(0.00f, 1.00f, 1.00f, 1.00f); // Cyan
-    const ImVec4 col_action_dim   = ImVec4(0.00f, 0.35f, 0.35f, 1.00f);
+    const ImVec4 col_action = ImVec4(0.00f, 1.00f, 1.00f, 1.00f); // Cyan
+    const ImVec4 col_action_dim = ImVec4(0.00f, 0.35f, 0.35f, 1.00f);
     const ImVec4 col_action_trans = ImVec4(0.00f, 1.00f, 1.00f, 0.30f);
 
     // Concept 2: Value, Progress & State (Magnitudes, toggles, readouts)
-    const ImVec4 col_value        = ImVec4(0.00f, 1.00f, 0.00f, 1.00f); // Green
-    const ImVec4 col_value_dim    = ImVec4(0.00f, 0.40f, 0.00f, 1.00f);
+    const ImVec4 col_value = ImVec4(0.00f, 1.00f, 0.00f, 1.00f); // Green
+    const ImVec4 col_value_dim = ImVec4(0.00f, 0.40f, 0.00f, 1.00f);
 
     // Concept 3: Alerts, Targets & System Overrides (Drop targets, warnings)
-    const ImVec4 col_alert        = ImVec4(1.00f, 1.00f, 0.00f, 1.00f); // Yellow
-
+    const ImVec4 col_alert = ImVec4(1.00f, 1.00f, 0.00f, 1.00f); // Yellow
 
     // -----------------------------------------------------------
     // APPLYING THE SEMANTIC THEME
     // -----------------------------------------------------------
 
     // Text (Neutral)
-    colors[ImGuiCol_Text]                  = text_white;
-    colors[ImGuiCol_TextDisabled]          = text_dim;
-    colors[ImGuiCol_TextSelectedBg]        = col_action_trans;
+    colors[ImGuiCol_Text] = text_white;
+    colors[ImGuiCol_TextDisabled] = text_dim;
+    colors[ImGuiCol_TextSelectedBg] = col_action_trans;
 
     // Backgrounds & Scaffolding (Recessed / Invisible)
-    colors[ImGuiCol_WindowBg]              = black;
-    colors[ImGuiCol_ChildBg]               = black;
-    colors[ImGuiCol_PopupBg]               = bg_dim; 
-    colors[ImGuiCol_Border]                = gray_mid; 
-    colors[ImGuiCol_BorderShadow]          = black;
-    
+    colors[ImGuiCol_WindowBg] = black;
+    colors[ImGuiCol_ChildBg] = black;
+    colors[ImGuiCol_PopupBg] = bg_dim;
+    colors[ImGuiCol_Border] = gray_mid;
+    colors[ImGuiCol_BorderShadow] = black;
+
     // Titles & Menus (Seamlessly blends into black panels)
-    colors[ImGuiCol_TitleBg]               = black;
-    colors[ImGuiCol_TitleBgActive]         = black;
-    colors[ImGuiCol_TitleBgCollapsed]      = black;
-    colors[ImGuiCol_MenuBarBg]             = black;
+    colors[ImGuiCol_TitleBg] = black;
+    colors[ImGuiCol_TitleBgActive] = black;
+    colors[ImGuiCol_TitleBgCollapsed] = black;
+    colors[ImGuiCol_MenuBarBg] = black;
 
     // Tabs & Headers (Structural, using high-contrast grays so colors stand out)
-    colors[ImGuiCol_Header]                = gray_dark;
-    colors[ImGuiCol_HeaderHovered]         = gray_mid;
-    colors[ImGuiCol_HeaderActive]          = gray_light;
-    colors[ImGuiCol_Tab]                   = black;
-    colors[ImGuiCol_TabHovered]            = gray_mid;
-    colors[ImGuiCol_TabActive]             = gray_dark;
-    colors[ImGuiCol_TabUnfocused]          = black;
-    colors[ImGuiCol_TabUnfocusedActive]    = black;
+    colors[ImGuiCol_Header] = gray_dark;
+    colors[ImGuiCol_HeaderHovered] = gray_mid;
+    colors[ImGuiCol_HeaderActive] = gray_light;
+    colors[ImGuiCol_Tab] = black;
+    colors[ImGuiCol_TabHovered] = gray_mid;
+    colors[ImGuiCol_TabActive] = gray_dark;
+    colors[ImGuiCol_TabUnfocused] = black;
+    colors[ImGuiCol_TabUnfocusedActive] = black;
 
     // Inputs / Frames (Action conceptually)
-    colors[ImGuiCol_FrameBg]               = gray_dark;
-    colors[ImGuiCol_FrameBgHovered]        = col_action_dim;
-    colors[ImGuiCol_FrameBgActive]         = gray_mid; // Keep text readable
+    colors[ImGuiCol_FrameBg] = gray_dark;
+    colors[ImGuiCol_FrameBgHovered] = col_action_dim;
+    colors[ImGuiCol_FrameBgActive] = gray_mid; // Keep text readable
 
     // Buttons (Action conceptually)
-    colors[ImGuiCol_Button]                = gray_dark;
-    colors[ImGuiCol_ButtonHovered]         = col_action_dim;
-    colors[ImGuiCol_ButtonActive]          = col_action;
+    colors[ImGuiCol_Button] = gray_dark;
+    colors[ImGuiCol_ButtonHovered] = col_action_dim;
+    colors[ImGuiCol_ButtonActive] = col_action;
 
     // Sliders, Toggles, Progress (Value conceptually)
-    colors[ImGuiCol_CheckMark]             = col_value; 
-    colors[ImGuiCol_SliderGrab]            = col_value_dim;
-    colors[ImGuiCol_SliderGrabActive]      = col_value;
+    colors[ImGuiCol_CheckMark] = col_value;
+    colors[ImGuiCol_SliderGrab] = col_value_dim;
+    colors[ImGuiCol_SliderGrabActive] = col_value;
 
     // Data Visualizations (Value conceptually)
-    colors[ImGuiCol_PlotLines]             = col_value;
-    colors[ImGuiCol_PlotLinesHovered]      = col_action;
-    colors[ImGuiCol_PlotHistogram]         = col_value_dim;
-    colors[ImGuiCol_PlotHistogramHovered]  = col_value;
+    colors[ImGuiCol_PlotLines] = col_value;
+    colors[ImGuiCol_PlotLinesHovered] = col_action;
+    colors[ImGuiCol_PlotHistogram] = col_value_dim;
+    colors[ImGuiCol_PlotHistogramHovered] = col_value;
 
     // Layout & Resizing (Action conceptually)
-    colors[ImGuiCol_Separator]             = gray_mid;
-    colors[ImGuiCol_SeparatorHovered]      = col_action_dim;
-    colors[ImGuiCol_SeparatorActive]       = col_action;
-    colors[ImGuiCol_ResizeGrip]            = gray_dark;
-    colors[ImGuiCol_ResizeGripHovered]     = col_action_dim;
-    colors[ImGuiCol_ResizeGripActive]      = col_action;
+    colors[ImGuiCol_Separator] = gray_mid;
+    colors[ImGuiCol_SeparatorHovered] = col_action_dim;
+    colors[ImGuiCol_SeparatorActive] = col_action;
+    colors[ImGuiCol_ResizeGrip] = gray_dark;
+    colors[ImGuiCol_ResizeGripHovered] = col_action_dim;
+    colors[ImGuiCol_ResizeGripActive] = col_action;
 
     // Docking (Action & System conceptually)
-    colors[ImGuiCol_DockingPreview]        = col_action_trans;
-    colors[ImGuiCol_DockingEmptyBg]        = black;
+    colors[ImGuiCol_DockingPreview] = col_action_trans;
+    colors[ImGuiCol_DockingEmptyBg] = black;
 
     // Scrollbars (Structural)
-    colors[ImGuiCol_ScrollbarBg]           = black;
-    colors[ImGuiCol_ScrollbarGrab]         = gray_mid;
-    colors[ImGuiCol_ScrollbarGrabHovered]  = gray_light;
-    colors[ImGuiCol_ScrollbarGrabActive]   = col_action_dim;
+    colors[ImGuiCol_ScrollbarBg] = black;
+    colors[ImGuiCol_ScrollbarGrab] = gray_mid;
+    colors[ImGuiCol_ScrollbarGrabHovered] = gray_light;
+    colors[ImGuiCol_ScrollbarGrabActive] = col_action_dim;
 
     // Tables (Strictly structural, minimal ink)
-    colors[ImGuiCol_TableHeaderBg]         = gray_dark;
-    colors[ImGuiCol_TableBorderStrong]     = gray_mid;
-    colors[ImGuiCol_TableBorderLight]      = ImVec4(0.15f, 0.15f, 0.15f, 1.00f);
-    colors[ImGuiCol_TableRowBg]            = black;
-    colors[ImGuiCol_TableRowBgAlt]         = bg_dim;
+    colors[ImGuiCol_TableHeaderBg] = gray_dark;
+    colors[ImGuiCol_TableBorderStrong] = gray_mid;
+    colors[ImGuiCol_TableBorderLight] = ImVec4(0.15f, 0.15f, 0.15f, 1.00f);
+    colors[ImGuiCol_TableRowBg] = black;
+    colors[ImGuiCol_TableRowBgAlt] = bg_dim;
 
     // Alerts & Highlights (System conceptually)
-    colors[ImGuiCol_DragDropTarget]        = col_alert;
-    colors[ImGuiCol_NavHighlight]          = col_alert;
+    colors[ImGuiCol_DragDropTarget] = col_alert;
+    colors[ImGuiCol_NavHighlight] = col_alert;
     colors[ImGuiCol_NavWindowingHighlight] = text_white;
-    colors[ImGuiCol_NavWindowingDimBg]     = ImVec4(0.00f, 0.00f, 0.00f, 0.60f);
-    colors[ImGuiCol_ModalWindowDimBg]      = ImVec4(0.00f, 0.00f, 0.00f, 0.60f);
+    colors[ImGuiCol_NavWindowingDimBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.60f);
+    colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.60f);
 }
-
 
 // Main code
 int main(int, char**)
@@ -656,6 +661,9 @@ int main(int, char**)
     bool show_another_window = false;
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
+    ViewportRenderer viewportRenderer;
+    viewportRenderer.Init(g_PhysicalDevice, g_Device);
+
     // Main loop
     bool done = false;
     while (!done)
@@ -771,7 +779,52 @@ int main(int, char**)
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::Begin("3D Viewport");
-        ImGui::Text("Vulkan Render Area");
+
+        ImVec2 viewportSize = ImGui::GetContentRegionAvail();
+        if (viewportSize.x > 0 && viewportSize.y > 0)
+        {
+            viewportRenderer.Resize((uint32_t)viewportSize.x, (uint32_t)viewportSize.y);
+            ImGui::Image(viewportRenderer.GetTextureID(), viewportSize);
+
+            // --- INJECT CAMERA CONTROLS HERE ---
+            if (ImGui::IsWindowHovered())
+            {
+                ImGuiIO& io = ImGui::GetIO();
+
+                // 1. Zoom (Scroll Wheel)
+                if (io.MouseWheel != 0.0f)
+                {
+                    viewportRenderer.camera.distance -= io.MouseWheel * 0.5f; // Zoom speed
+                    // Clamp to prevent passing through the target
+                    if (viewportRenderer.camera.distance < 0.5f)
+                        viewportRenderer.camera.distance = 0.5f;
+                }
+
+                // 2. Rotate (Hold Right-Click and Drag)
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Right))
+                {
+                    viewportRenderer.camera.yaw -= io.MouseDelta.x * 0.005f;   // X sensitivity
+                    viewportRenderer.camera.pitch += io.MouseDelta.y * 0.005f; // Y sensitivity
+
+                    // Clamp pitch to prevent the camera from flipping upside down
+                    float pitchLimit = 89.0f * (3.1415926535f / 180.0f);
+                    if (viewportRenderer.camera.pitch > pitchLimit)
+                        viewportRenderer.camera.pitch = pitchLimit;
+                    if (viewportRenderer.camera.pitch < -pitchLimit)
+                        viewportRenderer.camera.pitch = -pitchLimit;
+                }
+
+                // 3. Pan (Hold Middle-Click and Drag)
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+                {
+                    // Basic panning approximation
+                    viewportRenderer.camera.target.x() -= io.MouseDelta.x * 0.01f;
+                    viewportRenderer.camera.target.y() += io.MouseDelta.y * 0.01f;
+                }
+            }
+            // -----------------------------------
+        }
+
         ImGui::End();
         ImGui::PopStyleVar();
 
@@ -786,7 +839,7 @@ int main(int, char**)
         wd->ClearValue.color.float32[2] = clear_color.z * clear_color.w;
         wd->ClearValue.color.float32[3] = clear_color.w;
         if (!main_is_minimized)
-            FrameRender(wd, main_draw_data);
+            FrameRender(wd, main_draw_data, &viewportRenderer);
 
         // Update and Render additional Platform Windows
         if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
