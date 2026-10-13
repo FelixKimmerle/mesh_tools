@@ -1,8 +1,10 @@
 #include "geometry.hpp"
 #include <cmath>
 #include <cstdint>
+#include <eigen3/Eigen/Dense>
 
-template <typename T> int sgn(T val) {
+template <typename T> int sgn(T val)
+{
     return (T(0) < val) - (val < T(0));
 }
 
@@ -68,11 +70,18 @@ mesh_tools::Mesh<uint64_t, double> generate_uv_sphere(uint64_t long_subdiv, uint
         }
     }
 
-
     result.cell_blocks.push_back(std::move(cellblock));
     return result;
 }
 
-void scale(mesh_tools::Mesh<uint64_t, double>& mesh);
-void translate(mesh_tools::Mesh<uint64_t, double>& mesh);
-void rotate(mesh_tools::Mesh<uint64_t, double>& mesh);
+void transform(mesh_tools::Mesh<uint64_t, double>& mesh, const Eigen::Matrix4d& transformation)
+{
+    if (mesh.points.empty())
+        return;
+
+    // Map the entire std::vector<double> as a 3 x N matrix in-place
+    auto pts = Eigen::Map<Eigen::Matrix3Xd>(mesh.points.data(), 3, mesh.points.size() / 3);
+
+    // Apply 3x3 rotation/scale + 3x1 translation across all columns simultaneously
+    pts = (transformation.topLeftCorner<3, 3>() * pts).colwise() + transformation.topRightCorner<3, 1>();
+}

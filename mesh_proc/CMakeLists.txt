@@ -31,5 +31,5 @@ add_executable(mesh_proc_test ${TEST_SOURCES})
 target_link_libraries(mesh_proc_test PRIVATE mesh_proc)
 
 # (Optional) Since this is a numerics library, you will likely need Eigen here:
-# find_package(Eigen3 REQUIRED)
-# target_link_libraries(mesh_proc PUBLIC Eigen3::Eigen)
+find_package(Eigen3 REQUIRED)
+target_link_libraries(mesh_proc PUBLIC Eigen3::Eigen)

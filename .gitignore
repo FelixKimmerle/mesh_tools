@@ -1,6 +1,7 @@
 /build/
 /.cache/
 /res/
+/compile_commands.json
 
 
 ## Core latex/pdflatex auxiliary files:
