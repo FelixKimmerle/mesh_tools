@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(mesh_tools)
 
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 if(MSVC)
     # Strip /RTC1 so we can force /O2 on third-party dependencies in Debug mode
     string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
