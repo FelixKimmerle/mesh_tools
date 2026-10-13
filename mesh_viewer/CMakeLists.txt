@@ -94,3 +94,51 @@ target_link_libraries(mesh_viewer PRIVATE
     mesh_proc 
     imgui
 )
+
+
+# ==============================================================================
+# Auto-Compile Vulkan Shaders
+# ==============================================================================
+# Find the GLSL compiler bundled with your Vulkan SDK
+find_program(GLSLC_EXE glslc REQUIRED)
+
+# Glob all shaders in the src/ directory. 
+# CONFIGURE_DEPENDS tells CMake to re-evaluate this if new files appear.
+file(GLOB_RECURSE SHADER_SOURCES CONFIGURE_DEPENDS
+    "src/*.vert"
+    "src/*.frag"
+    "src/*.comp"
+)
+
+set(SPV_FILES "")
+foreach(SHADER IN LISTS SHADER_SOURCES)
+    # Get just the filename (e.g., "triangle.vert")
+    get_filename_component(SHADER_NAME ${SHADER} NAME)
+    
+    # We will output it as "triangle.vert.spv" in the build directory
+    set(SPV_FILE "${CMAKE_CURRENT_BINARY_DIR}/${SHADER_NAME}.spv")
+    
+    add_custom_command(
+        OUTPUT ${SPV_FILE}
+        COMMAND ${GLSLC_EXE} ${SHADER} -o ${SPV_FILE}
+        DEPENDS ${SHADER}
+        COMMENT "Compiling Vulkan Shader: ${SHADER_NAME}"
+    )
+    list(APPEND SPV_FILES ${SPV_FILE})
+endforeach()
+
+# Only create the targets if shaders were actually found
+if(SPV_FILES)
+    # Create a custom target to execute the commands above
+    add_custom_target(compile_shaders DEPENDS ${SPV_FILES})
+
+    # Force the mesh_viewer to wait for shaders to compile before it builds
+    add_dependencies(mesh_viewer compile_shaders)
+
+    # Copy the compiled .spv files right next to the .exe so it finds them at runtime
+    add_custom_command(TARGET mesh_viewer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${SPV_FILES}
+        $<TARGET_FILE_DIR:mesh_viewer>
+    )
+endif()

@@ -1,7 +1,7 @@
 #include "geometry.hpp"
 #include <cmath>
 #include <cstdint>
-#include <eigen3/Eigen/Dense>
+#include <Eigen/Dense>
 
 template <typename T> int sgn(T val)
 {

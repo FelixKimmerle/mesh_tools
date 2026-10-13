@@ -1,9 +1,16 @@
 project(mesh_io)
 
-find_package(ZLIB REQUIRED)
 find_package(Python 3.8 COMPONENTS Interpreter Development.Module REQUIRED)
 
 include(FetchContent)
+
+FetchContent_Declare(
+    ZLIB
+    GIT_REPOSITORY https://github.com/madler/zlib.git
+    GIT_TAG        v1.3.1
+)
+FetchContent_MakeAvailable(ZLIB)
+
 FetchContent_Declare(
     nanobind
     GIT_REPOSITORY https://github.com/wjakob/nanobind.git
@@ -21,7 +28,7 @@ file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS
 )
 
 add_library(mesh_io_core STATIC ${CORE_SOURCES})
-target_link_libraries(mesh_io_core PRIVATE ZLIB::ZLIB)
+target_link_libraries(mesh_io_core PRIVATE zlibstatic)
 set_target_properties(mesh_io_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_include_directories(mesh_io_core PUBLIC 

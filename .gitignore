@@ -2,7 +2,7 @@
 /.cache/
 /res/
 /compile_commands.json
-
+/.vs/
 
 ## Core latex/pdflatex auxiliary files:
 *.aux
