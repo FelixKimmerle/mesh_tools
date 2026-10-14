@@ -1,0 +1,46 @@
+#pragma once
+
+#include "scene/selection.hpp"
+
+#include <Eigen/Dense>
+
+#include <optional>
+
+namespace mesh_tools::viewer
+{
+
+class ViewportRenderer;
+class Camera;
+class Scene;
+struct RenderSettings;
+struct SceneObject;
+
+struct ViewportPanelState
+{
+    bool busy = false;             // background jobs running (shown as a hint)
+    const Scene* scene = nullptr;  // for the color legends
+    SceneObject* active = nullptr; // object the coloring toolbar acts on (may be null)
+};
+
+// A left click into the 3D view (not a drag, not on an overlay widget).
+struct ViewportClick
+{
+    Eigen::Vector2f pixel;    // in pixels of the viewport render target (origin top left)
+    Eigen::Vector2f viewport; // render target size in pixels
+    ClickModifiers modifiers; // Shift: toggle, Ctrl: one level up, B: cell blocks
+};
+
+struct ViewportPanelResult
+{
+    std::optional<ViewportClick> click;
+};
+
+// The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,
+// maps mouse input to the camera (RMB rotate, MMB pan, wheel zoom, F fit),
+// reports left clicks for selection and draws the overlays: toolbar (camera
+// presets, explode, coloring of the active object), color legends, frame time
+// and the orientation triad (click an axis to look along it).
+ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& camera, RenderSettings& settings,
+                                        const ViewportPanelState& state);
+
+} // namespace mesh_tools::viewer

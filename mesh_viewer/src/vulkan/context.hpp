@@ -1,0 +1,99 @@
+#pragma once
+
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
+#include <functional>
+#include <span>
+
+namespace mesh_tools::viewer
+{
+
+// Owns the core Vulkan objects shared by everything else:
+// instance (+ optional validation messenger), physical / logical device,
+// the graphics queue and a small command pool for one-shot uploads.
+//
+// Non-copyable, non-movable: other objects keep a reference to it.
+class VulkanContext
+{
+  public:
+    static constexpr uint32_t api_version = VK_API_VERSION_1_1;
+
+    // `instance_extensions`: extensions the windowing system needs (e.g. from SDL).
+    // Validation layers are enabled in debug builds when they are installed.
+    explicit VulkanContext(std::span<const char* const> instance_extensions);
+    ~VulkanContext();
+
+    VulkanContext(const VulkanContext&) = delete;
+    VulkanContext& operator=(const VulkanContext&) = delete;
+
+    VkInstance instance() const
+    {
+        return m_instance;
+    }
+    VkPhysicalDevice physical_device() const
+    {
+        return m_physical_device;
+    }
+    VkDevice device() const
+    {
+        return m_device;
+    }
+    VkQueue queue() const
+    {
+        return m_queue;
+    }
+    uint32_t queue_family() const
+    {
+        return m_queue_family;
+    }
+    const VkAllocationCallbacks* allocator() const
+    {
+        return nullptr;
+    }
+    VkPipelineCache pipeline_cache() const
+    {
+        return VK_NULL_HANDLE;
+    }
+    const VkPhysicalDeviceProperties& properties() const
+    {
+        return m_properties;
+    }
+    // Optional device features that were available and got enabled.
+    const VkPhysicalDeviceFeatures& enabled_features() const
+    {
+        return m_enabled_features;
+    }
+
+    // Index of a memory type matching `type_filter` with all `properties`. Throws if none.
+    uint32_t find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags properties) const;
+
+    // Highest sample count <= `requested` supported for color and depth framebuffers.
+    VkSampleCountFlagBits max_usable_samples(VkSampleCountFlagBits requested) const;
+
+    // Records `record` into a temporary command buffer, submits it and waits
+    // for completion. Meant for uploads and other rare setup work.
+    void immediate_submit(const std::function<void(VkCommandBuffer)>& record) const;
+
+    void wait_idle() const;
+
+  private:
+    void create_instance(std::span<const char* const> instance_extensions);
+    void select_physical_device();
+    void create_device();
+    void create_upload_resources();
+
+    VkInstance m_instance = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT m_debug_messenger = VK_NULL_HANDLE;
+    VkPhysicalDevice m_physical_device = VK_NULL_HANDLE;
+    VkPhysicalDeviceProperties m_properties{};
+    VkPhysicalDeviceFeatures m_enabled_features{};
+    VkDevice m_device = VK_NULL_HANDLE;
+    uint32_t m_queue_family = UINT32_MAX;
+    VkQueue m_queue = VK_NULL_HANDLE;
+
+    VkCommandPool m_upload_pool = VK_NULL_HANDLE;
+    VkFence m_upload_fence = VK_NULL_HANDLE;
+};
+
+} // namespace mesh_tools::viewer

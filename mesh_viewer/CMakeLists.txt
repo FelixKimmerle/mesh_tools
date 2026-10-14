@@ -25,6 +25,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(imgui)
 
+FetchContent_Declare(
+    imguifiledialog
+    GIT_REPOSITORY https://github.com/aiekick/ImGuiFileDialog.git
+    GIT_TAG v0.6.8 # Recommended to use a specific stable tag
+)
+
+FetchContent_MakeAvailable(imguifiledialog)
+
 # --- Build ImGui with SDL3 Backend ---
 add_library(imgui STATIC 
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -34,12 +42,17 @@ add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp    # Swapped GLFW for SDL3
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+    ${imguifiledialog_SOURCE_DIR}/ImGuiFileDialog.cpp
 )
 
 target_include_directories(imgui PUBLIC 
     ${imgui_SOURCE_DIR} 
     ${imgui_SOURCE_DIR}/backends
+    ${imguifiledialog_SOURCE_DIR}
 )
+
+target_compile_definitions(imgui PUBLIC USE_STD_FILESYSTEM)
+
 # Link SDL3 instead of glfw
 target_link_libraries(imgui PUBLIC SDL3::SDL3 Vulkan::Vulkan) 
 
@@ -76,6 +89,14 @@ if(TARGET SDL3-static)
 endif()
 
 # --- Viewer Executable ---
+# Source layout (mirrors mesh_io / mesh_proc: one folder per logical unit):
+#   app/       Application (main loop, wiring, logging setup)
+#   platform/  Window (SDL), paths
+#   vulkan/    VulkanContext, Swapchain, Buffer, Image, Shader, Pipeline, RenderTarget
+#   render/    Camera, vertex formats, GpuMesh, ViewportRenderer
+#   scene/     Scene, mesh loading (mesh_io) and geometry building (mesh_proc)
+#   ui/        ImGui layer, theme, menu, dock layout, panels (scene, properties, settings, log, viewport)
+#   shaders/   GLSL, compiled to SPIR-V below
 file(GLOB_RECURSE VIEWER_SOURCES CONFIGURE_DEPENDS
     "src/*.cpp"
     "src/*.h"
@@ -84,15 +105,16 @@ file(GLOB_RECURSE VIEWER_SOURCES CONFIGURE_DEPENDS
 
 add_executable(mesh_viewer ${VIEWER_SOURCES})
 
-target_include_directories(mesh_viewer PUBLIC 
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-#    "${CMAKE_CURRENT_SOURCE_DIR}/../mesh_proc/src"
-#    "${CMAKE_CURRENT_SOURCE_DIR}/../mesh_io/src/core"
-)
+# Includes are relative to src/, e.g. #include "vulkan/context.hpp"
+target_include_directories(mesh_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-target_link_libraries(mesh_viewer PRIVATE 
-    mesh_proc 
+find_package(Threads REQUIRED) # background mesh import
+
+target_link_libraries(mesh_viewer PRIVATE
+    mesh_common # logging
+    mesh_proc   # brings mesh_io_core and Eigen
     imgui
+    Threads::Threads
 )
 
 

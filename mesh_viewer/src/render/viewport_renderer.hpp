@@ -1,0 +1,94 @@
+#pragma once
+
+#include "camera.hpp"
+#include "color_map_texture.hpp"
+#include "mesh_geometry.hpp"
+#include "render_settings.hpp"
+#include "scene/selection.hpp"
+#include "selection_renderer.hpp"
+#include "vulkan/pipeline.hpp"
+#include "vulkan/render_target.hpp"
+
+#include <Eigen/Dense>
+#include <imgui.h>
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
+#include <memory>
+#include <span>
+
+namespace mesh_tools::viewer
+{
+
+class VulkanContext;
+class GpuMesh;
+
+// One mesh instance to draw.
+struct DrawItem
+{
+    const GpuMesh* mesh = nullptr;
+    std::shared_ptr<const MeshGeometry> geometry; // CPU copy of `mesh` (picking)
+    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+    std::span<const uint8_t> visible_blocks; // empty: all blocks visible
+    ObjectId object = 0;
+
+    // Color mapping of the surface scalars (GpuMesh::set_scalars); color_map < 0: block colors.
+    int color_map = -1;
+    float range_min = 0.0f;
+    float range_max = 1.0f;
+};
+
+// Renders the 3D scene into an offscreen RenderTarget that the UI shows as an image.
+//
+// To add a new kind of geometry (e.g. glyphs, clipping planes, a grid):
+//   1. add a vertex format in render/vertex_formats.hpp and its shaders in shaders/
+//   2. build a Pipeline for it in the constructor (PipelineBuilder)
+//   3. record its draw calls in record()
+class ViewportRenderer
+{
+  public:
+    explicit ViewportRenderer(const VulkanContext& ctx);
+
+    ViewportRenderer(const ViewportRenderer&) = delete;
+    ViewportRenderer& operator=(const ViewportRenderer&) = delete;
+
+    // Resizes the offscreen target to the viewport panel size (in pixels).
+    void resize(uint32_t width, uint32_t height);
+
+    // Records the viewport render pass. Call before the swapchain / ImGui pass.
+    // `highlight`: selected triangles (see Scene::highlight_items), may be empty.
+    void record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
+                std::span<const HighlightItem> highlight, const RenderSettings& settings) const;
+
+    ImTextureID texture_id() const
+    {
+        return m_target.texture_id();
+    }
+    bool ready() const
+    {
+        return m_target.valid();
+    }
+    float aspect() const
+    {
+        return m_target.aspect();
+    }
+    // Size of the offscreen target in pixels (picking works in these coordinates).
+    Eigen::Vector2f size() const
+    {
+        const VkExtent2D e = m_target.extent();
+        return {static_cast<float>(e.width), static_cast<float>(e.height)};
+    }
+    // Largest supported line width (1 if the device lacks the wideLines feature).
+    float max_line_width() const;
+
+  private:
+    const VulkanContext& m_ctx;
+    RenderTarget m_target;
+    ColorMapTexture m_color_maps;
+    Pipeline m_surface_pipeline;
+    Pipeline m_edge_pipeline;
+    Pipeline m_node_pipeline;
+    SelectionRenderer m_selection;
+};
+
+} // namespace mesh_tools::viewer

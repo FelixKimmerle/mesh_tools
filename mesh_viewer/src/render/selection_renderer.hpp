@@ -1,0 +1,82 @@
+#pragma once
+
+#include "render_settings.hpp"
+#include "vulkan/image.hpp"
+#include "vulkan/pipeline.hpp"
+
+#include <Eigen/Dense>
+#include <vulkan/vulkan.h>
+
+#include <array>
+#include <cstdint>
+#include <span>
+
+namespace mesh_tools::viewer
+{
+
+class VulkanContext;
+class GpuMesh;
+
+// A triangle range of one mesh to highlight.
+struct HighlightItem
+{
+    const GpuMesh* mesh = nullptr;
+    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+    uint32_t first_index = 0;
+    uint32_t index_count = 0;
+};
+
+// Draws the selection in two layers:
+//
+//  1. Fill: the selected triangles again with a translucent color. Same vertices
+//     and depth bias as the surface, depth test LESS_OR_EQUAL, no depth write:
+//     only the *visible* part is tinted.
+//  2. Outline: the selected triangles are rendered without depth test into a
+//     single-channel mask (record_mask(), before the main pass). A full-screen
+//     pass then draws the outline color on every pixel outside the mask that has
+//     a mask pixel within `outline_width` (record_overlay()). The outline has a
+//     constant screen width and also shows parts hidden behind other geometry,
+//     which helps to locate interior cells.
+//
+// Compared to a stencil outline this needs no stencil buffer, no extra geometry
+// and works for flat (2D) cells, where extruding along normals fails.
+class SelectionRenderer
+{
+  public:
+    SelectionRenderer(const VulkanContext& ctx, VkRenderPass main_pass, VkSampleCountFlagBits main_samples);
+    ~SelectionRenderer();
+
+    SelectionRenderer(const SelectionRenderer&) = delete;
+    SelectionRenderer& operator=(const SelectionRenderer&) = delete;
+
+    // Mask size must match the viewport target. Waits for the device when recreating.
+    void resize(uint32_t width, uint32_t height);
+
+    // Outside any render pass, before the main viewport pass.
+    void record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj, std::span<const HighlightItem> items,
+                     float shrink) const;
+    // Inside the main viewport pass, after the scene geometry.
+    void record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj, std::span<const HighlightItem> items,
+                        float shrink, const HighlightStyle& style) const;
+
+  private:
+    void create_mask_pass();
+    void create_descriptors();
+
+    const VulkanContext& m_ctx;
+    uint32_t m_width = 0, m_height = 0;
+
+    Image m_mask;
+    VkRenderPass m_mask_pass = VK_NULL_HANDLE;
+    VkFramebuffer m_mask_framebuffer = VK_NULL_HANDLE;
+    VkSampler m_sampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool m_pool = VK_NULL_HANDLE;
+    VkDescriptorSet m_set = VK_NULL_HANDLE;
+
+    Pipeline m_mask_pipeline;
+    Pipeline m_fill_pipeline;
+    Pipeline m_outline_pipeline;
+};
+
+} // namespace mesh_tools::viewer

@@ -16,10 +16,19 @@ For the beginning we focus on
   - [x] reading geometry data
   - [x] reading cell- and point data
   - [x] ascii mode
-  - [x] appended mode
+  - [x] appended mode (base64 and raw)
+  - [x] header_type UInt32 and UInt64, zlib compression, LittleEndian and BigEndian
+  - [x] all numeric VTU types (Int8 ... UInt64, Float32, Float64) keep their exact type
+  - [x] FieldData (numeric arrays; String arrays are skipped with a warning)
+  - [x] ASCII nan / inf
+  - [x] `skip_unsupported_cells` option (higher-order, polyhedra, ...) with a warning per type
+  - [x] test corpus in `test_meshes/` (see its README)
   - [ ] implement all necessary permutations
-  - [ ] Decompose POLY_VERTEX, POLY_LINE, TRIANGLE_STRIP, POLYGON, PENTAGONAL_PRISM, HEXAGONAL_PRISM to primitives (only on convex polygons, check that and warn)
-    - [ ] Implement it for arbitrary polygons (concave)
+  - [x] Decompose POLY_VERTEX, POLY_LINE, TRIANGLE_STRIP, PENTAGONAL_PRISM, HEXAGONAL_PRISM to primitives
+        (children inherit the parent's cell data)
+  - [x] POLYGON (convex or concave) triangulated by ear clipping in the polygon's plane (`polygon.hpp`)
+  - [x] EMPTY_CELL is dropped (info message)
+  - [x] point / cell data checked against the `RangeMin` / `RangeMax` VTK wrote into the test meshes
 
 - [ ] exodus
 - [ ] gmsh

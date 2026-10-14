@@ -23,8 +23,12 @@ struct Dynamic
 
 using IndexVariant = std::variant<std::vector<int32_t>, std::vector<int64_t>, std::vector<uint64_t>, std::vector<uint32_t>>;
 using CoordsVariant = std::variant<std::vector<float>, std::vector<double>>;
-using DataVariant = std::variant<std::vector<int8_t>, std::vector<uint8_t>, std::vector<int32_t>, std::vector<int64_t>,
-                                 std::vector<float>, std::vector<double>, std::vector<std::complex<double>>>;
+// One alternative per numeric VTU/VTK type (Int8 ... Float64), so data keeps its exact type
+// through read / write (like numpy dtypes in meshio), plus complex<double>.
+using DataVariant =
+    std::variant<std::vector<int8_t>, std::vector<uint8_t>, std::vector<int16_t>, std::vector<uint16_t>,
+                 std::vector<int32_t>, std::vector<uint32_t>, std::vector<int64_t>, std::vector<uint64_t>,
+                 std::vector<float>, std::vector<double>, std::vector<std::complex<double>>>;
 
 // Moved OUTSIDE of the Mesh class so it does not depend on template parameters.
 // This allows seamless copying of maps between static and dynamic meshes.
@@ -297,7 +301,7 @@ inline Mesh<int64_t, double> generate_primitive_mesh(ElementType element_type)
         return result;
     }
 
-    result.points[0] = 1;
+    result.points[3] = 1; // node 1 = (1,0,0); node 0 stays at the origin
     if (element_type.dim == 1)
     {
         result.cell_blocks.push_back(cellblock);

@@ -29,6 +29,7 @@ file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS
 
 add_library(mesh_io_core STATIC ${CORE_SOURCES})
 target_link_libraries(mesh_io_core PRIVATE zlibstatic)
+target_link_libraries(mesh_io_core PUBLIC mesh_common) # logging
 set_target_properties(mesh_io_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_include_directories(mesh_io_core PUBLIC 

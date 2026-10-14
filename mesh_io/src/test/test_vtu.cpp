@@ -1,17 +1,25 @@
 #include "tests.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <print>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include <base64.h>
+#include <formats/io_vtu.hpp>
 #include <mesh.hpp>
 #include <mesh_io.hpp>
-#include <formats/io_vtu.hpp>
+#include <pugixml.hpp>
 
 namespace mesh_tools::test
 {
@@ -49,6 +57,10 @@ DynamicMesh data_mesh()
 
     std::vector<int8_t> i8(n);
     std::vector<uint8_t> u8(n);
+    std::vector<int16_t> i16(n);
+    std::vector<uint16_t> u16(n);
+    std::vector<uint32_t> u32(n);
+    std::vector<uint64_t> u64(n);
     std::vector<int32_t> i32(n);
     std::vector<int64_t> i64(n);
     std::vector<float> f32(n);
@@ -57,6 +69,10 @@ DynamicMesh data_mesh()
     {
         i8[p] = static_cast<int8_t>(static_cast<int>(p * 3) % 100 - 50);
         u8[p] = static_cast<uint8_t>(p * 7 % 250);
+        i16[p] = static_cast<int16_t>(static_cast<int>(p) * 1000 - 4000);
+        u16[p] = static_cast<uint16_t>(p * 9000);
+        u32[p] = static_cast<uint32_t>(4000000000u - p);
+        u64[p] = static_cast<uint64_t>(18000000000000000000ull + p);
         i32[p] = static_cast<int32_t>(p * 1000 - 5000);
         i64[p] = static_cast<int64_t>(p * 100000 + 7);
         f32[p] = static_cast<float>(p) * 1.5f;
@@ -64,6 +80,10 @@ DynamicMesh data_mesh()
     }
     add_point_field("i8", 1, DataVariant{std::move(i8)});
     add_point_field("u8", 1, DataVariant{std::move(u8)});
+    add_point_field("i16", 1, DataVariant{std::move(i16)});
+    add_point_field("u16", 1, DataVariant{std::move(u16)});
+    add_point_field("u32", 1, DataVariant{std::move(u32)});
+    add_point_field("u64", 1, DataVariant{std::move(u64)});
     add_point_field("i32", 1, DataVariant{std::move(i32)});
     add_point_field("i64", 1, DataVariant{std::move(i64)});
     add_point_field("f32", 1, DataVariant{std::move(f32)});
@@ -102,24 +122,21 @@ bool vectors_equal(const std::vector<double>& a, const std::vector<double>& b)
 // ---------------------------------------------------------------------------
 // T1: point/cell data of different scalar types survives a round-trip
 // ---------------------------------------------------------------------------
-void test_datatype_roundtrip(const std::string& format, bool compress)
+void test_datatype_roundtrip(const std::string& format, bool compress, const std::string& header_type = "UInt32")
 {
-    const std::string path = "res/test_data_" + format + (compress ? "_z.vtu" : ".vtu");
+    const std::string path =
+        "res/test_data_" + format + (compress ? "_z" : "") + (header_type == "UInt64" ? "_h64" : "") + ".vtu";
     DynamicMesh mesh = data_mesh();
-    io::write(mesh, path, {{"format", format}, {"compress", compress}});
+    io::write(mesh, path, {{"format", format}, {"compress", compress}, {"header_type", header_type}});
     DynamicMesh back = io::read(path);
 
-    const std::string ctx = format + (compress ? " compress" : "");
+    const std::string ctx = format + (compress ? " compress" : "") + " " + header_type;
 
-    // Int8/UInt8/Int16 are canonicalized to Int32 by the reader.
-    std::vector<int32_t> i8_exp, u8_exp;
-    for (size_t p = 0; p < 8; ++p)
-    {
-        i8_exp.push_back(static_cast<int>(p * 3) % 100 - 50);
-        u8_exp.push_back(static_cast<int>(p * 7 % 250));
-    }
-    check(get_data<int32_t>(back.point_data, "i8") == i8_exp, "point_data i8 " + ctx);
-    check(get_data<int32_t>(back.point_data, "u8") == u8_exp, "point_data u8 " + ctx);
+    // Every VTU type is read back with its exact C++ type.
+    const DynamicMesh orig = data_mesh();
+    for (const char* name : {"i8", "u8", "i16", "u16", "u32", "u64"})
+        check(back.point_data.at(name).data == orig.point_data.at(name).data,
+              std::string("point_data ") + name + " " + ctx);
 
     std::vector<int32_t> i32_exp, i64_exp_i32; // i64 comes back as Int64
     std::vector<int64_t> i64_exp;
@@ -145,8 +162,7 @@ void test_datatype_roundtrip(const std::string& format, bool compress)
     const auto& cd = back.cell_blocks[0].cell_data;
     check(get_data<int32_t>(cd, "c_i32") == std::vector<int32_t>{123, -456}, "cell_data i32 " + ctx);
     check(vectors_equal(get_data<double>(cd, "c_f64"), {0.5, -2.5}), "cell_data f64 " + ctx);
-    check(get_data<int64_t>(cd, "c_i64") == std::vector<int64_t>{9000000000LL, -9000000001LL},
-          "cell_data i64 " + ctx);
+    check(get_data<int64_t>(cd, "c_i64") == std::vector<int64_t>{9000000000LL, -9000000001LL}, "cell_data i64 " + ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -235,7 +251,7 @@ void test_complex_data()
     std::vector<std::complex<double>> wave_data;
     for (size_t p = 0; p < 8; ++p)
         for (size_t c = 0; c < 2; ++c)
-            wave_data.emplace_back(static_cast<double>(p) + c + 0.5, -static_cast<double>(p +c) * 0.25);
+            wave_data.emplace_back(static_cast<double>(p) + c + 0.5, -static_cast<double>(p + c) * 0.25);
     wave.data = DataVariant{std::move(wave_data)};
     mesh.point_data["wave"] = std::move(wave);
 
@@ -266,17 +282,14 @@ void test_complex_data()
     for (size_t p = 0; wave_ok && p < 8; ++p)
         for (size_t c = 0; c < 2; ++c)
         {
-            std::complex<double> expect(static_cast<double>(p) + c + 0.5,
-                                        -static_cast<double>(p + c) * 0.25);
+            std::complex<double> expect(static_cast<double>(p) + c + 0.5, -static_cast<double>(p + c) * 0.25);
             size_t i = p * 2 + c;
             wave_ok = (wv[i] == expect);
         }
     check(wave_ok, "complex: merged point values intact");
 
-    const auto& cv = std::get<std::vector<std::complex<double>>>(
-        back.cell_blocks[0].cell_data.at("cplx").data);
-    check(cv == std::vector<std::complex<double>>{{42.0, -1.0}},
-          "complex: merged cell values intact");
+    const auto& cv = std::get<std::vector<std::complex<double>>>(back.cell_blocks[0].cell_data.at("cplx").data);
+    check(cv == std::vector<std::complex<double>>{{42.0, -1.0}}, "complex: merged cell values intact");
 
     // Reader flag
     DynamicMesh merged_read = io::read(path, {{"merge_complex", true}});
@@ -294,22 +307,27 @@ std::string piece_xml(const std::string& pts, const std::string& pid, const std:
 {
     std::string pd = with_point_data ? R"(
       <PointData>
-        <DataArray type="Int32" Name="pid" NumberOfComponents="1" format="ascii"> )" + pid +
-                                     R"( </DataArray>
-      </PointData>)" : "";
+        <DataArray type="Int32" Name="pid" NumberOfComponents="1" format="ascii"> )" +
+                                           pid +
+                                           R"( </DataArray>
+      </PointData>)"
+                                     : "";
     return R"(
     <Piece NumberOfPoints="4" NumberOfCells="1">
       <Points>
-        <DataArray type="Float64" NumberOfComponents="3" format="ascii"> )" + pts +
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii"> )" +
+           pts +
            R"( </DataArray>
       </Points>
       <Cells>
         <DataArray type="Int32" Name="connectivity" format="ascii"> 0 1 2 3 </DataArray>
         <DataArray type="Int32" Name="offsets" format="ascii"> 4 </DataArray>
         <DataArray type="UInt8" Name="types" format="ascii"> 10 </DataArray>
-      </Cells>)" + pd + R"(
+      </Cells>)" +
+           pd + R"(
       <CellData>
-        <DataArray type="Int32" Name="cid" NumberOfComponents="1" format="ascii"> )" + cid +
+        <DataArray type="Int32" Name="cid" NumberOfComponents="1" format="ascii"> )" +
+           cid +
            R"( </DataArray>
       </CellData>
     </Piece>)";
@@ -332,8 +350,7 @@ void test_multipiece()
     check(mesh.cell_blocks.size() == 1, "multipiece: single merged tet block");
     check(std::get<std::vector<double>>(mesh.points).size() == 24, "multipiece: 8 points (2x4)");
     const auto& conn = std::get<std::vector<int64_t>>(mesh.cell_blocks[0].connectivity);
-    check(conn == std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 7},
-          "multipiece: piece 2 connectivity offset by 4");
+    check(conn == std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 7}, "multipiece: piece 2 connectivity offset by 4");
 
     const auto& pid = get_data<int32_t>(mesh.point_data, "pid");
     check(pid == std::vector<int32_t>{10, 11, 12, 13, 20, 21, 22, 23},
@@ -346,8 +363,8 @@ void test_multipiece()
     const std::string bad_xml = R"(<?xml version="1.0"?>
 <VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt32">
   <UnstructuredGrid>)" + piece_xml("0 0 0 1 0 0 0 1 0 0 0 1", "10 11 12 13", "100") +
-                              piece_xml("5 0 0 6 0 0 5 1 0 5 0 1", "20 21 22 23", "200", false) +
-                              R"(
+                                piece_xml("5 0 0 6 0 0 5 1 0 5 0 1", "20 21 22 23", "200", false) +
+                                R"(
   </UnstructuredGrid>
 </VTKFile>
 )";
@@ -385,7 +402,8 @@ void test_decomposition()
   <UnstructuredGrid>
     <Piece NumberOfPoints="34" NumberOfCells="5">
       <Points>
-        <DataArray type="Float64" NumberOfComponents="3" format="ascii"> )" + pts + R"( </DataArray>
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii"> )" +
+                            pts + R"( </DataArray>
       </Points>
       <Cells>
         <DataArray type="Int32" Name="connectivity" format="ascii"> 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 </DataArray>
@@ -422,11 +440,9 @@ void test_decomposition()
     check(block_conn("Line_block") == std::vector<int64_t>{3, 4, 4, 5, 5, 6}, "poly_line: 3 line cells");
     check(block_conn("Triangle_block") == std::vector<int64_t>{7, 8, 9, 9, 8, 10, 9, 10, 11},
           "triangle_strip: 3 triangle cells with alternating winding");
-    check(block_conn("Wedge_block") ==
-              std::vector<int64_t>{12, 13, 14, 17, 18, 19, 12, 14, 15, 17, 19, 20,
-                                   12, 15, 16, 17, 20, 21, 22, 23, 24, 28, 29, 30,
-                                   22, 24, 25, 28, 30, 31, 22, 25, 26, 28, 31, 32,
-                                   22, 26, 27, 28, 32, 33},
+    check(block_conn("Wedge_block") == std::vector<int64_t>{12, 13, 14, 17, 18, 19, 12, 14, 15, 17, 19, 20, 12, 15,
+                                                            16, 17, 20, 21, 22, 23, 24, 28, 29, 30, 22, 24, 25, 28,
+                                                            30, 31, 22, 25, 26, 28, 31, 32, 22, 26, 27, 28, 32, 33},
           "pentagonal/hexagonal prism: 3 + 4 fan wedges");
 
     check(block_data("Point_block", "mid") == std::vector<int32_t>{1, 1, 1},
@@ -440,37 +456,456 @@ void test_decomposition()
 }
 
 // ---------------------------------------------------------------------------
-// T6: VTK_POLYGON is rejected with a clear error
+// T6: VTK_POLYGON is triangulated (ear clipping, concave allowed); the
+//     triangles inherit the polygon's cell data, mixed with native triangles
 // ---------------------------------------------------------------------------
-void test_polygon_rejected()
+void test_polygon_triangulated()
 {
+    // cell 0: triangle, cell 1: concave L-shaped hexagon (area 3), cell 2: triangle
     const std::string xml = R"(<?xml version="1.0"?>
 <VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt32">
   <UnstructuredGrid>
-    <Piece NumberOfPoints="5" NumberOfCells="1">
+    <Piece NumberOfPoints="9" NumberOfCells="3">
       <Points>
-        <DataArray type="Float64" NumberOfComponents="3" format="ascii"> 0 0 0 1 0 0 1 1 0 0 1 0 0.5 0.5 0 </DataArray>
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii">
+          0 0 0  2 0 0  2 1 0  1 1 0  1 2 0  0 2 0  5 0 0  6 0 0  5 1 0 </DataArray>
       </Points>
       <Cells>
-        <DataArray type="Int32" Name="connectivity" format="ascii"> 0 1 2 3 4 </DataArray>
-        <DataArray type="Int32" Name="offsets" format="ascii"> 5 </DataArray>
-        <DataArray type="UInt8" Name="types" format="ascii"> 7 </DataArray>
+        <DataArray type="Int32" Name="connectivity" format="ascii"> 6 7 8  0 1 2 3 4 5  8 7 6 </DataArray>
+        <DataArray type="Int32" Name="offsets" format="ascii"> 3 9 12 </DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii"> 5 7 5 </DataArray>
       </Cells>
+      <CellData>
+        <DataArray type="Int32" Name="mid" NumberOfComponents="1" format="ascii"> 5 7 9 </DataArray>
+        <DataArray type="Float64" Name="vec" NumberOfComponents="2" format="ascii"> 0.5 -0.5 0.7 -0.7 0.9 -0.9 </DataArray>
+      </CellData>
     </Piece>
   </UnstructuredGrid>
 </VTKFile>
 )";
     write_text_file("res/test_data_polygon.vtu", xml);
+    DynamicMesh mesh = io::read("res/test_data_polygon.vtu");
+    check(mesh.cell_blocks.size() == 1, "polygon: triangles merged into one Triangle block");
+    if (mesh.cell_blocks.size() != 1)
+        return;
+    const auto& block = mesh.cell_blocks[0];
+    const auto& conn = std::get<std::vector<int64_t>>(block.connectivity);
+    check(conn.size() == 3 * 6, "polygon: hexagon -> 4 triangles, plus 2 native triangles");
+    check(get_data<int32_t>(block.cell_data, "mid") == std::vector<int32_t>{5, 7, 7, 7, 7, 9},
+          "polygon: cell data follows the file order (inherited by the children)");
+    check(get_data<double>(block.cell_data, "vec") ==
+              std::vector<double>{0.5, -0.5, 0.7, -0.7, 0.7, -0.7, 0.7, -0.7, 0.7, -0.7, 0.9, -0.9},
+          "polygon: multi-component cell data is copied per child");
+
+    // The 4 triangles must tile the L exactly: positive orientation, total area 3,
+    // no triangle covering the notch (centroid in [1,2]x[1,2]).
+    const auto& pts = std::get<std::vector<double>>(mesh.points);
+    double area = 0.0;
+    bool oriented = true, outside_notch = true;
+    for (size_t t = 1; t <= 4; ++t)
+    {
+        const int64_t* c = &conn[3 * t];
+        auto x = [&](int k) { return pts[3 * c[k]]; };
+        auto y = [&](int k) { return pts[3 * c[k] + 1]; };
+        const double a = 0.5 * ((x(1) - x(0)) * (y(2) - y(0)) - (y(1) - y(0)) * (x(2) - x(0)));
+        oriented = oriented && a > 0.0;
+        area += a;
+        const double cx = (x(0) + x(1) + x(2)) / 3.0, cy = (y(0) + y(1) + y(2)) / 3.0;
+        outside_notch = outside_notch && !(cx > 1.0 && cy > 1.0);
+    }
+    check(oriented, "polygon: triangles keep the polygon's orientation");
+    check(std::abs(area - 3.0) < 1e-12, "polygon: triangles cover the concave polygon (area 3)");
+    check(outside_notch, "polygon: no triangle covers the concave notch");
+}
+
+// ---------------------------------------------------------------------------
+// T7: ASCII nan / inf values (e.g. VTK's CellDataWithNan.vtu)
+// ---------------------------------------------------------------------------
+void test_ascii_nan_inf()
+{
+    const std::string xml = R"(<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="3" NumberOfCells="1">
+      <PointData>
+        <DataArray type="Float64" Name="v" format="ascii"> nan -inf +2.5 </DataArray>
+      </PointData>
+      <Points>
+        <DataArray type="Float32" NumberOfComponents="3" format="ascii"> 0 0 0 1 0 0 0 1 0 </DataArray>
+      </Points>
+      <Cells>
+        <DataArray type="Int64" Name="connectivity" format="ascii"> 0 1 2 </DataArray>
+        <DataArray type="Int64" Name="offsets" format="ascii"> 3 </DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii"> 5 </DataArray>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>
+)";
+    write_text_file("res/test_data_nan.vtu", xml);
+    DynamicMesh m = io::read("res/test_data_nan.vtu");
+    const auto& v = get_data<double>(m.point_data, "v");
+    check(v.size() == 3 && std::isnan(v[0]) && std::isinf(v[1]) && v[1] < 0 && v[2] == 2.5, "ASCII nan / inf / +x");
+}
+
+// Little helpers to build binary payloads by hand.
+template <typename T> void append_bytes(std::string& out, T value, bool big_endian = false)
+{
+    char bytes[sizeof(T)];
+    std::memcpy(bytes, &value, sizeof(T));
+    if (big_endian)
+        std::reverse(bytes, bytes + sizeof(T));
+    out.append(bytes, sizeof(T));
+}
+
+// ---------------------------------------------------------------------------
+// T8: raw (non-base64) appended data with UInt64 headers, as written by VTK
+// ---------------------------------------------------------------------------
+void test_raw_appended_uint64()
+{
+    std::string raw;
+    std::vector<size_t> offsets;
+    auto add_array = [&](auto values) {
+        offsets.push_back(raw.size());
+        using T = typename decltype(values)::value_type;
+        append_bytes<uint64_t>(raw, values.size() * sizeof(T));
+        for (T v : values)
+            append_bytes(raw, v);
+    };
+    add_array(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}); // points
+    add_array(std::vector<int64_t>{0, 1, 2, 3});                        // connectivity
+    add_array(std::vector<int64_t>{4});                                 // offsets
+    add_array(std::vector<uint8_t>{10});                                // types (tet)
+    add_array(std::vector<uint16_t>{7});                                // cell data
+
+    std::string xml = std::format(R"(<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian" header_type="UInt64">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="4" NumberOfCells="1">
+      <CellData>
+        <DataArray type="UInt16" Name="id" format="appended" offset="{}"/>
+      </CellData>
+      <Points>
+        <DataArray type="Float64" NumberOfComponents="3" format="appended" offset="{}"/>
+      </Points>
+      <Cells>
+        <DataArray type="Int64" Name="connectivity" format="appended" offset="{}"/>
+        <DataArray type="Int64" Name="offsets" format="appended" offset="{}"/>
+        <DataArray type="UInt8" Name="types" format="appended" offset="{}"/>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+  <AppendedData encoding="raw">
+   _)",
+                                  offsets[4], offsets[0], offsets[1], offsets[2], offsets[3]);
+    xml += raw;
+    xml += "\n  </AppendedData>\n</VTKFile>\n";
+    std::ofstream("res/test_data_raw.vtu", std::ios::binary) << xml;
+
+    DynamicMesh m = io::read("res/test_data_raw.vtu");
+    check(std::get<std::vector<double>>(m.points).size() == 12, "raw appended points");
+    check(m.cell_blocks.size() == 1 && m.cell_blocks[0].element_type == elements::Tet, "raw appended cells");
+    check(get_data<uint16_t>(m.cell_blocks[0].cell_data, "id") == std::vector<uint16_t>{7}, "raw appended cell data");
+}
+
+// ---------------------------------------------------------------------------
+// T9: BigEndian inline binary data
+// ---------------------------------------------------------------------------
+void test_big_endian()
+{
+    auto encode = [](auto values) {
+        using T = typename decltype(values)::value_type;
+        std::string bytes;
+        append_bytes<uint32_t>(bytes, static_cast<uint32_t>(values.size() * sizeof(T)), true);
+        for (T v : values)
+            append_bytes(bytes, v, true);
+        return base64_encode(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
+    };
+    const std::string xml = std::format(R"(<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="0.1" byte_order="BigEndian" header_type="UInt32">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="3" NumberOfCells="1">
+      <PointData>
+        <DataArray type="Int32" Name="p" format="binary">{}</DataArray>
+      </PointData>
+      <Points>
+        <DataArray type="Float64" NumberOfComponents="3" format="binary">{}</DataArray>
+      </Points>
+      <Cells>
+        <DataArray type="Int32" Name="connectivity" format="binary">{}</DataArray>
+        <DataArray type="Int32" Name="offsets" format="binary">{}</DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii"> 5 </DataArray>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>
+)",
+                                        encode(std::vector<int32_t>{-1, 2, 300000}),
+                                        encode(std::vector<double>{0, 0, 0, 1.5, 0, 0, 0, 2.5, 0}),
+                                        encode(std::vector<int32_t>{0, 1, 2}), encode(std::vector<int32_t>{3}));
+    write_text_file("res/test_data_be.vtu", xml);
+    DynamicMesh m = io::read("res/test_data_be.vtu");
+    const auto& pts = std::get<std::vector<double>>(m.points);
+    check(pts.size() == 9 && pts[3] == 1.5 && pts[7] == 2.5, "big endian points");
+    check(get_data<int32_t>(m.point_data, "p") == std::vector<int32_t>{-1, 2, 300000}, "big endian point data");
+    check(m.cell_blocks.size() == 1 &&
+              std::get<std::vector<int64_t>>(m.cell_blocks[0].connectivity) == std::vector<int64_t>{0, 1, 2},
+          "big endian connectivity");
+}
+
+// ---------------------------------------------------------------------------
+// T10: FieldData round-trip; String arrays are skipped instead of failing
+// ---------------------------------------------------------------------------
+void test_field_data()
+{
+    DynamicMesh mesh = generate_primitive_mesh(elements::Tet).to_dynamic();
+    mesh.field_data["TimeValue"] = Field{"TimeValue", 1, std::vector<double>{0.25}};
+    mesh.field_data["steps"] = Field{"steps", 2, std::vector<int32_t>{1, 2, 3, 4}};
+    for (const std::string& format : {"ascii", "binary", "appended"})
+    {
+        const std::string path = "res/test_data_field_" + format + ".vtu";
+        io::write(mesh, path, {{"format", format}});
+        DynamicMesh back = io::read(path);
+        check(back.field_data.size() == 2 &&
+                  get_data<double>(back.field_data, "TimeValue") == std::vector<double>{0.25} &&
+                  back.field_data.at("steps").num_components == 2 &&
+                  get_data<int32_t>(back.field_data, "steps") == std::vector<int32_t>{1, 2, 3, 4},
+              "field_data round-trip " + format);
+    }
+
+    const std::string xml = R"(<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
+  <UnstructuredGrid>
+    <FieldData>
+      <DataArray type="String" Name="label" NumberOfTuples="1" format="ascii"> 104 105 0 </DataArray>
+    </FieldData>
+    <Piece NumberOfPoints="3" NumberOfCells="1">
+      <Points>
+        <DataArray type="Float32" NumberOfComponents="3" format="ascii"> 0 0 0 1 0 0 0 1 0 </DataArray>
+      </Points>
+      <Cells>
+        <DataArray type="Int32" Name="connectivity" format="ascii"> 0 1 2 </DataArray>
+        <DataArray type="Int32" Name="offsets" format="ascii"> 3 </DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii"> 5 </DataArray>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>
+)";
+    write_text_file("res/test_data_string.vtu", xml);
+    DynamicMesh m = io::read("res/test_data_string.vtu");
+    check(m.field_data.empty() && m.cell_blocks.size() == 1, "String arrays are skipped");
+}
+
+// ---------------------------------------------------------------------------
+// T11: unsupported cells (quadratic tet) throw by default, are skipped on request
+// ---------------------------------------------------------------------------
+void test_skip_unsupported_cells()
+{
+    const std::string xml = R"(<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="10" NumberOfCells="2">
+      <CellData>
+        <DataArray type="Int32" Name="id" format="ascii"> 100 200 </DataArray>
+      </CellData>
+      <Points>
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii">
+          0 0 0  1 0 0  0 1 0  0 0 1  .5 0 0  .5 .5 0  0 .5 0  0 0 .5  .5 0 .5  0 .5 .5
+        </DataArray>
+      </Points>
+      <Cells>
+        <DataArray type="Int32" Name="connectivity" format="ascii"> 0 1 2 3 4 5 6 7 8 9  0 1 2 </DataArray>
+        <DataArray type="Int32" Name="offsets" format="ascii"> 10 13 </DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii"> 24 5 </DataArray>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>
+)";
+    write_text_file("res/test_data_quadratic.vtu", xml);
     bool threw = false;
     try
     {
-        io::read("res/test_data_polygon.vtu");
+        io::read("res/test_data_quadratic.vtu");
     }
     catch (const std::runtime_error&)
     {
         threw = true;
     }
-    check(threw, "VTK_POLYGON is rejected (not implemented yet)");
+    check(threw, "unsupported cell type throws by default");
+
+    DynamicMesh m = io::read("res/test_data_quadratic.vtu", {{"skip_unsupported_cells", true}});
+    check(m.cell_blocks.size() == 1 && m.cell_blocks[0].element_type == elements::Triangle,
+          "unsupported cells skipped, the rest kept");
+    check(get_data<int32_t>(m.cell_blocks[0].cell_data, "id") == std::vector<int32_t>{200},
+          "cell data of skipped cells dropped");
+}
+
+// ---------------------------------------------------------------------------
+// T12: every file in mesh_io/test_meshes is readable and round-trips
+// ---------------------------------------------------------------------------
+void test_test_meshes()
+{
+    const std::filesystem::path dir = std::filesystem::path(PROJECT_ROOT_DIR) / "mesh_io" / "test_meshes";
+    if (!std::filesystem::exists(dir))
+    {
+        check(false, "test_meshes directory exists: " + dir.string());
+        return;
+    }
+
+    auto cell_counts = [](const DynamicMesh& m) {
+        std::vector<size_t> counts;
+        for (const auto& b : m.cell_blocks)
+            counts.push_back(std::visit([](const auto& v) { return v.size(); }, b.connectivity) /
+                             b.element_type.num_linear_nodes);
+        return counts;
+    };
+
+    size_t files = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir))
+    {
+        if (entry.path().extension() != ".vtu")
+            continue;
+        ++files;
+        const std::string name = std::filesystem::relative(entry.path(), dir).generic_string();
+        try
+        {
+            DynamicMesh m = io::read(entry.path().string(), {{"skip_unsupported_cells", true}});
+            io::write(m, "res/test_meshes_roundtrip.vtu", {{"format", "appended"}, {"compress", true}});
+            DynamicMesh back = io::read("res/test_meshes_roundtrip.vtu");
+            const bool same = back.points == m.points && cell_counts(back) == cell_counts(m) &&
+                              back.point_data.size() == m.point_data.size() &&
+                              back.field_data.size() == m.field_data.size();
+            check(same, "test mesh round-trip " + name);
+        }
+        catch (const std::exception& e)
+        {
+            check(false, "test mesh " + name + ": " + e.what());
+        }
+    }
+    check(files > 0, "test meshes found");
+}
+
+// ---------------------------------------------------------------------------
+// T13: point / cell data values match the RangeMin / RangeMax that VTK wrote
+//      into the test meshes (L2 norm range for multi-component arrays). This
+//      checks the values independently of mesh_io's writer.
+// ---------------------------------------------------------------------------
+struct Range
+{
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -std::numeric_limits<double>::infinity();
+    void add(double v)
+    {
+        if (std::isfinite(v))
+        {
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+    }
+    bool valid() const
+    {
+        return lo <= hi;
+    }
+};
+
+void add_field_range(Range& r, const Field& f)
+{
+    std::visit(
+        [&](const auto& values) {
+            using T = typename std::decay_t<decltype(values)>::value_type;
+            if constexpr (!std::is_arithmetic_v<T>)
+                return;
+            else
+            {
+                const size_t n = f.num_components;
+                for (size_t t = 0; n > 0 && (t + 1) * n <= values.size(); ++t)
+                {
+                    if (n == 1)
+                    {
+                        r.add(double(values[t]));
+                        continue;
+                    }
+                    double sq = 0.0;
+                    for (size_t c = 0; c < n; ++c)
+                        sq += double(values[t * n + c]) * double(values[t * n + c]);
+                    r.add(std::sqrt(sq));
+                }
+            }
+        },
+        f.data);
+}
+
+void test_data_ranges()
+{
+    const std::filesystem::path dir = std::filesystem::path(PROJECT_ROOT_DIR) / "mesh_io" / "test_meshes";
+    size_t checked = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir))
+    {
+        if (entry.path().extension() != ".vtu")
+            continue;
+        const std::string name = std::filesystem::relative(entry.path(), dir).generic_string();
+
+        // Expected ranges from the XML attributes (union over pieces).
+        // Raw appended data is not XML: parse only the part before it.
+        std::ifstream in(entry.path(), std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (const size_t cut = text.find("<AppendedData"); cut != std::string::npos)
+            text = text.substr(0, cut) + "</VTKFile>";
+        pugi::xml_document doc;
+        if (!doc.load_string(text.c_str()))
+            continue;
+        std::map<std::string, Range> expected; // "point:<name>" / "cell:<name>"
+        for (auto piece : doc.select_nodes("//Piece"))
+            for (const char* section : {"PointData", "CellData"})
+                for (auto arr : piece.node().child(section).children("DataArray"))
+                {
+                    const std::string lo = arr.attribute("RangeMin").as_string();
+                    const std::string hi = arr.attribute("RangeMax").as_string();
+                    if (lo.empty() || hi.empty())
+                        continue;
+                    Range& r = expected[std::string(section[0] == 'P' ? "point:" : "cell:") +
+                                        arr.attribute("Name").as_string()];
+                    r.add(std::stod(lo));
+                    r.add(std::stod(hi));
+                }
+        if (expected.empty())
+            continue;
+
+        DynamicMesh m;
+        try
+        {
+            m = io::read(entry.path().string()); // all cells must be supported to compare cell data
+        }
+        catch (const std::exception&)
+        {
+            continue;
+        }
+        for (const auto& [key, want] : expected)
+        {
+            Range got;
+            const bool is_point = key.starts_with("point:");
+            const std::string field = key.substr(is_point ? 6 : 5);
+            if (is_point)
+            {
+                if (auto it = m.point_data.find(field); it != m.point_data.end())
+                    add_field_range(got, it->second);
+            }
+            else
+                for (const auto& b : m.cell_blocks)
+                    if (auto it = b.cell_data.find(field); it != b.cell_data.end())
+                        add_field_range(got, it->second);
+            const double tol = 1e-5 * std::max({1.0, std::abs(want.lo), std::abs(want.hi)});
+            const bool ok = got.valid() && std::abs(got.lo - want.lo) <= tol && std::abs(got.hi - want.hi) <= tol;
+            if (!ok)
+                std::println(std::cerr, "  {} {}: expected [{}, {}], got [{}, {}]", name, key, want.lo, want.hi, got.lo,
+                             got.hi);
+            check(ok, std::format("data range {} {}", name, key));
+            ++checked;
+        }
+    }
+    check(checked > 0, "data ranges: VTK range attributes found");
 }
 
 } // namespace
@@ -483,12 +918,21 @@ int run_vtu_tests()
     {
         test_datatype_roundtrip(format, false);
         test_datatype_roundtrip(format, true);
+        test_datatype_roundtrip(format, false, "UInt64");
+        test_datatype_roundtrip(format, true, "UInt64");
     }
     test_multicomponent_data();
     test_complex_data();
     test_multipiece();
     test_decomposition();
-    test_polygon_rejected();
+    test_polygon_triangulated();
+    test_ascii_nan_inf();
+    test_raw_appended_uint64();
+    test_big_endian();
+    test_field_data();
+    test_skip_unsupported_cells();
+    test_test_meshes();
+    test_data_ranges();
 
     if (g_failures > 0)
         std::println("{} data I/O checks failed", g_failures);

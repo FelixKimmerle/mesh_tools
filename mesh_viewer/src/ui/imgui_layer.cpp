@@ -1,0 +1,126 @@
+#include "imgui_layer.hpp"
+
+#include "app/viewer_log.hpp"
+#include "platform/paths.hpp"
+#include "platform/window.hpp"
+#include "theme.hpp"
+#include "vulkan/context.hpp"
+#include "vulkan/swapchain.hpp"
+#include "vulkan/vk_check.hpp"
+
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_vulkan.h>
+
+#include <filesystem>
+#include <stdexcept>
+
+namespace mesh_tools::viewer
+{
+
+namespace
+{
+constexpr const char* font_file = "IoskeleyMonoNerdFontMono-Regular.ttf";
+constexpr float font_size = 20.0f;
+// Number of textures ImGui may register (font atlas + viewport targets + future images).
+constexpr uint32_t texture_pool_size = 16;
+} // namespace
+
+ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swapchain& swapchain)
+{
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr; // the dock layout is built in code
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    // io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;   // Multi-Viewport / Platform Windows
+
+    // Theme first, then scale: ScaleAllSizes() must see the theme's paddings.
+    ImGui::StyleColorsDark();
+    apply_glass_cockpit_theme();
+
+    const float scale = window.content_scale();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(scale);
+    style.FontScaleDpi = scale;
+    io.ConfigDpiScaleFonts = true;
+    io.ConfigDpiScaleViewports = true;
+    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+    {
+        style.WindowRounding = 0.0f;
+        style.Colors[ImGuiCol_WindowBg].w = 1.0f;
+    }
+
+    if (!ImGui_ImplSDL3_InitForVulkan(window.handle()))
+        throw std::runtime_error("ImGui_ImplSDL3_InitForVulkan failed");
+
+    ImGui_ImplVulkan_InitInfo info{};
+    info.ApiVersion = VulkanContext::api_version;
+    info.Instance = ctx.instance();
+    info.PhysicalDevice = ctx.physical_device();
+    info.Device = ctx.device();
+    info.QueueFamily = ctx.queue_family();
+    info.Queue = ctx.queue();
+    info.PipelineCache = ctx.pipeline_cache();
+    info.DescriptorPoolSize = texture_pool_size; // let the backend own its descriptor pool
+    info.MinImageCount = swapchain.min_image_count();
+    info.ImageCount = swapchain.image_count();
+    info.Allocator = ctx.allocator();
+    info.PipelineInfoMain.RenderPass = swapchain.render_pass();
+    info.PipelineInfoMain.Subpass = 0;
+    info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    info.CheckVkResultFn = check_vk_result;
+    if (!ImGui_ImplVulkan_Init(&info))
+    {
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        throw std::runtime_error("ImGui_ImplVulkan_Init failed");
+    }
+
+    const std::filesystem::path font = resource_path(font_file);
+    if (std::filesystem::exists(font))
+    {
+        ImFontConfig config;
+        config.OversampleH = 4;
+        config.OversampleV = 4;
+        io.Fonts->AddFontFromFileTTF(font.string().c_str(), font_size, &config);
+    }
+    else
+    {
+        viewer_log.warning("Font not found ({}), using the ImGui default font.", font.string());
+    }
+}
+
+ImGuiLayer::~ImGuiLayer()
+{
+    ImGui_ImplVulkan_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+}
+
+void ImGuiLayer::begin_frame()
+{
+    ImGui_ImplVulkan_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+}
+
+ImDrawData* ImGuiLayer::end_frame()
+{
+    ImGui::Render();
+    ImDrawData* data = ImGui::GetDrawData();
+    const bool minimized = data->DisplaySize.x <= 0.0f || data->DisplaySize.y <= 0.0f;
+    return minimized ? nullptr : data;
+}
+
+void ImGuiLayer::render_platform_windows()
+{
+    if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+    {
+        ImGui::UpdatePlatformWindows();
+        ImGui::RenderPlatformWindowsDefault();
+    }
+}
+
+} // namespace mesh_tools::viewer

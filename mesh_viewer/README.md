@@ -1,0 +1,178 @@
+# mesh_viewer
+
+A lightweight ParaView replacement built on SDL3, Vulkan and Dear ImGui (docking).
+Meshes are read with **mesh_io** and prepared for display with **mesh_proc**.
+
+```
+mesh_viewer [mesh files...]      # or File -> Open (Ctrl+O)
+```
+
+Controls (3D viewport):
+
+| Input | Action |
+|-------|--------|
+| right mouse drag | rotate (free trackball rotation, no pole lock) |
+| middle mouse drag | pan |
+| wheel | zoom |
+| `F` | fit view |
+| `Ctrl+Space` | toggle the exploded view (animated) |
+| `Ctrl+O` | open a mesh file |
+| left click | select: object, click again: cell (see Selection) |
+| `B` + left click | select the whole cell block |
+| `Shift` + left click | add / remove (multi-selection) |
+| `Ctrl` + left click | selection one level up |
+| `Esc` | clear the selection (a second `Esc` quits) |
+| axis triad (top right) | click an axis to look along it |
+| toolbar (top left) | Fit, ±X/±Y/±Z (ParaView conventions), Iso (space diagonal), Explode, coloring of the selected object |
+
+Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per mesh / block),
+**Properties** (coloring; details of the selected mesh, block or cell incl. data ranges), **Settings** (display, explode, style, camera),
+**Log**. Properties and Settings start as tabs of one dock node; drag a tab to stack them.
+
+## Source layout
+
+| Folder      | Contents |
+|-------------|----------|
+| `app/`      | `Application` (owns all subsystems, main loop), logging setup, log channels |
+| `platform/` | `Window` (SDL init, window, event pump), executable / resource paths |
+| `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image) |
+| `render/`   | `Camera`, vertex formats + push constants, `MeshGeometry` (CPU), `GpuMesh`, `ViewportRenderer`, `SelectionRenderer` (highlight), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings` |
+| `scene/`    | `Scene` / `SceneObject`, `Selection` + click rules, mesh loading via mesh_io, `build_geometry()` via mesh_proc, field values / ranges, coloring (`ColorBy`, `vertex_scalars()`) |
+| `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
+| `raytracing/` | `Ray`, `Aabb`, ray / box and ray / triangle tests, generic `Bvh` |
+| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
+| `shaders/`  | GLSL (`surface`, `edge`, `node`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`), compiled to SPIR-V next to the executable by CMake |
+
+Destruction order matters for Vulkan; it is encoded in the member order of `Application`
+(scene → renderer → ImGui → swapchain → context → window).
+
+## Logging
+
+All components log through **mesh_common** (`logging::info(...)`, or a `logging::Channel` such as
+`mesh_io`, `viewer`, `vulkan`). The application installs three sinks: terminal (colored), a log file
+in `<executable dir>/logs/mesh_viewer_<timestamp>.log`, and the Log panel (filter by level / text,
+hover a line for its source location). Libraries never decide where messages go.
+
+## From file to pixels
+
+1. `Scene::import_file()` starts a background job: `mesh_io::read()` → `Mesh<int64_t, double>`
+   → `build_geometry(mesh, TopologyMode::Boundary)`.
+2. `build_geometry()` uses mesh_proc: `extract_visible_topology()` (outer faces, unique edges / nodes),
+   `triangulate_face()` (quads split along the shorter diagonal), `polygon_normal()` and cell centers.
+   Faces are oriented away from their owning 3D cell, so inverted elements still shade correctly.
+3. `Scene::update()` uploads finished jobs on the main thread (`GpuMesh`).
+4. `ViewportRenderer::record()` draws surfaces, edges and nodes into the offscreen target,
+   which the "3D Viewport" panel displays.
+
+Positions are stored relative to the mesh's bounding-box center (model matrix places it), so
+meshes far from the origin keep float precision.
+
+## Exploded view
+
+`Ctrl+Space` (or the toolbar / Settings) toggles it; the gap animates from 0 to the configured value.
+Every vertex carries the center of the cell it belongs to, and the vertex shaders shrink each cell
+towards it (`params.x` push constant). Changing the gap is therefore free (no rebuild).
+
+Interior faces only become visible once cells are shrunk, so two geometries exist per object:
+
+* **Boundary** (always built): outer surface only, shared edges / nodes de-duplicated. Cheap.
+* **Per-cell** (built lazily the first time the gap is > 0, then cached): every face, edge and node of
+  every cell, duplicated per cell. Roughly `faces_per_cell × nodes_per_face` vertices per cell,
+  so it is not carried around by default.
+
+While the per-cell geometry is being built, the boundary geometry is shrunk as a preview
+(its faces already carry their owning cell centers).
+
+## Selection
+
+Two levels, object and cell. The first click selects the object, the next click on it selects the cell
+under the cursor; clicking another cell of the same object selects that one, clicking another object
+selects the object. Cell blocks are selected with `B`+click (the whole block under the cursor).
+
+* `Shift`+click adds / removes items at the level of the last selected item (objects, cells, or blocks
+  with `B`), e.g. several cells across blocks or objects. The last item is the *primary* one: the
+  Properties panel shows its details (plus a list of all items) and the next click drills down from it.
+* `Ctrl`+click goes one level up (cells / blocks -> their objects -> nothing), clicking empty space
+  clears, `Esc` clears.
+
+The rules live in one function, `apply_pick()` (`scene/selection.cpp`). In the Scene panel a click selects
+an object or block, `Shift`/`Ctrl`+click adds / removes; selected objects and blocks are highlighted (a
+selected cell highlights its block) and the panel scrolls to the primary item.
+
+### Picking: two implementations of `Picker`
+
+Both pick exactly what is drawn (exploded shrink, hidden blocks) and map the hit to
+face -> (block, cell) via `MeshGeometry::face_cells`. Settings > Selection switches between them;
+"Compare both methods" runs both and logs timings and whether they agree.
+
+* **Ray tracing (`RayPicker`, CPU).** The pixel is unprojected into a world ray
+  (inverse view-projection), transformed into each object's model space and traced against a BVH
+  over the triangles. The BVH (`raytracing/Bvh`) only knows boxes and asks a callback to intersect
+  a primitive, so it can be reused for edges, points, cells or a top-level BVH over objects.
+  The exploded view is handled exactly without rebuilding: a shrunk vertex lies between the original
+  vertex and the cell center, so each triangle box also contains its cell center. BVHs are built on
+  the first pick of a geometry and cached.
+  Extension points: SAH binning in `Bvh::build`, edge / node picking with a pixel tolerance, a
+  two-level BVH for many objects, hover picking.
+* **ID buffer (`GpuPicker`, GPU).** Surfaces are rendered with a pick matrix that maps the clicked
+  pixel onto a 1x1 `R32G32_UINT` target, writing (draw item + 1, face id); depth test keeps the
+  nearest face. The pixel is copied into a host-visible buffer and read back synchronously.
+
+### Highlight (`SelectionRenderer`)
+
+Selected objects use the triangles of the displayed geometry. The displayed (boundary) surface only
+contains the outer faces of the mesh, so selected cells and blocks get their own small highlight geometry
+(`proc::extract_cells()` + `build_geometry()`, cached per object until the selection changes): all faces
+of each selected cell, or the block's own outer surface (in the exploded view the per-cell geometry already
+has every face of a block, so its index range is used). The highlight triangles are drawn twice:
+
+1. **Fill**: translucent color with the surface's depth bias and `LESS_OR_EQUAL`, so only the
+   visible part is tinted.
+2. **Outline**: the triangles are rendered *without* depth test into an `R8` mask; a full-screen
+   pass colors every pixel outside the mask within `outline_width` pixels of it. Constant screen
+   width, no stencil buffer, no extruded geometry (which fails for flat cells), and the outline
+   also shows selected parts hidden behind other geometry ("x-ray", in the normal and the exploded view).
+
+## Coloring by point / cell data
+
+Like ParaView's coloring toolbar: the combo in the viewport toolbar (and Properties > Coloring) colors the
+selected object (or the only one) by "Solid Color" (one color per block), a point data array (dot) or a
+cell data array (square); vectors / tensors get a component combo (Magnitude, X, Y, Z, XX, ...), complex
+arrays a part combo (Abs, Real, Imag, Phase). Properties > Coloring also picks the color map, edits the
+range ("Rescale" = data range) and toggles the legend (scalar bar, bottom right of the view).
+
+How it works, and where to extend it:
+
+1. `ColorBy` (`scene/coloring.hpp`) says what is shown. `vertex_scalars()` turns it into one float per
+   surface vertex: point data through the vertex's mesh node (`MeshGeometry::surface_vertex_node`),
+   cell data through the cell of the vertex's face. Values a block does not have are NaN.
+   New selectors (e.g. tensor eigenvalues, a time step) only need to change this step.
+2. `GpuMesh::set_scalars()` uploads them as a second vertex buffer (binding 1). `Scene::update()`
+   re-creates them only when the values change (not for a new range or color map), per geometry
+   (boundary and exploded).
+3. `surface.frag` maps the interpolated value (smooth for point data, "interpolate scalars before
+   mapping") through the range (push constants) into the color map lookup texture.
+4. Color maps (`render/color_map.cpp`: Cool to Warm, Viridis, Inferno, Blue to Red Rainbow, Jet,
+   Grayscale) are control points interpolated in RGB; all presets are baked into one texture
+   (`ColorMapTexture`, one row per map plus a NaN texel). A new preset is one entry in the list; the
+   combos, legend and texture pick it up.
+
+Data ranges (per component and magnitude, NaN / inf counted separately) are computed once at import
+(`scene/field_values.hpp`) and shown in the Properties panel for point and cell data.
+
+Planned: 3D fields (vector glyphs, tensors), complex-valued fields (animated phase), log scale,
+custom color maps.
+
+## Extending
+
+* **New geometry type** (glyphs, grid, clipping plane, ...): vertex format in `render/vertex_formats.hpp`,
+  shaders in `shaders/`, a `Pipeline` in `ViewportRenderer`'s constructor, draw calls in `record()`.
+* **New file format**: implement it in mesh_io and register it in `register_mesh_formats()`
+  (`scene/mesh_loader.cpp`); the open dialog lists all registered readers automatically.
+* **New color map / data selector**: see "Coloring by point / cell data".
+
+## Not supported yet
+
+Higher-order elements (skipped while reading, with a warning), polyhedra, picking of edges / nodes,
+hover highlight, glyphs for vector data. Polygons are read as triangles (mesh_io), so in the exploded
+view they come apart into their triangles.

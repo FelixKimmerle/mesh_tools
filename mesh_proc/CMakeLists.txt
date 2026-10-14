@@ -5,10 +5,11 @@ project(mesh_proc)
 
 
 
+# Only the core goes into the library; src/test belongs to the test executable.
 file(GLOB_RECURSE PROC_CORE_SOURCES CONFIGURE_DEPENDS
-    "src/*.cpp"
-    "src/*.h"
-    "src/*.hpp"
+    "src/core/*.cpp"
+    "src/core/*.h"
+    "src/core/*.hpp"
 )
 
 add_library(mesh_proc STATIC ${PROC_CORE_SOURCES})

@@ -1,0 +1,92 @@
+#include "window.hpp"
+
+#include <SDL3/SDL_vulkan.h>
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+
+#include <stdexcept>
+#include <string>
+
+namespace mesh_tools::viewer
+{
+
+Window::Window(const WindowConfig& config)
+{
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
+        throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
+
+    m_content_scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    if (m_content_scale <= 0.0f)
+        m_content_scale = 1.0f;
+
+    const SDL_WindowFlags flags =
+        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    m_window = SDL_CreateWindow(config.title.c_str(), int(config.width * m_content_scale),
+                                int(config.height * m_content_scale), flags);
+    if (!m_window)
+    {
+        const std::string error = SDL_GetError();
+        SDL_Quit();
+        throw std::runtime_error("SDL_CreateWindow failed: " + error);
+    }
+}
+
+Window::~Window()
+{
+    if (m_window)
+        SDL_DestroyWindow(m_window);
+    SDL_Quit();
+}
+
+std::vector<const char*> Window::required_vulkan_extensions() const
+{
+    Uint32 count = 0;
+    const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (!names)
+        throw std::runtime_error(std::string("SDL_Vulkan_GetInstanceExtensions failed: ") + SDL_GetError());
+    return std::vector<const char*>(names, names + count);
+}
+
+VkSurfaceKHR Window::create_surface(VkInstance instance) const
+{
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(m_window, instance, nullptr, &surface))
+        throw std::runtime_error(std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError());
+    return surface;
+}
+
+void Window::poll_events()
+{
+    SDL_Event event;
+    while (SDL_PollEvent(&event))
+    {
+        if (ImGui::GetCurrentContext())
+            ImGui_ImplSDL3_ProcessEvent(&event);
+
+        if (event.type == SDL_EVENT_QUIT)
+            m_should_close = true;
+        if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(m_window))
+            m_should_close = true;
+
+        if (m_event_handler)
+            m_event_handler(event);
+    }
+}
+
+void Window::show()
+{
+    SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    SDL_ShowWindow(m_window);
+}
+
+bool Window::is_minimized() const
+{
+    return (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0;
+}
+
+void Window::framebuffer_size(int& width, int& height) const
+{
+    SDL_GetWindowSizeInPixels(m_window, &width, &height);
+}
+
+} // namespace mesh_tools::viewer

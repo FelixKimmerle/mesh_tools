@@ -1,0 +1,66 @@
+#pragma once
+
+#include "core/mesh_types.hpp"
+#include "field_values.hpp"
+#include "render/mesh_geometry.hpp"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mesh_tools::viewer
+{
+
+enum class FieldAssociation
+{
+    Point,
+    Cell,
+};
+
+// What an object is colored by (ParaView's "Coloring" combo).
+//
+// The pipeline is generic: a field + component selector turns the data into
+// one float per surface vertex (vertex_scalars), the surface shader maps it
+// through the range and a color map lookup texture (ColorMapTexture). New
+// data kinds (e.g. 3D tensors -> eigenvalues, complex modes) only need a new
+// selector here; new color maps only a preset in render/color_map.cpp.
+struct ColorBy
+{
+    std::optional<FieldAssociation> association; // nullopt: solid color (one color per block)
+    std::string field;
+    int component = magnitude_component;
+    ComplexPart complex_part = ComplexPart::Magnitude;
+
+    size_t color_map = 0; // index into color_map_presets()
+    ValueRange range;     // values mapped to the ends of the color map
+    bool show_legend = true;
+
+    bool active() const
+    {
+        return association.has_value();
+    }
+    // Same scalar values per vertex (color map and range may differ).
+    bool same_values(const ColorBy& other) const
+    {
+        return association == other.association && field == other.field && component == other.component &&
+               complex_part == other.complex_part;
+    }
+};
+
+// The field a ColorBy refers to: the point data array, or one per cell block
+// (nullptr for blocks without the array). Empty if it does not exist.
+std::vector<const Field*> find_fields(const proc::Mesh64& mesh, FieldAssociation association, const std::string& name);
+
+// Range of the selected component over the whole mesh (all blocks for cell data).
+ValueRange data_range(const proc::Mesh64& mesh, const ColorBy& color);
+
+// One scalar per surface vertex of `geometry` (NaN where there is no value).
+// Point data is looked up through the vertex's mesh node, cell data through
+// the cell owning the vertex's face.
+std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color);
+
+// "pointVectors", "pointVectors (Magnitude)", "pointVectors (Y)", "z (Real, Magnitude)".
+std::string component_label(int component, size_t num_components);
+std::string color_by_title(const ColorBy& color, size_t num_components, bool complex);
+
+} // namespace mesh_tools::viewer

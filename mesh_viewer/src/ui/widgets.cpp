@@ -1,0 +1,73 @@
+#include "widgets.hpp"
+
+namespace mesh_tools::viewer::widgets
+{
+
+bool begin_property_table(const char* id)
+{
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV |
+                                  ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings;
+    if (!ImGui::BeginTable(id, 2, flags))
+        return false;
+    ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+    return true;
+}
+
+void end_property_table()
+{
+    ImGui::EndTable();
+}
+
+void property_row(std::string_view label, std::string_view value)
+{
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    wrapped_text(label);
+    ImGui::PopStyleColor();
+    ImGui::TableSetColumnIndex(1);
+    wrapped_text(value);
+}
+
+void wrapped_text(std::string_view text)
+{
+    ImGui::PushTextWrapPos(0.0f); // wrap at the end of the cell / window
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+    ImGui::PopTextWrapPos();
+}
+
+void help_marker(const char* text)
+{
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    item_tooltip(text);
+}
+
+void item_tooltip(std::string_view text)
+{
+    if (ImGui::BeginItemTooltip())
+    {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+        ImGui::TextUnformatted(text.data(), text.data() + text.size());
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+std::string format_count(size_t value)
+{
+    std::string digits = std::to_string(value);
+    std::string out;
+    out.reserve(digits.size() + digits.size() / 3);
+    const size_t lead = digits.size() % 3;
+    for (size_t i = 0; i < digits.size(); ++i)
+    {
+        if (i != 0 && (i - lead) % 3 == 0 && i >= lead)
+            out += ' ';
+        out += digits[i];
+    }
+    return out;
+}
+
+} // namespace mesh_tools::viewer::widgets

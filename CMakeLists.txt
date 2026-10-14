@@ -27,7 +27,8 @@ add_compile_definitions(PROJECT_ROOT_DIR="${CMAKE_SOURCE_DIR}")
 # Monorepo Sub-Projects
 # ==============================================================================
 # Order matters here if you aren't using FetchContent for internal deps. 
-# They must be added in dependency order: io -> proc -> viewer
+# They must be added in dependency order: common -> io -> proc -> viewer
+add_subdirectory(mesh_common)
 add_subdirectory(mesh_io)
 add_subdirectory(mesh_proc)
 add_subdirectory(mesh_viewer)

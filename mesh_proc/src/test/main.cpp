@@ -1,5 +1,6 @@
 #include "core/geometry.hpp"
 #include "formats/io_vtu.hpp"
+#include "tests.hpp"
 #include <chrono>
 #include <Eigen/Geometry>
 #include <filesystem>
@@ -15,6 +16,9 @@ std::filesystem::path get_resource_path(const std::filesystem::path& subpath)
 
 int main()
 {
+    if (mesh_tools::test::run_topology_tests() != 0)
+        return 1;
+
     int sub = 10;
     std::chrono::high_resolution_clock::time_point start = std::chrono::high_resolution_clock::now();
     //mesh_tools::Mesh<uint64_t, double> sphere = generate_uv_sphere(sub, sub / 2 + 2);

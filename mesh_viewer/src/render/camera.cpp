@@ -1,0 +1,199 @@
+#include "camera.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace mesh_tools::viewer
+{
+
+namespace
+{
+constexpr float orbit_sensitivity = 0.005f; // rad per pixel
+constexpr float zoom_step = 0.9f;           // distance factor per wheel step
+
+Eigen::Quaternionf frame_looking_along(const Eigen::Vector3f& direction, const Eigen::Vector3f& up_hint)
+{
+    const Eigen::Vector3f f = direction.normalized();
+    Eigen::Vector3f r = f.cross(up_hint);
+    if (r.squaredNorm() < 1e-12f) // up parallel to direction: pick any perpendicular
+        r = f.cross(std::abs(f.z()) < 0.9f ? Eigen::Vector3f::UnitZ() : Eigen::Vector3f::UnitX());
+    r.normalize();
+    const Eigen::Vector3f u = r.cross(f);
+
+    Eigen::Matrix3f m;
+    m.col(0) = r;  // camera +X = screen right
+    m.col(1) = u;  // camera +Y = screen up
+    m.col(2) = -f; // camera looks down -Z
+    return Eigen::Quaternionf(m).normalized();
+}
+} // namespace
+
+Camera::Camera()
+{
+    set_view(ViewPreset::Isometric, false);
+}
+
+Eigen::Vector3f Camera::position() const
+{
+    return target + orientation * Eigen::Vector3f(0.0f, 0.0f, distance);
+}
+
+Eigen::Vector3f Camera::forward() const
+{
+    return orientation * Eigen::Vector3f(0.0f, 0.0f, -1.0f);
+}
+
+Eigen::Vector3f Camera::up() const
+{
+    return orientation * Eigen::Vector3f::UnitY();
+}
+
+Eigen::Vector3f Camera::right() const
+{
+    return orientation * Eigen::Vector3f::UnitX();
+}
+
+Eigen::Matrix4f Camera::view_matrix() const
+{
+    const Eigen::Matrix3f rot_t = orientation.toRotationMatrix().transpose(); // world -> camera
+    Eigen::Matrix4f view = Eigen::Matrix4f::Identity();
+    view.topLeftCorner<3, 3>() = rot_t;
+    view.topRightCorner<3, 1>() = -rot_t * position();
+    return view;
+}
+
+Eigen::Matrix4f Camera::projection_matrix(float aspect) const
+{
+    // Tight near / far planes around the scene's bounding sphere keep depth precision.
+    const float d = (position() - scene_center).norm();
+    const float r = 1.5f * scene_radius;
+    const float z_far = d + r;
+    const float z_near = std::max(d - r, z_far * 1e-4f);
+
+    const float tan_half = std::tan(fov_y / 2.0f);
+    Eigen::Matrix4f proj = Eigen::Matrix4f::Zero();
+    proj(0, 0) = 1.0f / (aspect * tan_half);
+    proj(1, 1) = -1.0f / tan_half; // Vulkan Y-flip
+    proj(2, 2) = z_far / (z_near - z_far);
+    proj(2, 3) = -(z_far * z_near) / (z_far - z_near);
+    proj(3, 2) = -1.0f;
+    return proj;
+}
+
+void Camera::orbit(float dx, float dy)
+{
+    m_anim_active = false;
+    const Eigen::AngleAxisf yaw(-dx * orbit_sensitivity, up());
+    const Eigen::AngleAxisf pitch(-dy * orbit_sensitivity, right());
+    orientation = (yaw * pitch * orientation).normalized();
+}
+
+void Camera::pan(float dx, float dy, float viewport_height)
+{
+    m_anim_active = false;
+    // Move the target in the view plane so the point under the cursor follows it.
+    const float world_per_pixel = 2.0f * distance * std::tan(fov_y / 2.0f) / std::max(viewport_height, 1.0f);
+    target += (-dx * right() + dy * up()) * world_per_pixel;
+}
+
+void Camera::zoom(float wheel_steps)
+{
+    m_anim_active = false;
+    distance *= std::pow(zoom_step, wheel_steps);
+    distance = std::clamp(distance, scene_radius * 1e-3f, scene_radius * 100.0f);
+}
+
+void Camera::set_scene_bounds(const Eigen::Vector3f& center, float radius)
+{
+    scene_center = center;
+    scene_radius = std::max(radius, 1e-6f);
+}
+
+void Camera::fit(bool animate)
+{
+    frame(scene_center, scene_radius, animate);
+}
+
+void Camera::frame(const Eigen::Vector3f& center, float radius, bool animate)
+{
+    const float fit_distance = std::max(radius, 1e-6f) / std::sin(fov_y / 2.0f) * 1.1f;
+    animate_to(center, fit_distance, orientation, animate);
+}
+
+void Camera::look_along(const Eigen::Vector3f& direction, const Eigen::Vector3f& up_hint, bool animate)
+{
+    animate_to(target, distance, frame_looking_along(direction, up_hint), animate);
+}
+
+void Camera::set_view(ViewPreset preset, bool animate)
+{
+    // ParaView conventions: X / Y views have +Z up, Z views have +Y up.
+    const Eigen::Vector3f z_up = Eigen::Vector3f::UnitZ();
+    const Eigen::Vector3f y_up = Eigen::Vector3f::UnitY();
+    Eigen::Quaternionf q;
+    switch (preset)
+    {
+    case ViewPreset::PosX:
+        q = frame_looking_along({1, 0, 0}, z_up);
+        break;
+    case ViewPreset::NegX:
+        q = frame_looking_along({-1, 0, 0}, z_up);
+        break;
+    case ViewPreset::PosY:
+        q = frame_looking_along({0, 1, 0}, z_up);
+        break;
+    case ViewPreset::NegY:
+        q = frame_looking_along({0, -1, 0}, z_up);
+        break;
+    case ViewPreset::PosZ:
+        q = frame_looking_along({0, 0, 1}, y_up);
+        break;
+    case ViewPreset::NegZ:
+        q = frame_looking_along({0, 0, -1}, y_up);
+        break;
+    case ViewPreset::Isometric:
+        q = frame_looking_along({-1, -1, -1}, z_up); // camera in the (+,+,+) octant
+        break;
+    }
+    // Presets also re-center on the scene, like ParaView.
+    const float fit_distance = scene_radius / std::sin(fov_y / 2.0f) * 1.1f;
+    animate_to(scene_center, fit_distance, q, animate);
+}
+
+void Camera::animate_to(const Eigen::Vector3f& new_target, float new_distance,
+                        const Eigen::Quaternionf& new_orientation, bool animate)
+{
+    if (!animate)
+    {
+        target = new_target;
+        distance = new_distance;
+        orientation = new_orientation;
+        m_anim_active = false;
+        return;
+    }
+    m_from_target = target;
+    m_from_distance = distance;
+    m_from_orientation = orientation;
+    m_to_target = new_target;
+    m_to_distance = new_distance;
+    m_to_orientation = new_orientation;
+    m_anim_time = 0.0f;
+    m_anim_active = true;
+}
+
+bool Camera::update(float dt)
+{
+    if (!m_anim_active)
+        return false;
+    m_anim_time += dt;
+    const float t = smoothstep01(m_anim_time / m_anim_duration);
+    target = m_from_target + (m_to_target - m_from_target) * t;
+    // Interpolate distance logarithmically so zooming feels uniform.
+    distance = m_from_distance * std::pow(m_to_distance / m_from_distance, t);
+    orientation = m_from_orientation.slerp(t, m_to_orientation).normalized();
+    if (m_anim_time >= m_anim_duration)
+        m_anim_active = false;
+    return true;
+}
+
+} // namespace mesh_tools::viewer

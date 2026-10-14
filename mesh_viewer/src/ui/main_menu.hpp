@@ -1,0 +1,45 @@
+#pragma once
+
+#include "render/camera.hpp"
+
+#include <filesystem>
+#include <optional>
+#include <string>
+
+namespace mesh_tools::viewer
+{
+
+// What the user picked in the main menu this frame.
+struct MenuActions
+{
+    bool open_file = false;
+    bool add_uv_sphere = false;
+    bool close_all = false;
+    bool exit = false;
+    bool fit_view = false;
+    bool toggle_explode = false;
+    std::optional<ViewPreset> view_preset;
+};
+
+struct MenuState
+{
+    bool show_imgui_demo = false;
+};
+
+// Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space).
+MenuActions draw_main_menu(MenuState& state, bool explode_enabled);
+
+// "File -> Open" dialog for every format mesh_io can read.
+class MeshFileDialog
+{
+  public:
+    void open();
+    // Draws the dialog if open; returns the chosen file once confirmed.
+    std::optional<std::filesystem::path> draw();
+    bool is_open() const;
+
+  private:
+    std::string m_last_directory = ".";
+};
+
+} // namespace mesh_tools::viewer

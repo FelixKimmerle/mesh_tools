@@ -1,0 +1,76 @@
+#pragma once
+
+#include <SDL3/SDL.h>
+#include <vulkan/vulkan.h>
+
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace mesh_tools::viewer
+{
+
+struct WindowConfig
+{
+    std::string title = "mesh_viewer";
+    int width = 1280; // logical size, scaled by the display content scale
+    int height = 800;
+};
+
+// The OS window: owns SDL (init / quit), the SDL_Window and the event pump.
+//
+// Events are forwarded to ImGui (when an ImGui context exists) and then to an
+// optional application handler.
+class Window
+{
+  public:
+    explicit Window(const WindowConfig& config = {});
+    ~Window();
+
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+
+    // Instance extensions SDL needs to create Vulkan surfaces for this window.
+    std::vector<const char*> required_vulkan_extensions() const;
+
+    // Creates a surface for this window; the caller owns it.
+    VkSurfaceKHR create_surface(VkInstance instance) const;
+
+    using EventHandler = std::function<void(const SDL_Event&)>;
+    void set_event_handler(EventHandler handler)
+    {
+        m_event_handler = std::move(handler);
+    }
+
+    // Processes all pending events. Sets should_close() on quit / close requests.
+    void poll_events();
+
+    void show();
+    void request_close()
+    {
+        m_should_close = true;
+    }
+    bool should_close() const
+    {
+        return m_should_close;
+    }
+    bool is_minimized() const;
+    void framebuffer_size(int& width, int& height) const;
+    float content_scale() const
+    {
+        return m_content_scale;
+    }
+    SDL_Window* handle() const
+    {
+        return m_window;
+    }
+
+  private:
+    SDL_Window* m_window = nullptr;
+    float m_content_scale = 1.0f;
+    bool m_should_close = false;
+    EventHandler m_event_handler;
+};
+
+} // namespace mesh_tools::viewer
