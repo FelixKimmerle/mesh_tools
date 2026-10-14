@@ -77,6 +77,8 @@ struct SceneObject
     // Colors by a field (or solid with nullopt association) and rescales the
     // range to the data. GPU scalars are updated by Scene::update().
     void set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component);
+    // Solid color (false) or one color per cell block (true), no field.
+    void set_solid_coloring(bool block_colors);
 
     // World-space bounding sphere.
     Eigen::Vector3f world_center() const;

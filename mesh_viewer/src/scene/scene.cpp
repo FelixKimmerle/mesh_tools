@@ -35,10 +35,17 @@ const GeometrySet& SceneObject::displayed(const RenderSettings& settings) const
 void SceneObject::set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component)
 {
     color.association = association;
+    color.block_colors = false;
     color.field = association ? field : std::string();
     color.component = component;
     color.complex_part = ComplexPart::Magnitude;
     color.range = association ? data_range(*mesh, color) : ValueRange{};
+}
+
+void SceneObject::set_solid_coloring(bool block_colors)
+{
+    set_color_by(std::nullopt, {}, magnitude_component);
+    color.block_colors = block_colors;
 }
 
 Eigen::Vector3f SceneObject::world_center() const
@@ -238,6 +245,7 @@ std::vector<DrawItem> Scene::draw_items(const RenderSettings& settings) const
             continue;
         DrawItem item{geometry.gpu.get(), geometry.cpu, obj->model, obj->block_visible, obj->id};
         const ColorBy& c = obj->color;
+        item.color_map = c.block_colors ? DrawItem::block_colors : DrawItem::solid_color;
         // Colored once the scalars match (the first frame after a change still shows the old colors).
         if (c.active() && geometry.scalars_for && geometry.scalars_for->same_values(c))
         {

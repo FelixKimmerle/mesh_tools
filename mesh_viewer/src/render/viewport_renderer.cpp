@@ -26,15 +26,22 @@ ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
     const VkSampleCountFlagBits samples = m_target.samples();
 
     // Faces: pushed back slightly in depth so edges / nodes on top don't z-fight.
-    m_surface_pipeline = PipelineBuilder(ctx)
-                             .shaders(shader_path("surface.vert.spv"), shader_path("surface.frag.spv"))
-                             .vertex_input(SurfaceVertex::layout_with_scalars())
-                             .topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
-                             .depth_bias(1.25f, 1.75f)
-                             .samples(samples)
-                             .push_constant_size(sizeof(DrawPushConstants))
-                             .descriptor_set_layout(m_color_maps.set_layout())
-                             .build(pass);
+    auto surface_builder = [&] {
+        PipelineBuilder b(ctx);
+        b.shaders(shader_path("surface.vert.spv"), shader_path("surface.frag.spv"))
+            .vertex_input(SurfaceVertex::layout_with_scalars())
+            .topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+            .depth_bias(1.25f, 1.75f)
+            .samples(samples)
+            .push_constant_size(sizeof(DrawPushConstants))
+            .descriptor_set_layout(m_color_maps.set_layout());
+        return b;
+    };
+    m_surface_pipeline = surface_builder().build(pass);
+    // Transparent: blended, depth tested but not written, so every layer shows
+    // (unsorted; with one color the result does not depend on the draw order).
+    m_surface_blend_pipeline =
+        surface_builder().alpha_blending(true).depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL).build(pass);
 
     m_edge_pipeline = PipelineBuilder(ctx)
                           .shaders(shader_path("edge.vert.spv"), shader_path("edge.frag.spv"))
@@ -102,12 +109,16 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         pc.light_dir = {light_model.x(), light_model.y(), light_model.z(), 0.0f};
     };
 
-    if (settings.show_surface)
-    {
-        m_surface_pipeline.bind(cb);
+    const float opacity = std::clamp(settings.surface_opacity, 0.0f, 1.0f);
+    const bool transparent = opacity < 1.0f;
+
+    auto draw_surfaces = [&] {
+        const Pipeline& surface = transparent ? m_surface_blend_pipeline : m_surface_pipeline;
+        surface.bind(cb);
         const VkDescriptorSet set = m_color_maps.set();
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_surface_pipeline.layout(), 0, 1, &set, 0,
-                                nullptr);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, surface.layout(), 0, 1, &set, 0, nullptr);
+        pc.color = settings.surface_color;
+        pc.depth[1] = 0.0f;
         for (const auto& item : items)
         {
             set_object(item);
@@ -115,29 +126,29 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
             const float span = item.range_max - item.range_min;
             pc.depth[2] = item.range_min;
             pc.depth[3] = span > 0.0f ? 1.0f / span : 0.0f;
-            m_surface_pipeline.push_constants(cb, pc);
+            pc.light_dir[3] = opacity;
+            surface.push_constants(cb, pc);
             item.mesh->draw_surface(cb, item.visible_blocks);
         }
-        pc.params[3] = -1.0f;
+        pc.params[3] = float(DrawItem::solid_color);
         pc.depth[2] = pc.depth[3] = 0.0f;
-    }
+    };
 
-    if (settings.show_edges)
-    {
+    auto draw_edges = [&] {
         m_edge_pipeline.bind(cb);
         vkCmdSetLineWidth(cb, std::clamp(settings.edge_width, 1.0f, max_line_width()));
         // Without a surface, edges are a wireframe on the background and need a contrasting color.
         pc.color = settings.show_surface ? settings.edge_color : settings.wireframe_color;
+        pc.depth[1] = 0.0f;
         for (const auto& item : items)
         {
             set_object(item);
             m_edge_pipeline.push_constants(cb, pc);
             item.mesh->draw_edges(cb, item.visible_blocks);
         }
-    }
+    };
 
-    if (settings.show_nodes)
-    {
+    auto draw_nodes = [&] {
         m_node_pipeline.bind(cb);
         pc.color = settings.node_color;
         pc.depth[1] = node_pull_to_camera; // nodes win against the edges ending in them
@@ -147,7 +158,19 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
             m_node_pipeline.push_constants(cb, pc);
             item.mesh->draw_nodes(cb, item.visible_blocks);
         }
-    }
+    };
+
+    // Opaque surfaces first (they fill the depth buffer edges / nodes are tested against).
+    // Transparent surfaces last, over the opaque edges / nodes: every surface layer in
+    // front of an edge dims it, which keeps the depth order readable.
+    if (settings.show_surface && !transparent)
+        draw_surfaces();
+    if (settings.show_edges)
+        draw_edges();
+    if (settings.show_nodes)
+        draw_nodes();
+    if (settings.show_surface && transparent)
+        draw_surfaces();
 
     m_selection.record_overlay(cb, view_proj, highlight, shrink, settings.highlight);
 

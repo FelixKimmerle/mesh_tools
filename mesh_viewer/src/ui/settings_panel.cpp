@@ -79,6 +79,11 @@ void draw_settings_panel(RenderSettings& s, Camera& camera, const ViewportRender
     ImGui::BeginDisabled(!ctx.enabled_features().largePoints);
     ImGui::SliderFloat("Node size", &s.point_size, 1.0f, 16.0f, "%.0f px");
     ImGui::EndDisabled();
+    ImGui::ColorEdit3("Surface color", s.surface_color.data(), ImGuiColorEditFlags_NoInputs);
+    widgets::item_tooltip("Surface color of objects colored by \"Solid Color\"");
+    ImGui::SliderFloat("Opacity", &s.surface_opacity, 0.05f, 1.0f, "%.2f");
+    widgets::item_tooltip("Surface opacity: below 1 the surfaces become transparent, so inner\n"
+                          "surfaces (cavities, holes) show through. Edges / nodes stay opaque.");
     ImGui::ColorEdit3("Background", s.background.data(), ImGuiColorEditFlags_NoInputs);
     ImGui::ColorEdit3("Edges", s.edge_color.data(), ImGuiColorEditFlags_NoInputs);
     widgets::item_tooltip("Edge color on top of the surface");

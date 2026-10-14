@@ -32,8 +32,11 @@ struct DrawItem
     std::span<const uint8_t> visible_blocks; // empty: all blocks visible
     ObjectId object = 0;
 
-    // Color mapping of the surface scalars (GpuMesh::set_scalars); color_map < 0: block colors.
-    int color_map = -1;
+    // Surface coloring: a color map row for the scalars (GpuMesh::set_scalars), or
+    // one of the two special values below.
+    static constexpr int block_colors = -1; // per-block colors stored in the vertices
+    static constexpr int solid_color = -2;  // RenderSettings::surface_color
+    int color_map = solid_color;
     float range_min = 0.0f;
     float range_max = 1.0f;
 };
@@ -86,6 +89,7 @@ class ViewportRenderer
     RenderTarget m_target;
     ColorMapTexture m_color_maps;
     Pipeline m_surface_pipeline;
+    Pipeline m_surface_blend_pipeline; // transparent surfaces (opacity < 1)
     Pipeline m_edge_pipeline;
     Pipeline m_node_pipeline;
     SelectionRenderer m_selection;

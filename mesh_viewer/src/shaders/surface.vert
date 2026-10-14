@@ -10,9 +10,9 @@ layout(location = 4) in float in_scalar; // value for color mapping (binding 1)
 layout(push_constant) uniform Push
 {
     mat4 mvp;
-    vec4 light_dir; // xyz: direction towards the light (model space)
-    vec4 color;     // uniform color (edges / nodes)
-    vec4 params;    // x: shrink factor, y: point size, z: lighting on/off, w: color map row (< 0: block color)
+    vec4 light_dir; // xyz: direction towards the light (model space), w: surface opacity
+    vec4 color;     // uniform color (edges / nodes / solid surface)
+    vec4 params;    // x: shrink factor, y: point size, z: lighting on/off, w: color map row (-1 block, -2 solid)
     vec4 depth;     // x: projection(2,3), y: pull towards the camera, z: scalar min, w: 1 / (max - min)
 } pc;
 

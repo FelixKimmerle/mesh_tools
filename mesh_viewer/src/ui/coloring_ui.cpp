@@ -82,15 +82,24 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
 
     // --- Field ---
     ImGui::SetNextItemWidth(field_width);
-    const std::string preview = color.active() ? "      " + color.field : "Solid Color";
+    const std::string preview = color.active()       ? "      " + color.field
+                                : color.block_colors ? std::string("Block Colors")
+                                                     : std::string("Solid Color");
     const ImVec2 preview_pos = ImGui::GetCursorScreenPos();
     if (ImGui::BeginCombo("##color_by", preview.c_str(), ImGuiComboFlags_HeightLarge))
     {
-        if (ImGui::Selectable("Solid Color", !color.active()))
+        if (ImGui::Selectable("Solid Color", !color.active() && !color.block_colors))
         {
-            obj.set_color_by(std::nullopt, {}, magnitude_component);
+            obj.set_solid_coloring(false);
             changed = true;
         }
+        widgets::item_tooltip("One color for the whole object (Settings > Style > Surface color)");
+        if (ImGui::Selectable("Block Colors", !color.active() && color.block_colors))
+        {
+            obj.set_solid_coloring(true);
+            changed = true;
+        }
+        widgets::item_tooltip("One color per cell block");
         auto list = [&](const std::vector<FieldInfo>& fields, FieldAssociation association) {
             for (const auto& f : fields)
             {
@@ -114,7 +123,7 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
                                 ImVec2(preview_pos.x + pad, preview_pos.y + ImGui::GetStyle().FramePadding.y),
                                 ImGui::GetTextLineHeight(), *color.association);
     }
-    widgets::item_tooltip("Color by: point data (dot) or cell data (square)");
+    widgets::item_tooltip("Color by: solid color, block colors, point data (dot) or cell data (square)");
 
     if (!info)
         return changed;

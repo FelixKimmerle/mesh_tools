@@ -12,9 +12,9 @@ layout(set = 0, binding = 0) uniform sampler2D color_maps;
 layout(push_constant) uniform Push
 {
     mat4 mvp;
-    vec4 light_dir; // xyz: direction towards the light (model space)
-    vec4 color;     // uniform color (edges / nodes)
-    vec4 params;    // x: shrink factor, y: point size, z: lighting on/off, w: color map row (< 0: block color)
+    vec4 light_dir; // xyz: direction towards the light (model space), w: surface opacity
+    vec4 color;     // uniform color (edges / nodes / solid surface)
+    vec4 params;    // x: shrink factor, y: point size, z: lighting on/off, w: color map row (-1 block, -2 solid)
     vec4 depth;     // x: projection(2,3), y: pull towards the camera, z: scalar min, w: 1 / (max - min)
 } pc;
 
@@ -36,12 +36,14 @@ vec3 map_scalar(float value)
 
 void main()
 {
-    vec3 color = pc.params.w >= 0.0 ? map_scalar(v_scalar) : v_color;
+    vec3 color = pc.params.w >= 0.0   ? map_scalar(v_scalar)
+                 : pc.params.w > -1.5 ? v_color      // block colors
+                                      : pc.color.rgb; // solid color
     if (pc.params.z > 0.5 && dot(v_normal, v_normal) > 0.0)
     {
         // Two-sided headlight: faces of surface cells have no inside / outside.
         float diffuse = abs(dot(normalize(v_normal), normalize(pc.light_dir.xyz)));
         color *= 0.25 + 0.75 * diffuse;
     }
-    out_color = vec4(color, 1.0);
+    out_color = vec4(color, pc.light_dir.w);
 }

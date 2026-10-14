@@ -136,8 +136,8 @@ has every face of a block, so its index range is used). The highlight triangles 
 ## Coloring by point / cell data
 
 Like ParaView's coloring toolbar: the combo in the viewport toolbar (and Properties > Coloring) colors the
-selected object (or the only one) by "Solid Color" (one color per block), a point data array (dot) or a
-cell data array (square); vectors / tensors get a component combo (Magnitude, X, Y, Z, XX, ...), complex
+selected object (or the only one) by "Solid Color" (Settings > Style > Surface color), "Block Colors"
+(one palette color per cell block), a point data array (dot) or a cell data array (square); vectors / tensors get a component combo (Magnitude, X, Y, Z, XX, ...), complex
 arrays a part combo (Abs, Real, Imag, Phase). Properties > Coloring also picks the color map, edits the
 range ("Rescale" = data range) and toggles the legend (scalar bar, bottom right of the view).
 
@@ -162,6 +162,16 @@ Data ranges (per component and magnitude, NaN / inf counted separately) are comp
 
 Planned: 3D fields (vector glyphs, tensors), complex-valued fields (animated phase), log scale,
 custom color maps.
+
+## Transparent surfaces
+
+Settings > Style > Opacity below 1 makes all surfaces transparent, so inner surfaces (cavities) show
+through. Transparent surfaces use a second surface pipeline with alpha blending and depth test but no
+depth writes, so every layer is visible; they are drawn after the opaque edges / nodes, so each surface
+layer in front of an edge dims it (a useful depth cue). The layers are not sorted: with one solid color
+the result does not depend on the draw order; with lighting or a color map, overlapping layers can blend
+in a slightly order-dependent way (order-independent transparency, e.g. weighted blended OIT, would fix
+that). Picking still hits the nearest surface.
 
 ## Extending
 

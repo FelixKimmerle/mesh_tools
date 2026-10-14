@@ -68,7 +68,9 @@ struct RenderSettings
     float edge_width = 1.0f; // px (needs the wideLines device feature for > 1)
 
     std::array<float, 4> background = {0.05f, 0.05f, 0.05f, 1.0f};
-    std::array<float, 4> edge_color = {0.0f, 0.0f, 0.0f, 1.0f};         // edges drawn on top of the surface
+    std::array<float, 4> surface_color = {0.80f, 0.80f, 0.82f, 1.0f}; // "Solid Color" coloring
+    float surface_opacity = 1.0f;                                     // < 1: transparent surfaces (look into cavities)
+    std::array<float, 4> edge_color = {0.0f, 0.0f, 0.0f, 1.0f};       // edges drawn on top of the surface
     std::array<float, 4> wireframe_color = {0.85f, 0.85f, 0.85f, 1.0f}; // edges when the surface is hidden
     std::array<float, 4> node_color = {1.0f, 1.0f, 0.0f, 1.0f};
 

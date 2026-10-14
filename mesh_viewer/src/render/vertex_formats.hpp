@@ -55,10 +55,10 @@ struct WireVertex
 struct DrawPushConstants
 {
     std::array<float, 16> mvp;      // column-major
-    std::array<float, 4> light_dir; // xyz: direction towards the light in model space
-    std::array<float, 4> color;     // uniform color for edges / points
+    std::array<float, 4> light_dir; // xyz: direction towards the light in model space, w: surface opacity
+    std::array<float, 4> color;     // uniform color for edges / points / solid-colored surfaces
     std::array<float, 4> params;    // x: shrink factor (1 = none), y: point size, z: lighting on/off,
-                                    // w: color map row (surface; < 0: per-block color)
+                                    // w: surface color: >= 0 color map row, -1 block colors, -2 solid
     std::array<float, 4> depth; // x: projection(2,3) (z offset term), y: pull towards camera (fraction of distance),
                                 // zw: scalar range (surface): z = min, w = 1 / (max - min)
 };

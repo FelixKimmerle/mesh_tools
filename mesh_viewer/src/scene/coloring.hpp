@@ -17,7 +17,9 @@ enum class FieldAssociation
     Cell,
 };
 
-// What an object is colored by (ParaView's "Coloring" combo).
+// What an object is colored by (ParaView's "Coloring" combo): "Solid Color"
+// (RenderSettings::surface_color), "Block Colors" (one palette color per cell
+// block) or a point / cell data array mapped through a color map.
 //
 // The pipeline is generic: a field + component selector turns the data into
 // one float per surface vertex (vertex_scalars), the surface shader maps it
@@ -26,7 +28,8 @@ enum class FieldAssociation
 // selector here; new color maps only a preset in render/color_map.cpp.
 struct ColorBy
 {
-    std::optional<FieldAssociation> association; // nullopt: solid color (one color per block)
+    std::optional<FieldAssociation> association; // nullopt: solid color or block colors
+    bool block_colors = false;                   // without a field: one color per cell block
     std::string field;
     int component = magnitude_component;
     ComplexPart complex_part = ComplexPart::Magnitude;
