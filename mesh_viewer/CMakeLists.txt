@@ -29,6 +29,10 @@ FetchContent_Declare(
     imguifiledialog
     GIT_REPOSITORY https://github.com/aiekick/ImGuiFileDialog.git
     GIT_TAG v0.6.8 # Recommended to use a specific stable tag
+    # Only fetch the sources: ImGuiFileDialog.cpp is compiled into our imgui target below.
+    # Its own CMakeLists.txt would add a second target that lacks the ImGui include path
+    # ("'imgui.h' file not found" with GCC / Clang).
+    SOURCE_SUBDIR do-not-add-subdirectory
 )
 
 FetchContent_MakeAvailable(imguifiledialog)
