@@ -658,7 +658,6 @@ int main(int, char**)
 
     // Our state
     bool show_demo_window = true;
-    bool show_another_window = false;
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
     ViewportRenderer viewportRenderer;
@@ -685,6 +684,10 @@ int main(int, char**)
                 done = true;
             if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window))
                 done = true;
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)
+            {
+                done = true;
+            }
         }
 
         // [If using SDL_MAIN_USE_CALLBACKS: all code below would likely be your SDL_AppIterate() function]
@@ -750,13 +753,15 @@ int main(int, char**)
             ImGuiID dock_id_right =
                 ImGui::DockBuilderSplitNode(dock_main_id, ImGuiDir_Right, 0.25f, nullptr, &dock_main_id);
 
-            ImGui::DockBuilderDockWindow("3D Viewport", dock_main_id);
             ImGui::DockBuilderDockWindow("Dear ImGui Demo", dock_main_id);
+            ImGui::DockBuilderDockWindow("3D Viewport", dock_main_id);
             ImGui::DockBuilderDockWindow("Information", dock_id_left);
             ImGui::DockBuilderDockWindow("Settings", dock_id_right);
             ImGui::DockBuilderDockWindow("Log", dock_id_bottom);
 
             ImGui::DockBuilderFinish(dockspace_id);
+            
+            ImGui::SetWindowFocus("3D Viewport");
         }
         ImGui::End(); // MainWorkspace
 
@@ -828,7 +833,15 @@ int main(int, char**)
         ImGui::End();
         ImGui::PopStyleVar();
 
-        ImGui::ShowDemoWindow();
+        if (show_demo_window) {
+            ImGui::ShowDemoWindow(&show_demo_window);
+        }
+        
+        static int focus_frames = 1;
+        if (focus_frames > 0) {
+            ImGui::SetWindowFocus("3D Viewport");
+            focus_frames--;
+        }
 
         // Rendering
         ImGui::Render();
