@@ -3,6 +3,7 @@
 #include "render/camera.hpp"
 
 #include <chrono>
+#include <cmath>
 
 namespace mesh_tools::viewer
 {
@@ -18,20 +19,23 @@ Eigen::Vector3f to_vec(const std::array<float, 3>& a)
 proc::spatial::Ray RayPicker::pixel_ray(const Camera& camera, const Eigen::Vector2f& pixel,
                                         const Eigen::Vector2f& viewport)
 {
-    // Pixel center -> NDC (Vulkan: y down, depth 0..1).
+    // Pixel center -> NDC (Vulkan: y down).
     const float x = 2.0f * (pixel.x() + 0.5f) / viewport.x() - 1.0f;
     const float y = 2.0f * (pixel.y() + 0.5f) / viewport.y() - 1.0f;
-    const Eigen::Matrix4f inv = camera.view_projection(viewport.x() / viewport.y()).inverse();
-    const Eigen::Vector4f near_h = inv * Eigen::Vector4f(x, y, 0.0f, 1.0f);
-    const Eigen::Vector4f far_h = inv * Eigen::Vector4f(x, y, 1.0f, 1.0f);
-    const Eigen::Vector3f near_p = near_h.head<3>() / near_h.w();
-    const Eigen::Vector3f far_p = far_h.head<3>() / far_h.w();
+
+    // Built straight from the camera frame instead of unprojecting with the inverse
+    // view-projection: that inverse is badly conditioned in float (scene far from the
+    // origin, near plane clamped to far * 1e-4 when zoomed in) and was off by many pixels.
+    const float tan_half = std::tan(camera.fov_y / 2.0f);
+    const float aspect = viewport.x() / viewport.y();
+    const Eigen::Vector3f dir_view(x * aspect * tan_half, -y * tan_half, -1.0f); // view depth 1 per unit t
+    const auto [z_near, z_far] = camera.clip_planes();
 
     proc::spatial::Ray ray;
-    ray.origin = near_p;
-    ray.direction = far_p - near_p; // t in [0, 1] spans near..far plane
-    ray.t_min = 0.0f;
-    ray.t_max = 1.0f;
+    ray.origin = camera.position();
+    ray.direction = camera.orientation * dir_view;
+    ray.t_min = z_near; // t = view depth: clip exactly like the rasterizer
+    ray.t_max = z_far;
     return ray;
 }
 

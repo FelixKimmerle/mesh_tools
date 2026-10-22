@@ -12,7 +12,7 @@ namespace mesh_tools::viewer
 
 // Picking by CPU ray tracing.
 //
-//   1. The clicked pixel is unprojected into a world-space ray (inverse view-projection).
+//   1. The clicked pixel becomes a world-space ray from the camera frame (no matrix inverse).
 //   2. Per draw item the ray is transformed into model space (inverse model matrix).
 //   3. A BVH over the item's triangles (usually prebuilt with the geometry by
 //      proc::build_surface_bvh(), else built on first use and cached)

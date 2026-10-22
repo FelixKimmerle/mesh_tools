@@ -4,6 +4,7 @@
 #include <Eigen/Geometry>
 
 #include <numbers>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -45,6 +46,8 @@ class Camera
     Eigen::Vector3f right() const;   // screen right in world space
 
     Eigen::Matrix4f view_matrix() const;
+    // View space depths of the near / far clip planes (used by projection_matrix()).
+    std::pair<float, float> clip_planes() const;
     Eigen::Matrix4f projection_matrix(float aspect) const;
     Eigen::Matrix4f view_projection(float aspect) const
     {

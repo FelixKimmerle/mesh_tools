@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -319,6 +320,7 @@ class Console
     std::string green(std::string_view t) const { return paint("1;32", t); }
     std::string yellow(std::string_view t) const { return paint("1;33", t); }
     std::string cyan(std::string_view t) const { return paint("36", t); }
+    std::string blue(std::string_view t) const { return paint("1;34", t); }
 
     // Atomically prints `text` above the status line.
     void print(std::string_view text)
@@ -1685,7 +1687,8 @@ struct Job
 
     bool dirty = false;
     bool has_history = false;
-    double estimate = 1.0;
+    double estimate = 1.0;  // seconds, or relative weight if nothing was ever timed
+    uint64_t source_bytes = 0;
     double priority = 0.0; // estimate + longest chain of dependents (critical path)
 
     JobState state = JobState::UpToDate;
@@ -2489,6 +2492,51 @@ struct ImportedFlags
     }
 };
 
+// Compile time as a function of the source size: t = a * bytes^k, fitted in log space.
+// Measured on real projects k is small (~0.2): includes dominate, a file 10x larger
+// takes far less than 10x as long, so a linear "seconds per byte" is badly wrong.
+struct SizeModel
+{
+    double a = 0;
+    double k = 0;
+
+    bool valid() const
+    {
+        return a > 0;
+    }
+
+    double predict(double bytes) const
+    {
+        return a * std::pow(std::max(bytes, 1.0), k);
+    }
+
+    // samples: (bytes, seconds)
+    static SizeModel fit(const std::vector<std::pair<double, double>>& samples)
+    {
+        SizeModel m;
+        if (samples.empty()) return m;
+        double mx = 0, my = 0;
+        for (const auto& [b, t] : samples)
+        {
+            mx += std::log(std::max(b, 1.0));
+            my += std::log(std::max(t, 1e-3));
+        }
+        mx /= samples.size();
+        my /= samples.size();
+        double cov = 0, var = 0;
+        for (const auto& [b, t] : samples)
+        {
+            double dx = std::log(std::max(b, 1.0)) - mx;
+            cov += dx * (std::log(std::max(t, 1e-3)) - my);
+            var += dx * dx;
+        }
+        // few or similar sized samples: no trend, the (geometric) mean time per file
+        m.k = samples.size() >= 5 && var > 1e-6 ? std::clamp(cov / var, 0.0, 1.0) : 0.0;
+        m.a = std::exp(my - m.k * mx);
+        return m;
+    }
+};
+
 // ----------------------------------------------------------------------------------
 // Build
 // ----------------------------------------------------------------------------------
@@ -2689,6 +2737,9 @@ class Build
     std::unordered_map<const Target*, int> job_by_target_;
     std::set<const Target*> pic_targets_; // shared libs and everything linked into them
     std::unordered_map<const Target*, std::vector<int>> command_jobs_;
+    std::unordered_map<std::string, double> seconds_by_display_;
+    bool timing_known_ = false;
+    std::optional<double> forecast_; // predicted wall time of the last execute() // estimates are seconds (else relative file size weights)
     int threads_used_ = 0;
     std::unordered_map<std::string, std::optional<fs::file_time_type>> mtimes_;
 
@@ -2699,7 +2750,7 @@ class Build
             {"rebuild", "clean the active profile, then build"},
             {"run", "build, then run an executable: run [target] [-- args...]"},
             {"clean", "remove the active profile's build directory"},
-            {"cleanall", "remove the whole build directory"},
+            {"cleanall", "remove the whole build directory, including the timing history"},
             {"compdb", "write compile_commands.json without building"},
             {"stats", "show how long each translation unit took to compile"},
             {"warnings", "replay stored warnings of all files: warnings [path filter...]"},
@@ -3014,6 +3065,14 @@ class Build
             job.estimate = it->second.seconds;
             job.has_history = true;
         }
+        else if (auto by_source = seconds_by_display_.find(job.display);
+                 by_source != seconds_by_display_.end())
+        {
+            // same source, different output path (e.g. after nobcpp changed the object
+            // layout): its duration is still the best estimate
+            job.estimate = by_source->second;
+            job.has_history = true;
+        }
         job.dirty = is_dirty(job);
         int id = static_cast<int>(jobs_.size());
         for (int d : job.deps)
@@ -3113,37 +3172,22 @@ class Build
             append(deps, command_jobs_[dep]);
         }
 
-        // objects mirror the source tree below the deepest directory common to all sources
-        fs::path common;
-        for (const auto& src : t.sources())
-        {
-            fs::path dir = src.parent_path();
-            if (&src == &t.sources().front())
-            {
-                common = dir;
-                continue;
-            }
-            fs::path prefix;
-            auto a = common.begin();
-            for (auto b = dir.begin(); a != common.end() && b != dir.end() && *a == *b; ++a, ++b)
-            {
-                prefix /= *a;
-            }
-            common = prefix;
-        }
-
         bool pic = pic_targets_.contains(&t);
         for (const auto& src : t.sources())
         {
-            fs::path rel = src.lexically_relative(common);
-            if (rel.empty())
+            // Object paths only depend on the source's own path (relative to the project,
+            // or "imgui/..." for fetched sources), so adding or removing other files never
+            // moves objects (which would mean recompiling them and losing their timings).
+            fs::path rel = fs::path(source_display_path(src)).lexically_normal();
+            if (rel.is_absolute() || rel.has_root_name())
             {
-                rel = src.is_absolute() ? src.relative_path() : src;
+                rel = rel.relative_path();
             }
             std::string mangled;
             for (const auto& part : rel)
             {
                 std::string s = part.string();
+                if (s.empty() || s == ".") continue;
                 if (!mangled.empty()) mangled += "/";
                 mangled += s == ".." ? "__" : s;
             }
@@ -3215,6 +3259,11 @@ class Build
         mtimes_.clear();
         cache_ = {};
         cache_.load(cache_path());
+        seconds_by_display_.clear();
+        for (const auto& [output, e] : cache_.entries)
+        {
+            seconds_by_display_[e.display] = e.seconds;
+        }
         pic_targets_.clear();
         std::function<void(const Target&)> mark_pic = [&](const Target& t) {
             if (pic_targets_.insert(&t).second)
@@ -3229,24 +3278,7 @@ class Build
             plan_target(*t);
         }
 
-        // unknown durations: average of the known ones of the same kind
-        double sums[2] = {0, 0};
-        int counts[2] = {0, 0};
-        for (const auto& j : jobs_)
-        {
-            int k = j.type == JobType::Compile ? 0 : 1;
-            if (j.has_history)
-            {
-                sums[k] += j.estimate;
-                counts[k]++;
-            }
-        }
-        for (auto& j : jobs_)
-        {
-            int k = j.type == JobType::Compile ? 0 : 1;
-            if (!j.has_history)
-                j.estimate = counts[k] ? sums[k] / counts[k] : (k == 0 ? 1.0 : 0.3);
-        }
+        estimate_unknown_durations();
         // jobs are created in dependency order, so walk backwards for critical paths
         for (int i = static_cast<int>(jobs_.size()) - 1; i >= 0; --i)
         {
@@ -3256,6 +3288,59 @@ class Build
                 if (jobs_[d].dirty) longest = std::max(longest, jobs_[d].priority);
             }
             jobs_[i].priority = jobs_[i].estimate + longest;
+        }
+    }
+
+    // Files without a recorded time (new, or never compiled successfully) are estimated
+    // from their size with a model fitted to all timed files (see SizeModel). With no
+    // timing at all, estimates become relative weights (size^0.25) for the progress bar
+    // and no time is predicted until the build itself has timed some files.
+    void estimate_unknown_durations()
+    {
+        std::vector<std::pair<double, double>> samples;
+        double weight_sum = 0;
+        int compiles = 0;
+        for (auto& j : jobs_)
+        {
+            if (j.type != JobType::Compile) continue;
+            std::error_code ec;
+            uintmax_t size = fs::file_size(j.source, ec);
+            j.source_bytes = ec ? 0 : size;
+            weight_sum += std::pow(std::max<double>(j.source_bytes, 1.0), 0.25);
+            ++compiles;
+            if (j.has_history && j.source_bytes > 0) samples.emplace_back(j.source_bytes, j.estimate);
+        }
+        const SizeModel model = SizeModel::fit(samples);
+        timing_known_ = model.valid();
+        const double mean_weight = compiles ? weight_sum / compiles : 1.0;
+
+        // links, archives and commands without history: the average of their kind
+        double sums[2] = {0, 0};
+        int counts[2] = {0, 0};
+        for (const auto& j : jobs_)
+        {
+            if (j.type == JobType::Compile || !j.has_history) continue;
+            int k = j.type == JobType::Command ? 1 : 0;
+            sums[k] += j.estimate;
+            counts[k]++;
+        }
+        for (auto& j : jobs_)
+        {
+            const double bytes = std::max<double>(j.source_bytes, 1.0);
+            const double factor = j.type == JobType::Command ? 0.1 : 0.3; // relative to a compile
+            if (!timing_known_)
+            {
+                j.estimate = j.type == JobType::Compile ? std::pow(bytes, 0.25) : factor * mean_weight;
+                j.has_history = false;
+            }
+            else if (!j.has_history)
+            {
+                int k = j.type == JobType::Command ? 1 : 0;
+                if (j.type == JobType::Compile)
+                    j.estimate = model.predict(bytes);
+                else
+                    j.estimate = counts[k] ? sums[k] / counts[k] : factor * model.a;
+            }
         }
     }
 
@@ -3428,13 +3513,19 @@ class Build
         bool stop = false;
         bool any_failed = false;
         double total_estimate = 0;
-        int with_history = 0;
         for (int i : todo)
         {
             total_estimate += jobs_[i].estimate;
-            with_history += jobs_[i].has_history;
         }
-        const bool use_history = with_history * 2 >= static_cast<int>(todo.size());
+        // seconds: time based progress and a remaining time, else file size weights
+        const bool use_history = timing_known_;
+        forecast_.reset();
+        if (use_history)
+        {
+            double critical = 0;
+            for (int i : todo) critical = std::max(critical, jobs_[i].priority);
+            forecast_ = std::max(total_estimate / std::max(1, parallel), critical);
+        }
         double done_estimate = 0;
         const int total = static_cast<int>(todo.size());
         const int width = static_cast<int>(std::to_string(total).size());
@@ -3574,7 +3665,7 @@ class Build
             if (j.state == JobState::Running)
             {
                 double elapsed = std::chrono::duration<double>(now - j.started).count();
-                done += std::min(elapsed, j.estimate * 0.95);
+                if (use_history) done += std::min(elapsed, j.estimate * 0.95);
                 critical = std::max(critical, j.priority - elapsed);
                 running.emplace_back(j.started, short_name(j));
                 ++remaining;
@@ -3585,8 +3676,67 @@ class Build
                 ++remaining;
             }
         }
-        double fraction = use_history ? done / std::max(total_estimate, 1e-9)
-                                      : static_cast<double>(finished) / total;
+        double elapsed_total = seconds_since(start);
+        std::optional<double> eta;
+        bool from_sizes = false; // part of the forecast is estimated from file sizes
+        if (use_history)
+        {
+            eta = std::max((total_estimate - done) / std::max(1, std::min(parallel, remaining)),
+                           critical);
+            for (int i : todo)
+            {
+                const Job& j = jobs_[i];
+                if ((j.state == JobState::Pending || j.state == JobState::Running) && !j.has_history)
+                    from_sizes = true;
+            }
+        }
+        else
+        {
+            // Nothing was timed before: once enough files compiled, fit the size model to
+            // this build and extrapolate. The first files to finish are the fast ones, so
+            // running jobs count too: one that has run for 10s takes at least that long.
+            std::vector<std::pair<double, double>> samples;
+            int compiles = 0;
+            for (int i : todo)
+            {
+                const Job& j = jobs_[i];
+                if (j.type != JobType::Compile) continue;
+                ++compiles;
+                if (j.state == JobState::Done && j.source_bytes > 0)
+                    samples.emplace_back(j.source_bytes, j.seconds);
+            }
+            if (samples.size() >= 3 && static_cast<int>(samples.size()) * 4 >= compiles)
+            {
+                const SizeModel model = SizeModel::fit(samples);
+                double link_estimate = 0;
+                for (const auto& [b, t] : samples) link_estimate += t;
+                link_estimate = 0.3 * link_estimate / samples.size();
+                double work = 0, longest = 0;
+                for (int i : todo)
+                {
+                    const Job& j = jobs_[i];
+                    if (j.state != JobState::Pending && j.state != JobState::Running) continue;
+                    double expected = j.type == JobType::Compile ? model.predict(j.source_bytes)
+                                                                 : link_estimate;
+                    double left = expected;
+                    if (j.state == JobState::Running)
+                    {
+                        double ran = std::chrono::duration<double>(now - j.started).count();
+                        // past its prediction: nobody knows how long it still takes, assume
+                        // a part of what it already ran (long jobs tend to stay long)
+                        left = expected > ran ? expected - ran : 0.3 * ran;
+                    }
+                    work += left;
+                    longest = std::max(longest, left);
+                }
+                eta = std::max(work / std::max(1, std::min(parallel, remaining)), longest);
+                from_sizes = true;
+            }
+        }
+        // with a forecast: the share of the expected wall time that has passed, so the bar
+        // and the remaining time agree; else the share of the (file size weighted) work
+        double fraction = use_history && eta ? elapsed_total / std::max(elapsed_total + *eta, 1e-9)
+                                             : done / std::max(total_estimate, 1e-9);
         fraction = std::clamp(fraction, 0.0, 1.0);
 
         const int bar_width = 24;
@@ -3598,17 +3748,14 @@ class Build
         std::snprintf(pct, sizeof(pct), "%3d%%", static_cast<int>(fraction * 100));
         std::string status = c.dim("[" + std::to_string(finished) + "/" +
                                    std::to_string(total) + "] ") +
-                             (any_failed ? c.red(bar) : c.green(bar)) + " " + pct;
-        if (use_history)
+                             (any_failed ? c.red(bar) : c.green(bar)) + " " + pct + "  " +
+                             format_duration(elapsed_total);
+        if (eta)
         {
-            double eta = std::max((total_estimate - done) /
-                                      std::max(1, std::min(parallel, remaining)),
-                                  critical);
-            status += c.dim("  ~" + format_duration(std::max(eta, 0.0)) + " left");
-        }
-        else
-        {
-            status += c.dim("  " + format_duration(seconds_since(start)));
+            // blue: from recorded times, yellow: (partly) estimated from file sizes
+            std::string forecast = "~" + format_duration(std::max(*eta, 0.0)) + " left (≈" +
+                                   format_duration(elapsed_total + std::max(*eta, 0.0)) + ")";
+            status += "  " + (from_sizes ? c.paint("33", forecast) : c.blue(forecast));
         }
         std::sort(running.begin(), running.end());
         std::vector<std::string> names;
@@ -3639,9 +3786,21 @@ class Build
     void update_cache()
     {
         // forget outputs that are no longer part of the build (renamed sources, ...)
+        // and delete their objects, only ever inside this profile's obj/ directory
+        const std::string obj_dir = (out_dir_ / "obj").generic_string() + "/";
         for (auto it = cache_.entries.begin(); it != cache_.entries.end();)
         {
-            it = job_by_output_.contains(it->first) ? std::next(it) : cache_.entries.erase(it);
+            if (job_by_output_.contains(it->first))
+            {
+                ++it;
+                continue;
+            }
+            if (it->first.starts_with(obj_dir))
+            {
+                std::error_code ec;
+                fs::remove(it->first, ec);
+            }
+            it = cache_.entries.erase(it);
         }
         for (const auto& j : jobs_)
         {
@@ -3665,7 +3824,13 @@ class Build
             }
             else if (j.state == JobState::Failed)
             {
-                cache_.entries.erase(j.output); // never treat a failed output as current
+                // never treat a failed output as current, but keep the duration of the
+                // last successful run: a failed run says nothing about the real time
+                if (auto it = cache_.entries.find(j.output); it != cache_.entries.end())
+                {
+                    it->second.hash = 0;
+                    it->second.diagnostics.clear();
+                }
             }
         }
         cache_.save(cache_path());
@@ -3824,6 +3989,10 @@ class Build
         }
         s += c.green("✓ ") + profile + ": built " + std::to_string(built) + "/" +
              std::to_string(jobs_.size()) + " jobs in " + c.bold(format_duration(wall));
+        if (forecast_)
+        {
+            s += c.dim(" (forecast " + format_duration(*forecast_) + ")");
+        }
         if (wall > 0.05)
         {
             char buf[64];
@@ -3926,8 +4095,23 @@ class Build
     bool cmd_clean(bool all)
     {
         fs::path dir = all ? fs::path(build_dir) : out_dir_;
+        // 'clean' and 'rebuild' keep the timing history: exactly then every time is known
+        Cache timings;
+        if (!all)
+        {
+            timings.load(cache_path());
+            for (auto& [output, e] : timings.entries)
+            {
+                e.hash = 0; // outdated, only the duration is still useful
+                e.diagnostics.clear();
+            }
+        }
         std::error_code ec;
         auto removed = fs::remove_all(dir, ec);
+        if (!ec && !timings.entries.empty())
+        {
+            timings.save(cache_path());
+        }
         if (ec)
         {
             console().error("could not remove '" + display_path(dir) + "': " + ec.message());
@@ -4105,8 +4289,19 @@ class Build
                      " jobs one after another, what a build with -j1 takes");
         if (recorded.size() < jobs_.size())
         {
+            std::vector<std::string> names;
+            for (const auto& j : jobs_)
+            {
+                if (!j.has_history) names.push_back(short_name(j));
+            }
+            if (names.size() > 4)
+            {
+                names.resize(4);
+                names.push_back("...");
+            }
             s += indent + c.dim(std::to_string(jobs_.size() - recorded.size()) +
-                                " jobs have no recorded time yet and are estimated") + "\n";
+                                " jobs have no recorded time yet and are estimated from their file size (" +
+                                join(names, ", ") + ")") + "\n";
         }
         if (const auto& r = cache_.last_full_build)
         {

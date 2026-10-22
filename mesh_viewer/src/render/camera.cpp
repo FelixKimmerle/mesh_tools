@@ -62,14 +62,19 @@ Eigen::Matrix4f Camera::view_matrix() const
     return view;
 }
 
-Eigen::Matrix4f Camera::projection_matrix(float aspect) const
+std::pair<float, float> Camera::clip_planes() const
 {
     // Tight near / far planes around the scene's bounding sphere keep depth precision.
     const float d = (position() - scene_center).norm();
     const float r = 1.5f * scene_radius;
     const float z_far = d + r;
     const float z_near = std::max(d - r, z_far * 1e-4f);
+    return {z_near, z_far};
+}
 
+Eigen::Matrix4f Camera::projection_matrix(float aspect) const
+{
+    const auto [z_near, z_far] = clip_planes();
     const float tan_half = std::tan(fov_y / 2.0f);
     Eigen::Matrix4f proj = Eigen::Matrix4f::Zero();
     proj(0, 0) = 1.0f / (aspect * tan_half);
