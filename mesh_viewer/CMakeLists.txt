@@ -37,6 +37,15 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(imguifiledialog)
 
+# --- Fetch ImPlot (plots of field data) ---
+FetchContent_Declare(
+    implot
+    GIT_REPOSITORY https://github.com/epezent/implot.git
+    GIT_TAG master
+    SOURCE_SUBDIR do-not-add-subdirectory # sources are compiled into our imgui target below
+)
+FetchContent_MakeAvailable(implot)
+
 # --- Build ImGui with SDL3 Backend ---
 add_library(imgui STATIC 
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -47,12 +56,16 @@ add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp    # Swapped GLFW for SDL3
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
     ${imguifiledialog_SOURCE_DIR}/ImGuiFileDialog.cpp
+    ${implot_SOURCE_DIR}/implot.cpp
+    ${implot_SOURCE_DIR}/implot_items.cpp
+    ${implot_SOURCE_DIR}/implot_demo.cpp
 )
 
 target_include_directories(imgui PUBLIC 
     ${imgui_SOURCE_DIR} 
     ${imgui_SOURCE_DIR}/backends
     ${imguifiledialog_SOURCE_DIR}
+    ${implot_SOURCE_DIR}
 )
 
 target_compile_definitions(imgui PUBLIC USE_STD_FILESYSTEM)

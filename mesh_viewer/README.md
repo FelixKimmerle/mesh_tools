@@ -216,3 +216,18 @@ would be a smaller vertex format (e.g. normals computed in the shader).
 Higher-order elements (skipped while reading, with a warning), polyhedra, picking of edges / nodes,
 hover highlight, glyphs for vector data. Polygons are read as triangles (mesh_io), so in the exploded
 view they come apart into their triangles.
+
+### Todo: field data
+
+Field data (VTK `FieldData`: arrays of the whole dataset, any tuple count, not tied to points / cells)
+is plotted with ImPlot under *Properties > Field data* (`field_data_plot()` in `ui/properties_panel.cpp`).
+First version, still to do:
+
+* UX decision: with *Overlay same shape* on (the default) every array of the same shape is drawn, so
+  switching between `ecg_init` / `ecg_final` / `ecg_gt` changes nothing visible. Options: make the
+  overlay opt-in, or emphasize the selected array and fade the others.
+* Meaning of the axes is unknown (e.g. 65 tuples x 31 components: time samples x leads?); *Transpose*
+  is a workaround. Once time exists in the viewer, link a time axis to it.
+* Arrays are converted to double every frame; cache them per object.
+* Own panel / window instead of the properties panel (bigger plot), component selection by name / list
+  instead of a slider, export (CSV / image).

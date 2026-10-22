@@ -9,6 +9,7 @@
 #include "vulkan/vk_check.hpp"
 
 #include <imgui_impl_sdl3.h>
+#include <implot.h>
 #include <imgui_impl_vulkan.h>
 
 #include <filesystem>
@@ -29,6 +30,7 @@ ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swa
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr; // the dock layout is built in code
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -74,6 +76,7 @@ ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swa
     if (!ImGui_ImplVulkan_Init(&info))
     {
         ImGui_ImplSDL3_Shutdown();
+        ImPlot::DestroyContext();
         ImGui::DestroyContext();
         throw std::runtime_error("ImGui_ImplVulkan_Init failed");
     }
@@ -96,6 +99,7 @@ ImGuiLayer::~ImGuiLayer()
 {
     ImGui_ImplVulkan_Shutdown();
     ImGui_ImplSDL3_Shutdown();
+    ImPlot::DestroyContext();
     ImGui::DestroyContext();
 }
 

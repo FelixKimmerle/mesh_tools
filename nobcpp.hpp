@@ -780,15 +780,40 @@ inline std::vector<std::string> self_compile_command(const std::string& src,
 #endif
 }
 
+// Where the build script's source is. __FILE__ is baked into the binary when it is
+// compiled (absolute after a self-rebuild), so it would still point into the original
+// checkout after the folder was copied or moved. Only its file name is trusted: the
+// source is looked up next to the running binary first, then relative to the current
+// directory, and only then at the compiled in path.
+inline fs::path find_self_source(const std::string& source_filename, const fs::path& bin)
+{
+    std::error_code ec;
+    fs::path compiled_in(source_filename);
+    std::vector<fs::path> candidates = {bin.parent_path() / compiled_in.filename()};
+    if (compiled_in.is_relative())
+    {
+        candidates.push_back(fs::current_path(ec) / compiled_in);
+    }
+    candidates.push_back(compiled_in);
+    for (const auto& c : candidates)
+    {
+        if (fs::is_regular_file(c, ec))
+        {
+            return fs::absolute(c, ec).lexically_normal();
+        }
+    }
+    return fs::absolute(compiled_in, ec);
+}
+
 // Recompiles and restarts the build script if its source (or `deps`, relative to the
 // source's directory) is newer than the running binary.
 inline void rebuild_self(const std::string& source_filename, int argc, char** argv,
                          const std::vector<std::string>& deps = {})
 {
     std::error_code ec;
-    fs::path src = fs::absolute(source_filename, ec);
-    self_source_path() = src.string();
     fs::path bin = self_exe_path(argv[0]);
+    fs::path src = find_self_source(source_filename, bin);
+    self_source_path() = src.string();
     fs::path old_bin = bin.string() + ".old";
     fs::remove(old_bin, ec); // leftover from the previous rebuild (locked on Windows)
 
@@ -2573,8 +2598,17 @@ class Build
         }
         parse_options(argc, argv);
         console().configure(options_.color);
-        updating_ = std::find(options_.positionals.begin(), options_.positionals.end(),
-                              "update") != options_.positionals.end();
+        // 'update [names...]' moves tags and branches; it has to be known before the
+        // fetch() calls in the build script, they resolve the commits
+        auto update = std::find(options_.positionals.begin(), options_.positionals.end(), "update");
+        updating_ = update != options_.positionals.end();
+        if (updating_)
+        {
+            for (auto it = std::next(update); it != options_.positionals.end() && !is_command(*it); ++it)
+            {
+                update_names_.push_back(*it); // profile names are sorted out in resolve()
+            }
+        }
 
         profile("debug", {.opt = Opt::O0, .debug_info = true});
         profile("release", {.opt = Opt::O3, .debug_info = false, .defines = {"NDEBUG"}});
@@ -2716,6 +2750,9 @@ class Build
     std::vector<std::shared_ptr<CMakeDep>> cmake_deps_;
     bool deps_prepared_ = false;
     bool updating_ = false; // 'update': re-resolve tags and branches
+    std::vector<std::string> update_names_; // 'update a b': only these (and profiles)
+    std::set<std::string> fetched_names_;
+    std::set<fs::path> used_cache_dirs_;
     std::unique_ptr<Lockfile> lockfile_;
 
     std::string dependency_build_type() const;
@@ -2755,7 +2792,8 @@ class Build
             {"stats", "show how long each translation unit took to compile"},
             {"warnings", "replay stored warnings of all files: warnings [path filter...]"},
             {"tree", "show targets, sources and dependencies"},
-            {"update", "move fetched tags and branches to their latest commit (nobcpp.lock)"},
+            {"update", "move tags/branches of fetched dependencies to their latest commit: update [names...]"},
+            {"cleancache", "delete fetched sources not used for some days (default 30): cleancache [days]"},
             {"help", "show this help"},
         };
         return cmds;
@@ -2958,6 +2996,21 @@ class Build
             else if (!actions.empty() && actions.back().command == "warnings")
             {
                 actions.back().filters.push_back(p);
+            }
+            else if (!actions.empty() && actions.back().command == "update")
+            {
+                if (!fetched_names_.contains(p))
+                {
+                    usage_error("'" + p + "' is not a fetched dependency (fetched: " +
+                                join(std::vector<std::string>(fetched_names_.begin(), fetched_names_.end()), ", ") +
+                                ")");
+                }
+            }
+            else if (!actions.empty() && actions.back().command == "cleancache" &&
+                     actions.back().target.empty() && !p.empty() &&
+                     std::all_of(p.begin(), p.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }))
+            {
+                actions.back().target = p;
             }
             else
             {
@@ -4092,6 +4145,100 @@ class Build
         return ok;
     }
 
+    // The commits were already resolved by the fetch() calls. A full update also drops
+    // lockfile entries of dependencies the build script doesn't fetch anymore (only
+    // then: a dependency fetched conditionally, e.g. only if Python is installed, must
+    // keep its pin during normal builds on other machines).
+    void cmd_update()
+    {
+        auto& c = console();
+        std::vector<std::string> names;
+        for (const auto& n : update_names_)
+        {
+            if (fetched_names_.contains(n)) names.push_back(n);
+        }
+        if (names.empty() && fs::exists("nobcpp.lock"))
+        {
+            if (!lockfile_) lockfile_ = std::make_unique<Lockfile>("nobcpp.lock");
+            for (auto it = lockfile_->entries.begin(); it != lockfile_->entries.end();)
+            {
+                if (fetched_names_.contains(it->first))
+                {
+                    ++it;
+                    continue;
+                }
+                c.println(c.cyan("nobcpp.lock: ") + "removed " + it->first + c.dim(" (not fetched anymore)"));
+                it = lockfile_->entries.erase(it);
+            }
+            lockfile_->save();
+        }
+        c.println(c.green("✓ ") + (names.empty() ? std::string("all fetched dependencies") : join(names, ", ")) +
+                  " at the latest commit of their tag or branch (nobcpp.lock)");
+    }
+
+    static uintmax_t directory_size(const fs::path& dir)
+    {
+        uintmax_t size = 0;
+        std::error_code ec;
+        for (const auto& e : fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec))
+        {
+            if (e.is_regular_file(ec)) size += e.file_size(ec);
+        }
+        return size;
+    }
+
+    static std::string format_bytes(double bytes)
+    {
+        const char* units[] = {"B", "KB", "MB", "GB"};
+        int u = 0;
+        while (bytes >= 1024 && u < 3)
+        {
+            bytes /= 1024;
+            ++u;
+        }
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), u == 0 ? "%.0f %s" : "%.1f %s", bytes, units[u]);
+        return buf;
+    }
+
+    // Deletes fetched sources that no project used for `days` days. The cache is shared
+    // by all projects; sources of this one are always kept.
+    void cmd_cleancache(int days)
+    {
+        auto& c = console();
+        fs::path root = source_cache_dir();
+        std::error_code ec;
+        const auto now = fs::file_time_type::clock::now();
+        const auto max_age = std::chrono::hours(24) * days;
+        uintmax_t freed = 0;
+        int removed = 0, kept = 0;
+        std::vector<fs::path> dirs;
+        for (const auto& e : fs::directory_iterator(root, ec))
+        {
+            if (e.is_directory(ec)) dirs.push_back(e.path());
+        }
+        for (const auto& dir : dirs)
+        {
+            bool partial = dir.filename().string().find(".tmp-") != std::string::npos;
+            auto used = file_mtime(dir.string() + ".used");
+            if (!used) used = file_mtime(dir);
+            bool old = used && now - *used > (partial ? std::chrono::hours(24) : max_age);
+            if (used_cache_dirs_.contains(dir) || !old)
+            {
+                ++kept;
+                continue;
+            }
+            freed += directory_size(dir);
+            fs::remove_all(dir, ec);
+            fs::remove(dir.string() + ".used", ec);
+            ++removed;
+            c.println(c.dim("  removed " + dir.filename().string()));
+        }
+        c.println(c.green("✓ ") + "removed " + std::to_string(removed) + " cached source" +
+                  (removed == 1 ? "" : "s") + " (" + format_bytes(static_cast<double>(freed)) + "), kept " +
+                  std::to_string(kept) + " in " + display_path(root));
+    }
+
     bool cmd_clean(bool all)
     {
         fs::path dir = all ? fs::path(build_dir) : out_dir_;
@@ -4478,8 +4625,11 @@ inline int Build::run()
         }
         else if (cmd == "update")
         {
-            console().println(console().green("✓ ") + "fetched dependencies are at the latest "
-                              "commit of their tag or branch (nobcpp.lock)");
+            cmd_update();
+        }
+        else if (cmd == "cleancache")
+        {
+            cmd_cleancache(action.target.empty() ? 30 : std::stoi(action.target));
         }
         else if (cmd == "run")
         {
@@ -4525,7 +4675,10 @@ inline std::shared_ptr<Fetched> Build::fetch(const std::string& name, const Sour
             auto it = lockfile_->entries.find(name);
             bool locked = it != lockfile_->entries.end() && it->second.url == source.git &&
                           it->second.ref == ref;
-            if (locked && !updating_)
+            bool update_this = updating_ && (update_names_.empty() ||
+                                             std::find(update_names_.begin(), update_names_.end(), name) !=
+                                                 update_names_.end());
+            if (locked && !update_this)
             {
                 commit = it->second.commit;
             }
@@ -4579,6 +4732,10 @@ inline std::shared_ptr<Fetched> Build::fetch(const std::string& name, const Sour
                   c.dim(" in " + format_duration(seconds_since(start)) + " → " +
                         display_path(dir)));
     }
+    // remember the use, 'cleancache' only deletes sources no project used for a while
+    fetched_names_.insert(name);
+    used_cache_dirs_.insert(dir);
+    std::ofstream(dir.string() + ".used", std::ios::trunc) << fs::current_path().generic_string() << "\n";
     return std::make_shared<Fetched>(name, source, version, dir);
 }
 

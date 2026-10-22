@@ -91,16 +91,20 @@ int main(int argc, char** argv)
     auto imgui_src = b.fetch("imgui", {.git = "https://github.com/ocornut/imgui", .ref = "docking"});
     auto filedialog_src = b.fetch("imguifiledialog", {.git = "https://github.com/aiekick/ImGuiFileDialog",
                                                       .ref = "v0.6.8"});
+    auto implot_src = b.fetch("implot", {.git = "https://github.com/epezent/implot", .ref = "master"});
     auto imgui = b.static_lib("imgui");
     for (const char* f : {"imgui.cpp", "imgui_demo.cpp", "imgui_draw.cpp", "imgui_tables.cpp",
                           "imgui_widgets.cpp", "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_vulkan.cpp"})
     {
         imgui->add_source(*imgui_src / f);
     }
+    for (const char* f : {"implot.cpp", "implot_items.cpp", "implot_demo.cpp"})
+        imgui->add_source(*implot_src / f);
     imgui->add_source(*filedialog_src / "ImGuiFileDialog.cpp")
         .system_include_dir(imgui_src->dir())
         .system_include_dir(*imgui_src / "backends")
         .system_include_dir(filedialog_src->dir())
+        .system_include_dir(implot_src->dir())
         .define("USE_STD_FILESYSTEM", /*public=*/true)
         .define("NDEBUG");
     imgui->flags.opt = nob::Opt::O3;
