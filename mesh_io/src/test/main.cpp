@@ -122,10 +122,10 @@ int main()
             std::println(std::cerr, "MEASURE MISMATCH for {}: got {}, expected {}", c, got, want);
             failures++;
         }
-        std::string filename = "res/test_" + std::to_string(counter) + ".vtu";
+        std::string filename = mesh_tools::test::test_output_path("test_" + std::to_string(counter) + ".vtu");
         io::write(prim_mesh, filename, {{"format", "ascii"}, {"use_pixel_voxel", false}});
         auto other = io::read(filename);
-        filename = "res/inout_" + std::to_string(counter) + ".vtu";
+        filename = mesh_tools::test::test_output_path("inout_" + std::to_string(counter) + ".vtu");
         io::write(other, filename, {{"format", "ascii"}, {"use_pixel_voxel", false}});
         c = c.next();
         counter++;

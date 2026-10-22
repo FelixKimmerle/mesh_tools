@@ -124,8 +124,8 @@ bool vectors_equal(const std::vector<double>& a, const std::vector<double>& b)
 // ---------------------------------------------------------------------------
 void test_datatype_roundtrip(const std::string& format, bool compress, const std::string& header_type = "UInt32")
 {
-    const std::string path =
-        "res/test_data_" + format + (compress ? "_z" : "") + (header_type == "UInt64" ? "_h64" : "") + ".vtu";
+    const std::string path = test_output_path("test_data_" + format + (compress ? "_z" : "") +
+                                              (header_type == "UInt64" ? "_h64" : "") + ".vtu");
     DynamicMesh mesh = data_mesh();
     io::write(mesh, path, {{"format", format}, {"compress", compress}, {"header_type", header_type}});
     DynamicMesh back = io::read(path);
@@ -197,7 +197,7 @@ void test_multicomponent_data()
     tag.data = DataVariant{std::move(tag_data)};
     mesh.cell_blocks[0].cell_data["tag2"] = std::move(tag);
 
-    const std::string path = "res/test_data_vector.vtu";
+    const std::string path = test_output_path("test_data_vector.vtu");
     io::write(mesh, path, {{"format", "binary"}, {"compress", true}});
     DynamicMesh back = io::read(path);
 
@@ -227,7 +227,7 @@ void test_multicomponent_data()
     bool threw = false;
     try
     {
-        io::write(bad_mesh, "res/test_data_bad.vtu", {{"format", "ascii"}});
+        io::write(bad_mesh, test_output_path("test_data_bad.vtu"), {{"format", "ascii"}});
     }
     catch (const std::runtime_error&)
     {
@@ -262,7 +262,7 @@ void test_complex_data()
     cplx.data = DataVariant{std::vector<std::complex<double>>{{42.0, -1.0}}};
     mesh.cell_blocks[0].cell_data["cplx"] = std::move(cplx);
 
-    const std::string path = "res/test_data_complex.vtu";
+    const std::string path = test_output_path("test_data_complex.vtu");
     io::write(mesh, path, {{"format", "binary"}, {"compress", true}});
 
     // Without the flag: split arrays
@@ -343,7 +343,7 @@ void test_multipiece()
   </UnstructuredGrid>
 </VTKFile>
 )";
-    const std::string path = "res/test_data_multipiece.vtu";
+    const std::string path = test_output_path("test_data_multipiece.vtu");
     write_text_file(path, xml);
     DynamicMesh mesh = io::read(path);
 
@@ -417,7 +417,7 @@ void test_decomposition()
   </UnstructuredGrid>
 </VTKFile>
 )";
-    const std::string path = "res/test_data_decompose.vtu";
+    const std::string path = test_output_path("test_data_decompose.vtu");
     write_text_file(path, xml);
     DynamicMesh mesh = io::read(path);
 
@@ -483,8 +483,8 @@ void test_polygon_triangulated()
   </UnstructuredGrid>
 </VTKFile>
 )";
-    write_text_file("res/test_data_polygon.vtu", xml);
-    DynamicMesh mesh = io::read("res/test_data_polygon.vtu");
+    write_text_file(test_output_path("test_data_polygon.vtu"), xml);
+    DynamicMesh mesh = io::read(test_output_path("test_data_polygon.vtu"));
     check(mesh.cell_blocks.size() == 1, "polygon: triangles merged into one Triangle block");
     if (mesh.cell_blocks.size() != 1)
         return;
@@ -542,8 +542,8 @@ void test_ascii_nan_inf()
   </UnstructuredGrid>
 </VTKFile>
 )";
-    write_text_file("res/test_data_nan.vtu", xml);
-    DynamicMesh m = io::read("res/test_data_nan.vtu");
+    write_text_file(test_output_path("test_data_nan.vtu"), xml);
+    DynamicMesh m = io::read(test_output_path("test_data_nan.vtu"));
     const auto& v = get_data<double>(m.point_data, "v");
     check(v.size() == 3 && std::isnan(v[0]) && std::isinf(v[1]) && v[1] < 0 && v[2] == 2.5, "ASCII nan / inf / +x");
 }
@@ -600,9 +600,9 @@ void test_raw_appended_uint64()
                                   offsets[4], offsets[0], offsets[1], offsets[2], offsets[3]);
     xml += raw;
     xml += "\n  </AppendedData>\n</VTKFile>\n";
-    std::ofstream("res/test_data_raw.vtu", std::ios::binary) << xml;
+    std::ofstream(test_output_path("test_data_raw.vtu"), std::ios::binary) << xml;
 
-    DynamicMesh m = io::read("res/test_data_raw.vtu");
+    DynamicMesh m = io::read(test_output_path("test_data_raw.vtu"));
     check(std::get<std::vector<double>>(m.points).size() == 12, "raw appended points");
     check(m.cell_blocks.size() == 1 && m.cell_blocks[0].element_type == elements::Tet, "raw appended cells");
     check(get_data<uint16_t>(m.cell_blocks[0].cell_data, "id") == std::vector<uint16_t>{7}, "raw appended cell data");
@@ -643,8 +643,8 @@ void test_big_endian()
                                         encode(std::vector<int32_t>{-1, 2, 300000}),
                                         encode(std::vector<double>{0, 0, 0, 1.5, 0, 0, 0, 2.5, 0}),
                                         encode(std::vector<int32_t>{0, 1, 2}), encode(std::vector<int32_t>{3}));
-    write_text_file("res/test_data_be.vtu", xml);
-    DynamicMesh m = io::read("res/test_data_be.vtu");
+    write_text_file(test_output_path("test_data_be.vtu"), xml);
+    DynamicMesh m = io::read(test_output_path("test_data_be.vtu"));
     const auto& pts = std::get<std::vector<double>>(m.points);
     check(pts.size() == 9 && pts[3] == 1.5 && pts[7] == 2.5, "big endian points");
     check(get_data<int32_t>(m.point_data, "p") == std::vector<int32_t>{-1, 2, 300000}, "big endian point data");
@@ -663,7 +663,7 @@ void test_field_data()
     mesh.field_data["steps"] = Field{"steps", 2, std::vector<int32_t>{1, 2, 3, 4}};
     for (const std::string& format : {"ascii", "binary", "appended"})
     {
-        const std::string path = "res/test_data_field_" + format + ".vtu";
+        const std::string path = test_output_path("test_data_field_" + format + ".vtu");
         io::write(mesh, path, {{"format", format}});
         DynamicMesh back = io::read(path);
         check(back.field_data.size() == 2 &&
@@ -692,8 +692,8 @@ void test_field_data()
   </UnstructuredGrid>
 </VTKFile>
 )";
-    write_text_file("res/test_data_string.vtu", xml);
-    DynamicMesh m = io::read("res/test_data_string.vtu");
+    write_text_file(test_output_path("test_data_string.vtu"), xml);
+    DynamicMesh m = io::read(test_output_path("test_data_string.vtu"));
     check(m.field_data.empty() && m.cell_blocks.size() == 1, "String arrays are skipped");
 }
 
@@ -723,11 +723,11 @@ void test_skip_unsupported_cells()
   </UnstructuredGrid>
 </VTKFile>
 )";
-    write_text_file("res/test_data_quadratic.vtu", xml);
+    write_text_file(test_output_path("test_data_quadratic.vtu"), xml);
     bool threw = false;
     try
     {
-        io::read("res/test_data_quadratic.vtu");
+        io::read(test_output_path("test_data_quadratic.vtu"));
     }
     catch (const std::runtime_error&)
     {
@@ -735,7 +735,7 @@ void test_skip_unsupported_cells()
     }
     check(threw, "unsupported cell type throws by default");
 
-    DynamicMesh m = io::read("res/test_data_quadratic.vtu", {{"skip_unsupported_cells", true}});
+    DynamicMesh m = io::read(test_output_path("test_data_quadratic.vtu"), {{"skip_unsupported_cells", true}});
     check(m.cell_blocks.size() == 1 && m.cell_blocks[0].element_type == elements::Triangle,
           "unsupported cells skipped, the rest kept");
     check(get_data<int32_t>(m.cell_blocks[0].cell_data, "id") == std::vector<int32_t>{200},
@@ -772,8 +772,8 @@ void test_test_meshes()
         try
         {
             DynamicMesh m = io::read(entry.path().string(), {{"skip_unsupported_cells", true}});
-            io::write(m, "res/test_meshes_roundtrip.vtu", {{"format", "appended"}, {"compress", true}});
-            DynamicMesh back = io::read("res/test_meshes_roundtrip.vtu");
+            io::write(m, test_output_path("test_meshes_roundtrip.vtu"), {{"format", "appended"}, {"compress", true}});
+            DynamicMesh back = io::read(test_output_path("test_meshes_roundtrip.vtu"));
             const bool same = back.points == m.points && cell_counts(back) == cell_counts(m) &&
                               back.point_data.size() == m.point_data.size() &&
                               back.field_data.size() == m.field_data.size();

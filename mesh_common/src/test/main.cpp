@@ -62,7 +62,7 @@ int main()
     logging::Logger::instance().set_min_level(logging::Level::Debug);
 
     // File sink.
-    const auto path = std::filesystem::temp_directory_path() / "mesh_common_test" / "test.log";
+    const auto path = std::filesystem::path(PROJECT_ROOT_DIR) / "tmp" / "mesh_common_test" / "test.log";
     std::filesystem::remove(path);
     {
         auto file = std::make_shared<logging::FileSink>(path);

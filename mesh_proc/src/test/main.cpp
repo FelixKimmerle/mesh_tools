@@ -5,13 +5,13 @@
 #include <Eigen/Geometry>
 #include <filesystem>
 
-std::filesystem::path get_resource_path(const std::filesystem::path& subpath)
+// Scratch files written by the tests go to <repository>/tmp/mesh_proc_test (ignored by
+// git), never into res/.
+std::filesystem::path test_output_path(const std::filesystem::path& name)
 {
-    if (std::filesystem::exists(std::filesystem::path("res") / subpath))
-    {
-        return std::filesystem::path("res") / subpath;
-    }
-    return std::filesystem::path(PROJECT_ROOT_DIR) / "res" / subpath;
+    const auto dir = std::filesystem::path(PROJECT_ROOT_DIR) / "tmp" / "mesh_proc_test";
+    std::filesystem::create_directories(dir);
+    return dir / name;
 }
 
 int main()
@@ -28,7 +28,7 @@ int main()
     std::cout << "Time taken to generate sphere: " << elapsed.count() << "seconds" << std::endl;
 
     transform(sphere, Eigen::Affine3d(Eigen::Translation3d(10, 0, 0)).matrix());
-    mesh_tools::io::vtu::write_vtu(sphere.to_dynamic(), get_resource_path("sphere.vtu").string());
+    mesh_tools::io::vtu::write_vtu(sphere.to_dynamic(), test_output_path("sphere.vtu").string());
     // scale(sphere);
     // translate(sphere);
     // rotate(sphere);

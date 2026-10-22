@@ -3,6 +3,12 @@
 /compile_commands.json
 /.vs/
 /tmp/
+# nobcpp build script binary (nobcpp.lock is committed)
+/nobcpp
+/nobcpp.old
+/nobcpp.exe
+/nobcpp.exe.old
+/nobcpp.obj
 
 ## Core latex/pdflatex auxiliary files:
 *.aux
