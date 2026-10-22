@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mesh_geometry.hpp"
 #include "vulkan/pipeline.hpp"
 
 #include <array>
@@ -8,47 +9,35 @@
 namespace mesh_tools::viewer
 {
 
-// Vertex of the triangulated surface. Vertices are duplicated per face (flat
-// normals, per-face attributes). `center` is the center of the owning cell:
-// the vertex shader shrinks geometry towards it for the exploded view.
-struct SurfaceVertex
+// Vulkan vertex input layouts of the mesh_proc render vertices
+// (proc::SurfaceVertex / proc::WireVertex, see render/mesh_geometry.hpp).
+
+// SurfaceVertex: position, normal, cell center, block index (locations 0..3).
+inline VertexInputLayout surface_vertex_layout()
 {
-    std::array<float, 3> position;
-    std::array<float, 3> normal;
-    std::array<float, 3> center;
-    std::array<float, 3> color;
+    return {{{0, sizeof(SurfaceVertex), VK_VERTEX_INPUT_RATE_VERTEX}},
+            {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SurfaceVertex, position)},
+             {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SurfaceVertex, normal)},
+             {2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SurfaceVertex, center)},
+             {3, 0, VK_FORMAT_R32_UINT, offsetof(SurfaceVertex, block)}}};
+}
 
-    static VertexInputLayout layout()
-    {
-        return {{{0, sizeof(SurfaceVertex), VK_VERTEX_INPUT_RATE_VERTEX}},
-                {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SurfaceVertex, position)},
-                 {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SurfaceVertex, normal)},
-                 {2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SurfaceVertex, center)},
-                 {3, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SurfaceVertex, color)}}};
-    }
-    // Plus binding 1: one float scalar per vertex (location 4) for color mapping.
-    static VertexInputLayout layout_with_scalars()
-    {
-        VertexInputLayout l = layout();
-        l.bindings.push_back({1, sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX});
-        l.attributes.push_back({4, 1, VK_FORMAT_R32_SFLOAT, 0});
-        return l;
-    }
-};
-
-// Vertex of edges (line list) and nodes (point list).
-struct WireVertex
+// Plus binding 1: one float scalar per vertex (location 4) for color mapping.
+inline VertexInputLayout surface_vertex_layout_with_scalars()
 {
-    std::array<float, 3> position;
-    std::array<float, 3> center;
+    VertexInputLayout l = surface_vertex_layout();
+    l.bindings.push_back({1, sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX});
+    l.attributes.push_back({4, 1, VK_FORMAT_R32_SFLOAT, 0});
+    return l;
+}
 
-    static VertexInputLayout layout()
-    {
-        return {{{0, sizeof(WireVertex), VK_VERTEX_INPUT_RATE_VERTEX}},
-                {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(WireVertex, position)},
-                 {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(WireVertex, center)}}};
-    }
-};
+// WireVertex (edges, nodes): position, cell center.
+inline VertexInputLayout wire_vertex_layout()
+{
+    return {{{0, sizeof(WireVertex), VK_VERTEX_INPUT_RATE_VERTEX}},
+            {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(WireVertex, position)},
+             {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(WireVertex, center)}}};
+}
 
 // Push constants shared by all mesh pipelines (<= 128 bytes, the guaranteed minimum).
 // Must match the `push_constant` block in the shaders.

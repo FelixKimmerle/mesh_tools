@@ -2,7 +2,6 @@
 
 #include "app/viewer_log.hpp"
 #include "core/subset.hpp"
-#include "geometry_builder.hpp"
 #include "render/render_settings.hpp"
 #include "vulkan/context.hpp"
 
@@ -75,14 +74,42 @@ Scene::~Scene()
     m_ctx.wait_idle();
 }
 
-Scene::ImportResult Scene::prepare(std::string name, std::filesystem::path source, proc::Mesh64 mesh)
+namespace
+{
+
+// Maps the progress of a sub-step onto [lo, hi] of the whole job.
+proc::ProgressFn sub_progress(JobProgress* progress, float lo, float hi)
+{
+    if (!progress)
+        return {};
+    return [=](std::string_view stage, float f) { progress->set(stage, lo + (hi - lo) * f); };
+}
+
+// Render geometry plus its ray tracing BVH (prebuilt so the first pick is instant).
+MeshGeometry build_geometry_with_bvh(const proc::Mesh64& mesh, proc::TopologyMode mode, const Eigen::Vector3d& origin,
+                                     JobProgress* progress, float lo, float hi)
+{
+    const float split = lo + 0.8f * (hi - lo);
+    MeshGeometry g = proc::build_render_geometry(mesh, mode, origin, sub_progress(progress, lo, split));
+    if (progress)
+        progress->set("Building ray tracing BVH", split);
+    g.bvh = proc::build_surface_bvh(g);
+    return g;
+}
+
+} // namespace
+
+Scene::ImportResult Scene::prepare(std::string name, std::filesystem::path source, proc::Mesh64 mesh,
+                                   JobProgress* progress)
 {
     ImportResult r;
     r.name = std::move(name);
     r.source = std::move(source);
+    if (progress)
+        progress->set("Data ranges", 0.30f);
     r.info = describe_mesh(mesh);
     r.origin = r.info.bounds.valid() ? r.info.bounds.center() : Eigen::Vector3d::Zero();
-    r.boundary = build_geometry(mesh, proc::TopologyMode::Boundary, r.origin);
+    r.boundary = build_geometry_with_bvh(mesh, proc::TopologyMode::Boundary, r.origin, progress, 0.35f, 1.0f);
     r.mesh = std::make_shared<const proc::Mesh64>(std::move(mesh));
     return r;
 }
@@ -90,14 +117,22 @@ Scene::ImportResult Scene::prepare(std::string name, std::filesystem::path sourc
 void Scene::import_file(const std::filesystem::path& path)
 {
     viewer_log.info("Loading {} ...", path.string());
-    m_imports.push_back(std::async(std::launch::async, [path] {
-        const auto start = std::chrono::steady_clock::now();
-        ImportResult r = prepare(path.filename().string(), path, load_mesh_file(path));
-        const auto ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-        viewer_log.info("{}: read and prepared in {} ms", r.name, ms);
+    auto progress = std::make_shared<JobProgress>("Loading " + path.filename().string());
+    auto job = [path, progress] {
+        using clock = std::chrono::steady_clock;
+        auto ms = [](clock::time_point a, clock::time_point b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        const auto t0 = clock::now();
+        progress->set("Reading file", -1.0f); // mesh_io has no progress callback: unknown
+        proc::Mesh64 mesh = load_mesh_file(path);
+        const auto t1 = clock::now();
+        ImportResult r = prepare(path.filename().string(), path, std::move(mesh), progress.get());
+        const auto t2 = clock::now();
+        viewer_log.info("{}: read in {:.0f} ms, surface + BVH in {:.0f} ms", r.name, ms(t0, t1), ms(t1, t2));
         return r;
-    }));
+    };
+    m_imports.push_back({std::async(std::launch::async, std::move(job)), progress});
 }
 
 SceneObject& Scene::add_mesh(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& offset)
@@ -133,7 +168,25 @@ SceneObject& Scene::add_prepared(ImportResult&& r)
                     obj->boundary.gpu->triangle_count(), obj->boundary.gpu->edge_count());
 
     m_objects.push_back(std::move(obj));
+    start_cell_geometry(*m_objects.back()); // prefetch: likely ready before the exploded view is used
     return *m_objects.back();
+}
+
+void Scene::start_cell_geometry(SceneObject& obj)
+{
+    if (obj.cells || obj.pending_cells.valid())
+        return;
+    obj.cells_progress = std::make_shared<JobProgress>("Exploded view: " + obj.name);
+    obj.pending_cells = std::async(
+        std::launch::async, [mesh = obj.mesh, origin = obj.origin, name = obj.name, progress = obj.cells_progress] {
+            const auto start = std::chrono::steady_clock::now();
+            MeshGeometry g =
+                build_geometry_with_bvh(*mesh, proc::TopologyMode::PerCell, origin, progress.get(), 0.0f, 1.0f);
+            viewer_log.info("{}: per-cell geometry + BVH in {:.0f} ms ({} triangles)", name,
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+                            g.surface_indices.size() / 3);
+            return g;
+        });
 }
 
 std::vector<ObjectId> Scene::update(const RenderSettings& settings)
@@ -143,14 +196,14 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
     // Finished imports.
     for (auto it = m_imports.begin(); it != m_imports.end();)
     {
-        if (!is_ready(*it))
+        if (!is_ready(it->result))
         {
             ++it;
             continue;
         }
         try
         {
-            added.push_back(add_prepared(it->get()).id);
+            added.push_back(add_prepared(it->result.get()).id);
         }
         catch (const std::exception& e)
         {
@@ -169,15 +222,9 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
                 g->scalars_for = obj->color;
             }
 
-        // Per-cell geometry for the exploded view: start as soon as explode is
-        // switched on (so it is ready when the animation ends), keep once built.
-        if (settings.explode.active() && !obj->cells && !obj->pending_cells.valid())
-        {
-            viewer_log.info("{}: building per-cell geometry for the exploded view ...", obj->name);
-            obj->pending_cells = std::async(std::launch::async, [mesh = obj->mesh, origin = obj->origin] {
-                return build_geometry(*mesh, proc::TopologyMode::PerCell, origin);
-            });
-        }
+        // Per-cell geometry for the exploded view (normally already prefetched after the import).
+        if (settings.explode.active())
+            start_cell_geometry(*obj);
         if (is_ready(obj->pending_cells))
         {
             try
@@ -185,6 +232,7 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
                 auto cpu = std::make_shared<const MeshGeometry>(obj->pending_cells.get());
                 obj->cells.gpu = std::make_unique<GpuMesh>(m_ctx, *cpu);
                 obj->cells.cpu = std::move(cpu);
+                obj->cells_progress.reset();
             }
             catch (const std::exception& e)
             {
@@ -193,6 +241,17 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
         }
     }
     return added;
+}
+
+std::vector<JobProgress::Snapshot> Scene::jobs() const
+{
+    std::vector<JobProgress::Snapshot> result;
+    for (const auto& job : m_imports)
+        result.push_back(job.progress->snapshot());
+    for (const auto& obj : m_objects)
+        if (obj->pending_cells.valid() && obj->cells_progress)
+            result.push_back(obj->cells_progress->snapshot());
+    return result;
 }
 
 bool Scene::busy() const
@@ -288,7 +347,7 @@ void update_selection_geometry(const VulkanContext& ctx, const SceneObject& obj,
     try
     {
         auto cpu = std::make_shared<const MeshGeometry>(
-            build_geometry(proc::extract_cells(*obj.mesh, cells), mode, obj.origin));
+            proc::build_render_geometry(proc::extract_cells(*obj.mesh, cells), mode, obj.origin));
         sel.geometry.gpu = std::make_unique<GpuMesh>(ctx, *cpu);
         sel.geometry.cpu = std::move(cpu);
     }

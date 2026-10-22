@@ -1,14 +1,24 @@
 #include "cell_geometry.hpp"
 
+#include "parallel/parallel.hpp"
+
 namespace mesh_tools::proc
 {
 
 Aabb compute_bounds(const Mesh64& mesh)
 {
+    std::vector<Aabb> partial(parallel::thread_count());
+    parallel::for_chunks(num_points(mesh), [&](size_t begin, size_t end, size_t c) {
+        for (size_t i = begin; i < end; ++i)
+            partial[c].extend(point(mesh, static_cast<int64_t>(i)));
+    });
     Aabb box;
-    const size_t n = num_points(mesh);
-    for (size_t i = 0; i < n; ++i)
-        box.extend(point(mesh, static_cast<int64_t>(i)));
+    for (const Aabb& p : partial)
+        if (p.valid())
+        {
+            box.extend(p.min);
+            box.extend(p.max);
+        }
     return box;
 }
 
@@ -35,8 +45,7 @@ std::vector<std::vector<Eigen::Vector3d>> compute_cell_centers(const Mesh64& mes
         const auto& block = mesh.cell_blocks[b];
         const size_t n = num_cells(block);
         result[b].resize(n);
-        for (uint64_t c = 0; c < n; ++c)
-            result[b][c] = polygon_center(mesh, cell_nodes(block, c));
+        parallel::for_each_index(n, [&](size_t c) { result[b][c] = polygon_center(mesh, cell_nodes(block, c)); });
     }
     return result;
 }

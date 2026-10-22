@@ -9,7 +9,7 @@
 
 // Minimal ray tracing building blocks. Independent of meshes and Vulkan, so they
 // can be reused for other queries (point location, measurements, a CPU renderer, ...).
-namespace mesh_tools::viewer::raytracing
+namespace mesh_tools::proc::spatial
 {
 
 struct Ray
@@ -110,4 +110,4 @@ inline std::optional<TriangleHit> intersect_triangle(const Ray& ray, const Eigen
     return TriangleHit{t, u, v};
 }
 
-} // namespace mesh_tools::viewer::raytracing
+} // namespace mesh_tools::proc::spatial

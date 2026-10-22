@@ -24,6 +24,10 @@ void help_marker(const char* text);
 // Tooltip with `text` when the previous item is hovered.
 void item_tooltip(std::string_view text);
 
+// Progress bar of a background job: "<name>: <stage>" on the bar; a negative
+// fraction (unknown progress) shows an animated bar.
+void job_progress_bar(std::string_view name, std::string_view stage, float fraction, float width);
+
 // "40000" -> "40 000" (thin grouping, readable in any locale).
 std::string format_count(size_t value);
 

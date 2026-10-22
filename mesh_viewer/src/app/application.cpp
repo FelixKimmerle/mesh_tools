@@ -186,8 +186,8 @@ void Application::draw_ui()
     SceneObject* active = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
     if (!active && m_scene->objects().size() == 1)
         active = m_scene->objects().front().get();
-    const ViewportPanelResult viewport =
-        draw_viewport_panel(*m_renderer, m_camera, m_settings, {m_scene->busy(), m_scene.get(), active});
+    const ViewportPanelResult viewport = draw_viewport_panel(*m_renderer, m_camera, m_settings,
+                                                             {m_scene->busy(), m_scene->jobs(), m_scene.get(), active});
 
     if (m_menu_state.show_imgui_demo)
         ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);

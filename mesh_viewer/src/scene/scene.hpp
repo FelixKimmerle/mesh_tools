@@ -1,6 +1,7 @@
 #pragma once
 
 #include "coloring.hpp"
+#include "job_progress.hpp"
 #include "mesh_loader.hpp"
 #include "render/gpu_mesh.hpp"
 #include "render/mesh_geometry.hpp"
@@ -56,9 +57,11 @@ struct SceneObject
 
     // Outer surface, always present.
     GeometrySet boundary;
-    // Every cell separately (exploded view). Built lazily on first use, then cached.
+    // Every cell separately (exploded view). Prefetched in the background right
+    // after the import (with its BVH), so it is usually ready on first use.
     GeometrySet cells;
     std::future<MeshGeometry> pending_cells;
+    std::shared_ptr<JobProgress> cells_progress;
 
     // Highlight geometry of selected cells (all their faces) and selected blocks
     // (their own outer surface), so the outline shows them completely ("x-ray")
@@ -128,6 +131,8 @@ class Scene
         return m_imports.size();
     }
     bool busy() const;
+    // Running background jobs (imports, exploded geometry) for progress display.
+    std::vector<JobProgress::Snapshot> jobs() const;
 
   private:
     struct ImportResult
@@ -140,12 +145,20 @@ class Scene
         MeshGeometry boundary;
     };
 
-    static ImportResult prepare(std::string name, std::filesystem::path source, proc::Mesh64 mesh);
+    static ImportResult prepare(std::string name, std::filesystem::path source, proc::Mesh64 mesh,
+                                JobProgress* progress = nullptr);
     SceneObject& add_prepared(ImportResult&& result);
+    void start_cell_geometry(SceneObject& obj);
+
+    struct ImportJob
+    {
+        std::future<ImportResult> result;
+        std::shared_ptr<JobProgress> progress;
+    };
 
     const VulkanContext& m_ctx;
     std::vector<std::unique_ptr<SceneObject>> m_objects;
-    std::vector<std::future<ImportResult>> m_imports;
+    std::vector<ImportJob> m_imports;
     ObjectId m_next_id = 1;
 };
 

@@ -69,7 +69,7 @@ class Pipeline
 //
 //   Pipeline p = PipelineBuilder(ctx)
 //                    .shaders(dir / "surface.vert.spv", dir / "surface.frag.spv")
-//                    .vertex_input(SurfaceVertex::layout())
+//                    .vertex_input(surface_vertex_layout())
 //                    .push_constant_size(sizeof(DrawPushConstants))
 //                    .samples(target.samples())
 //                    .build(target.render_pass());

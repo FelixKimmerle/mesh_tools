@@ -1,5 +1,7 @@
 #include "widgets.hpp"
 
+#include <format>
+
 namespace mesh_tools::viewer::widgets
 {
 
@@ -68,6 +70,14 @@ std::string format_count(size_t value)
         out += digits[i];
     }
     return out;
+}
+
+void job_progress_bar(std::string_view name, std::string_view stage, float fraction, float width)
+{
+    const std::string text = fraction >= 0.0f ? std::format("{}: {} ({:.0f} %)", name, stage, 100.0f * fraction)
+                                              : std::format("{}: {}", name, stage);
+    const float value = fraction >= 0.0f ? fraction : -1.0f * static_cast<float>(ImGui::GetTime());
+    ImGui::ProgressBar(value, ImVec2(width, 0.0f), text.c_str());
 }
 
 } // namespace mesh_tools::viewer::widgets

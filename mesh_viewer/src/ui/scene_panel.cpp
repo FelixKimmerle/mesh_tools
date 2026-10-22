@@ -40,8 +40,8 @@ ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std
     ScenePanelActions actions;
     ImGui::Begin(panel_names::scene);
 
-    if (scene.pending_imports() > 0)
-        ImGui::TextColored(ImVec4(1, 1, 0, 1), "Loading %zu file(s) ...", scene.pending_imports());
+    for (const auto& job : scene.jobs())
+        widgets::job_progress_bar(job.name, job.stage, job.fraction, -FLT_MIN);
 
     if (scene.objects().empty())
     {

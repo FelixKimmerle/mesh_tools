@@ -1,9 +1,15 @@
 #include "tests.hpp"
 
 #include "core/cell_geometry.hpp"
+#include "core/render/render_geometry.hpp"
 #include "core/surface.hpp"
 #include "core/topology/extraction.hpp"
 #include "core/triangulation.hpp"
+#include "parallel/parallel.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
 
 #include <format>
 #include <iostream>
@@ -220,6 +226,108 @@ void test_bounds()
     check(Aabb{}.valid() == false, "empty bounds invalid");
 }
 
+// Random tets in a jittered grid plus a triangle block on part of the boundary.
+Mesh64 make_tet_grid(int n)
+{
+    Mesh64 m;
+    for (int k = 0; k <= n; ++k)
+        for (int j = 0; j <= n; ++j)
+            for (int i = 0; i <= n; ++i)
+                m.points.insert(m.points.end(), {i + 0.1 * std::sin(3.0 * j + k), double(j), double(k)});
+    auto id = [&](int i, int j, int k) { return int64_t(i + (n + 1) * (j + (n + 1) * k)); };
+    static const int kuhn[6][4][3] = {
+        {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}}, {{0, 0, 0}, {1, 1, 0}, {0, 1, 0}, {1, 1, 1}},
+        {{0, 0, 0}, {0, 1, 0}, {0, 1, 1}, {1, 1, 1}}, {{0, 0, 0}, {0, 1, 1}, {0, 0, 1}, {1, 1, 1}},
+        {{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}}, {{0, 0, 0}, {1, 0, 1}, {1, 0, 0}, {1, 1, 1}}};
+    Mesh64::CellBlock tets{"tets", elements::Tet, {}, {}};
+    for (int k = 0; k < n; ++k)
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i)
+                for (const auto& t : kuhn)
+                    for (const auto& v : t)
+                        tets.connectivity.push_back(id(i + v[0], j + v[1], k + v[2]));
+    Mesh64::CellBlock tris{"bottom", elements::Triangle, {}, {}};
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i)
+            tris.connectivity.insert(tris.connectivity.end(), {id(i, j, 0), id(i + 1, j, 0), id(i + 1, j + 1, 0)});
+    m.cell_blocks.push_back(std::move(tets));
+    m.cell_blocks.push_back(std::move(tris));
+    return m;
+}
+
+// Reference boundary extraction (the former sort-based implementation): face counts per key.
+size_t reference_boundary_count(const Mesh64& mesh)
+{
+    std::map<std::array<int64_t, 4>, std::pair<int, int>> faces; // key -> (#3D, #2D)
+    for (const auto& block : mesh.cell_blocks)
+        for (uint64_t c = 0; c < num_cells(block); ++c)
+            for (const auto& lf : element_faces(block.element_type))
+            {
+                std::array<int64_t, 4> key{-1, -1, -1, -1};
+                const auto nodes = cell_nodes(block, c);
+                for (uint8_t i = 0; i < lf.num_nodes; ++i)
+                    key[i] = nodes[lf.nodes[i]];
+                std::sort(key.begin(), key.begin() + lf.num_nodes);
+                auto& e = faces[key];
+                (block.element_type.dim == 3 ? e.first : e.second)++;
+            }
+    size_t count = 0;
+    for (const auto& [key, e] : faces)
+        count += (e.second > 0 || e.first == 1) ? 1 : 0;
+    return count;
+}
+
+void test_parallel_extraction()
+{
+    const Mesh64 mesh = make_tet_grid(12);
+    parallel::set_thread_count(1);
+    const auto faces_serial = extract_boundary_faces(mesh);
+    const auto edges_serial = extract_unique_edges(mesh, faces_serial);
+    const RenderGeometry geo_serial = build_render_geometry(mesh, TopologyMode::Boundary, Eigen::Vector3d::Zero());
+    const spatial::Bvh bvh_serial(triangle_boxes(geo_serial));
+    parallel::set_thread_count(7); // odd chunking on purpose
+    const auto faces_par = extract_boundary_faces(mesh);
+    const auto edges_par = extract_unique_edges(mesh, faces_par);
+    const RenderGeometry geo_par = build_render_geometry(mesh, TopologyMode::Boundary, Eigen::Vector3d::Zero());
+    const spatial::Bvh bvh_par(triangle_boxes(geo_par));
+    parallel::set_thread_count(0);
+
+    check_eq(faces_serial.size(), reference_boundary_count(mesh), "boundary faces match the reference");
+    bool same_faces = faces_serial.size() == faces_par.size();
+    for (size_t i = 0; same_faces && i < faces_serial.size(); ++i)
+        same_faces = faces_serial[i].nodes == faces_par[i].nodes && faces_serial[i].cell == faces_par[i].cell;
+    check(same_faces, "boundary faces: parallel == serial (same order)");
+    bool same_edges = edges_serial.size() == edges_par.size();
+    for (size_t i = 0; same_edges && i < edges_serial.size(); ++i)
+        same_edges = edges_serial[i].nodes == edges_par[i].nodes;
+    check(same_edges, "unique edges: parallel == serial");
+    check(std::is_sorted(faces_par.begin(), faces_par.end(),
+                         [](const Face& a, const Face& b) {
+                             return a.cell.block != b.cell.block ? a.cell.block < b.cell.block
+                                                                 : a.cell.cell < b.cell.cell;
+                         }),
+          "boundary faces in cell order");
+    // The triangle block covers the bottom: those faces win over the coincident tet faces.
+    size_t from_tris = 0;
+    for (const auto& f : faces_par)
+        from_tris += f.cell.block == 1;
+    check_eq(from_tris, size_t(12 * 12), "surface cells replace coincident volume faces");
+    check(geo_serial.surface_indices == geo_par.surface_indices &&
+              geo_serial.surface_vertex_node == geo_par.surface_vertex_node,
+          "render geometry: parallel == serial");
+    bool same_bvh =
+        bvh_serial.nodes().size() == bvh_par.nodes().size() && bvh_serial.primitives() == bvh_par.primitives();
+    for (size_t i = 0; same_bvh && i < bvh_serial.nodes().size(); ++i)
+        same_bvh = bvh_serial.nodes()[i].first == bvh_par.nodes()[i].first &&
+                   bvh_serial.nodes()[i].count == bvh_par.nodes()[i].count;
+    check(same_bvh, "BVH: parallel build == serial build");
+
+    const RenderGeometry cells = build_render_geometry(mesh, TopologyMode::PerCell, Eigen::Vector3d::Zero());
+    check_eq(cells.face_count(), size_t(6 * 12 * 12 * 12 * 4 + 12 * 12), "per-cell faces");
+    const Mesh64 cell_surfaces = extract_cell_surfaces(mesh);
+    check_eq(num_cells(cell_surfaces.cell_blocks.at(0)), cells.face_count(), "extract_cell_surfaces: every face");
+}
+
 } // namespace
 
 namespace mesh_tools::test
@@ -235,6 +343,7 @@ int run_topology_tests()
     test_triangulate();
     test_validation();
     test_bounds();
+    test_parallel_extraction();
     std::cout << (g_failures == 0 ? "All topology tests passed.\n"
                                   : std::format("{} topology check(s) FAILED.\n", g_failures));
     return g_failures;

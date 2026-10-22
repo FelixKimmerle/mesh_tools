@@ -5,11 +5,12 @@
 namespace mesh_tools::proc
 {
 
-Mesh64 extract_surface(const Mesh64& mesh)
+namespace
 {
-    validate_connectivity(mesh);
-    const std::vector<Face> faces = extract_boundary_faces(mesh);
 
+// Surface mesh made of the given faces (see extract_surface()).
+Mesh64 faces_to_mesh(const Mesh64& mesh, const std::vector<Face>& faces)
+{
     Mesh64 result;
     result.points = mesh.points;
     result.point_data = mesh.point_data;
@@ -53,6 +54,20 @@ Mesh64 extract_surface(const Mesh64& mesh)
         result.cell_blocks.push_back(std::move(quads));
     }
     return result;
+}
+
+} // namespace
+
+Mesh64 extract_surface(const Mesh64& mesh)
+{
+    validate_connectivity(mesh);
+    return faces_to_mesh(mesh, extract_boundary_faces(mesh));
+}
+
+Mesh64 extract_cell_surfaces(const Mesh64& mesh)
+{
+    validate_connectivity(mesh);
+    return faces_to_mesh(mesh, extract_cell_faces(mesh));
 }
 
 } // namespace mesh_tools::proc

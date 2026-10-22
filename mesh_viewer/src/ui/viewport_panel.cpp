@@ -141,6 +141,25 @@ void draw_toolbar(Camera& camera, RenderSettings& settings, SceneObject* active,
     ImGui::PopStyleColor();
 }
 
+// Progress bars of the background jobs, stacked above the status line.
+void draw_jobs(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& state)
+{
+    if (state.jobs.empty())
+        return;
+    const float width = std::min(28.0f * ImGui::GetFontSize(), (view_max.x - view_min.x) * 0.6f);
+    const float row = ImGui::GetFrameHeightWithSpacing();
+    float y = view_max.y - ImGui::GetTextLineHeight() - 12.0f - row * float(state.jobs.size());
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.65f));
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.0f, 0.42f, 0.45f, 1.0f));
+    for (const auto& job : state.jobs)
+    {
+        ImGui::SetCursorScreenPos(ImVec2(view_min.x + 8.0f, y));
+        widgets::job_progress_bar(job.name, job.stage, job.fraction, width);
+        y += row;
+    }
+    ImGui::PopStyleColor(2);
+}
+
 void draw_status(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& state)
 {
     const ImGuiIO& io = ImGui::GetIO();
@@ -200,6 +219,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         draw_toolbar(camera, settings, state.active, view_min);
         const bool over_triad = draw_axis_triad(camera, view_min, view_max);
         draw_status(view_min, view_max, state);
+        draw_jobs(view_min, view_max, state);
 
         // Left click (press + release without dragging) selects.
         constexpr float click_tolerance_px = 3.0f;

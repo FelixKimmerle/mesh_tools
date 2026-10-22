@@ -33,7 +33,7 @@ SelectionRenderer::SelectionRenderer(const VulkanContext& ctx, VkRenderPass main
 
     m_mask_pipeline = PipelineBuilder(ctx)
                           .shaders(shader_path("highlight.vert.spv"), shader_path("mask.frag.spv"))
-                          .vertex_input(SurfaceVertex::layout())
+                          .vertex_input(surface_vertex_layout())
                           .depth(false, false)
                           .push_constant_size(sizeof(DrawPushConstants))
                           .build(m_mask_pass);
@@ -41,7 +41,7 @@ SelectionRenderer::SelectionRenderer(const VulkanContext& ctx, VkRenderPass main
     // Same depth bias as the surface pipeline, so the fill lands exactly on the surface.
     m_fill_pipeline = PipelineBuilder(ctx)
                           .shaders(shader_path("highlight.vert.spv"), shader_path("highlight.frag.spv"))
-                          .vertex_input(SurfaceVertex::layout())
+                          .vertex_input(surface_vertex_layout())
                           .depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
                           .depth_bias(1.25f, 1.75f)
                           .alpha_blending(true)

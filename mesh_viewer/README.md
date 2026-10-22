@@ -36,10 +36,9 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `app/`      | `Application` (owns all subsystems, main loop), logging setup, log channels |
 | `platform/` | `Window` (SDL init, window, event pump), executable / resource paths |
 | `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image) |
-| `render/`   | `Camera`, vertex formats + push constants, `MeshGeometry` (CPU), `GpuMesh`, `ViewportRenderer`, `SelectionRenderer` (highlight), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings` |
-| `scene/`    | `Scene` / `SceneObject`, `Selection` + click rules, mesh loading via mesh_io, `build_geometry()` via mesh_proc, field values / ranges, coloring (`ColorBy`, `vertex_scalars()`) |
+| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `MeshGeometry` (= `proc::RenderGeometry`), `GpuMesh`, `ViewportRenderer`, `SelectionRenderer` (highlight), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings` |
+| `scene/`    | `Scene` / `SceneObject`, `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), field values / ranges, coloring (`ColorBy`, `vertex_scalars()`) |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
-| `raytracing/` | `Ray`, `Aabb`, ray / box and ray / triangle tests, generic `Bvh` |
 | `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
 | `shaders/`  | GLSL (`surface`, `edge`, `node`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`), compiled to SPIR-V next to the executable by CMake |
 
@@ -56,11 +55,16 @@ hover a line for its source location). Libraries never decide where messages go.
 ## From file to pixels
 
 1. `Scene::import_file()` starts a background job: `mesh_io::read()` → `Mesh<int64_t, double>`
-   → `build_geometry(mesh, TopologyMode::Boundary)`.
-2. `build_geometry()` uses mesh_proc: `extract_visible_topology()` (outer faces, unique edges / nodes),
-   `triangulate_face()` (quads split along the shorter diagonal), `polygon_normal()` and cell centers.
+   → `proc::build_render_geometry(mesh, TopologyMode::Boundary)` → `proc::build_surface_bvh()`.
+   The job reports its stage and progress (`JobProgress`), shown as progress bars in the 3D view and
+   the Scene panel.
+2. All geometry work is in mesh_proc (no graphics API there): `extract_visible_topology()` (outer faces,
+   unique edges / nodes), `triangulate_face()` (quads split along the shorter diagonal),
+   `polygon_normal()` and cell centers, written into flat render arrays (`proc::RenderGeometry`).
    Faces are oriented away from their owning 3D cell, so inverted elements still shade correctly.
-3. `Scene::update()` uploads finished jobs on the main thread (`GpuMesh`).
+   The heavy steps run in parallel on all cores (see the mesh_proc notes below).
+3. `Scene::update()` uploads finished jobs on the main thread (`GpuMesh`); `render/vertex_formats.hpp`
+   only describes the Vulkan vertex layout of the mesh_proc vertices.
 4. `ViewportRenderer::record()` draws surfaces, edges and nodes into the offscreen target,
    which the "3D Viewport" panel displays.
 
@@ -76,9 +80,9 @@ towards it (`params.x` push constant). Changing the gap is therefore free (no re
 Interior faces only become visible once cells are shrunk, so two geometries exist per object:
 
 * **Boundary** (always built): outer surface only, shared edges / nodes de-duplicated. Cheap.
-* **Per-cell** (built lazily the first time the gap is > 0, then cached): every face, edge and node of
-  every cell, duplicated per cell. Roughly `faces_per_cell × nodes_per_face` vertices per cell,
-  so it is not carried around by default.
+* **Per-cell**: every face, edge and node of every cell, duplicated per cell. Roughly
+  `faces_per_cell × nodes_per_face` vertices per cell. It is prefetched in a background job (with its BVH)
+  right after the import, so it is usually ready before the exploded view is first used.
 
 While the per-cell geometry is being built, the boundary geometry is shrunk as a preview
 (its faces already carry their owning cell centers).
@@ -107,11 +111,12 @@ face -> (block, cell) via `MeshGeometry::face_cells`. Settings > Selection switc
 
 * **Ray tracing (`RayPicker`, CPU).** The pixel is unprojected into a world ray
   (inverse view-projection), transformed into each object's model space and traced against a BVH
-  over the triangles. The BVH (`raytracing/Bvh`) only knows boxes and asks a callback to intersect
-  a primitive, so it can be reused for edges, points, cells or a top-level BVH over objects.
-  The exploded view is handled exactly without rebuilding: a shrunk vertex lies between the original
-  vertex and the cell center, so each triangle box also contains its cell center. BVHs are built on
-  the first pick of a geometry and cached.
+  over the triangles, grouped by cell (`proc::SurfaceBvh`: one primitive per cell, a quarter of the
+  primitives of a per-triangle BVH for tets). The BVH (`proc::spatial::Bvh` in mesh_proc) only knows
+  boxes and asks a callback to intersect a primitive, so it can be reused for edges, points or a
+  top-level BVH over objects. The exploded view is handled exactly without rebuilding: a shrunk vertex
+  lies between the original vertex and the cell center, so each box also contains its cell center.
+  BVHs are built in the background together with the geometry, so the first pick does not wait.
   Extension points: SAH binning in `Bvh::build`, edge / node picking with a pixel tolerance, a
   two-level BVH for many objects, hover picking.
 * **ID buffer (`GpuPicker`, GPU).** Surfaces are rendered with a pick matrix that maps the clicked
@@ -172,6 +177,31 @@ layer in front of an edge dims it (a useful depth cue). The layers are not sorte
 the result does not depend on the draw order; with lighting or a color map, overlapping layers can blend
 in a slightly order-dependent way (order-independent transparency, e.g. weighted blended OIT, would fix
 that). Picking still hits the nearest surface.
+
+## Performance notes
+
+Measured on a generated mesh of 1.3 M tetrahedra (2 cores, so expect more with more cores):
+
+| Step | before | now |
+|------|-------:|----:|
+| outer surface (boundary faces, edges, render arrays) | 2.1 s | 0.3 s |
+| exploded geometry (5.2 M triangles) | 5.9 s | 1.7 s |
+| ray tracing BVH of the exploded geometry | 2.9 s | 0.5 s |
+| reading the VTU file | 0.51 s | 0.34 s |
+
+* Boundary faces / unique edges: every face goes into the bucket of its smallest node (counting sort),
+  so identical faces meet in small buckets that are compared in parallel - O(n) instead of sorting all
+  faces. Results keep cell order and are identical to a serial run (tested).
+* Render arrays: per-face vertex / index offsets are prefix sums, then every face is written independently.
+* BVH: median splits make the tree shape depend only on primitive counts, so subtrees are built in
+  parallel into one preallocated node array; one primitive per cell instead of per triangle.
+* mesh_io: zlib blocks are inflated in parallel, base64 is decoded in bulk (in parallel), cell types
+  are looked up once per VTK type instead of once per cell.
+* Threads: `mesh_common/src/core/parallel/parallel.hpp` (`parallel::for_chunks`, `for_each_index`),
+  plain `std::thread`, no dependencies; `parallel::set_thread_count(1)` makes everything serial.
+
+The exploded geometry is memory bound (about 40 bytes per vertex, 3 vertices per triangle); the next step
+would be a smaller vertex format (e.g. normals computed in the shader).
 
 ## Extending
 

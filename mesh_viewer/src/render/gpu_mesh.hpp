@@ -22,7 +22,7 @@ class GpuMesh
     GpuMesh(const VulkanContext& ctx, const MeshGeometry& geometry);
 
     // `visible_blocks[i] == 0` hides block i; an empty span draws everything.
-    // The surface binds the per-vertex scalars as binding 1 (SurfaceVertex::layout_with_scalars()).
+    // The surface binds the per-vertex scalars as binding 1 (surface_vertex_layout_with_scalars()).
     void draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible_blocks = {}) const;
     void draw_edges(VkCommandBuffer cb, std::span<const uint8_t> visible_blocks = {}) const;
     void draw_nodes(VkCommandBuffer cb, std::span<const uint8_t> visible_blocks = {}) const;

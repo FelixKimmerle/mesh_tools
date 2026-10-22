@@ -16,4 +16,9 @@ namespace mesh_tools::proc
 //   "original_cell_id"  - index of the source cell within that block
 Mesh64 extract_surface(const Mesh64& mesh);
 
+// Every face of every 2D / 3D cell as a surface mesh (interior faces once per
+// adjacent cell, e.g. for an exploded view), with the same blocks and
+// "original_*" cell fields as extract_surface().
+Mesh64 extract_cell_surfaces(const Mesh64& mesh);
+
 } // namespace mesh_tools::proc

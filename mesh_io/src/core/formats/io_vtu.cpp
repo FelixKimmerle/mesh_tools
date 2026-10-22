@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <charconv>
 #include <complex>
@@ -26,6 +27,7 @@
 
 #include <base64.h>
 #include <io_log.hpp>
+#include <parallel/parallel.hpp>
 #include <polygon.hpp>
 #include <pugixml.hpp>
 #include <zlib.h>
@@ -332,13 +334,31 @@ class Base64Reader
     {
         while (n > 0)
         {
-            if (m_buffered == 0 && !decode_group())
+            // Bytes left over from a partially consumed group first.
+            if (m_buffered > 0)
+            {
+                const size_t take = std::min(n, m_buffered);
+                std::memcpy(dst, m_buffer.data() + (3 - m_buffered), take);
+                m_buffered -= take;
+                dst += take;
+                n -= take;
+                continue;
+            }
+            // Fast path: the run of complete groups (no whitespace / padding) straight
+            // into dst, in parallel for large arrays.
+            if (n >= 3)
+            {
+                const size_t groups = std::min(n / 3, (m_text.size() - m_pos) / 4);
+                const size_t done = decode_bulk(dst, groups);
+                m_pos += 4 * done;
+                dst += 3 * done;
+                n -= 3 * done;
+                if (n == 0)
+                    break;
+            }
+            // Careful path for one group (whitespace, padding, the end of a segment).
+            if (!decode_group())
                 throw std::runtime_error("VTU base64 data ended unexpectedly.");
-            const size_t take = std::min(n, m_buffered);
-            std::memcpy(dst, m_buffer.data() + (3 - m_buffered), take);
-            m_buffered -= take;
-            dst += take;
-            n -= take;
         }
     }
 
@@ -356,6 +376,51 @@ class Base64Reader
         if (c == '/' || c == '_')
             return 63;
         return -1;
+    }
+
+    // 0..63 for base64 characters (standard and URL alphabet), -1 otherwise.
+    static const std::array<int8_t, 256>& table()
+    {
+        static const std::array<int8_t, 256> t = [] {
+            std::array<int8_t, 256> v{};
+            for (int c = 0; c < 256; ++c)
+                v[c] = static_cast<int8_t>(value_of(static_cast<char>(c)));
+            return v;
+        }();
+        return t;
+    }
+
+    // Decodes complete groups starting at m_pos into dst until the first group that
+    // contains whitespace or padding (at most `groups`). Returns the number decoded.
+    size_t decode_bulk(unsigned char* dst, size_t groups) const
+    {
+        const auto& t = table();
+        const unsigned char* src = reinterpret_cast<const unsigned char*>(m_text.data() + m_pos);
+        std::atomic<size_t> first_invalid{groups};
+        parallel::for_chunks(
+            groups,
+            [&](size_t begin, size_t end, size_t) {
+                for (size_t g = begin; g < end; ++g)
+                {
+                    const unsigned char* in = src + 4 * g;
+                    const int a = t[in[0]], b = t[in[1]], c = t[in[2]], d = t[in[3]];
+                    if ((a | b | c | d) < 0)
+                    {
+                        size_t current = first_invalid.load();
+                        while (g < current && !first_invalid.compare_exchange_weak(current, g))
+                        {
+                        }
+                        return; // groups after this one in the chunk are decoded again later
+                    }
+                    const uint32_t v = (uint32_t(a) << 18) | (uint32_t(b) << 12) | (uint32_t(c) << 6) | uint32_t(d);
+                    unsigned char* out = dst + 3 * g;
+                    out[0] = static_cast<unsigned char>(v >> 16);
+                    out[1] = static_cast<unsigned char>(v >> 8);
+                    out[2] = static_cast<unsigned char>(v);
+                }
+            },
+            1 << 16);
+        return first_invalid.load();
     }
 
     // Decodes the next 4-character group into m_buffer (right-aligned).
@@ -469,18 +534,26 @@ template <typename Reader> std::vector<unsigned char> read_binary_block(Reader& 
         s = read_header_word(reader, layout);
 
     std::vector<unsigned char> out(num_blocks ? static_cast<size_t>((num_blocks - 1) * block_size + last_size) : 0);
-    std::vector<unsigned char> compressed;
+
+    // Read all compressed blocks first (the reader is sequential), then inflate
+    // the independent blocks in parallel.
+    std::vector<size_t> starts(static_cast<size_t>(num_blocks) + 1, 0);
     for (uint64_t b = 0; b < num_blocks; ++b)
-    {
-        compressed.resize(static_cast<size_t>(compressed_sizes[b]));
-        reader.read(compressed.data(), compressed.size());
-        const uint64_t expected = (b + 1 == num_blocks) ? last_size : block_size;
-        uLongf dest_len = static_cast<uLongf>(expected);
-        if (uncompress(out.data() + b * block_size, &dest_len, compressed.data(),
-                       static_cast<uLong>(compressed.size())) != Z_OK ||
-            dest_len != expected)
-            throw std::runtime_error("ZLib decompression of VTU data failed.");
-    }
+        starts[b + 1] = starts[b] + static_cast<size_t>(compressed_sizes[b]);
+    std::vector<unsigned char> compressed(starts.back());
+    reader.read(compressed.data(), compressed.size());
+
+    parallel::for_each_index(
+        static_cast<size_t>(num_blocks),
+        [&](size_t b) {
+            const uint64_t expected = (b + 1 == num_blocks) ? last_size : block_size;
+            uLongf dest_len = static_cast<uLongf>(expected);
+            if (uncompress(out.data() + b * block_size, &dest_len, compressed.data() + starts[b],
+                           static_cast<uLong>(starts[b + 1] - starts[b])) != Z_OK ||
+                dest_len != expected)
+                throw std::runtime_error("ZLib decompression of VTU data failed.");
+        },
+        4); // a block is ~32 KB: a few blocks per thread are worth it
     return out;
 }
 
@@ -786,7 +859,10 @@ LoadedFile load_vtu_file(const std::string& path)
     if (!in)
         throw std::runtime_error(std::format("Cannot open file: {}", path));
     LoadedFile f;
-    f.xml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    in.seekg(0, std::ios::end);
+    f.xml.resize(static_cast<size_t>(in.tellg()));
+    in.seekg(0, std::ios::beg);
+    in.read(f.xml.data(), static_cast<std::streamsize>(f.xml.size()));
 
     const size_t tag = f.xml.find("<AppendedData");
     if (tag == std::string::npos)
@@ -970,6 +1046,15 @@ DynamicMesh read_vtu(const std::string& path, const IOArgs& args)
             return flat_connectivity[size_t(index)] + point_offset;
         };
 
+        struct DirectType
+        {
+            bool valid = false;
+            size_t block = 0;
+            int64_t num_nodes = 0;
+            std::span<const int> permutation;
+        };
+        std::array<DirectType, 256> direct_types{};
+
         int64_t current_offset = 0;
         for (size_t i = 0; i < flat_types.size(); ++i)
         {
@@ -1001,22 +1086,25 @@ DynamicMesh read_vtu(const std::string& path, const IOArgs& args)
 
             if (is_direct_vtk_type(*vtk_type))
             {
-                ElementType el_type = vtk_to_element(*vtk_type);
-                if (n_in != el_type.num_linear_nodes)
-                    throw std::runtime_error(std::format("VTU cell {} (type {}) references {} nodes, expected {}.",
-                                                         global_cell_id, flat_types[i], n_in,
-                                                         el_type.num_linear_nodes));
-
-                const size_t block_index = get_block_index(el_type);
-                auto& conn_vec = std::get<std::vector<int64_t>>(mesh.cell_blocks[block_index].connectivity);
-                std::span<const int> permutation = get_vtk_permutation(*vtk_type);
-
-                for (int64_t n = 0; n < n_in; ++n)
+                // Per VTK type: target block, node count and permutation (looked up once).
+                DirectType& direct = direct_types[flat_types[i]];
+                if (!direct.valid)
                 {
-                    const int64_t read_idx = permutation.empty() ? n : permutation[n];
-                    conn_vec.push_back(node_at(current_offset + read_idx));
+                    const ElementType el_type = vtk_to_element(*vtk_type);
+                    direct = {true, get_block_index(el_type), static_cast<int64_t>(el_type.num_linear_nodes),
+                              get_vtk_permutation(*vtk_type)};
                 }
-                block_cell_ids[block_index].push_back(global_cell_id);
+                if (n_in != direct.num_nodes)
+                    throw std::runtime_error(std::format("VTU cell {} (type {}) references {} nodes, expected {}.",
+                                                         global_cell_id, flat_types[i], n_in, direct.num_nodes));
+                if (cell_end > static_cast<int64_t>(flat_connectivity.size()))
+                    throw std::runtime_error("VTU cell offsets exceed the connectivity array.");
+
+                auto& conn_vec = std::get<std::vector<int64_t>>(mesh.cell_blocks[direct.block].connectivity);
+                const int64_t* cell = flat_connectivity.data() + current_offset;
+                for (int64_t n = 0; n < n_in; ++n)
+                    conn_vec.push_back(cell[direct.permutation.empty() ? n : direct.permutation[n]] + point_offset);
+                block_cell_ids[direct.block].push_back(global_cell_id);
             }
             else
             {

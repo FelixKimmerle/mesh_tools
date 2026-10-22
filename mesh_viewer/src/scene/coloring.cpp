@@ -1,5 +1,8 @@
 #include "coloring.hpp"
 
+#include "parallel/parallel.hpp"
+
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -52,21 +55,22 @@ std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& 
     if (*color.association == FieldAssociation::Point)
     {
         const Field& f = *fields[0];
-        for (size_t v = 0; v < scalars.size() && v < geometry.surface_vertex_node.size(); ++v)
+        const size_t n = std::min(scalars.size(), geometry.surface_vertex_node.size());
+        parallel::for_each_index(n, [&](size_t v) {
             scalars[v] = float(field_value(f, geometry.surface_vertex_node[v], color.component, color.complex_part));
+        });
         return scalars;
     }
 
     // Cell data: one value per face (all vertices of a face share it).
     std::vector<float> per_face(geometry.face_cells.size(), nan);
-    for (size_t i = 0; i < per_face.size(); ++i)
-    {
+    parallel::for_each_index(per_face.size(), [&](size_t i) {
         const proc::CellRef c = geometry.face_cells[i];
         if (c.block < fields.size() && fields[c.block])
             per_face[i] = float(field_value(*fields[c.block], c.cell, color.component, color.complex_part));
-    }
-    for (size_t v = 0; v < scalars.size() && v < geometry.surface_vertex_face.size(); ++v)
-        scalars[v] = per_face[geometry.surface_vertex_face[v]];
+    });
+    parallel::for_each_index(std::min(scalars.size(), geometry.surface_vertex_face.size()),
+                             [&](size_t v) { scalars[v] = per_face[geometry.surface_vertex_face[v]]; });
     return scalars;
 }
 

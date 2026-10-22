@@ -14,9 +14,9 @@ The exploded view shrinks every cell towards its center, so the inside of a volu
 
 | Directory | What it is |
 |-----------|------------|
-| [`mesh_common`](mesh_common) | Shared infrastructure, currently logging (channels, sinks for terminal / file / UI). |
+| [`mesh_common`](mesh_common) | Shared infrastructure: logging (channels, sinks for terminal / file / UI) and a minimal `parallel::for_chunks` (plain `std::thread`). |
 | [`mesh_io`](mesh_io/README.md) | The mesh data structure and file formats. VTU: ascii, binary and appended (raw / base64), zlib compression, all numeric types, point / cell / field data, polygons and composite cells decomposed to primitives. Planned as a C++ successor of [meshio](https://github.com/nschloe/meshio), including a meshio compatible Python module (`mesh_io`, built with nanobind). |
-| `mesh_proc` | Computational geometry and topology on top of mesh_io (with Eigen): outer surface / edge / node extraction, face triangulation, normals, cell centers, subsets, transformations. |
+| `mesh_proc` | Computational geometry and topology on top of mesh_io (with Eigen), parallel where it matters: outer surface / edge / node extraction, face triangulation, normals, cell centers, subsets, transformations, render-ready geometry (plain arrays, no graphics API) and a BVH for ray tracing. |
 | [`mesh_viewer`](mesh_viewer/README.md) | Interactive viewer: dockable panels (scene, properties, settings, log), exploded view, selection of objects / blocks / cells by ray tracing or a GPU ID buffer, coloring by point and cell data with color maps and legends. |
 
 ## Using the viewer

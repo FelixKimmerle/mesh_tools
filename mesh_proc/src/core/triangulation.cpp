@@ -2,6 +2,7 @@
 
 #include "cell_geometry.hpp"
 #include "field_utils.hpp"
+#include "parallel/parallel.hpp"
 
 namespace mesh_tools::proc
 {
@@ -71,26 +72,24 @@ Mesh64 triangulate(const Mesh64& mesh)
         tri_block.name = block.name;
         tri_block.element_type = elements::Triangle;
 
+        // Every quad becomes exactly two triangles, so each cell writes its own slots (parallel).
         const size_t n = num_cells(block);
-        tri_block.connectivity.reserve(n * 6);
-        std::vector<uint64_t> source_cells;
-        source_cells.reserve(n * 2);
-
-        for (uint64_t c = 0; c < n; ++c)
-        {
+        tri_block.connectivity.resize(n * 6);
+        std::vector<uint64_t> source_cells(n * 2);
+        parallel::for_each_index(n, [&](size_t c) {
             const auto nodes = cell_nodes(block, c);
             // Quad nodes are stored in prism order; the polygon loop is 0-1-3-2.
             const std::array<int64_t, 4> loop = {nodes[0], nodes[1], nodes[3], nodes[2]};
             const std::array<Eigen::Vector3d, 4> pts = {point(mesh, loop[0]), point(mesh, loop[1]),
                                                         point(mesh, loop[2]), point(mesh, loop[3])};
             const auto tris = triangulate_loop(pts);
-            for (uint8_t t = 0; t < tris.count; ++t)
+            for (uint8_t t = 0; t < 2; ++t)
             {
-                for (uint8_t k : tris.triangles[t])
-                    tri_block.connectivity.push_back(loop[k]);
-                source_cells.push_back(c);
+                for (uint8_t k = 0; k < 3; ++k)
+                    tri_block.connectivity[6 * c + 3 * t + k] = loop[tris.triangles[t][k]];
+                source_cells[2 * c + t] = c;
             }
-        }
+        });
 
         for (const auto& [name, field] : block.cell_data)
             tri_block.cell_data[name] = gather_field(field, source_cells);

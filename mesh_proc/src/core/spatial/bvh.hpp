@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-namespace mesh_tools::viewer::raytracing
+namespace mesh_tools::proc::spatial
 {
 
 // Bounding volume hierarchy over arbitrary primitives, given only their boxes.
@@ -17,7 +17,10 @@ namespace mesh_tools::viewer::raytracing
 // lines, points, other BVHs (a two-level scene BVH), ...
 //
 // Build: top-down, split at the median of the primitive centers along the
-// longest axis. Simple and robust; swap in SAH binning for faster traversal.
+// longest axis. Because median splits make the tree shape depend only on the
+// primitive counts, every subtree's node range is known in advance, so the
+// subtrees are built in parallel into one preallocated node array (same
+// result as a serial build). Swap in SAH binning for faster traversal.
 class Bvh
 {
   public:
@@ -103,11 +106,11 @@ class Bvh
     }
 
   private:
-    void build(uint32_t node, uint32_t begin, uint32_t end, std::span<const Aabb> boxes,
-               std::vector<Eigen::Vector3f>& centers, int depth);
+    struct BuildContext;
+    void build(BuildContext& ctx, uint32_t node, uint32_t free_slot, uint32_t begin, uint32_t end, int depth);
 
     std::vector<Node> m_nodes;
     std::vector<uint32_t> m_primitives;
 };
 
-} // namespace mesh_tools::viewer::raytracing
+} // namespace mesh_tools::proc::spatial

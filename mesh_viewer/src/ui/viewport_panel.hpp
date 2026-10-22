@@ -1,10 +1,12 @@
 #pragma once
 
+#include "scene/job_progress.hpp"
 #include "scene/selection.hpp"
 
 #include <Eigen/Dense>
 
 #include <optional>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -17,9 +19,10 @@ struct SceneObject;
 
 struct ViewportPanelState
 {
-    bool busy = false;             // background jobs running (shown as a hint)
-    const Scene* scene = nullptr;  // for the color legends
-    SceneObject* active = nullptr; // object the coloring toolbar acts on (may be null)
+    bool busy = false;                       // background jobs running (shown as a hint)
+    std::vector<JobProgress::Snapshot> jobs; // shown as progress bars
+    const Scene* scene = nullptr;            // for the color legends
+    SceneObject* active = nullptr;           // object the coloring toolbar acts on (may be null)
 };
 
 // A left click into the 3D view (not a drag, not on an overlay widget).
