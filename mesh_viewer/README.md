@@ -217,6 +217,21 @@ Higher-order elements (skipped while reading, with a warning), polyhedra, pickin
 hover highlight, glyphs for vector data. Polygons are read as triangles (mesh_io), so in the exploded
 view they come apart into their triangles.
 
+### Todo
+
+* **Node / cell id labels** in the 3D viewport, as a lens: inside a radius around the mouse the numbers
+  are big and solid, towards the border they get smaller / fade out.
+* **Node data of the selection**: show the node data of the selected element, grouped by the picked
+  face (the 2D convex hull element) and the volume element. Open question: how rendered triangles
+  map back to the original face types (a wedge has 2 quads): keep quads as quads in the selection or
+  split them into triangles?
+* **Rectangle selection**: left mouse drag (currently unused) spans a 2D rectangle and selects the
+  contained nodes / cells.
+* **3D glyphs for vector fields** (better than ParaView's).
+* **Exodus II** support (mesh_io).
+* **Gmsh** (`.msh`) support (mesh_io), including its node / element data.
+* **Time steps**.
+
 ### Todo: field data
 
 Field data (VTK `FieldData`: arrays of the whole dataset, any tuple count, not tied to points / cells)
