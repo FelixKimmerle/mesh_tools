@@ -2,6 +2,7 @@
 
 #include "core/geometry.hpp"
 #include "platform/paths.hpp"
+#include "render/png.hpp"
 #include "ui/dock_layout.hpp"
 #include "ui/properties_panel.hpp"
 #include "ui/scene_panel.hpp"
@@ -11,6 +12,8 @@
 
 #include <imgui.h>
 
+#include <chrono>
+#include <filesystem>
 #include <format>
 #include <string>
 
@@ -72,6 +75,12 @@ Application::Application(const ApplicationConfig& config)
 
     m_window.set_event_handler([this](const SDL_Event& e) { handle_event(e); });
 
+    m_batch_screenshot = config.screenshot;
+    m_filter_chain = config.filters;
+    m_settings.show_nodes = config.show_nodes;
+    if (config.explode)
+        m_settings.explode.toggle();
+
     for (const auto& path : config.files_to_open)
         import_file(path);
     if (config.files_to_open.empty() && config.startup_sphere)
@@ -93,6 +102,8 @@ int Application::run()
 
 void Application::handle_event(const SDL_Event& event)
 {
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12)
+        m_screenshot_requested = true;
     // ESC clears the selection first and quits on a second press, unless the user
     // is typing or ESC is meant for the file dialog.
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE && !ImGui::GetIO().WantTextInput &&
@@ -128,11 +139,12 @@ void Application::frame()
         m_fit_pending = m_scene->pending_imports() > 0;
     }
     std::erase_if(m_selection.items, [this](const SelectionItem& i) { return !m_scene->contains(i.object); });
+    advance_filter_chain(added);
 
     // Animations (delta time of the previous frame).
     const float dt = ImGui::GetIO().DeltaTime;
-    m_camera.update(dt);
-    m_settings.explode.update(dt);
+    const bool camera_moving = m_camera.update(dt);
+    const bool animating = m_settings.explode.update(dt) || camera_moving;
 
     m_imgui->begin_frame();
     draw_ui();
@@ -150,6 +162,56 @@ void Application::frame()
     m_imgui->render_platform_windows();
     if (draw_data)
         m_swapchain->present();
+    handle_screenshots(animating);
+}
+
+void Application::handle_screenshots(bool animating)
+{
+    if (m_screenshot_requested)
+    {
+        m_screenshot_requested = false;
+        const auto now = std::chrono::system_clock::now();
+        const auto dir = executable_dir() / "screenshots";
+        std::filesystem::create_directories(dir);
+        save_screenshot(
+            dir / std::format("mesh_viewer_{:%Y-%m-%d_%H-%M-%S}.png", std::chrono::floor<std::chrono::seconds>(now)));
+    }
+    if (m_batch_screenshot.empty())
+        return;
+    // A few frames after everything settled: the last results are uploaded and drawn.
+    const bool settled = !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty();
+    m_settled_frames = settled ? m_settled_frames + 1 : 0;
+    if (m_settled_frames < 5)
+        return;
+    save_screenshot(m_batch_screenshot);
+    m_window.request_close();
+}
+
+void Application::advance_filter_chain(const std::vector<ObjectId>& added)
+{
+    if (m_filter_chain.empty())
+        return;
+    if (!m_chain_input && !m_chain_filter && !added.empty())
+        m_chain_input = added.front(); // the first loaded mesh
+    if (const FilterNode* last = m_scene->find_filter(m_chain_filter))
+        m_chain_input = last->outputs.empty() ? 0 : last->outputs.front(); // 0 until it has run
+    if (!m_chain_input)
+        return;
+    m_chain_filter = m_scene->add_filter(m_filter_chain.front(), m_chain_input);
+    m_chain_input = 0;
+    m_filter_chain.erase(m_filter_chain.begin());
+    if (!m_chain_filter)
+        m_filter_chain.clear(); // unknown type (logged): stop the chain
+}
+
+void Application::save_screenshot(const std::filesystem::path& path)
+{
+    const Eigen::Vector2f size = m_renderer->size();
+    const std::vector<uint8_t> pixels = m_renderer->read_pixels();
+    if (!pixels.empty() && write_png(path, uint32_t(size.x()), uint32_t(size.y()), pixels))
+        viewer_log.info("Screenshot saved: {}", path.string());
+    else
+        viewer_log.error("Screenshot failed: {}", path.string());
 }
 
 void Application::draw_ui()

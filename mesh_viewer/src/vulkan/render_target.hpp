@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -42,6 +43,10 @@ class RenderTarget
     // Begins the render pass and sets a full-target viewport and scissor.
     void begin(VkCommandBuffer cb, const std::array<float, 4>& clear_color) const;
     void end(VkCommandBuffer cb) const;
+
+    // Copies the displayed image (after end()) to the CPU: RGBA8, rows top to bottom.
+    // Waits for the device to be idle; meant for screenshots, not per frame.
+    std::vector<uint8_t> read_pixels() const;
 
     bool valid() const
     {

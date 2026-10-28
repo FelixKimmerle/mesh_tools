@@ -17,6 +17,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -27,6 +28,15 @@ struct ApplicationConfig
     WindowConfig window;
     std::vector<std::filesystem::path> files_to_open; // e.g. from the command line
     bool startup_sphere = true;                       // show a UV sphere when nothing is opened
+
+    // Batch screenshot: once everything is loaded (and filters ran), save the 3D view
+    // to this PNG and quit. Empty: interactive.
+    std::filesystem::path screenshot;
+    bool explode = false;    // start in the exploded view
+    bool show_nodes = false; // start with nodes shown
+    // Filter types to chain on the first loaded mesh: each one gets the first
+    // output of the previous one (e.g. {"Gradient", "Glyphs"}).
+    std::vector<std::string> filters;
 };
 
 // Sets up logging for the application: terminal (default), a log file and an
@@ -66,6 +76,11 @@ class Application
     void import_file(const std::filesystem::path& path);
     // Resolves a viewport click with the configured picker and updates the selection.
     void handle_click(const ViewportClick& click);
+    // Saves the 3D view as PNG (F12: screenshots/ next to the executable).
+    void save_screenshot(const std::filesystem::path& path);
+    void handle_screenshots(bool animating);
+    // Adds the next filter of ApplicationConfig::filters once its input exists.
+    void advance_filter_chain(const std::vector<ObjectId>& added);
     Picker& active_picker();
 
     LoggingSetup m_logging;
@@ -84,8 +99,14 @@ class Application
     MenuState m_menu_state;
     MeshFileDialog m_file_dialog;
     LogPanel m_log_panel;
-    bool m_fit_pending = false;      // re-frame once newly imported meshes arrive
-    bool m_reveal_selection = false; // selection changed in the viewport: show it in the entity browser
+    bool m_fit_pending = false;               // re-frame once newly imported meshes arrive
+    bool m_reveal_selection = false;          // selection changed in the viewport: show it in the entity browser
+    std::filesystem::path m_batch_screenshot; // ApplicationConfig::screenshot
+    int m_settled_frames = 0;                 // frames without background work / animation (batch screenshot)
+    bool m_screenshot_requested = false;      // F12
+    std::vector<std::string> m_filter_chain;  // filters still to add (ApplicationConfig::filters)
+    ObjectId m_chain_input = 0;               // input of the next filter in the chain
+    ObjectId m_chain_filter = 0;              // last filter added by the chain
 };
 
 } // namespace mesh_tools::viewer

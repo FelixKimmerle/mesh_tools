@@ -36,7 +36,7 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `app/`      | `Application` (owns all subsystems, main loop), logging setup, log channels |
 | `platform/` | `Window` (SDL init, window, event pump), executable / resource paths |
 | `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image) |
-| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `MeshGeometry` (= `proc::RenderGeometry`), `GpuMesh` / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings` |
+| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `MeshGeometry` (= `proc::RenderGeometry`), `GpuMesh` / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
 | `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
@@ -45,6 +45,18 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
+
+## Command line and screenshots
+
+```
+mesh_viewer [--screenshot out.png] [--explode] [--nodes] [--size WxH] [--filter Type ...] [mesh files...]
+```
+
+`--screenshot` saves the 3D view as PNG once everything is loaded (imports, filters, exploded
+geometry, camera animations) and quits, e.g. to check rendering changes without clicking.
+`--explode` / `--nodes` start with the exploded view / nodes on. `--filter Gradient --filter Glyphs`
+chains filters on the first mesh (each on the first output of the previous one). Interactively, F12 saves the 3D
+view to `screenshots/` next to the executable.
 
 ## Logging
 
@@ -275,6 +287,10 @@ view they come apart into their triangles.
 * **Pipeline**: more filters (divergence, curl, normals, basis functions + their scaling vectors),
   multi-input filters, a *Filters* main menu, glyph legends, glyph shapes other than arrows, mesh
   outputs that share the input mesh instead of copying it (memory), picking of glyphs, scripting.
+* **Publication screenshots**: export publication-ready images for Typst / LaTeX (builds on the
+  `--screenshot` / F12 readback): chosen resolution / DPI independent of the window (offscreen
+  render at e.g. 4x), transparent or white background, vector-friendly options (PDF / SVG for
+  legends and axes, or a separate legend image), light theme colors, consistent camera presets.
 * **Exodus II** support (mesh_io).
 * **Gmsh** (`.msh`) support (mesh_io), including its node / element data.
 * **Time steps**.
