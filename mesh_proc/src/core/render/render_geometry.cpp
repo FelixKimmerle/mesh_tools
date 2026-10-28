@@ -4,6 +4,7 @@
 #include "core/triangulation.hpp"
 #include "parallel/parallel.hpp"
 
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -158,6 +159,17 @@ RenderGeometry build_render_geometry(const Mesh64& mesh, TopologyMode mode, cons
         g.blocks[b].node_count = static_cast<uint32_t>(e - i);
         i = e;
     }
+
+    // --- Mean edge length (typical element size) ---
+    double edge_sum = 0.0;
+    for (size_t i = 0; i + 1 < g.edge_vertices.size(); i += 2)
+    {
+        const auto& a = g.edge_vertices[i].position;
+        const auto& b = g.edge_vertices[i + 1].position;
+        edge_sum += std::hypot(double(a[0] - b[0]), double(a[1] - b[1]), double(a[2] - b[2]));
+    }
+    if (g.edge_vertices.size() >= 2)
+        g.mean_edge_length = static_cast<float>(edge_sum / double(g.edge_vertices.size() / 2));
 
     report(progress, "Done", 1.0f);
     return g;

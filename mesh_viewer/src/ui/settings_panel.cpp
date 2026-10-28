@@ -77,7 +77,13 @@ void draw_settings_panel(RenderSettings& s, Camera& camera, const ViewportRender
     if (max_width <= 1.0f)
         widgets::help_marker("This GPU / driver does not support wide lines (wideLines feature).");
     ImGui::BeginDisabled(!ctx.enabled_features().largePoints);
-    ImGui::SliderFloat("Node size", &s.point_size, 1.0f, 16.0f, "%.0f px");
+    ImGui::SliderFloat("Node size", &s.node_scale, 0.05f, 1.0f, "%.2f x edge");
+    widgets::item_tooltip("Node diameter relative to the mean edge length: nodes scale with zooming\n"
+                          "like the elements, up to the maximum size.");
+    ImGui::SliderFloat("Max node size", &s.node_max_size, 1.0f, 16.0f, "%.0f px");
+    ImGui::SliderFloat("Hide nodes below", &s.node_min_size, 0.0f, 8.0f, "%.1f px");
+    widgets::item_tooltip("Nodes smaller than this fade out (0: always shown), so zoomed out\n"
+                          "dense meshes are not covered by nodes.");
     ImGui::EndDisabled();
     ImGui::ColorEdit3("Surface color", s.surface_color.data(), ImGuiColorEditFlags_NoInputs);
     widgets::item_tooltip("Surface color of objects colored by \"Solid Color\"");

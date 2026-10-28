@@ -103,6 +103,7 @@ struct RenderGeometry
     std::vector<WireVertex> edge_vertices; // line list (2 vertices per edge)
     std::vector<WireVertex> node_vertices; // point list
     std::vector<BlockRange> blocks;        // one per cell block of the source mesh
+    float mean_edge_length = 0.0f;         // typical element size (node sprites scale with it)
 
     // --- Face bookkeeping (picking, highlighting, coloring) ---
     // Faces are stored sorted by (block, cell), so all faces of a cell are contiguous.

@@ -50,6 +50,7 @@ struct DrawPushConstants
                                     // w: surface color: >= 0 color map row, -1 block colors, -2 solid
     std::array<float, 4> depth; // x: projection(2,3) (z offset term), y: pull towards camera (fraction of distance),
                                 // zw: scalar range (surface): z = min, w = 1 / (max - min)
+                                //     nodes: z = node diameter in px at eye depth 1 (0: fixed size), w = fade size px
 };
 static_assert(sizeof(DrawPushConstants) <= 128);
 

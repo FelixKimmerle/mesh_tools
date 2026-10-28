@@ -10,6 +10,7 @@ layout(push_constant) uniform Push
     vec4 depth;     // x: projection(2,3), y: pull towards the camera (fraction of distance)
 } pc;
 
+layout(location = 0) in float in_alpha;
 layout(location = 0) out vec4 out_color;
 
 void main()
@@ -18,5 +19,5 @@ void main()
     vec2 d = gl_PointCoord * 2.0 - 1.0;
     if (dot(d, d) > 1.0)
         discard;
-    out_color = pc.color;
+    out_color = vec4(pc.color.rgb, pc.color.a * in_alpha);
 }

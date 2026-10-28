@@ -57,6 +57,7 @@ ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
                           .shaders(shader_path("node.vert.spv"), shader_path("node.frag.spv"))
                           .vertex_input(wire_vertex_layout())
                           .topology(VK_PRIMITIVE_TOPOLOGY_POINT_LIST)
+                          .alpha_blending(true) // fading out when small
                           .depth(true, true, VK_COMPARE_OP_LESS_OR_EQUAL)
                           .samples(samples)
                           .push_constant_size(sizeof(DrawPushConstants))
@@ -90,15 +91,15 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     m_target.begin(cb, settings.background);
     const Eigen::Vector3f light_world = -camera.forward(); // headlight
 
-    float point_size = 1.0f;
+    float node_max_size = 1.0f;
     if (m_ctx.enabled_features().largePoints)
     {
         const auto& range = m_ctx.properties().limits.pointSizeRange;
-        point_size = std::clamp(settings.point_size, range[0], range[1]);
+        node_max_size = std::clamp(settings.node_max_size, range[0], range[1]);
     }
 
     DrawPushConstants pc{};
-    pc.params = {shrink, point_size, settings.lighting ? 1.0f : 0.0f, 0.0f};
+    pc.params = {shrink, node_max_size, settings.lighting ? 1.0f : 0.0f, 0.0f};
     pc.depth = {proj(2, 3), 0.0f, 0.0f, 0.0f};
 
     auto set_object = [&](const DrawItem& item) {
@@ -152,9 +153,21 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         m_node_pipeline.bind(cb);
         pc.color = settings.node_color;
         pc.depth[1] = node_pull_to_camera; // nodes win against the edges ending in them
+        // Pixel diameter = world diameter * proj(1,1) * height / 2 / eye depth (= clip w);
+        // the shader divides depth.z by clip w.
+        const float px_per_world_at_depth_1 =
+            std::abs(proj(1, 1)) * 0.5f * static_cast<float>(m_target.extent().height);
+        pc.depth[3] = settings.node_min_size;
+        // Exploded view: every cell draws its own copy of its nodes (~20x as many on tet meshes)
+        // and the edges shrink, so the nodes shrink twice: ~half size at the default gap.
+        const float explode_factor = shrink * shrink;
         for (const auto& item : items)
         {
             set_object(item);
+            const float model_scale = item.model.topLeftCorner<3, 3>().col(0).norm();
+            const float edge = item.geometry ? item.geometry->mean_edge_length * model_scale : 0.0f;
+            // No edge length (e.g. a point cloud): fixed size, like before.
+            pc.depth[2] = edge > 0.0f ? settings.node_scale * explode_factor * edge * px_per_world_at_depth_1 : 0.0f;
             m_node_pipeline.push_constants(cb, pc);
             item.mesh->draw_nodes(cb, item.visible_blocks);
         }

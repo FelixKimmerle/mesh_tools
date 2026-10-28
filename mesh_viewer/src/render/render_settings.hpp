@@ -64,8 +64,13 @@ struct RenderSettings
 
     ExplodeControl explode;
 
-    float point_size = 6.0f; // px
-    float edge_width = 1.0f; // px (needs the wideLines device feature for > 1)
+    // Nodes are sized in world space (a fraction of the mean edge length), so they
+    // scale with zooming like the elements; clamped to node_max_size and faded out below
+    // node_min_size so dense meshes don't drown in nodes when zoomed out.
+    float node_scale = 0.25f;   // node diameter / mean edge length
+    float node_max_size = 8.0f; // px, upper limit of the node size
+    float node_min_size = 2.0f; // px, nodes smaller than this fade out
+    float edge_width = 1.0f;    // px (needs the wideLines device feature for > 1)
 
     std::array<float, 4> background = {0.05f, 0.05f, 0.05f, 1.0f};
     std::array<float, 4> surface_color = {0.80f, 0.80f, 0.82f, 1.0f}; // "Solid Color" coloring
