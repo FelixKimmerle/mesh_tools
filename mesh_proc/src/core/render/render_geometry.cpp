@@ -21,6 +21,21 @@ template <typename T> void sort_by_block(std::vector<T>& items)
         std::stable_sort(items.begin(), items.end(), by_block);
 }
 
+// Calls fn(block, first, end) for every run [first, end) of items 0 .. count-1 that
+// belong to the same block (items are grouped by block).
+template <typename BlockOf, typename Fn> void for_each_block_run(size_t count, BlockOf&& block_of, Fn&& fn)
+{
+    for (size_t first = 0; first < count;)
+    {
+        const uint32_t block = block_of(first);
+        size_t end = first;
+        while (end < count && block_of(end) == block)
+            ++end;
+        fn(block, first, end);
+        first = end;
+    }
+}
+
 } // namespace
 
 RenderGeometry build_render_geometry(const Mesh64& mesh, TopologyMode mode, const Eigen::Vector3d& origin,
@@ -112,16 +127,12 @@ RenderGeometry build_render_geometry(const Mesh64& mesh, TopologyMode mode, cons
         1024);
 
     // Block ranges: faces are grouped by block.
-    for (size_t f = 0; f < num_faces;)
-    {
-        const uint32_t b = g.face_cells[f].block;
-        size_t e = f;
-        while (e < num_faces && g.face_cells[e].block == b)
-            ++e;
-        g.blocks[b].first_index = static_cast<uint32_t>(index_offset[f]);
-        g.blocks[b].index_count = static_cast<uint32_t>(index_offset[e] - index_offset[f]);
-        f = e;
-    }
+    for_each_block_run(
+        num_faces, [&](size_t f) { return g.face_cells[f].block; },
+        [&](uint32_t b, size_t first, size_t end) {
+            g.blocks[b].first_index = static_cast<uint32_t>(index_offset[first]);
+            g.blocks[b].index_count = static_cast<uint32_t>(index_offset[end] - index_offset[first]);
+        });
 
     // --- Edges ---
     report(progress, "Edges and nodes", 0.85f);
@@ -132,16 +143,12 @@ RenderGeometry build_render_geometry(const Mesh64& mesh, TopologyMode mode, cons
         g.edge_vertices[2 * i] = {to_float(point(mesh, e.nodes[0])), c};
         g.edge_vertices[2 * i + 1] = {to_float(point(mesh, e.nodes[1])), c};
     });
-    for (size_t i = 0; i < topo.edges.size();)
-    {
-        const uint32_t b = topo.edges[i].cell.block;
-        size_t e = i;
-        while (e < topo.edges.size() && topo.edges[e].cell.block == b)
-            ++e;
-        g.blocks[b].first_edge_vertex = static_cast<uint32_t>(2 * i);
-        g.blocks[b].edge_vertex_count = static_cast<uint32_t>(2 * (e - i));
-        i = e;
-    }
+    for_each_block_run(
+        topo.edges.size(), [&](size_t i) { return topo.edges[i].cell.block; },
+        [&](uint32_t b, size_t first, size_t end) {
+            g.blocks[b].first_edge_vertex = static_cast<uint32_t>(2 * first);
+            g.blocks[b].edge_vertex_count = static_cast<uint32_t>(2 * (end - first));
+        });
 
     // --- Nodes ---
     g.node_vertices.resize(topo.nodes.size());
@@ -149,16 +156,12 @@ RenderGeometry build_render_geometry(const Mesh64& mesh, TopologyMode mode, cons
         const Node& n = topo.nodes[i];
         g.node_vertices[i] = {to_float(point(mesh, n.node)), to_float(center_of(n.cell))};
     });
-    for (size_t i = 0; i < topo.nodes.size();)
-    {
-        const uint32_t b = topo.nodes[i].cell.block;
-        size_t e = i;
-        while (e < topo.nodes.size() && topo.nodes[e].cell.block == b)
-            ++e;
-        g.blocks[b].first_node = static_cast<uint32_t>(i);
-        g.blocks[b].node_count = static_cast<uint32_t>(e - i);
-        i = e;
-    }
+    for_each_block_run(
+        topo.nodes.size(), [&](size_t i) { return topo.nodes[i].cell.block; },
+        [&](uint32_t b, size_t first, size_t end) {
+            g.blocks[b].first_node = static_cast<uint32_t>(first);
+            g.blocks[b].node_count = static_cast<uint32_t>(end - first);
+        });
 
     // --- Mean edge length (typical element size) ---
     double edge_sum = 0.0;

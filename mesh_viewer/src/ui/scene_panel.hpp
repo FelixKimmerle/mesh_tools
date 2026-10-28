@@ -3,19 +3,37 @@
 #include "scene/scene.hpp"
 
 #include <array>
-
 #include <optional>
+#include <string>
 
 namespace mesh_tools::viewer
 {
 
 struct ScenePanelActions
 {
-    std::optional<ObjectId> remove;
-    std::optional<ObjectId> focus; // frame this object in the viewport
+    std::optional<ObjectId> remove; // with everything depending on it
+    std::optional<ObjectId> focus;  // frame this object in the viewport
+    struct AddFilter
+    {
+        std::string type;
+        ObjectId input = 0;
+    };
+    std::optional<AddFilter> add_filter;
 };
 
-// Entity browser: one tree node per mesh, its cell blocks as children.
+// Entity browser: the pipeline as a tree. Each data object (mesh, glyph set)
+// shows its cell blocks and the filters fed by it; each filter shows its
+// outputs, which again show their filters:
+//
+//   heart.vtu                      (mesh, loaded)
+//     Tetrahedron_block            (cell block)
+//     [f] Gradient 1  <- heart.vtu (filter, with its input)
+//       Gradient 1/mesh            (output data)
+//         [f] Glyphs 1 <- Gradient 1/mesh
+//           Glyphs 1/glyphs
+//
+// Right click on a data object: add a filter. Every row is selectable and
+// shows its settings in the Properties panel.
 // Click selects (shown in the Properties panel), the eye column toggles visibility.
 // A selected cell highlights its cell block row (no rows per cell).
 // `reveal`: the selection changed elsewhere (viewport click) - open its tree

@@ -8,9 +8,11 @@
 namespace mesh_tools::viewer
 {
 
+// Id of a scene item: mesh, glyph set or filter (one id space, never reused).
 using ObjectId = uint64_t;
 
-// One selected thing: a whole object, one of its cell blocks, or one cell.
+// One selected thing: a whole scene item (mesh, glyph set, filter), or a cell
+// block / cell of a mesh.
 struct SelectionItem
 {
     enum class Kind

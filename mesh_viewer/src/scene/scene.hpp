@@ -1,11 +1,13 @@
 #pragma once
 
-#include "coloring.hpp"
+#include "glyph_object.hpp"
 #include "job_progress.hpp"
-#include "mesh_loader.hpp"
+#include "pipeline/filter.hpp"
+#include "prepared_mesh.hpp"
 #include "render/gpu_mesh.hpp"
 #include "render/mesh_geometry.hpp"
 #include "render/viewport_renderer.hpp"
+#include "scene_object.hpp"
 #include "selection.hpp"
 
 #include <Eigen/Dense>
@@ -16,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -24,71 +27,8 @@ namespace mesh_tools::viewer
 class VulkanContext;
 struct RenderSettings;
 
-// CPU and GPU copy of one renderable geometry. The CPU copy is kept for
-// picking (ray tracing) and for looking up cells / faces.
-struct GeometrySet
-{
-    std::shared_ptr<const MeshGeometry> cpu;
-    std::unique_ptr<GpuMesh> gpu;
-    std::optional<ColorBy> scalars_for; // what the GPU scalars currently hold
-
-    explicit operator bool() const
-    {
-        return cpu && gpu;
-    }
-};
-
-// One mesh in the scene: the source mesh (kept for topology-dependent
-// features), its summary and its GPU representations.
-struct SceneObject
-{
-    ObjectId id = 0; // unique within the scene, stable while the object exists
-    std::string name;
-    std::filesystem::path source; // empty for generated meshes
-    std::shared_ptr<const proc::Mesh64> mesh;
-    MeshInfo info;
-    bool visible = true;
-    std::vector<uint8_t> block_visible; // one flag per cell block
-    ColorBy color;                      // solid by default; see set_color_by()
-
-    // Geometry is stored relative to `origin`; `model` places it in the world.
-    Eigen::Vector3d origin = Eigen::Vector3d::Zero();
-    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
-
-    // Outer surface, always present.
-    GeometrySet boundary;
-    // Every cell separately (exploded view). Prefetched in the background right
-    // after the import (with its BVH), so it is usually ready on first use.
-    GeometrySet cells;
-    std::future<MeshGeometry> pending_cells;
-    std::shared_ptr<JobProgress> cells_progress;
-
-    // Highlight geometry of selected cells (all their faces) and selected blocks
-    // (their own outer surface), so the outline shows them completely ("x-ray")
-    // although the displayed surface only has the outer faces of the mesh.
-    struct SelectionGeometry
-    {
-        std::vector<SelectionItem> key; // the items it was built for
-        GeometrySet geometry;
-    };
-    SelectionGeometry selected_cells;
-    SelectionGeometry selected_blocks;
-
-    // The geometry currently drawn (per-cell geometry once ready in the exploded view).
-    const GeometrySet& displayed(const RenderSettings& settings) const;
-
-    // Colors by a field (or solid with nullopt association) and rescales the
-    // range to the data. GPU scalars are updated by Scene::update().
-    void set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component);
-    // Solid color (false) or one color per cell block (true), no field.
-    void set_solid_coloring(bool block_colors);
-
-    // World-space bounding sphere.
-    Eigen::Vector3f world_center() const;
-    float world_radius() const;
-};
-
-// The set of loaded meshes plus the background jobs that load / prepare them.
+// The set of loaded meshes plus the background jobs that load / prepare them,
+// and the processing pipeline (filters and their outputs, see pipeline/filter.hpp).
 //
 // Heavy work (file reading, topology extraction, triangulation) runs on worker
 // threads; update() picks up finished jobs and uploads them on the main thread.
@@ -108,11 +48,40 @@ class Scene
     // Returns the ids of objects added this call (e.g. to select / frame them).
     std::vector<ObjectId> update(const RenderSettings& settings);
 
+    // Removes a mesh, glyph set or filter together with everything depending on it
+    // (filters using it as input, their outputs, ...).
     void remove(ObjectId id);
     void clear();
+    // `id` plus everything that depends on it (what remove(id) removes).
+    std::vector<ObjectId> dependents(ObjectId id) const;
 
     SceneObject* find(ObjectId id);
     const SceneObject* find(ObjectId id) const;
+    GlyphObject* find_glyphs(ObjectId id);
+    const GlyphObject* find_glyphs(ObjectId id) const;
+    FilterNode* find_filter(ObjectId id);
+    const FilterNode* find_filter(ObjectId id) const;
+    bool contains(ObjectId id) const;
+    // Name of a mesh, glyph set or filter ("?" if unknown).
+    std::string name_of(ObjectId id) const;
+
+    // --- Pipeline ---
+    // Adds a filter of a registered type (filter_types()) with `input` on its first port.
+    // It runs in the background from the next update(). Returns its id (0 if the type is unknown).
+    ObjectId add_filter(std::string_view type, ObjectId input);
+    // Connects input `port` of a filter to a data object (no cycles: not to its own downstream).
+    bool connect(ObjectId filter, size_t port, ObjectId data);
+    // Renames a filter and its outputs ("<filter>/<port>").
+    void rename_filter(ObjectId filter, std::string name);
+    // Marks a filter's parameters as changed: it re-runs.
+    void touch(ObjectId filter);
+    // A data object as filter input (nullopt if it does not exist).
+    std::optional<InputData> input_data(ObjectId id) const;
+    // All data objects of a kind (ids), for input selection.
+    std::vector<ObjectId> data_objects(DataKind kind) const;
+    std::vector<InputData> filter_inputs(const FilterNode& node) const;
+
+    std::vector<GlyphDrawItem> glyph_draw_items() const;
 
     std::vector<DrawItem> draw_items(const RenderSettings& settings) const;
     // Triangles to highlight for the current selection (builds / caches the
@@ -126,6 +95,14 @@ class Scene
     {
         return m_objects;
     }
+    const std::vector<std::unique_ptr<GlyphObject>>& glyph_objects() const
+    {
+        return m_glyphs;
+    }
+    const std::vector<std::unique_ptr<FilterNode>>& filters() const
+    {
+        return m_filters;
+    }
     size_t pending_imports() const
     {
         return m_imports.size();
@@ -135,29 +112,23 @@ class Scene
     std::vector<JobProgress::Snapshot> jobs() const;
 
   private:
-    struct ImportResult
-    {
-        std::string name;
-        std::filesystem::path source;
-        std::shared_ptr<const proc::Mesh64> mesh;
-        MeshInfo info;
-        Eigen::Vector3d origin;
-        MeshGeometry boundary;
-    };
-
-    static ImportResult prepare(std::string name, std::filesystem::path source, proc::Mesh64 mesh,
-                                JobProgress* progress = nullptr);
-    SceneObject& add_prepared(ImportResult&& result);
+    std::unique_ptr<SceneObject> make_object(PreparedMesh&& prepared);
+    SceneObject& add_prepared(PreparedMesh&& prepared, bool prefetch_cells = true);
     void start_cell_geometry(SceneObject& obj);
+    void update_filters();
+    void apply_outputs(FilterNode& node, std::vector<OutputData> outputs);
+    uint64_t version_of(ObjectId id) const;
 
     struct ImportJob
     {
-        std::future<ImportResult> result;
+        std::future<PreparedMesh> result;
         std::shared_ptr<JobProgress> progress;
     };
 
     const VulkanContext& m_ctx;
     std::vector<std::unique_ptr<SceneObject>> m_objects;
+    std::vector<std::unique_ptr<GlyphObject>> m_glyphs;
+    std::vector<std::unique_ptr<FilterNode>> m_filters;
     std::vector<ImportJob> m_imports;
     ObjectId m_next_id = 1;
 };

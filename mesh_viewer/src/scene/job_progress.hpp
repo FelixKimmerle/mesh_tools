@@ -1,6 +1,7 @@
 #pragma once
 
-#include <atomic>
+#include <chrono>
+#include <future>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -43,5 +44,11 @@ class JobProgress
     std::string m_stage = "Waiting";
     float m_fraction = -1.0f;
 };
+
+// True once a background job (std::async) has its result; false for an empty future.
+template <typename T> bool is_ready(const std::future<T>& f)
+{
+    return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
 
 } // namespace mesh_tools::viewer

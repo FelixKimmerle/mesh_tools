@@ -2,6 +2,7 @@
 
 #include "app/viewer_log.hpp"
 #include "core/subset.hpp"
+#include "mesh_loader.hpp"
 #include "render/render_settings.hpp"
 #include "vulkan/context.hpp"
 
@@ -11,54 +12,6 @@
 
 namespace mesh_tools::viewer
 {
-
-namespace
-{
-template <typename T> bool is_ready(const std::future<T>& f)
-{
-    return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-}
-} // namespace
-
-// =============================================================================
-// SceneObject
-// =============================================================================
-
-const GeometrySet& SceneObject::displayed(const RenderSettings& settings) const
-{
-    // Until the per-cell geometry is ready, the boundary is shrunk instead
-    // (its faces carry their owning cell centers, so this is a good preview).
-    return settings.exploded() && cells ? cells : boundary;
-}
-
-void SceneObject::set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component)
-{
-    color.association = association;
-    color.block_colors = false;
-    color.field = association ? field : std::string();
-    color.component = component;
-    color.complex_part = ComplexPart::Magnitude;
-    color.range = association ? data_range(*mesh, color) : ValueRange{};
-}
-
-void SceneObject::set_solid_coloring(bool block_colors)
-{
-    set_color_by(std::nullopt, {}, magnitude_component);
-    color.block_colors = block_colors;
-}
-
-Eigen::Vector3f SceneObject::world_center() const
-{
-    const Eigen::Vector3d local =
-        info.bounds.valid() ? Eigen::Vector3d(info.bounds.center() - origin) : Eigen::Vector3d::Zero();
-    const Eigen::Vector4f p = model * Eigen::Vector4f(float(local.x()), float(local.y()), float(local.z()), 1.0f);
-    return p.head<3>();
-}
-
-float SceneObject::world_radius() const
-{
-    return info.bounds.valid() ? float(info.bounds.radius()) : 0.0f;
-}
 
 // =============================================================================
 // Scene
@@ -74,46 +27,6 @@ Scene::~Scene()
     m_ctx.wait_idle();
 }
 
-namespace
-{
-
-// Maps the progress of a sub-step onto [lo, hi] of the whole job.
-proc::ProgressFn sub_progress(JobProgress* progress, float lo, float hi)
-{
-    if (!progress)
-        return {};
-    return [=](std::string_view stage, float f) { progress->set(stage, lo + (hi - lo) * f); };
-}
-
-// Render geometry plus its ray tracing BVH (prebuilt so the first pick is instant).
-MeshGeometry build_geometry_with_bvh(const proc::Mesh64& mesh, proc::TopologyMode mode, const Eigen::Vector3d& origin,
-                                     JobProgress* progress, float lo, float hi)
-{
-    const float split = lo + 0.8f * (hi - lo);
-    MeshGeometry g = proc::build_render_geometry(mesh, mode, origin, sub_progress(progress, lo, split));
-    if (progress)
-        progress->set("Building ray tracing BVH", split);
-    g.bvh = proc::build_surface_bvh(g);
-    return g;
-}
-
-} // namespace
-
-Scene::ImportResult Scene::prepare(std::string name, std::filesystem::path source, proc::Mesh64 mesh,
-                                   JobProgress* progress)
-{
-    ImportResult r;
-    r.name = std::move(name);
-    r.source = std::move(source);
-    if (progress)
-        progress->set("Data ranges", 0.30f);
-    r.info = describe_mesh(mesh);
-    r.origin = r.info.bounds.valid() ? r.info.bounds.center() : Eigen::Vector3d::Zero();
-    r.boundary = build_geometry_with_bvh(mesh, proc::TopologyMode::Boundary, r.origin, progress, 0.35f, 1.0f);
-    r.mesh = std::make_shared<const proc::Mesh64>(std::move(mesh));
-    return r;
-}
-
 void Scene::import_file(const std::filesystem::path& path)
 {
     viewer_log.info("Loading {} ...", path.string());
@@ -127,7 +40,7 @@ void Scene::import_file(const std::filesystem::path& path)
         progress->set("Reading file", -1.0f); // mesh_io has no progress callback: unknown
         proc::Mesh64 mesh = load_mesh_file(path);
         const auto t1 = clock::now();
-        ImportResult r = prepare(path.filename().string(), path, std::move(mesh), progress.get());
+        PreparedMesh r = prepare_mesh(path.filename().string(), path, std::move(mesh), progress.get());
         const auto t2 = clock::now();
         viewer_log.info("{}: read in {:.0f} ms, surface + BVH in {:.0f} ms", r.name, ms(t0, t1), ms(t1, t2));
         return r;
@@ -137,13 +50,13 @@ void Scene::import_file(const std::filesystem::path& path)
 
 SceneObject& Scene::add_mesh(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& offset)
 {
-    SceneObject& obj = add_prepared(prepare(std::move(name), {}, std::move(mesh)));
+    SceneObject& obj = add_prepared(prepare_mesh(std::move(name), {}, std::move(mesh)));
     const Eigen::Vector3d t = obj.origin + offset;
     obj.model.block<3, 1>(0, 3) = Eigen::Vector3f(float(t.x()), float(t.y()), float(t.z()));
     return obj;
 }
 
-SceneObject& Scene::add_prepared(ImportResult&& r)
+std::unique_ptr<SceneObject> Scene::make_object(PreparedMesh&& r)
 {
     auto obj = std::make_unique<SceneObject>();
     obj->id = m_next_id++;
@@ -157,6 +70,13 @@ SceneObject& Scene::add_prepared(ImportResult&& r)
     auto boundary_cpu = std::make_shared<const MeshGeometry>(std::move(r.boundary));
     obj->boundary.gpu = std::make_unique<GpuMesh>(m_ctx, *boundary_cpu);
     obj->boundary.cpu = std::move(boundary_cpu);
+    obj->reusable_cells = std::move(r.cells);
+    return obj;
+}
+
+SceneObject& Scene::add_prepared(PreparedMesh&& r, bool prefetch_cells)
+{
+    std::unique_ptr<SceneObject> obj = make_object(std::move(r));
 
     for (const auto& block : obj->info.blocks)
         if (!block.supported)
@@ -168,7 +88,8 @@ SceneObject& Scene::add_prepared(ImportResult&& r)
                     obj->boundary.gpu->triangle_count(), obj->boundary.gpu->edge_count());
 
     m_objects.push_back(std::move(obj));
-    start_cell_geometry(*m_objects.back()); // prefetch: likely ready before the exploded view is used
+    if (prefetch_cells && !m_objects.back()->reusable_cells)
+        start_cell_geometry(*m_objects.back()); // prefetch: likely ready before the exploded view is used
     return *m_objects.back();
 }
 
@@ -176,6 +97,13 @@ void Scene::start_cell_geometry(SceneObject& obj)
 {
     if (obj.cells || obj.pending_cells.valid())
         return;
+    if (obj.reusable_cells)
+    {
+        // Same topology as the input of the filter that made it: upload the input's geometry.
+        obj.cells.gpu = std::make_unique<GpuMesh>(m_ctx, *obj.reusable_cells);
+        obj.cells.cpu = obj.reusable_cells;
+        return;
+    }
     obj.cells_progress = std::make_shared<JobProgress>("Exploded view: " + obj.name);
     obj.pending_cells = std::async(
         std::launch::async, [mesh = obj.mesh, origin = obj.origin, name = obj.name, progress = obj.cells_progress] {
@@ -211,6 +139,8 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
         }
         it = m_imports.erase(it);
     }
+
+    update_filters();
 
     for (auto& obj : m_objects)
     {
@@ -251,6 +181,9 @@ std::vector<JobProgress::Snapshot> Scene::jobs() const
     for (const auto& obj : m_objects)
         if (obj->pending_cells.valid() && obj->cells_progress)
             result.push_back(obj->cells_progress->snapshot());
+    for (const auto& node : m_filters)
+        if (node->running() && node->progress)
+            result.push_back(node->progress->snapshot());
     return result;
 }
 
@@ -260,6 +193,9 @@ bool Scene::busy() const
         return true;
     for (const auto& obj : m_objects)
         if (obj->pending_cells.valid())
+            return true;
+    for (const auto& node : m_filters)
+        if (node->running())
             return true;
     return false;
 }
@@ -282,13 +218,25 @@ const SceneObject* Scene::find(ObjectId id) const
 
 void Scene::remove(ObjectId id)
 {
+    const std::vector<ObjectId> doomed = dependents(id);
+    auto is_doomed = [&](ObjectId x) { return std::find(doomed.begin(), doomed.end(), x) != doomed.end(); };
     m_ctx.wait_idle(); // buffers may still be used by frames in flight
-    std::erase_if(m_objects, [id](const auto& obj) { return obj->id == id; });
+    for (auto& node : m_filters)
+        if (is_doomed(node->id) && node->running())
+            node->job.wait(); // a job holds shared data only, but let it end before its node goes
+    std::erase_if(m_objects, [&](const auto& obj) { return is_doomed(obj->id); });
+    std::erase_if(m_glyphs, [&](const auto& g) { return is_doomed(g->id); });
+    std::erase_if(m_filters, [&](const auto& f) { return is_doomed(f->id); });
 }
 
 void Scene::clear()
 {
     m_ctx.wait_idle();
+    for (auto& node : m_filters)
+        if (node->running())
+            node->job.wait();
+    m_filters.clear();
+    m_glyphs.clear();
     m_objects.clear();
 }
 

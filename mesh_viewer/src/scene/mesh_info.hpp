@@ -1,0 +1,57 @@
+#pragma once
+
+#include "core/cell_geometry.hpp"
+#include "core/mesh_types.hpp"
+#include "field_values.hpp"
+
+#include <string>
+#include <vector>
+
+namespace mesh_tools::viewer
+{
+
+// Summary of a data array for the UI.
+struct FieldInfo
+{
+    std::string name;
+    std::string type; // "Float64", "Int32", "Complex128", ...
+    size_t components = 1;
+    size_t tuples = 0;
+    bool complex = false;
+    FieldRanges ranges; // per component + magnitude (complex: of |z|)
+};
+
+// Summary of a mesh for the UI.
+struct MeshInfo
+{
+    struct Block
+    {
+        std::string name;
+        std::string element_type;
+        size_t num_cells = 0;
+        bool supported = true; // false: not rendered (e.g. higher-order elements)
+        std::vector<FieldInfo> cell_fields;
+    };
+
+    size_t num_points = 0;
+    size_t num_cells = 0;
+    std::vector<Block> blocks;
+    std::vector<FieldInfo> point_fields;
+    std::vector<FieldInfo> cell_fields; // union over the blocks (ranges merged)
+    std::vector<FieldInfo> field_data;
+
+    const FieldInfo* find_field(bool point_data, const std::string& name) const
+    {
+        for (const auto& f : point_data ? point_fields : cell_fields)
+            if (f.name == name)
+                return &f;
+        return nullptr;
+    }
+    proc::Aabb bounds;
+};
+
+// Summary of a mesh: sizes, blocks, data arrays with their ranges, bounds.
+// Reads every value once (ranges), so run it on a worker thread for big meshes.
+MeshInfo describe_mesh(const proc::Mesh64& mesh);
+
+} // namespace mesh_tools::viewer

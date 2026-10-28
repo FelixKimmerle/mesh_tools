@@ -1,11 +1,13 @@
 #include "field_values.hpp"
 
+#include <limits>
+
 #include <cmath>
 #include <complex>
 #include <type_traits>
 #include <variant>
 
-namespace mesh_tools::viewer
+namespace mesh_tools::proc
 {
 
 void ValueRange::add(double v)
@@ -152,4 +154,4 @@ FieldRanges compute_ranges(const Field& field)
     return r;
 }
 
-} // namespace mesh_tools::viewer
+} // namespace mesh_tools::proc

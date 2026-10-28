@@ -1,8 +1,8 @@
 #include "core/geometry.hpp"
 #include "formats/io_vtu.hpp"
 #include "tests.hpp"
-#include <chrono>
 #include <Eigen/Geometry>
+#include <chrono>
 #include <filesystem>
 
 // Scratch files written by the tests go to <repository>/tmp/mesh_proc_test (ignored by
@@ -18,10 +18,12 @@ int main()
 {
     if (mesh_tools::test::run_topology_tests() != 0)
         return 1;
+    if (mesh_tools::test::run_filter_tests() != 0)
+        return 1;
 
     int sub = 10;
     std::chrono::high_resolution_clock::time_point start = std::chrono::high_resolution_clock::now();
-    //mesh_tools::Mesh<uint64_t, double> sphere = generate_uv_sphere(sub, sub / 2 + 2);
+    // mesh_tools::Mesh<uint64_t, double> sphere = generate_uv_sphere(sub, sub / 2 + 2);
     mesh_tools::Mesh<uint64_t, double> sphere = generate_uv_sphere(sub * 2, sub);
     std::chrono::high_resolution_clock::time_point end = std::chrono::high_resolution_clock::now();
     std::chrono::duration<double> elapsed = end - start;

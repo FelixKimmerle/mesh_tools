@@ -2,6 +2,7 @@
 
 #include "camera.hpp"
 #include "color_map_texture.hpp"
+#include "glyph_renderer.hpp"
 #include "mesh_geometry.hpp"
 #include "render_settings.hpp"
 #include "scene/selection.hpp"
@@ -43,10 +44,13 @@ struct DrawItem
 
 // Renders the 3D scene into an offscreen RenderTarget that the UI shows as an image.
 //
-// To add a new kind of geometry (e.g. glyphs, clipping planes, a grid):
-//   1. add a vertex format in render/vertex_formats.hpp and its shaders in shaders/
-//   2. build a Pipeline for it in the constructor (PipelineBuilder)
-//   3. record its draw calls in record()
+// Draw order: opaque surfaces, edges, nodes, glyphs, transparent surfaces,
+// selection highlight.
+//
+// To add a new kind of geometry (e.g. clipping planes, a grid): write a small
+// renderer class like GlyphRenderer (vertex layout, shaders in shaders/, a
+// Pipeline built with PipelineBuilder, a record() method), own it here and call
+// its record() from record() at the right place in the draw order.
 class ViewportRenderer
 {
   public:
@@ -61,7 +65,8 @@ class ViewportRenderer
     // Records the viewport render pass. Call before the swapchain / ImGui pass.
     // `highlight`: selected triangles (see Scene::highlight_items), may be empty.
     void record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
-                std::span<const HighlightItem> highlight, const RenderSettings& settings) const;
+                std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
+                const RenderSettings& settings) const;
 
     ImTextureID texture_id() const
     {
@@ -92,6 +97,7 @@ class ViewportRenderer
     Pipeline m_surface_blend_pipeline; // transparent surfaces (opacity < 1)
     Pipeline m_edge_pipeline;
     Pipeline m_node_pipeline;
+    GlyphRenderer m_glyphs;
     SelectionRenderer m_selection;
 };
 

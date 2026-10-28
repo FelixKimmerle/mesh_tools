@@ -127,7 +127,7 @@ void Application::frame()
         m_camera.fit();
         m_fit_pending = m_scene->pending_imports() > 0;
     }
-    std::erase_if(m_selection.items, [this](const SelectionItem& i) { return !m_scene->find(i.object); });
+    std::erase_if(m_selection.items, [this](const SelectionItem& i) { return !m_scene->contains(i.object); });
 
     // Animations (delta time of the previous frame).
     const float dt = ImGui::GetIO().DeltaTime;
@@ -141,9 +141,11 @@ void Application::frame()
     if (draw_data)
     {
         const std::vector<DrawItem> items = m_scene->draw_items(m_settings);
+        const std::vector<GlyphDrawItem> glyphs = m_scene->glyph_draw_items();
         const std::vector<HighlightItem> highlight = m_scene->highlight_items(m_selection, m_settings);
-        m_swapchain->render(
-            draw_data, [&](VkCommandBuffer cb) { m_renderer->record(cb, m_camera, items, highlight, m_settings); });
+        m_swapchain->render(draw_data, [&](VkCommandBuffer cb) {
+            m_renderer->record(cb, m_camera, items, glyphs, highlight, m_settings);
+        });
     }
     m_imgui->render_platform_windows();
     if (draw_data)
@@ -201,8 +203,15 @@ void Application::draw_ui()
         focus_object(*scene_actions.focus);
     if (scene_actions.remove)
     {
-        m_selection.remove_object(*scene_actions.remove);
+        for (ObjectId id : m_scene->dependents(*scene_actions.remove))
+            m_selection.remove_object(id);
         m_scene->remove(*scene_actions.remove);
+    }
+    if (scene_actions.add_filter)
+    {
+        const ObjectId id = m_scene->add_filter(scene_actions.add_filter->type, scene_actions.add_filter->input);
+        if (id)
+            m_selection.set(SelectionItem::make_object(id)); // show its parameters
     }
 }
 

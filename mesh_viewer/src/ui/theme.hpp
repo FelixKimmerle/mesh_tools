@@ -14,4 +14,9 @@ void apply_glass_cockpit_theme();
 // a dark cyan that keeps white text readable.
 ImVec4 toggle_on_color();
 
+// Text of errors (failed filters, ...).
+ImVec4 error_text_color();
+// Text of links to other items (click selects them).
+ImVec4 link_text_color();
+
 } // namespace mesh_tools::viewer

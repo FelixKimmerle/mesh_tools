@@ -10,6 +10,16 @@ ImVec4 toggle_on_color()
     return ImVec4(0.00f, 0.38f, 0.42f, 1.00f);
 }
 
+ImVec4 error_text_color()
+{
+    return ImVec4(1.00f, 0.45f, 0.40f, 1.00f);
+}
+
+ImVec4 link_text_color()
+{
+    return ImVec4(0.55f, 0.75f, 1.00f, 1.00f);
+}
+
 void apply_glass_cockpit_theme()
 {
     ImGuiStyle& style = ImGui::GetStyle();

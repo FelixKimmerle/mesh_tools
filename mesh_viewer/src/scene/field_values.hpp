@@ -1,61 +1,20 @@
 #pragma once
 
-#include "core/mesh_types.hpp"
-
-#include <cstddef>
-#include <limits>
-#include <vector>
+#include "core/field_values.hpp"
 
 namespace mesh_tools::viewer
 {
 
-// Range of the finite values seen; NaN / inf are counted separately.
-struct ValueRange
-{
-    double min = std::numeric_limits<double>::infinity();
-    double max = -std::numeric_limits<double>::infinity();
-    size_t non_finite = 0;
-
-    void add(double v);
-    void merge(const ValueRange& other);
-    bool valid() const
-    {
-        return min <= max;
-    }
-};
-
-// How a complex value becomes a real number (applied per component).
-enum class ComplexPart
-{
-    Magnitude, // |z|
-    Real,
-    Imaginary,
-    Phase, // arg(z) in radians
-};
-const char* to_string(ComplexPart part);
-
-// Component index meaning "L2 norm over all components" (like ParaView's "Magnitude").
-inline constexpr int magnitude_component = -1;
-
-size_t num_tuples(const Field& field);
-bool is_complex(const Field& field);
-
-// One real value of tuple `tuple`: a component (0 ... n-1) or the magnitude
-// (for single-component fields the value itself).
-// Complex values are reduced with `part` first. Out of range -> NaN.
-double field_value(const Field& field, size_t tuple, int component, ComplexPart part = ComplexPart::Magnitude);
-
-// Range of one component (or the magnitude) over all tuples.
-ValueRange field_range(const Field& field, int component, ComplexPart part = ComplexPart::Magnitude);
-
-// Ranges of every component plus the magnitude (complex values: of |z|).
-struct FieldRanges
-{
-    std::vector<ValueRange> components;
-    ValueRange magnitude;
-
-    void merge(const FieldRanges& other);
-};
-FieldRanges compute_ranges(const Field& field);
+// Reading values out of data arrays (components, magnitudes, complex parts,
+// ranges) is shared with the mesh_proc filters, so it lives there.
+using proc::ComplexPart;
+using proc::compute_ranges;
+using proc::field_range;
+using proc::field_value;
+using proc::FieldRanges;
+using proc::is_complex;
+using proc::magnitude_component;
+using proc::num_tuples;
+using proc::ValueRange;
 
 } // namespace mesh_tools::viewer

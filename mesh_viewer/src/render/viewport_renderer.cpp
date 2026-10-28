@@ -17,10 +17,12 @@ namespace
 // cover parts of the round node sprite; surfaces in front of a node are always
 // much further away than 0.1 % of the viewing distance.
 constexpr float node_pull_to_camera = 1e-3f;
+
 } // namespace
 
 ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
-    : m_ctx(ctx), m_target(ctx), m_color_maps(ctx), m_selection(ctx, m_target.render_pass(), m_target.samples())
+    : m_ctx(ctx), m_target(ctx), m_color_maps(ctx), m_selection(ctx, m_target.render_pass(), m_target.samples()),
+      m_glyphs(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout())
 {
     const VkRenderPass pass = m_target.render_pass();
     const VkSampleCountFlagBits samples = m_target.samples();
@@ -76,7 +78,8 @@ void ViewportRenderer::resize(uint32_t width, uint32_t height)
 }
 
 void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
-                              std::span<const HighlightItem> highlight, const RenderSettings& settings) const
+                              std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
+                              const RenderSettings& settings) const
 {
     if (!m_target.valid())
         return;
@@ -182,6 +185,7 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         draw_edges();
     if (settings.show_nodes)
         draw_nodes();
+    m_glyphs.record(cb, view_proj, light_world, settings.lighting, m_color_maps.set(), glyphs);
     if (settings.show_surface && transparent)
         draw_surfaces();
 

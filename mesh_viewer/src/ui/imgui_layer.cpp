@@ -9,8 +9,8 @@
 #include "vulkan/vk_check.hpp"
 
 #include <imgui_impl_sdl3.h>
-#include <implot.h>
 #include <imgui_impl_vulkan.h>
+#include <implot.h>
 
 #include <filesystem>
 #include <stdexcept>

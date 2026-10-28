@@ -36,11 +36,12 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `app/`      | `Application` (owns all subsystems, main loop), logging setup, log channels |
 | `platform/` | `Window` (SDL init, window, event pump), executable / resource paths |
 | `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image) |
-| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `MeshGeometry` (= `proc::RenderGeometry`), `GpuMesh`, `ViewportRenderer`, `SelectionRenderer` (highlight), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings` |
-| `scene/`    | `Scene` / `SceneObject`, `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), field values / ranges, coloring (`ColorBy`, `vertex_scalars()`) |
+| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `MeshGeometry` (= `proc::RenderGeometry`), `GpuMesh` / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings` |
+| `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`) |
+| `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
-| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
-| `shaders/`  | GLSL (`surface`, `edge`, `node`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`), compiled to SPIR-V next to the executable by CMake |
+| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
+| `shaders/`  | GLSL (`surface`, `edge`, `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`), compiled to SPIR-V next to the executable by CMake |
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
@@ -203,9 +204,53 @@ Measured on a generated mesh of 1.3 M tetrahedra (2 cores, so expect more with m
 The exploded geometry is memory bound (about 40 bytes per vertex, 3 vertices per triangle); the next step
 would be a smaller vertex format (e.g. normals computed in the shader).
 
+## Pipeline (filters)
+
+Data objects and filters form an explicit, bipartite graph (unlike ParaView, where a filter and its
+output are one item and the input is only implied by the tree position):
+
+```
+heart.vtu ──► [Gradient 1] ──► Gradient 1/mesh ──► [Glyphs 1] ──► Glyphs 1/glyphs
+ (data)         (filter)          (data)              (filter)        (data)
+```
+
+* **Data objects** can be shown, selected and fed into filters: meshes (`SceneObject`) and glyph sets
+  (`GlyphObject`). Derived ones know their `producer` and are named `<filter>/<port>`.
+* **Filters** (`pipeline/filter.hpp`) declare typed input / output ports. The Properties panel of a
+  filter lists its inputs (each re-connectable to any data object of the right kind, no cycles), its
+  outputs (click to select) and its parameters. In the Scene panel a filter row shows `<- input`, and
+  its outputs hang below it.
+* **Execution**: filters run on worker threads. Every data object has a version; a filter re-runs when
+  a parameter changes or an input version changes, so edits propagate downstream. A filter waits
+  while an upstream filter is still running. Re-runs replace the output data under the same id, so
+  display settings, selection and downstream connections survive.
+* **Removing** something removes everything depending on it (the context menu says how much).
+* Filters that only add data arrays (Gradient) reuse the input's surface / per-cell geometry and BVH
+  (`prepare_same_topology()`), and hide their input on the first run (same geometry, z-fighting).
+* Algorithms live in mesh_proc (`core/filters/`, no UI / GPU), the viewer filters only wrap them, so
+  a scripting layer can later drive the same functions or set filter parameters by name.
+
+**Glyphs** (`proc::sample_glyphs()`, `glyph.vert`): arrows instanced on the GPU (one shared arrow
+mesh, one instance per glyph), so size / thickness / coloring are display settings that need no
+re-run. Compared to ParaView:
+* Thinning: *even spacing* (default) keeps about N glyphs evenly distributed in space (one per cube
+  of a uniform grid whose size is found by bisection; the anchor closest to the cube center wins), so
+  dense regions do not clutter and the result is stable. *Every n-th* and *all* are available too.
+* Automatic size: the longest arrow spans about one glyph spacing (no overlaps) without tuning a
+  scale factor first.
+* Constant shaft thickness: the length follows |v|, the thickness does not, so short arrows stay
+  readable instead of turning into needles (very short ones get thinner instead of becoming stubs).
+* Lit, closed arrows with a highlight; colored by |v| with the color maps; on the outer surface only
+  (default) or at all nodes / cell centers.
+
 ## Extending
 
-* **New geometry type** (glyphs, grid, clipping plane, ...): vertex format in `render/vertex_formats.hpp`,
+* **New filter**: implement the algorithm in mesh_proc (`core/filters/`), wrap it in a `Filter` in
+  its own file (`pipeline/<name>_filter.cpp`: ports, parameters + UI, `check()`, `make_job()`),
+  declare its factory in `pipeline/filters.hpp` and add it to `filter_types()`
+  (`pipeline/filter_registry.cpp`). It appears in the Scene panel's *Add filter* menu. A new output kind needs a
+  `DataKind`, a data object type in the scene and a case in `Scene::apply_outputs()`.
+* **New geometry type** (grid, clipping plane, ...): vertex format in `render/vertex_formats.hpp`,
   shaders in `shaders/`, a `Pipeline` in `ViewportRenderer`'s constructor, draw calls in `record()`.
 * **New file format**: implement it in mesh_io and register it in `register_mesh_formats()`
   (`scene/mesh_loader.cpp`); the open dialog lists all registered readers automatically.
@@ -214,7 +259,7 @@ would be a smaller vertex format (e.g. normals computed in the shader).
 ## Not supported yet
 
 Higher-order elements (skipped while reading, with a warning), polyhedra, picking of edges / nodes,
-hover highlight, glyphs for vector data. Polygons are read as triangles (mesh_io), so in the exploded
+hover highlight. Polygons are read as triangles (mesh_io), so in the exploded
 view they come apart into their triangles.
 
 ### Todo
@@ -227,7 +272,9 @@ view they come apart into their triangles.
   split them into triangles?
 * **Rectangle selection**: left mouse drag (currently unused) spans a 2D rectangle and selects the
   contained nodes / cells.
-* **3D glyphs for vector fields** (better than ParaView's).
+* **Pipeline**: more filters (divergence, curl, normals, basis functions + their scaling vectors),
+  multi-input filters, a *Filters* main menu, glyph legends, glyph shapes other than arrows, mesh
+  outputs that share the input mesh instead of copying it (memory), picking of glyphs, scripting.
 * **Exodus II** support (mesh_io).
 * **Gmsh** (`.msh`) support (mesh_io), including its node / element data.
 * **Time steps**.
