@@ -218,4 +218,26 @@ std::shared_ptr<const SurfaceBvh> build_surface_bvh(const RenderGeometry& g)
     return result;
 }
 
+std::vector<uint32_t> topology_faces(const RenderGeometry& geometry, const MeshTopology& topology)
+{
+    std::vector<uint32_t> result(geometry.face_count(), no_id);
+    parallel::for_each_index(
+        geometry.face_count(),
+        [&](size_t f) {
+            const CellRef cell = geometry.face_cells[f];
+            const uint32_t element = topology.element_id(cell);
+            if (element >= topology.num_elements())
+                return;
+            const auto [first, end] = geometry.face_vertices(f);
+            std::array<int64_t, max_face_nodes> nodes{};
+            size_t n = 0;
+            for (uint32_t v = first; v < end && n < nodes.size(); ++v)
+                nodes[n++] = geometry.surface_vertex_node[v];
+            if (const auto face = topology.find_face(element, std::span(nodes.data(), n)))
+                result[f] = *face;
+        },
+        4096);
+    return result;
+}
+
 } // namespace mesh_tools::proc

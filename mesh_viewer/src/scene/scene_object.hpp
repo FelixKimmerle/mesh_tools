@@ -1,6 +1,7 @@
 #pragma once
 
 #include "coloring.hpp"
+#include "core/topology/mesh_topology.hpp"
 #include "job_progress.hpp"
 #include "mesh_info.hpp"
 #include "render/gpu_mesh.hpp"
@@ -29,6 +30,10 @@ struct GeometrySet
     std::shared_ptr<const MeshGeometry> cpu;
     std::unique_ptr<GpuMesh> gpu;
     std::optional<ColorBy> scalars_for; // what the GPU scalars currently hold
+    // Topology face id of every render face (proc::topology_faces), built in the
+    // background once the object's topology exists (id labels).
+    std::shared_ptr<const std::vector<uint32_t>> face_ids;
+    std::future<std::vector<uint32_t>> pending_face_ids;
 
     explicit operator bool() const
     {
@@ -63,6 +68,12 @@ struct SceneObject
     std::shared_ptr<const MeshGeometry> reusable_cells; // shared with the input (derived meshes), uploaded on demand
     std::future<MeshGeometry> pending_cells;
     std::shared_ptr<JobProgress> cells_progress;
+
+    // Unique ids of nodes / edges / faces / elements (proc::MeshTopology). Built on
+    // demand in the background (when id labels are switched on).
+    std::shared_ptr<const proc::MeshTopology> topology;
+    std::future<proc::MeshTopology> pending_topology;
+    std::shared_ptr<JobProgress> topology_progress;
 
     // Highlight geometry of selected cells (all their faces) and selected blocks
     // (their own outer surface), so the outline shows them completely ("x-ray")

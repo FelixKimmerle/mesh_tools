@@ -61,6 +61,11 @@ struct Aabb
     }
 };
 
+inline bool overlaps(const Aabb& a, const Aabb& b)
+{
+    return (a.min.array() <= b.max.array()).all() && (b.min.array() <= a.max.array()).all();
+}
+
 // Slab test. `inv_dir` = 1 / ray.direction (precomputed per ray). Returns the entry t or nullopt.
 inline std::optional<float> intersect(const Aabb& box, const Ray& ray, const Eigen::Vector3f& inv_dir)
 {

@@ -45,14 +45,14 @@ int main(int argc, char** argv)
     if (python.exit_code == 0 && gcc_like)
     {
         auto lines = nob::split(python.output, '\n');
-        auto nanobind_src = b.fetch("nanobind", {.git = "https://github.com/wjakob/nanobind",
-                                                 .ref = "v2.5.0",
-                                                 .submodules = true});
+        auto nanobind_src =
+            b.fetch("nanobind", {.git = "https://github.com/wjakob/nanobind", .ref = "v2.5.0", .submodules = true});
         auto nanobind = b.static_lib("nanobind");
         // the same files as nanobind's CMake build (nb_combined.cpp is outdated)
         for (const auto& f : nob::find_files(*nanobind_src / "src", {".cpp"}, false))
         {
-            if (f.filename() != "nb_combined.cpp") nanobind->add_source(f);
+            if (f.filename() != "nb_combined.cpp")
+                nanobind->add_source(f);
         }
         nanobind->system_include_dir(*nanobind_src / "include")
             .system_include_dir(*nanobind_src / "ext/robin_map/include")
@@ -81,20 +81,20 @@ int main(int argc, char** argv)
 
     // ---------------------------------------------------------------- mesh_viewer
     // SDL3 and ImGui are always optimized, also in debug builds (like the CMake build)
-    auto sdl = b.cmake(b.fetch("SDL3", {.git = "https://github.com/libsdl-org/SDL", .ref = "release-3.2.0"}),
-                       {.targets = {"SDL3::SDL3-static"},
-                        .options = {"SDL_SHARED=OFF", "SDL_STATIC=ON", "SDL_AUDIO=OFF", "SDL_PIPEWIRE=OFF",
-                                    "SDL_TEST_LIBRARY=OFF"},
-                        .build_type = "Release"});
+    auto sdl = b.cmake(
+        b.fetch("SDL3", {.git = "https://github.com/libsdl-org/SDL", .ref = "release-3.2.0"}),
+        {.targets = {"SDL3::SDL3-static"},
+         .options = {"SDL_SHARED=OFF", "SDL_STATIC=ON", "SDL_AUDIO=OFF", "SDL_PIPEWIRE=OFF", "SDL_TEST_LIBRARY=OFF"},
+         .build_type = "Release"});
     auto vulkan = b.pkg_config("vulkan");
 
     auto imgui_src = b.fetch("imgui", {.git = "https://github.com/ocornut/imgui", .ref = "docking"});
-    auto filedialog_src = b.fetch("imguifiledialog", {.git = "https://github.com/aiekick/ImGuiFileDialog",
-                                                      .ref = "v0.6.8"});
+    auto filedialog_src =
+        b.fetch("imguifiledialog", {.git = "https://github.com/aiekick/ImGuiFileDialog", .ref = "v0.6.8"});
     auto implot_src = b.fetch("implot", {.git = "https://github.com/epezent/implot", .ref = "master"});
     auto imgui = b.static_lib("imgui");
-    for (const char* f : {"imgui.cpp", "imgui_demo.cpp", "imgui_draw.cpp", "imgui_tables.cpp",
-                          "imgui_widgets.cpp", "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_vulkan.cpp"})
+    for (const char* f : {"imgui.cpp", "imgui_demo.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp",
+                          "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_vulkan.cpp"})
     {
         imgui->add_source(*imgui_src / f);
     }
@@ -120,7 +120,9 @@ int main(int argc, char** argv)
     }
 
     auto viewer = b.executable("mesh_viewer", "mesh_viewer/src");
-    viewer->link(common).link(proc).link(imgui).link(shaders);
+    // png.cpp (screenshots) uses zlib directly: link it explicitly like the CMake build does,
+    // instead of relying on it leaking through mesh_io_core
+    viewer->link(common).link(proc).link(zlib).link(imgui).link(shaders);
 
     return b.run();
 }

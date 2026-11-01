@@ -1,5 +1,6 @@
 #pragma once
 
+#include "labels/id_labels.hpp"
 #include "scene/job_progress.hpp"
 #include "scene/selection.hpp"
 
@@ -23,6 +24,7 @@ struct ViewportPanelState
     std::vector<JobProgress::Snapshot> jobs; // shown as progress bars
     const Scene* scene = nullptr;            // for the color legends
     SceneObject* active = nullptr;           // object the coloring toolbar acts on (may be null)
+    const IdLabelResult* labels = nullptr;   // id labels of the lens (computed from the last hover)
 };
 
 // A left click into the 3D view (not a drag, not on an overlay widget).
@@ -36,6 +38,10 @@ struct ViewportClick
 struct ViewportPanelResult
 {
     std::optional<ViewportClick> click;
+    // Mouse over the 3D view (not over an overlay widget), in panel units
+    // relative to its top left corner, with the panel size (for the id label lens).
+    std::optional<Eigen::Vector2f> hover;
+    Eigen::Vector2f view_size = Eigen::Vector2f::Zero();
 };
 
 // The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,

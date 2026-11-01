@@ -26,6 +26,9 @@ class ImGuiLayer
     ImDrawData* end_frame();
     // Renders extra platform windows when multi-viewports are enabled.
     void render_platform_windows();
+
+    // Pixel font of the viewport id labels (nothing-font-5x7); the default font if it is missing.
+    static ImFont* label_font();
 };
 
 } // namespace mesh_tools::viewer

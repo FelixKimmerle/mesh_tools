@@ -50,6 +50,33 @@ struct HighlightStyle
     float outline_width = 2.0f; // px
 };
 
+// Id labels in the viewport, shown as a lens around the mouse: big and solid at
+// the cursor, smaller and fading towards the lens border, none outside (keeps
+// the label count, and so the cost, small however large the mesh is).
+// Two independent modes: node ids, and cell ids (elements plus, optionally,
+// their faces and edges). Uppercase prefixes are entities of the file, lowercase
+// ones are induced (a face / edge that only exists as part of an element).
+struct IdLabelSettings
+{
+    bool nodes = false; // N<id>
+    bool cells = false; // C<id> (elements)
+    bool faces = true;  // with cells: F<id> original, f<id> induced
+    bool edges = false; // with cells: E<id> original, e<id> induced
+
+    float radius = 170.0f;  // lens radius in px
+    float max_size = 26.0f; // font size at the cursor in px
+    float min_size = 9.0f;  // labels that would get smaller are dropped
+    int max_labels = 300;   // upper limit per frame (closest to the cursor win)
+    bool occlusion = true;  // hide labels of hidden entities (always off for transparent surfaces)
+    bool fisheye = true;    // spread dense labels apart around the cursor (adapts to the element size)
+    float max_magnification = 3.0f;
+
+    bool any() const
+    {
+        return nodes || cells;
+    }
+};
+
 // User-facing display options of the 3D viewport.
 struct RenderSettings
 {
@@ -63,6 +90,7 @@ struct RenderSettings
     bool lighting = true;
 
     ExplodeControl explode;
+    IdLabelSettings labels;
 
     // Nodes are sized in world space (a fraction of the mean edge length), so they
     // scale with zooming like the elements; clamped to node_max_size and faded out below

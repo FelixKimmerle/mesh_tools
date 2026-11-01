@@ -71,6 +71,7 @@ class Application
     void draw_ui();
     void handle_event(const SDL_Event& event);
     void update_scene_bounds();
+    void update_id_labels(const ViewportPanelResult& viewport);
     void focus_object(ObjectId id);
     void add_uv_sphere();
     void import_file(const std::filesystem::path& path);
@@ -95,6 +96,8 @@ class Application
 
     Camera m_camera;
     RenderSettings m_settings;
+    IdLabelResult m_labels; // id label lens, computed from the last hover
+    IdLabelCache m_label_cache;
     Selection m_selection;
     MenuState m_menu_state;
     MeshFileDialog m_file_dialog;

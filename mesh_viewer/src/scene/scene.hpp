@@ -2,6 +2,7 @@
 
 #include "glyph_object.hpp"
 #include "job_progress.hpp"
+#include "labels/id_labels.hpp"
 #include "pipeline/filter.hpp"
 #include "prepared_mesh.hpp"
 #include "render/gpu_mesh.hpp"
@@ -84,6 +85,8 @@ class Scene
     std::vector<GlyphDrawItem> glyph_draw_items() const;
 
     std::vector<DrawItem> draw_items(const RenderSettings& settings) const;
+    // What the id labels need per drawn object (topology and face ids, once built).
+    std::vector<LabelSource> label_sources(const RenderSettings& settings) const;
     // Triangles to highlight for the current selection (builds / caches the
     // highlight geometry of selected cells and blocks).
     std::vector<HighlightItem> highlight_items(const Selection& selection, const RenderSettings& settings);
@@ -115,6 +118,7 @@ class Scene
     std::unique_ptr<SceneObject> make_object(PreparedMesh&& prepared);
     SceneObject& add_prepared(PreparedMesh&& prepared, bool prefetch_cells = true);
     void start_cell_geometry(SceneObject& obj);
+    void update_topology(SceneObject& obj, const RenderSettings& settings);
     void update_filters();
     void apply_outputs(FilterNode& node, std::vector<OutputData> outputs);
     uint64_t version_of(ObjectId id) const;

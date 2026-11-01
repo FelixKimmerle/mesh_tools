@@ -1,6 +1,7 @@
 #include "viewport_panel.hpp"
 
 #include "coloring_ui.hpp"
+#include "imgui_layer.hpp"
 #include "panel_names.hpp"
 #include "render/camera.hpp"
 #include "render/render_settings.hpp"
@@ -14,7 +15,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -102,6 +106,69 @@ bool draw_axis_triad(Camera& camera, ImVec2 view_min, ImVec2 view_max)
     return dx * dx + dy * dy <= r * r;
 }
 
+// Colors of the id labels per entity kind.
+ImU32 label_color(proc::EntityKind kind, float alpha)
+{
+    const int a = static_cast<int>(alpha * 255.0f);
+    switch (kind)
+    {
+    case proc::EntityKind::Node:
+        return IM_COL32(255, 222, 70, a); // yellow
+    case proc::EntityKind::Edge:
+        return IM_COL32(110, 230, 120, a); // green
+    case proc::EntityKind::Face:
+        return IM_COL32(80, 215, 245, a); // cyan
+    case proc::EntityKind::Element:
+        return IM_COL32(255, 150, 50, a); // orange
+    }
+    return IM_COL32(255, 255, 255, a);
+}
+
+// Id labels of the lens, laid out by compute_id_labels(). Labels moved away from
+// their entity (fish eye, overlap avoidance) get a thin leader line and a dot.
+void draw_id_labels(const IdLabelResult& labels, ImVec2 view_min, ImVec2 view_max)
+{
+    if (labels.labels.empty())
+        return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(view_min, view_max, true);
+    ImFont* font = ImGuiLayer::label_font();
+    auto screen = [&](const Eigen::Vector2f& p) { return ImVec2(view_min.x + p.x(), view_min.y + p.y()); };
+    // Leaders first, so no line crosses a label.
+    for (const IdLabel& label : labels.labels)
+        if ((label.position - label.anchor).norm() > 0.6f * label.box.y())
+        {
+            const ImU32 color = label_color(label.kind, 0.7f * label.alpha);
+            dl->AddLine(screen(label.anchor), screen(label.position), color, 1.0f);
+            dl->AddCircleFilled(screen(label.anchor), 2.0f, color);
+        }
+    for (const IdLabel& label : labels.labels)
+    {
+        const ImVec2 c = screen(label.position);
+        const ImVec2 r0(c.x - 0.5f * label.box.x(), c.y - 0.5f * label.box.y());
+        const ImVec2 r1(c.x + 0.5f * label.box.x(), c.y + 0.5f * label.box.y());
+        dl->AddRectFilled(r0, r1, IM_COL32(0, 0, 0, int(150.0f * label.alpha)), label.padding);
+        if (label.original) // entities of the file get a frame, induced ones none
+            dl->AddRect(r0, r1, label_color(label.kind, 0.6f * label.alpha), label.padding);
+        dl->AddText(font, label.size, ImVec2(r0.x + label.padding, r0.y + label.padding),
+                    label_color(label.kind, label.alpha), label.text.data());
+    }
+    dl->PopClipRect();
+}
+
+// A toggle button of the toolbar (highlighted while on).
+void toggle_button(const char* label, bool& value, const char* tooltip)
+{
+    const bool on = value;
+    if (on)
+        ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+    if (ImGui::SmallButton(label))
+        value = !value;
+    if (on)
+        ImGui::PopStyleColor();
+    widgets::item_tooltip(tooltip);
+}
+
 void draw_toolbar(Camera& camera, RenderSettings& settings, SceneObject* active, ImVec2 view_min)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -118,6 +185,13 @@ void draw_toolbar(Camera& camera, RenderSettings& settings, SceneObject* active,
     if (on)
         ImGui::PopStyleColor();
     widgets::item_tooltip("Toggle the exploded view (Ctrl+Space)");
+    ImGui::SameLine();
+    toggle_button("Node IDs", settings.labels.nodes, "Node id labels around the mouse (N)");
+    ImGui::SameLine();
+    toggle_button("Cell IDs", settings.labels.cells,
+                  "Element / face / edge id labels around the mouse (C); options in Settings > Id Labels.\n"
+                  "Uppercase (framed): entity of the file, lowercase: induced (only part of an element).\n"
+                  "Colors: nodes yellow, edges green, faces cyan, elements orange");
 
     // Coloring of the active object, like ParaView's "Active Variable Controls".
     ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
@@ -163,8 +237,14 @@ void draw_jobs(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& state
 void draw_status(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& state)
 {
     const ImGuiIO& io = ImGui::GetIO();
-    char text[96];
-    std::snprintf(text, sizeof(text), "%.0f FPS  %.2f ms%s", io.Framerate, 1000.0f / io.Framerate,
+    char labels[64] = "";
+    if (state.labels && !state.labels->labels.empty())
+        std::snprintf(labels, sizeof(labels), "  |  %zu ids %.2f ms  %.1fx", state.labels->labels.size(),
+                      state.labels->milliseconds, state.labels->magnification);
+    else if (state.labels && state.labels->waiting_for_topology)
+        std::snprintf(labels, sizeof(labels), "  |  ids: building topology ...");
+    char text[160];
+    std::snprintf(text, sizeof(text), "%.0f FPS  %.2f ms%s%s", io.Framerate, 1000.0f / io.Framerate, labels,
                   state.busy ? "  |  working ..." : "");
     const ImVec2 size = ImGui::CalcTextSize(text);
     const ImVec2 pos(view_min.x + 8.0f, view_max.y - size.y - 6.0f);
@@ -211,13 +291,24 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             camera.orbit(io.MouseDelta.x, io.MouseDelta.y);
         if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
             camera.pan(io.MouseDelta.x, io.MouseDelta.y, size.y);
-        if ((hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        const bool keys = (hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && !io.KeyCtrl;
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_F, false))
             camera.fit();
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_N, false))
+            settings.labels.nodes = !settings.labels.nodes;
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))
+            settings.labels.cells = !settings.labels.cells;
 
+        if (state.labels)
+            draw_id_labels(*state.labels, view_min, view_max);
         if (state.scene)
             draw_color_legends(*state.scene, view_min, view_max);
         draw_toolbar(camera, settings, state.active, view_min);
         const bool over_triad = draw_axis_triad(camera, view_min, view_max);
+        result.view_size = {size.x, size.y};
+        // The lens follows the mouse over the view, also while orbiting (item active).
+        if ((hovered || active) && !over_triad)
+            result.hover = Eigen::Vector2f(io.MousePos.x - view_min.x, io.MousePos.y - view_min.y);
         draw_status(view_min, view_max, state);
         draw_jobs(view_min, view_max, state);
 

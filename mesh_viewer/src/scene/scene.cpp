@@ -155,6 +155,7 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
         // Per-cell geometry for the exploded view (normally already prefetched after the import).
         if (settings.explode.active())
             start_cell_geometry(*obj);
+        update_topology(*obj, settings);
         if (is_ready(obj->pending_cells))
         {
             try
@@ -173,14 +174,60 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
     return added;
 }
 
+void Scene::update_topology(SceneObject& obj, const RenderSettings& settings)
+{
+    if (settings.labels.any() && obj.visible && !obj.topology && !obj.pending_topology.valid())
+    {
+        obj.topology_progress = std::make_shared<JobProgress>("Topology: " + obj.name);
+        obj.pending_topology = std::async(std::launch::async, [mesh = obj.mesh, name = obj.name,
+                                                               progress = obj.topology_progress] {
+            const auto start = std::chrono::steady_clock::now();
+            proc::MeshTopology t =
+                proc::build_topology(*mesh, [&](std::string_view stage, float f) { progress->set(stage, f); });
+            viewer_log.info("{}: topology in {:.0f} ms ({} elements, {} faces, {} edges, {} nodes)", name,
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+                            t.num_elements(), t.num_faces(), t.num_edges(), t.num_nodes());
+            return t;
+        });
+    }
+    if (is_ready(obj.pending_topology))
+    {
+        try
+        {
+            obj.topology = std::make_shared<const proc::MeshTopology>(obj.pending_topology.get());
+        }
+        catch (const std::exception& e)
+        {
+            viewer_log.error("{}: topology failed: {}", obj.name, e.what());
+        }
+        obj.topology_progress.reset();
+    }
+    // Face ids of the geometry sets (cheap, but O(faces): in the background too).
+    for (GeometrySet* g : {&obj.boundary, &obj.cells})
+    {
+        if (!obj.topology || !*g)
+            continue;
+        if (!g->face_ids && !g->pending_face_ids.valid())
+            g->pending_face_ids = std::async(std::launch::async, [topology = obj.topology, geometry = g->cpu] {
+                return proc::topology_faces(*geometry, *topology);
+            });
+        if (is_ready(g->pending_face_ids))
+            g->face_ids = std::make_shared<const std::vector<uint32_t>>(g->pending_face_ids.get());
+    }
+}
+
 std::vector<JobProgress::Snapshot> Scene::jobs() const
 {
     std::vector<JobProgress::Snapshot> result;
     for (const auto& job : m_imports)
         result.push_back(job.progress->snapshot());
     for (const auto& obj : m_objects)
+    {
         if (obj->pending_cells.valid() && obj->cells_progress)
             result.push_back(obj->cells_progress->snapshot());
+        if (obj->pending_topology.valid() && obj->topology_progress)
+            result.push_back(obj->topology_progress->snapshot());
+    }
     for (const auto& node : m_filters)
         if (node->running() && node->progress)
             result.push_back(node->progress->snapshot());
@@ -192,7 +239,7 @@ bool Scene::busy() const
     if (!m_imports.empty())
         return true;
     for (const auto& obj : m_objects)
-        if (obj->pending_cells.valid())
+        if (obj->pending_cells.valid() || obj->pending_topology.valid())
             return true;
     for (const auto& node : m_filters)
         if (node->running())
@@ -263,6 +310,28 @@ std::vector<DrawItem> Scene::draw_items(const RenderSettings& settings) const
         items.push_back(std::move(item));
     }
     return items;
+}
+
+std::vector<LabelSource> Scene::label_sources(const RenderSettings& settings) const
+{
+    std::vector<LabelSource> sources;
+    for (const auto& obj : m_objects)
+    {
+        if (!obj->visible)
+            continue;
+        const GeometrySet& g = obj->displayed(settings);
+        if (!g)
+            continue;
+        LabelSource s;
+        s.geometry = g.cpu;
+        s.model = obj->model;
+        s.visible_blocks = obj->block_visible;
+        s.topology = obj->topology;
+        s.face_ids = g.face_ids;
+        s.object = obj->id;
+        sources.push_back(std::move(s));
+    }
+    return sources;
 }
 
 namespace

@@ -69,6 +69,41 @@ void draw_settings_panel(RenderSettings& s, Camera& camera, const ViewportRender
     if (ImGui::SliderFloat("Gap", &s.explode.gap, 0.05f, 0.9f, "%.2f") && s.explode.enabled)
         s.explode.value = s.explode.gap; // follow the slider directly while dragging
 
+    ImGui::SeparatorText("Id Labels");
+    ImGui::Checkbox("Node ids", &s.labels.nodes);
+    widgets::item_tooltip("N<id> labels of the nodes around the mouse (N); N<id>=C<id> for vertex cells");
+    ImGui::Checkbox("Cell ids", &s.labels.cells);
+    widgets::item_tooltip("C<id> labels of the elements around the mouse (C)");
+    ImGui::Indent();
+    ImGui::BeginDisabled(!s.labels.cells);
+    ImGui::Checkbox("Faces", &s.labels.faces);
+    widgets::item_tooltip("F<id>=C<element>: face that is an element of the file (framed)\n"
+                          "f<id>: induced face, only part of volume elements");
+    ImGui::SameLine();
+    ImGui::Checkbox("Edges##labels", &s.labels.edges);
+    widgets::item_tooltip("E<id>=C<element>: edge that is an element of the file (framed)\n"
+                          "e<id>: induced edge, only part of faces / elements");
+    ImGui::EndDisabled();
+    ImGui::Unindent();
+    ImGui::SliderFloat("Lens radius", &s.labels.radius, 40.0f, 600.0f, "%.0f px");
+    ImGui::SliderFloat("Label size", &s.labels.max_size, 8.0f, 64.0f, "%.0f px");
+    widgets::item_tooltip("Font size at the cursor; labels get smaller towards the lens border");
+    ImGui::SliderFloat("Hide labels below", &s.labels.min_size, 4.0f, 24.0f, "%.0f px");
+    ImGui::SliderInt("Max labels", &s.labels.max_labels, 10, 2000);
+    ImGui::Checkbox("Fish eye", &s.labels.fisheye);
+    widgets::item_tooltip("Pushes the labels apart around the cursor like a magnifying lens when the\n"
+                          "elements are too small on screen for their labels (thin lines lead back to\n"
+                          "the entities). No effect when zoomed in far enough.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!s.labels.fisheye);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+    ImGui::SliderFloat("##magnification", &s.labels.max_magnification, 1.0f, 12.0f, "max %.1fx");
+    ImGui::EndDisabled();
+    ImGui::Checkbox("Hide occluded", &s.labels.occlusion);
+    widgets::item_tooltip("Only label what is visible (a ray per label). Off for transparent surfaces.");
+    widgets::wrapped_text("Colors: nodes yellow, edges green, faces cyan, elements orange. Framed / uppercase: "
+                          "entity of the file; lowercase: induced.");
+
     ImGui::SeparatorText("Style");
     const float max_width = renderer.max_line_width();
     ImGui::BeginDisabled(max_width <= 1.0f);

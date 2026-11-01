@@ -105,6 +105,35 @@ class Bvh
         return best;
     }
 
+    // Visits every primitive whose box overlaps `box` (e.g. all primitives near a
+    // point). `visit(primitive)` returns false to stop early. Returns false if stopped.
+    template <typename Visitor> bool query(const Aabb& box, Visitor&& visit) const
+    {
+        if (m_nodes.empty())
+            return true;
+        uint32_t stack[64];
+        uint32_t size = 0;
+        stack[size++] = 0;
+        while (size > 0)
+        {
+            const Node& node = m_nodes[stack[--size]];
+            if (!overlaps(node.box, box))
+                continue;
+            if (node.count > 0)
+            {
+                for (uint32_t i = node.first; i < node.first + node.count; ++i)
+                    if (!visit(m_primitives[i]))
+                        return false;
+            }
+            else
+            {
+                stack[size++] = node.first + 1;
+                stack[size++] = node.first;
+            }
+        }
+        return true;
+    }
+
   private:
     struct BuildContext;
     void build(BuildContext& ctx, uint32_t node, uint32_t free_slot, uint32_t begin, uint32_t end, int depth);

@@ -1,5 +1,7 @@
 #include "application.hpp"
 
+#include <cfloat>
+
 #include "core/geometry.hpp"
 #include "platform/paths.hpp"
 #include "render/png.hpp"
@@ -250,8 +252,9 @@ void Application::draw_ui()
     SceneObject* active = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
     if (!active && m_scene->objects().size() == 1)
         active = m_scene->objects().front().get();
-    const ViewportPanelResult viewport = draw_viewport_panel(*m_renderer, m_camera, m_settings,
-                                                             {m_scene->busy(), m_scene->jobs(), m_scene.get(), active});
+    const ViewportPanelResult viewport = draw_viewport_panel(
+        *m_renderer, m_camera, m_settings, {m_scene->busy(), m_scene->jobs(), m_scene.get(), active, &m_labels});
+    update_id_labels(viewport);
 
     if (m_menu_state.show_imgui_demo)
         ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);
@@ -275,6 +278,32 @@ void Application::draw_ui()
         if (id)
             m_selection.set(SelectionItem::make_object(id)); // show its parameters
     }
+}
+
+void Application::update_id_labels(const ViewportPanelResult& viewport)
+{
+    // Drawn next frame (one frame behind the mouse, not noticeable). Recomputed
+    // only when the mouse, camera, settings or displayed data changed.
+    if (!m_settings.labels.any() || !viewport.hover)
+    {
+        m_labels = {};
+        m_label_cache = {};
+        return;
+    }
+    const std::vector<LabelSource> sources = m_scene->label_sources(m_settings);
+    IdLabelRequest request;
+    request.camera = &m_camera;
+    request.viewport = viewport.view_size;
+    request.mouse = *viewport.hover;
+    request.sources = sources;
+    request.shrink = 1.0f - m_settings.explode_value();
+    request.settings = &m_settings.labels;
+    request.transparent = m_settings.surface_opacity < 1.0f || !m_settings.show_surface;
+    const ImVec2 glyph = ImGuiLayer::label_font()->CalcTextSizeA(100.0f, FLT_MAX, 0.0f, "0000");
+    request.glyph_width = glyph.x / 400.0f;
+    request.glyph_height = glyph.y / 100.0f;
+    if (m_label_cache.changed(request))
+        m_labels = compute_id_labels(request);
 }
 
 void Application::update_scene_bounds()

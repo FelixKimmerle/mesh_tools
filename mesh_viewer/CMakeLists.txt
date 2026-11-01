@@ -131,6 +131,7 @@ target_link_libraries(mesh_viewer PRIVATE
     mesh_common # logging
     mesh_proc   # brings mesh_io_core and Eigen
     imgui
+    zlibstatic  # render/png.cpp (screenshots) uses zlib directly; mesh_io_core links it only PRIVATE
     Threads::Threads
 )
 
@@ -180,4 +181,4 @@ if(SPV_FILES)
         ${SPV_FILES}
         $<TARGET_FILE_DIR:mesh_viewer>
     )
-endif()
+endif()

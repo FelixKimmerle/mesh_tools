@@ -4,12 +4,14 @@
 #include "core/progress.hpp"
 #include "core/spatial/bvh.hpp"
 #include "core/topology/extraction.hpp"
+#include "core/topology/mesh_topology.hpp"
 
 #include <Eigen/Dense>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -128,6 +130,19 @@ struct RenderGeometry
                                                                 : static_cast<uint32_t>(surface_indices.size());
         return {first, end};
     }
+    // Surface vertices [first, end) of a face, in polygon loop order (vertices are
+    // stored per face, so they are contiguous; recovered from its triangles).
+    std::pair<uint32_t, uint32_t> face_vertices(size_t face) const
+    {
+        const auto [first, end] = index_range(face, face + 1);
+        uint32_t lo = std::numeric_limits<uint32_t>::max(), hi = 0;
+        for (uint32_t i = first; i < end; ++i)
+        {
+            lo = std::min(lo, surface_indices[i]);
+            hi = std::max(hi, surface_indices[i]);
+        }
+        return first < end ? std::pair{lo, hi + 1} : std::pair{0u, 0u};
+    }
     // Faces [begin, end) of one cell (empty if the cell has no face here).
     std::pair<size_t, size_t> faces_of_cell(CellRef cell) const
     {
@@ -154,5 +169,10 @@ std::vector<spatial::Aabb> triangle_boxes(const RenderGeometry& geometry);
 
 // BVH over the surface triangles, grouped by cell (see SurfaceBvh). Parallel.
 std::shared_ptr<const SurfaceBvh> build_surface_bvh(const RenderGeometry& geometry);
+
+// The topology face (MeshTopology id) of every render face: the link between what
+// is drawn / picked and the unique ids (labels, selection by face). no_id for
+// faces of cells the topology has no faces for. Parallel.
+std::vector<uint32_t> topology_faces(const RenderGeometry& geometry, const MeshTopology& topology);
 
 } // namespace mesh_tools::proc
