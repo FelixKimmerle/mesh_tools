@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -106,52 +107,113 @@ bool draw_axis_triad(Camera& camera, ImVec2 view_min, ImVec2 view_max)
     return dx * dx + dy * dy <= r * r;
 }
 
-// Colors of the id labels per entity kind.
+// Id label colors per entity kind, from the theme's accents: nodes yellow (like
+// the node points), edges green, faces cyan.
 ImU32 label_color(proc::EntityKind kind, float alpha)
 {
-    const int a = static_cast<int>(alpha * 255.0f);
-    switch (kind)
-    {
-    case proc::EntityKind::Node:
-        return IM_COL32(255, 222, 70, a); // yellow
-    case proc::EntityKind::Edge:
-        return IM_COL32(110, 230, 120, a); // green
-    case proc::EntityKind::Face:
-        return IM_COL32(80, 215, 245, a); // cyan
-    case proc::EntityKind::Element:
-        return IM_COL32(255, 150, 50, a); // orange
-    }
-    return IM_COL32(255, 255, 255, a);
+    ImVec4 c = kind == proc::EntityKind::Node   ? alert_color()
+               : kind == proc::EntityKind::Edge ? value_color()
+                                                : action_color();
+    c.w *= alpha;
+    return ImGui::ColorConvertFloat4ToU32(c);
 }
 
-// Id labels of the lens, laid out by compute_id_labels(). Labels moved away from
-// their entity (fish eye, overlap avoidance) get a thin leader line and a dot.
-void draw_id_labels(const IdLabelResult& labels, ImVec2 view_min, ImVec2 view_max)
+ImU32 dark(float alpha)
 {
-    if (labels.labels.empty())
-        return;
+    return IM_COL32(8, 8, 8, int(225.0f * alpha));
+}
+
+ImVec2 to_imvec(ImVec2 origin, const Eigen::Vector2f& p)
+{
+    return ImVec2(origin.x + p.x(), origin.y + p.y());
+}
+
+// Text centered on `center` (pixel aligned, the label font is a pixel font).
+void centered_text(ImDrawList* dl, const IdLabel& label, ImVec2 center, ImU32 color)
+{
+    const ImVec2 pos(std::round(center.x - 0.5f * label.text_size.x()),
+                     std::round(center.y - 0.5f * label.text_size.y()));
+    const int first = dl->VtxBuffer.Size;
+    dl->AddText(ImGuiLayer::label_font(), label.font, pos, color, label.text.data());
+    // Rotated text (edge labels along their edge): turn the glyph quads around the center.
+    const float cs = label.axis.x(), sn = label.axis.y();
+    if (sn != 0.0f)
+        for (int i = first; i < dl->VtxBuffer.Size; ++i)
+        {
+            ImVec2& v = dl->VtxBuffer[i].pos;
+            const float x = v.x - center.x, y = v.y - center.y;
+            v = ImVec2(center.x + x * cs - y * sn, center.y + x * sn + y * cs);
+        }
+}
+
+// Id labels as laid out by compute_id_labels(): every label sits on its entity.
+// Original entities (of the file) get a solid frame, induced ones a dimmer one.
+void draw_id_labels(const IdLabelResult& labels, const IdLabelSettings& settings, ImVec2 view_min, ImVec2 view_max)
+{
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(view_min, view_max, true);
-    ImFont* font = ImGuiLayer::label_font();
-    auto screen = [&](const Eigen::Vector2f& p) { return ImVec2(view_min.x + p.x(), view_min.y + p.y()); };
-    // Leaders first, so no line crosses a label.
-    for (const IdLabel& label : labels.labels)
-        if ((label.position - label.anchor).norm() > 0.6f * label.box.y())
-        {
-            const ImU32 color = label_color(label.kind, 0.7f * label.alpha);
-            dl->AddLine(screen(label.anchor), screen(label.position), color, 1.0f);
-            dl->AddCircleFilled(screen(label.anchor), 2.0f, color);
-        }
-    for (const IdLabel& label : labels.labels)
+    // Pinned lenses: their center and border.
+    for (const Eigen::Vector2f& pin : labels.pin_screen)
     {
-        const ImVec2 c = screen(label.position);
-        const ImVec2 r0(c.x - 0.5f * label.box.x(), c.y - 0.5f * label.box.y());
-        const ImVec2 r1(c.x + 0.5f * label.box.x(), c.y + 0.5f * label.box.y());
-        dl->AddRectFilled(r0, r1, IM_COL32(0, 0, 0, int(150.0f * label.alpha)), label.padding);
-        if (label.original) // entities of the file get a frame, induced ones none
-            dl->AddRect(r0, r1, label_color(label.kind, 0.6f * label.alpha), label.padding);
-        dl->AddText(font, label.size, ImVec2(r0.x + label.padding, r0.y + label.padding),
-                    label_color(label.kind, label.alpha), label.text.data());
+        const ImVec2 c = to_imvec(view_min, pin);
+        if (settings.scope == IdLabelSettings::Scope::Lens)
+            dl->AddCircle(c, labels.radius, IM_COL32(255, 255, 255, 40), 0, 1.0f);
+        dl->AddCircle(c, 5.0f, IM_COL32(255, 255, 255, 200), 0, 1.5f);
+        dl->AddCircleFilled(c, 1.5f, IM_COL32(255, 255, 255, 200));
+    }
+    // Lowest priority first, so the labels at the lens centers end up on top.
+    for (auto it = labels.labels.rbegin(); it != labels.labels.rend(); ++it)
+    {
+        const IdLabel& label = *it;
+        const ImVec2 c = to_imvec(view_min, label.center);
+        const float frame = label.original ? 1.0f : 0.45f;
+        // Fading at the lens cutoff: the background goes first, the text stays readable
+        // almost to the end (fading both alike leaves empty gray boxes).
+        const float text_alpha = 1.0f - (1.0f - label.alpha) * (1.0f - label.alpha);
+        const float bg_alpha = label.alpha * label.alpha;
+        switch (label.kind)
+        {
+        case proc::EntityKind::Node:
+            // The id inside the node circle: filled in the node color, dark text.
+            dl->AddCircleFilled(c, label.radius, label_color(label.kind, bg_alpha));
+            dl->AddCircle(c, label.radius, dark(0.8f * bg_alpha), 0, 1.0f);
+            centered_text(dl, label, c, dark(text_alpha));
+            break;
+        case proc::EntityKind::Edge: {
+            // Box between two triangles pointing along the edge (box and text rotated
+            // along the edge, or aligned with the screen).
+            for (const auto& t : label.tips)
+                dl->AddTriangleFilled(to_imvec(view_min, t[0]), to_imvec(view_min, t[1]), to_imvec(view_min, t[2]),
+                                      label_color(label.kind, 0.6f * frame * bg_alpha));
+            ImVec2 box[4];
+            for (int k = 0; k < 4; ++k)
+                box[k] = to_imvec(view_min, label.box[k]);
+            dl->AddQuadFilled(box[0], box[1], box[2], box[3], dark(bg_alpha));
+            dl->AddQuad(box[0], box[1], box[2], box[3], label_color(label.kind, frame * bg_alpha), 1.0f);
+            centered_text(dl, label, c, label_color(label.kind, text_alpha));
+            break;
+        }
+        case proc::EntityKind::Face:
+        case proc::EntityKind::Element: {
+            if (settings.face_background || label.original)
+            {
+                const ImVec2 b0(c.x - label.half_box.x(), c.y - label.half_box.y());
+                const ImVec2 b1(c.x + label.half_box.x(), c.y + label.half_box.y());
+                if (settings.face_background)
+                    dl->AddRectFilled(b0, b1, dark(0.8f * bg_alpha));
+                if (label.original)
+                    dl->AddRect(b0, b1, label_color(label.kind, bg_alpha), 0.0f, 0, 1.0f);
+            }
+            else
+            {
+                // No background: a dark outline keeps the text readable on any surface color.
+                for (const ImVec2 d : {ImVec2(-1, 0), ImVec2(1, 0), ImVec2(0, -1), ImVec2(0, 1)})
+                    centered_text(dl, label, ImVec2(c.x + d.x, c.y + d.y), dark(text_alpha));
+            }
+            centered_text(dl, label, c, label_color(label.kind, text_alpha));
+            break;
+        }
+        }
     }
     dl->PopClipRect();
 }
@@ -185,13 +247,15 @@ void draw_toolbar(Camera& camera, RenderSettings& settings, SceneObject* active,
     if (on)
         ImGui::PopStyleColor();
     widgets::item_tooltip("Toggle the exploded view (Ctrl+Space)");
+    ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
+    ImGui::TextUnformatted("IDs");
     ImGui::SameLine();
-    toggle_button("Node IDs", settings.labels.nodes, "Node id labels around the mouse (N)");
+    toggle_button("Nodes##ids", settings.labels.nodes, "Node ids inside the node circles (N)");
     ImGui::SameLine();
-    toggle_button("Cell IDs", settings.labels.cells,
-                  "Element / face / edge id labels around the mouse (C); options in Settings > Id Labels.\n"
-                  "Uppercase (framed): entity of the file, lowercase: induced (only part of an element).\n"
-                  "Colors: nodes yellow, edges green, faces cyan, elements orange");
+    toggle_button("Edges##ids", settings.labels.edges,
+                  "Edge ids at the edge midpoints, between triangles pointing along the edge (E)");
+    ImGui::SameLine();
+    toggle_button("Faces##ids", settings.labels.faces, "Face ids at the face centers (G)");
 
     // Coloring of the active object, like ParaView's "Active Variable Controls".
     ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
@@ -239,8 +303,8 @@ void draw_status(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& sta
     const ImGuiIO& io = ImGui::GetIO();
     char labels[64] = "";
     if (state.labels && !state.labels->labels.empty())
-        std::snprintf(labels, sizeof(labels), "  |  %zu ids %.2f ms  %.1fx", state.labels->labels.size(),
-                      state.labels->milliseconds, state.labels->magnification);
+        std::snprintf(labels, sizeof(labels), "  |  %zu ids %.2f ms", state.labels->labels.size(),
+                      state.labels->milliseconds);
     else if (state.labels && state.labels->waiting_for_topology)
         std::snprintf(labels, sizeof(labels), "  |  ids: building topology ...");
     char text[160];
@@ -296,16 +360,22 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             camera.fit();
         if (keys && ImGui::IsKeyPressed(ImGuiKey_N, false))
             settings.labels.nodes = !settings.labels.nodes;
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))
-            settings.labels.cells = !settings.labels.cells;
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_E, false))
+            settings.labels.edges = !settings.labels.edges;
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_G, false))
+            settings.labels.faces = !settings.labels.faces;
+        // P pins an id lens at the mouse, Shift+P removes all pins.
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_P, false))
+            (io.KeyShift ? result.clear_pins : result.pin) = true;
 
         if (state.labels)
-            draw_id_labels(*state.labels, view_min, view_max);
+            draw_id_labels(*state.labels, settings.labels, view_min, view_max);
         if (state.scene)
             draw_color_legends(*state.scene, view_min, view_max);
         draw_toolbar(camera, settings, state.active, view_min);
         const bool over_triad = draw_axis_triad(camera, view_min, view_max);
         result.view_size = {size.x, size.y};
+        result.view_origin = {view_min.x, view_min.y};
         // The lens follows the mouse over the view, also while orbiting (item active).
         if ((hovered || active) && !over_triad)
             result.hover = Eigen::Vector2f(io.MousePos.x - view_min.x, io.MousePos.y - view_min.y);

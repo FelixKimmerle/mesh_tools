@@ -39,7 +39,7 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `render/`   | `Camera`, Vulkan vertex layouts + push constants, `MeshGeometry` (= `proc::RenderGeometry`), `GpuMesh` / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
 | `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
-| `labels/`   | Id label lens (`compute_id_labels()`): candidates, fish eye layout, occlusion; drawn by the viewport panel |
+| `labels/`   | Id labels (`compute_id_labels()`): lenses / whole view, visible faces, candidates with their room on screen, readability and overlap; drawn by the viewport panel |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
 | `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
 | `shaders/`  | GLSL (`surface`, `edge`, `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`), compiled to SPIR-V next to the executable by CMake |
@@ -50,14 +50,19 @@ Destruction order matters for Vulkan; it is encoded in the member order of `Appl
 ## Command line and screenshots
 
 ```
-mesh_viewer [--screenshot out.png] [--explode] [--nodes] [--size WxH] [--filter Type ...] [mesh files...]
+mesh_viewer [--screenshot out.png] [--size WxH] [--zoom steps] [--explode] [--nodes]
+            [--labels nodes,edges,faces] [--labels-everywhere] [--mouse fx,fy]
+            [--filter Type ...] [mesh files...]
 ```
 
-`--screenshot` saves the 3D view as PNG once everything is loaded (imports, filters, exploded
-geometry, camera animations) and quits, e.g. to check rendering changes without clicking.
-`--explode` / `--nodes` start with the exploded view / nodes on. `--filter Gradient --filter Glyphs`
-chains filters on the first mesh (each on the first output of the previous one). Interactively, F12 saves the 3D
-view to `screenshots/` next to the executable.
+`--screenshot` saves the 3D view with its overlays (labels, legends, toolbar) as PNG once everything
+is loaded (imports, filters, topology, exploded geometry, camera animations) and quits, e.g. to check
+rendering changes without clicking. It captures the window image and crops it to the 3D view.
+`--zoom` zooms in by mouse wheel steps after fitting; `--explode` / `--nodes` start with the exploded
+view / nodes on; `--labels` switches id labels on and `--mouse` places the (virtual) mouse for their
+lens, as fractions of the view. `--filter Gradient --filter Glyphs` chains filters on the first mesh
+(each on the first output of the previous one). Interactively, F12 saves the 3D view to
+`screenshots/` next to the executable.
 
 ## Logging
 
@@ -184,39 +189,55 @@ custom color maps.
 
 ## Id labels
 
-Two independent modes, toggled in the toolbar or with keys over the viewport: **Node IDs** (`N`) and
-**Cell IDs** (`C`, elements plus optionally faces / edges, Settings > Id Labels). Labels are a lens
-around the mouse: big at the cursor, smaller and fading towards the lens border, none outside, so
-the cost does not depend on the mesh size (all CPU work, the GPU only draws the text; typically
-well below a millisecond).
+Three independent levels, toggled in the toolbar (*IDs: Nodes Edges Faces*), in Settings > Id Labels
+or with keys over the viewport: **node ids** (`N`), **edge ids** (`E`), **face ids** (`G`). Every
+label sits on its entity, the shape tells its kind, the colors are the theme accents:
 
-| Label | Color | Meaning |
-|-------|-------|---------|
-| `N12` / `N12=C3` | yellow | node (point index); `=C3`: vertex element 3 of the file at this node |
-| `E7=C40` / `e7`  | green  | edge: a 1D element of the file (element 40) / induced by a face or element |
-| `F5=C12` / `f5`  | cyan   | face: a 2D element of the file (element 12) / induced by volume elements |
-| `C12`            | orange | element (global id over all cell blocks: block 0 first, then block 1, ...) |
+| Level | Shape | Color |
+|-------|-------|-------|
+| node  | id inside a filled circle at the node | yellow (alert accent, like the node points) |
+| edge  | id in a box at the edge midpoint, between two triangles whose tips lie on the edge; box and text rotated along the edge (text kept upright), or aligned with the screen (*Edge ids along the edge* off) | green (value accent) |
+| face  | id at the face center, dark outline (optional box: *Face id background*) | cyan (action accent) |
 
-Uppercase labels (with a frame) are entities of the file, lowercase ones are induced. The ids come
-from `proc::MeshTopology` (mesh_proc), built in the background when a mode is switched on
-("Topology" progress bar), and `proc::topology_faces()` maps every drawn face to its topology face.
-In the exploded view every cell shows its own copy of shared faces / edges / nodes (same id).
+Entities of the file (a 1D / 2D element) get a solid frame, induced ones (only part of an element) a
+dim one / none. Node ids are point indices; edge and face ids come from `proc::MeshTopology`
+(mesh_proc), built in the background when edge or face ids are switched on ("Topology" progress
+bar); `proc::topology_faces()` maps every drawn face to its topology face. In the exploded view every
+cell shows its own copy of shared faces / edges / nodes (same id).
+
+**Readable or nothing**: a label is only shown when its shape fits on its entity at a readable font
+size: the node circle within its shortest edges, the edge label between its nodes, the face id
+inside the face (sizes on screen; the share each kind gets depends on which levels are on). Up to
+*Font size* labels grow with the room they have; *Min font size* is the readability limit.
+
+**Where**: *Show: Around the mouse* (default) labels only inside a lens around the mouse (*Lens
+radius*, a hard cutoff). `P` pins a lens at the surface point under the mouse, so ids can be watched
+at several places at once (pins stay on the mesh when the camera moves); `Shift+P` removes all pins.
+*Show: Everywhere readable* labels the whole view. In both, labels near the mouse and the pins are
+magnified (*Magnification*), so there also slightly smaller elements get readable labels.
+
+Inside a lens the size falls off smoothly from the magnification at the center to *Size at border*
+(default 0.6x) at the cutoff, and the readability limit shrinks the same way: a label readable at
+normal size stays visible and gets smaller towards the border instead of disappearing. At the very
+cutoff labels fade out, the background first, the text last.
 
 How a frame's labels are found (`labels/id_labels.cpp`), only when the mouse, camera, settings or
 displayed data changed (`IdLabelCache`):
 
-1. The mouse ray hits the surface (BVH): the lens center and the hovered cell.
-2. The lens radius grows to cover the hovered cell, so zoomed in its ids are still shown.
-3. The faces to label are those hit by a grid of rays inside the lens (about two rays per element,
-   capped). That is also the occlusion test, so hidden geometry (interior cells of the exploded view)
-   costs nothing. With transparent surfaces: all faces of the cells near the lens center (BVH box query).
-4. Their nodes, edges, faces and elements inside the lens become candidates. The hovered cell's
-   entities always come first (also those on its hidden side), then the closest to the cursor.
-5. **Fish eye**: when the elements are too small on screen for their labels, positions are pushed
-   away from the cursor (Sarkar-Brown distortion, magnification adapting to the element size, up to
-   the configured maximum); thin leader lines connect moved labels to their entities.
-6. Labels are placed in that order; one that overlaps placed labels tries a slot above / below /
-   left / right, else it is dropped (capped at *Max labels*).
+1. Lens centers: the mouse (where it hits the surface) and the projected pins.
+2. Visible faces: those hit by a grid of rays over the lenses / the view (capped; also the occlusion
+   test, so hidden geometry costs nothing). With transparent surfaces in lens mode: all faces of the
+   cells near the lens centers (BVH box query).
+3. Their nodes / edges / faces become candidates with their room on screen. Faces and edges larger
+   than the view are labeled at the center of their visible part; the lens cutoff uses the distance
+   of the entity itself (not of its label), so zoomed far in the face under the cursor still gets
+   its id.
+4. Font: the largest that fits (capped at *Font size*), times the lens scale (magnification at the
+   center, *Size at border* at the cutoff); dropped if below *Min font size* scaled the same way.
+5. Closest to a lens center first (nodes before edges before faces), labels overlapping placed ones
+   are dropped (oriented boxes, so rotated edge labels collide exactly). Labels never move away from their entity.
+
+Typical cost: a few ms per recompute (heart.vtu, 10 M triangles: ~6 ms in lens mode, ~8 ms everywhere).
 
 The font is the 5x7 pixel font in `res/nothing-font-5x7.ttf/` (ImGui rasterizes it at any size).
 

@@ -50,30 +50,42 @@ struct HighlightStyle
     float outline_width = 2.0f; // px
 };
 
-// Id labels in the viewport, shown as a lens around the mouse: big and solid at
-// the cursor, smaller and fading towards the lens border, none outside (keeps
-// the label count, and so the cost, small however large the mesh is).
-// Two independent modes: node ids, and cell ids (elements plus, optionally,
-// their faces and edges). Uppercase prefixes are entities of the file, lowercase
-// ones are induced (a face / edge that only exists as part of an element).
+// Id labels in the viewport (labels/id_labels.hpp). Each entity kind has its
+// own shape: node ids inside the node circle, edge ids in a box with two
+// triangles pointing along the edge, face ids at the face center. A label is only shown when its shape fits on its
+// entity at a readable font size; near the mouse (and pinned lenses) labels are
+// magnified.
 struct IdLabelSettings
 {
-    bool nodes = false; // N<id>
-    bool cells = false; // C<id> (elements)
-    bool faces = true;  // with cells: F<id> original, f<id> induced
-    bool edges = false; // with cells: E<id> original, e<id> induced
+    enum class Scope
+    {
+        Lens,       // only inside the lenses (mouse + pinned ones)
+        Everywhere, // wherever readable in the whole view
+    };
 
-    float radius = 170.0f;  // lens radius in px
-    float max_size = 26.0f; // font size at the cursor in px
-    float min_size = 9.0f;  // labels that would get smaller are dropped
-    int max_labels = 300;   // upper limit per frame (closest to the cursor win)
-    bool occlusion = true;  // hide labels of hidden entities (always off for transparent surfaces)
-    bool fisheye = true;    // spread dense labels apart around the cursor (adapts to the element size)
-    float max_magnification = 3.0f;
+    bool nodes = false; // node ids (point index)
+    bool edges = false; // edge ids (MeshTopology)
+    bool faces = false; // face ids (MeshTopology)
+
+    Scope scope = Scope::Lens;
+    float radius = 220.0f;        // lens radius in px: no labels outside (Scope::Lens)
+    float font_size = 13.0f;      // normal label font size in px
+    float min_font_size = 8.0f;   // smaller labels are not shown (not readable)
+    float magnification = 1.8f;   // font size factor at a lens center
+    float border_scale = 0.6f;    // font size factor at the lens border (labels shrink towards it)
+    bool edge_aligned = true;     // edge labels rotated along the edge (false: aligned with the screen)
+    int max_labels = 800;         // upper limit per frame (closest to a lens center win)
+    bool occlusion = true;        // hide labels of hidden entities (always off for transparent surfaces)
+    bool face_background = false; // dark box behind face ids
 
     bool any() const
     {
-        return nodes || cells;
+        return nodes || edges || faces;
+    }
+    // Edge / face ids need the mesh topology (built in the background).
+    bool needs_topology() const
+    {
+        return edges || faces;
     }
 };
 

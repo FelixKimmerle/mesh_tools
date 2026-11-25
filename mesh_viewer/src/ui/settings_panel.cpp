@@ -70,39 +70,45 @@ void draw_settings_panel(RenderSettings& s, Camera& camera, const ViewportRender
         s.explode.value = s.explode.gap; // follow the slider directly while dragging
 
     ImGui::SeparatorText("Id Labels");
-    ImGui::Checkbox("Node ids", &s.labels.nodes);
-    widgets::item_tooltip("N<id> labels of the nodes around the mouse (N); N<id>=C<id> for vertex cells");
-    ImGui::Checkbox("Cell ids", &s.labels.cells);
-    widgets::item_tooltip("C<id> labels of the elements around the mouse (C)");
-    ImGui::Indent();
-    ImGui::BeginDisabled(!s.labels.cells);
-    ImGui::Checkbox("Faces", &s.labels.faces);
-    widgets::item_tooltip("F<id>=C<element>: face that is an element of the file (framed)\n"
-                          "f<id>: induced face, only part of volume elements");
+    IdLabelSettings& l = s.labels;
+    ImGui::Checkbox("Nodes##ids", &l.nodes);
+    widgets::item_tooltip("Node ids inside the node circles (N)");
     ImGui::SameLine();
-    ImGui::Checkbox("Edges##labels", &s.labels.edges);
-    widgets::item_tooltip("E<id>=C<element>: edge that is an element of the file (framed)\n"
-                          "e<id>: induced edge, only part of faces / elements");
-    ImGui::EndDisabled();
-    ImGui::Unindent();
-    ImGui::SliderFloat("Lens radius", &s.labels.radius, 40.0f, 600.0f, "%.0f px");
-    ImGui::SliderFloat("Label size", &s.labels.max_size, 8.0f, 64.0f, "%.0f px");
-    widgets::item_tooltip("Font size at the cursor; labels get smaller towards the lens border");
-    ImGui::SliderFloat("Hide labels below", &s.labels.min_size, 4.0f, 24.0f, "%.0f px");
-    ImGui::SliderInt("Max labels", &s.labels.max_labels, 10, 2000);
-    ImGui::Checkbox("Fish eye", &s.labels.fisheye);
-    widgets::item_tooltip("Pushes the labels apart around the cursor like a magnifying lens when the\n"
-                          "elements are too small on screen for their labels (thin lines lead back to\n"
-                          "the entities). No effect when zoomed in far enough.");
+    ImGui::Checkbox("Edges##ids", &l.edges);
+    widgets::item_tooltip("Edge ids at the edge midpoints, between triangles pointing along the edge (E).\n"
+                          "Solid frame: edge of the file (1D element), dim frame: induced by a face / element.");
     ImGui::SameLine();
-    ImGui::BeginDisabled(!s.labels.fisheye);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-    ImGui::SliderFloat("##magnification", &s.labels.max_magnification, 1.0f, 12.0f, "max %.1fx");
+    ImGui::Checkbox("Faces##ids", &l.faces);
+    widgets::item_tooltip("Face ids at the face centers (G).\n"
+                          "Framed: face of the file (2D element); unframed: induced by volume elements.");
+    int scope = static_cast<int>(l.scope);
+    if (ImGui::Combo("Show", &scope, "Around the mouse\0Everywhere readable\0"))
+        l.scope = static_cast<IdLabelSettings::Scope>(scope);
+    widgets::item_tooltip("Around the mouse: labels only inside the lens (and pinned lenses: P pins one at\n"
+                          "the mouse, Shift+P removes them). Everywhere: every label that is readable.");
+    ImGui::BeginDisabled(l.scope != IdLabelSettings::Scope::Lens);
+    ImGui::SliderFloat("Lens radius", &l.radius, 40.0f, 800.0f, "%.0f px");
     ImGui::EndDisabled();
-    ImGui::Checkbox("Hide occluded", &s.labels.occlusion);
-    widgets::item_tooltip("Only label what is visible (a ray per label). Off for transparent surfaces.");
-    widgets::wrapped_text("Colors: nodes yellow, edges green, faces cyan, elements orange. Framed / uppercase: "
-                          "entity of the file; lowercase: induced.");
+    ImGui::SliderFloat("Font size", &l.font_size, 6.0f, 40.0f, "%.0f px");
+    widgets::item_tooltip("Normal label size; smaller where the elements are too small for it");
+    ImGui::SliderFloat("Min font size", &l.min_font_size, 4.0f, 24.0f, "%.0f px");
+    widgets::item_tooltip("Labels that would be smaller (not readable) are not shown");
+    ImGui::SliderFloat("Magnification", &l.magnification, 1.0f, 4.0f, "%.1fx");
+    widgets::item_tooltip("Labels near the mouse and pinned lenses grow by up to this factor,\n"
+                          "so there also smaller elements get readable labels");
+    ImGui::BeginDisabled(l.scope != IdLabelSettings::Scope::Lens);
+    ImGui::SliderFloat("Size at border", &l.border_scale, 0.2f, 1.0f, "%.2fx");
+    ImGui::EndDisabled();
+    widgets::item_tooltip("Labels shrink towards the lens border down to this factor (also the readability\n"
+                          "limit there), so they get smaller before the cutoff instead of vanishing");
+    ImGui::Checkbox("Edge ids along the edge", &l.edge_aligned);
+    widgets::item_tooltip("On: box and text rotated along the edge. Off: aligned with the screen,\n"
+                          "the triangles point along the edge.");
+    ImGui::SliderInt("Max labels", &l.max_labels, 10, 5000);
+    ImGui::Checkbox("Hide occluded", &l.occlusion);
+    widgets::item_tooltip("Only label what is visible. Off for transparent surfaces.");
+    ImGui::SameLine();
+    ImGui::Checkbox("Face id background", &l.face_background);
 
     ImGui::SeparatorText("Style");
     const float max_width = renderer.max_line_width();

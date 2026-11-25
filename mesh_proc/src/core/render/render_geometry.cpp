@@ -164,15 +164,26 @@ RenderGeometry build_render_geometry(const Mesh64& mesh, TopologyMode mode, cons
         });
 
     // --- Mean edge length (typical element size) ---
+    // Parallel partial sums (per-cell geometry has tens of millions of edges); sqrt instead
+    // of the 3-argument std::hypot, which is several times slower and not needed here.
+    const size_t num_edges = g.edge_vertices.size() / 2;
+    std::vector<double> partial(parallel::thread_count(), 0.0);
+    parallel::for_chunks(num_edges, [&](size_t begin, size_t end, size_t chunk) {
+        double sum = 0.0;
+        for (size_t i = begin; i < end; ++i)
+        {
+            const auto& a = g.edge_vertices[2 * i].position;
+            const auto& b = g.edge_vertices[2 * i + 1].position;
+            const double dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+            sum += std::sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        partial[chunk] = sum;
+    });
     double edge_sum = 0.0;
-    for (size_t i = 0; i + 1 < g.edge_vertices.size(); i += 2)
-    {
-        const auto& a = g.edge_vertices[i].position;
-        const auto& b = g.edge_vertices[i + 1].position;
-        edge_sum += std::hypot(double(a[0] - b[0]), double(a[1] - b[1]), double(a[2] - b[2]));
-    }
-    if (g.edge_vertices.size() >= 2)
-        g.mean_edge_length = static_cast<float>(edge_sum / double(g.edge_vertices.size() / 2));
+    for (double s : partial)
+        edge_sum += s;
+    if (num_edges > 0)
+        g.mean_edge_length = static_cast<float>(edge_sum / double(num_edges));
 
     report(progress, "Done", 1.0f);
     return g;

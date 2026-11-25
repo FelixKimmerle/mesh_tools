@@ -42,6 +42,9 @@ struct ViewportPanelResult
     // relative to its top left corner, with the panel size (for the id label lens).
     std::optional<Eigen::Vector2f> hover;
     Eigen::Vector2f view_size = Eigen::Vector2f::Zero();
+    Eigen::Vector2f view_origin = Eigen::Vector2f::Zero(); // top left in ImGui screen coordinates
+    bool pin = false;                                      // P: pin an id lens at the mouse
+    bool clear_pins = false;                               // Shift+P: remove the pinned id lenses
 };
 
 // The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,

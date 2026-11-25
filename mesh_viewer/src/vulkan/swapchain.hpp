@@ -1,11 +1,14 @@
 #pragma once
 
+#include "buffer.hpp"
+
 #include <imgui.h>
 #include <vulkan/vulkan.h>
 
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -47,6 +50,17 @@ class Swapchain
 
     void set_clear_color(const std::array<float, 4>& rgba);
 
+    // Screenshots of the whole window (3D view plus UI): request_capture() makes the
+    // next render() copy its image to the CPU; take_capture() returns it once that
+    // frame was submitted (waits for the GPU), as RGBA8 rows top to bottom.
+    struct Capture
+    {
+        uint32_t width = 0, height = 0;
+        std::vector<uint8_t> rgba;
+    };
+    void request_capture();
+    std::optional<Capture> take_capture();
+
     uint32_t min_image_count() const
     {
         return m_min_image_count;
@@ -74,6 +88,7 @@ class Swapchain
     void create_frames();
     void create_swapchain(uint32_t width, uint32_t height);
     void destroy_swapchain_resources(); // views, framebuffers, per-image semaphores
+    void record_capture(VkCommandBuffer cb);
 
     const VulkanContext& m_ctx;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
@@ -95,6 +110,11 @@ class Swapchain
     bool m_image_acquired = false;
     bool m_needs_rebuild = false;
     VkClearValue m_clear{};
+
+    bool m_capture_requested = false;
+    bool m_capture_recorded = false; // copied in the last submitted frame
+    VkExtent2D m_capture_extent{};
+    Buffer m_capture;
 };
 
 } // namespace mesh_tools::viewer

@@ -5,6 +5,7 @@
 #include "parallel/parallel.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <stdexcept>
 
 namespace mesh_tools::proc
@@ -54,13 +55,24 @@ struct Candidates
     std::vector<uint32_t> entity;      // entity id per candidate
     std::vector<uint32_t> first_of;    // per entity: the candidate that numbered it
     std::vector<uint32_t> original_of; // per entity: candidate of the original element, or no_id
+    // Per block: sub_elements(type, dim) (the element itself when its dimension is `dim`).
+    // Looked up once: sub_elements() locks a global cache, far too slow per candidate.
+    std::vector<std::span<const SubElement>> tables;
+
+    // Local sub-element `local` of the element of `block` that a candidate stands for.
+    const SubElement& sub_element(uint32_t block, uint32_t local) const
+    {
+        return tables[block][local]; // local is 0 for elements of dimension `dim` (one candidate each)
+    }
 };
 
-// Local sub-element `local` of an element of `type` that a candidate stands for:
-// the element itself when its dimension is `dim`, else sub_elements(type, dim)[local].
-SubElement candidate_sub_element(const ElementType& type, uint8_t dim, uint32_t local)
+std::vector<std::span<const SubElement>> sub_element_tables(const Mesh64& mesh, uint8_t dim)
 {
-    return sub_elements(type, dim)[type.dim == dim ? 0 : local];
+    std::vector<std::span<const SubElement>> tables(mesh.cell_blocks.size());
+    for (size_t b = 0; b < mesh.cell_blocks.size(); ++b)
+        if (mesh.cell_blocks[b].element_type.dim >= dim)
+            tables[b] = sub_elements(mesh.cell_blocks[b].element_type, dim);
+    return tables;
 }
 
 // De-duplicates the dim-dimensional sub-entities of all elements.
@@ -75,13 +87,14 @@ Candidates dedup(const Mesh64& mesh, uint8_t dim)
                                       }),
                  {},
                  {},
-                 {}};
+                 {},
+                 sub_element_tables(mesh, dim)};
     const size_t n = c.layout.total;
 
     auto nodes_of = [&](size_t i, std::array<int64_t, max_element_nodes>& out) {
         const auto e = c.layout.decode(i);
         const auto& block = mesh.cell_blocks[e.block];
-        const SubElement s = candidate_sub_element(block.element_type, dim, e.local);
+        const SubElement& s = c.sub_element(e.block, e.local);
         const auto cell = cell_nodes(block, e.cell);
         for (uint8_t k = 0; k < s.num_nodes; ++k)
             out[k] = cell[s.nodes[k]];
@@ -206,7 +219,7 @@ MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
             const uint32_t cand = c.original_of[f] != no_id ? c.original_of[f] : c.first_of[f];
             const auto e = c.layout.decode(cand);
             const auto& block = mesh.cell_blocks[e.block];
-            const SubElement s = candidate_sub_element(block.element_type, 2, e.local);
+            const SubElement& s = c.sub_element(e.block, e.local);
             const auto cell = cell_nodes(block, e.cell);
             std::array<uint32_t, 4> nodes{no_id, no_id, no_id, no_id};
             for (uint8_t k = 0; k < s.num_nodes; ++k)
@@ -222,16 +235,29 @@ MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
         auto is_volume = [&](size_t cand) {
             return mesh.cell_blocks[c.layout.decode(cand).block].element_type.dim == 3;
         };
-        for (size_t i = 0; i < num_cands; ++i)
+        // Parallel counting sort with atomic counters / cursors (the serial version was
+        // dominated by cache misses); a face has few volumes, sorted afterwards to get
+        // them in element order (deterministic).
+        parallel::for_each_index(num_cands, [&](size_t i) {
             if (is_volume(i))
-                ++t.m_face_volumes_offsets[t.m_element_faces[i] + 1];
+                std::atomic_ref<uint64_t>(t.m_face_volumes_offsets[t.m_element_faces[i] + 1])
+                    .fetch_add(1, std::memory_order_relaxed);
+        });
         for (size_t f = 0; f < num_faces; ++f)
             t.m_face_volumes_offsets[f + 1] += t.m_face_volumes_offsets[f];
         t.m_face_volumes.resize(t.m_face_volumes_offsets.back());
         std::vector<uint64_t> cursor(t.m_face_volumes_offsets.begin(), t.m_face_volumes_offsets.end() - 1);
-        for (size_t i = 0; i < num_cands; ++i)
-            if (is_volume(i))
-                t.m_face_volumes[cursor[t.m_element_faces[i]]++] = element_of(c.layout, static_cast<uint32_t>(i));
+        parallel::for_each_index(num_cands, [&](size_t i) {
+            if (!is_volume(i))
+                return;
+            const uint64_t slot =
+                std::atomic_ref<uint64_t>(cursor[t.m_element_faces[i]]).fetch_add(1, std::memory_order_relaxed);
+            t.m_face_volumes[slot] = element_of(c.layout, static_cast<uint32_t>(i));
+        });
+        parallel::for_each_index(num_faces, [&](size_t f) {
+            std::sort(t.m_face_volumes.begin() + t.m_face_volumes_offsets[f],
+                      t.m_face_volumes.begin() + t.m_face_volumes_offsets[f + 1]);
+        });
     }
 
     // ---- Edges ----
@@ -247,7 +273,7 @@ MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
             const uint32_t cand = c.original_of[e] != no_id ? c.original_of[e] : c.first_of[e];
             const auto d = c.layout.decode(cand);
             const auto& block = mesh.cell_blocks[d.block];
-            const SubElement s = candidate_sub_element(block.element_type, 1, d.local);
+            const SubElement& s = c.sub_element(d.block, d.local);
             const auto cell = cell_nodes(block, d.cell);
             t.m_edge_nodes[e] = {static_cast<uint32_t>(cell[s.nodes[0]]), static_cast<uint32_t>(cell[s.nodes[1]])};
             t.m_edge_element[e] = c.original_of[e] != no_id ? element_of(c.layout, c.original_of[e]) : no_id;

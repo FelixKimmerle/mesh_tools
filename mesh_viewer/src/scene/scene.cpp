@@ -161,7 +161,11 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
             try
             {
                 auto cpu = std::make_shared<const MeshGeometry>(obj->pending_cells.get());
+                const auto start = std::chrono::steady_clock::now();
                 obj->cells.gpu = std::make_unique<GpuMesh>(m_ctx, *cpu);
+                viewer_log.info("{}: per-cell geometry uploaded in {:.0f} ms ({:.0f} MB on the GPU)", obj->name,
+                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+                                double(obj->cells.gpu->memory_size()) / 1e6);
                 obj->cells.cpu = std::move(cpu);
                 obj->cells_progress.reset();
             }
@@ -176,7 +180,7 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
 
 void Scene::update_topology(SceneObject& obj, const RenderSettings& settings)
 {
-    if (settings.labels.any() && obj.visible && !obj.topology && !obj.pending_topology.valid())
+    if (settings.labels.needs_topology() && obj.visible && !obj.topology && !obj.pending_topology.valid())
     {
         obj.topology_progress = std::make_shared<JobProgress>("Topology: " + obj.name);
         obj.pending_topology = std::async(std::launch::async, [mesh = obj.mesh, name = obj.name,

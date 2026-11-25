@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <format>
 #include <string>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -78,7 +79,16 @@ Application::Application(const ApplicationConfig& config)
     m_window.set_event_handler([this](const SDL_Event& e) { handle_event(e); });
 
     m_batch_screenshot = config.screenshot;
+    if (config.benchmark_frames > 0)
+        m_benchmark = std::make_unique<Benchmark>(config.benchmark_frames);
     m_filter_chain = config.filters;
+    m_settings.labels.nodes = config.labels.find("nodes") != std::string::npos;
+    m_settings.labels.edges = config.labels.find("edges") != std::string::npos;
+    m_settings.labels.faces = config.labels.find("faces") != std::string::npos;
+    if (config.labels_everywhere)
+        m_settings.labels.scope = IdLabelSettings::Scope::Everywhere;
+    m_batch_mouse = config.mouse;
+    m_pending_zoom = config.zoom;
     m_settings.show_nodes = config.show_nodes;
     if (config.explode)
         m_settings.explode.toggle();
@@ -120,6 +130,16 @@ void Application::handle_event(const SDL_Event& event)
 
 void Application::frame()
 {
+    using clock = std::chrono::steady_clock;
+    std::array<double, Benchmark::num_phases> phase_ms{};
+    clock::time_point phase_start = clock::now();
+    const clock::time_point frame_start = phase_start;
+    auto end_phase = [&](Benchmark::Phase phase) {
+        const clock::time_point now = clock::now();
+        phase_ms[phase] += std::chrono::duration<double, std::milli>(now - phase_start).count();
+        phase_start = now;
+    };
+
     m_window.poll_events();
 
     if (m_window.is_minimized())
@@ -131,6 +151,7 @@ void Application::frame()
     int width = 0, height = 0;
     m_window.framebuffer_size(width, height);
     m_swapchain->update(width, height);
+    end_phase(Benchmark::Events);
 
     // Pick up finished background jobs (imports, exploded geometry).
     const std::vector<ObjectId> added = m_scene->update(m_settings);
@@ -145,48 +166,110 @@ void Application::frame()
 
     // Animations (delta time of the previous frame).
     const float dt = ImGui::GetIO().DeltaTime;
+    if (m_pending_zoom != 0.0f && !m_fit_pending && !m_camera.animating() && !m_scene->objects().empty())
+    {
+        m_camera.zoom(m_pending_zoom);
+        m_pending_zoom = 0.0f;
+    }
+    if (m_benchmark && m_benchmark_running)
+        m_camera.orbit(4.0f, 0.0f); // a different view every frame: nothing can be reused
     const bool camera_moving = m_camera.update(dt);
     const bool animating = m_settings.explode.update(dt) || camera_moving;
+    end_phase(Benchmark::SceneJobs);
 
     m_imgui->begin_frame();
     draw_ui();
     ImDrawData* draw_data = m_imgui->end_frame();
+    end_phase(Benchmark::Ui);
+    phase_ms[Benchmark::Labels] = std::exchange(m_labels_ms_this_frame, 0.0);
+    phase_ms[Benchmark::Ui] -= phase_ms[Benchmark::Labels];
 
     if (draw_data)
     {
         const std::vector<DrawItem> items = m_scene->draw_items(m_settings);
         const std::vector<GlyphDrawItem> glyphs = m_scene->glyph_draw_items();
         const std::vector<HighlightItem> highlight = m_scene->highlight_items(m_selection, m_settings);
+        end_phase(Benchmark::DrawLists);
+        double record_ms = 0.0;
         m_swapchain->render(draw_data, [&](VkCommandBuffer cb) {
+            const clock::time_point start = clock::now();
             m_renderer->record(cb, m_camera, items, glyphs, highlight, m_settings);
+            record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
         });
+        end_phase(Benchmark::Submit);
+        phase_ms[Benchmark::Record] = record_ms;
+        phase_ms[Benchmark::Submit] -= record_ms;
     }
     m_imgui->render_platform_windows();
     if (draw_data)
         m_swapchain->present();
+    end_phase(Benchmark::Present);
     handle_screenshots(animating);
+    update_benchmark(animating, phase_ms, std::chrono::duration<double, std::milli>(clock::now() - frame_start).count());
+}
+
+void Application::update_benchmark(bool animating, const std::array<double, Benchmark::num_phases>& phase_ms,
+                                   double frame_ms)
+{
+    if (!m_benchmark)
+        return;
+    if (!m_benchmark_running)
+    {
+        // Start once everything is loaded, like the batch screenshot.
+        const bool settled =
+            !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f;
+        m_benchmark_settled = settled ? m_benchmark_settled + 1 : 0;
+        if (m_benchmark_settled >= 10)
+            m_benchmark_running = true;
+        return;
+    }
+    m_benchmark->add_frame(phase_ms, frame_ms, m_renderer->gpu_timer());
+    if (!m_benchmark->finished())
+        return;
+    size_t triangles = 0;
+    for (const DrawItem& item : m_scene->draw_items(m_settings))
+        if (item.geometry)
+            triangles += item.geometry->surface_indices.size() / 3;
+    const Eigen::Vector2f view = m_renderer->size();
+    m_benchmark->report(std::format("{}x{} px, {} triangles{}{}{}", int(view.x()), int(view.y()), triangles,
+                                    m_settings.explode.enabled ? ", exploded" : "",
+                                    m_settings.show_nodes ? ", nodes" : "",
+                                    m_settings.labels.needs_topology() ? ", labels" : ""));
+    m_benchmark.reset();
+    m_window.request_close();
 }
 
 void Application::handle_screenshots(bool animating)
 {
+    // A capture requested last frame: the window image of the frame just rendered.
+    if (auto capture = m_swapchain->take_capture())
+    {
+        save_screenshot(*capture, m_screenshot_path);
+        if (m_screenshot_quit)
+            m_window.request_close();
+        return;
+    }
     if (m_screenshot_requested)
     {
         m_screenshot_requested = false;
         const auto now = std::chrono::system_clock::now();
         const auto dir = executable_dir() / "screenshots";
         std::filesystem::create_directories(dir);
-        save_screenshot(
-            dir / std::format("mesh_viewer_{:%Y-%m-%d_%H-%M-%S}.png", std::chrono::floor<std::chrono::seconds>(now)));
+        m_screenshot_path =
+            dir / std::format("mesh_viewer_{:%Y-%m-%d_%H-%M-%S}.png", std::chrono::floor<std::chrono::seconds>(now));
+        m_swapchain->request_capture();
     }
-    if (m_batch_screenshot.empty())
+    if (m_batch_screenshot.empty() || m_screenshot_quit)
         return;
     // A few frames after everything settled: the last results are uploaded and drawn.
-    const bool settled = !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty();
+    const bool settled =
+        !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f;
     m_settled_frames = settled ? m_settled_frames + 1 : 0;
     if (m_settled_frames < 5)
         return;
-    save_screenshot(m_batch_screenshot);
-    m_window.request_close();
+    m_screenshot_path = m_batch_screenshot;
+    m_screenshot_quit = true;
+    m_swapchain->request_capture();
 }
 
 void Application::advance_filter_chain(const std::vector<ObjectId>& added)
@@ -206,11 +289,23 @@ void Application::advance_filter_chain(const std::vector<ObjectId>& added)
         m_filter_chain.clear(); // unknown type (logged): stop the chain
 }
 
-void Application::save_screenshot(const std::filesystem::path& path)
+void Application::save_screenshot(const Swapchain::Capture& capture, const std::filesystem::path& path)
 {
-    const Eigen::Vector2f size = m_renderer->size();
-    const std::vector<uint8_t> pixels = m_renderer->read_pixels();
-    if (!pixels.empty() && write_png(path, uint32_t(size.x()), uint32_t(size.y()), pixels))
+    // The 3D view with its overlays (labels, legends, toolbar): crop the window image to it.
+    const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
+    const ImVec2 window = ImGui::GetMainViewport()->Pos;
+    const int x0 = std::clamp(int((m_view_origin.x() - window.x) * scale.x), 0, int(capture.width));
+    const int y0 = std::clamp(int((m_view_origin.y() - window.y) * scale.y), 0, int(capture.height));
+    const int x1 = std::clamp(int((m_view_origin.x() + m_view_size.x() - window.x) * scale.x), x0, int(capture.width));
+    const int y1 = std::clamp(int((m_view_origin.y() + m_view_size.y() - window.y) * scale.y), y0, int(capture.height));
+    std::vector<uint8_t> pixels;
+    pixels.reserve(size_t(x1 - x0) * size_t(y1 - y0) * 4);
+    for (int y = y0; y < y1; ++y)
+    {
+        const auto row = capture.rgba.begin() + (size_t(y) * capture.width + x0) * 4;
+        pixels.insert(pixels.end(), row, row + size_t(x1 - x0) * 4);
+    }
+    if (!pixels.empty() && write_png(path, uint32_t(x1 - x0), uint32_t(y1 - y0), pixels))
         viewer_log.info("Screenshot saved: {}", path.string());
     else
         viewer_log.error("Screenshot failed: {}", path.string());
@@ -255,6 +350,8 @@ void Application::draw_ui()
     const ViewportPanelResult viewport = draw_viewport_panel(
         *m_renderer, m_camera, m_settings, {m_scene->busy(), m_scene->jobs(), m_scene.get(), active, &m_labels});
     update_id_labels(viewport);
+    m_view_origin = viewport.view_origin;
+    m_view_size = viewport.view_size;
 
     if (m_menu_state.show_imgui_demo)
         ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);
@@ -284,7 +381,15 @@ void Application::update_id_labels(const ViewportPanelResult& viewport)
 {
     // Drawn next frame (one frame behind the mouse, not noticeable). Recomputed
     // only when the mouse, camera, settings or displayed data changed.
-    if (!m_settings.labels.any() || !viewport.hover)
+    if (viewport.pin && m_labels.mouse_world)
+        m_label_pins.push_back(*m_labels.mouse_world);
+    if (viewport.clear_pins)
+        m_label_pins.clear();
+    std::optional<Eigen::Vector2f> mouse = viewport.hover;
+    if (m_batch_mouse)
+        mouse = m_batch_mouse->cwiseProduct(viewport.view_size);
+    const bool lens = m_settings.labels.scope == IdLabelSettings::Scope::Lens;
+    if (!m_settings.labels.any() || (lens && !mouse && m_label_pins.empty()))
     {
         m_labels = {};
         m_label_cache = {};
@@ -294,7 +399,8 @@ void Application::update_id_labels(const ViewportPanelResult& viewport)
     IdLabelRequest request;
     request.camera = &m_camera;
     request.viewport = viewport.view_size;
-    request.mouse = *viewport.hover;
+    request.mouse = mouse;
+    request.pins = m_label_pins;
     request.sources = sources;
     request.shrink = 1.0f - m_settings.explode_value();
     request.settings = &m_settings.labels;
@@ -303,7 +409,10 @@ void Application::update_id_labels(const ViewportPanelResult& viewport)
     request.glyph_width = glyph.x / 400.0f;
     request.glyph_height = glyph.y / 100.0f;
     if (m_label_cache.changed(request))
+    {
         m_labels = compute_id_labels(request);
+        m_labels_ms_this_frame = m_labels.milliseconds;
+    }
 }
 
 void Application::update_scene_bounds()

@@ -5,6 +5,21 @@
 namespace mesh_tools::viewer
 {
 
+ImVec4 action_color()
+{
+    return ImVec4(0.00f, 1.00f, 1.00f, 1.00f);
+}
+
+ImVec4 value_color()
+{
+    return ImVec4(0.00f, 1.00f, 0.00f, 1.00f);
+}
+
+ImVec4 alert_color()
+{
+    return ImVec4(1.00f, 1.00f, 0.00f, 1.00f);
+}
+
 ImVec4 toggle_on_color()
 {
     return ImVec4(0.00f, 0.38f, 0.42f, 1.00f);
@@ -71,17 +86,17 @@ void apply_glass_cockpit_theme()
     // -----------------------------------------------------------
 
     // Concept 1: Action & Focus (Where the user is looking/clicking)
-    const ImVec4 col_action = ImVec4(0.00f, 1.00f, 1.00f, 1.00f); // Cyan
+    const ImVec4 col_action = action_color(); // Cyan
     const ImVec4 col_action_dim = ImVec4(0.00f, 0.35f, 0.35f, 1.00f);
     const ImVec4 col_action_trans = ImVec4(0.00f, 1.00f, 1.00f, 0.30f);
     const ImVec4 col_action_mid = ImVec4(0.00f, 0.50f, 0.52f, 1.00f); // pressed: still readable with white text
 
     // Concept 2: Value, Progress & State (Magnitudes, toggles, readouts)
-    const ImVec4 col_value = ImVec4(0.00f, 1.00f, 0.00f, 1.00f); // Green
+    const ImVec4 col_value = value_color(); // Green
     const ImVec4 col_value_dim = ImVec4(0.00f, 0.40f, 0.00f, 1.00f);
 
     // Concept 3: Alerts, Targets & System Overrides (Drop targets, warnings)
-    const ImVec4 col_alert = ImVec4(1.00f, 1.00f, 0.00f, 1.00f); // Yellow
+    const ImVec4 col_alert = alert_color(); // Yellow
 
     // -----------------------------------------------------------
     // APPLYING THE SEMANTIC THEME

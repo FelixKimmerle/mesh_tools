@@ -1,6 +1,5 @@
 #include "render_target.hpp"
 
-#include "buffer.hpp"
 #include "context.hpp"
 #include "vk_check.hpp"
 
@@ -111,18 +110,16 @@ bool RenderTarget::resize(uint32_t width, uint32_t height)
     m_height = height;
 
     const bool msaa = m_samples != VK_SAMPLE_COUNT_1_BIT;
-    const VkImageUsageFlags color_usage =
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-        (msaa ? VkImageUsageFlags(0) : VkImageUsageFlags(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
+    const VkImageUsageFlags color_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                          (msaa ? VkImageUsageFlags(0) : VkImageUsageFlags(VK_IMAGE_USAGE_SAMPLED_BIT));
 
     m_color = Image(m_ctx, {width, height, m_desc.color_format, color_usage, m_samples, VK_IMAGE_ASPECT_COLOR_BIT});
     m_depth = Image(m_ctx, {width, height, m_desc.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, m_samples,
                             VK_IMAGE_ASPECT_DEPTH_BIT});
     if (msaa)
-        m_resolve = Image(
-            m_ctx, {width, height, m_desc.color_format,
-                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                    VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT});
+        m_resolve = Image(m_ctx, {width, height, m_desc.color_format,
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT});
 
     std::vector<VkImageView> views = {m_color.view(), m_depth.view()};
     if (msaa)
@@ -179,42 +176,6 @@ void RenderTarget::begin(VkCommandBuffer cb, const std::array<float, 4>& clear_c
 void RenderTarget::end(VkCommandBuffer cb) const
 {
     vkCmdEndRenderPass(cb);
-}
-
-std::vector<uint8_t> RenderTarget::read_pixels() const
-{
-    if (!valid())
-        return {};
-    const VkDeviceSize size = VkDeviceSize(m_width) * m_height * 4;
-    Buffer staging(m_ctx, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    const VkImage image = (m_samples != VK_SAMPLE_COUNT_1_BIT ? m_resolve : m_color).handle();
-    m_ctx.wait_idle();
-    m_ctx.immediate_submit([&](VkCommandBuffer cb) {
-        auto barrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags src, VkAccessFlags dst) {
-            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            b.oldLayout = from;
-            b.newLayout = to;
-            b.srcAccessMask = src;
-            b.dstAccessMask = dst;
-            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = image;
-            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
-                                 nullptr, 0, nullptr, 1, &b);
-        };
-        barrier(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {m_width, m_height, 1};
-        vkCmdCopyImageToBuffer(cb, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging.handle(), 1, &copy);
-        barrier(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
-    });
-    std::vector<uint8_t> pixels(size);
-    staging.read(pixels.data(), size);
-    return pixels;
 }
 
 } // namespace mesh_tools::viewer

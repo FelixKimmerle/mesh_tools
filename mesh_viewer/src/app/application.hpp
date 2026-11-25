@@ -1,5 +1,6 @@
 #pragma once
 
+#include "benchmark.hpp"
 #include "log/sinks.hpp"
 #include "picking/gpu_picker.hpp"
 #include "picking/ray_picker.hpp"
@@ -17,6 +18,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,13 @@ struct ApplicationConfig
     // Filter types to chain on the first loaded mesh: each one gets the first
     // output of the previous one (e.g. {"Gradient", "Glyphs"}).
     std::vector<std::string> filters;
+    // Id labels to show: any of "nodes", "edges", "faces" (comma separated), and
+    // where the mouse is assumed for batch screenshots (fractions of the view).
+    std::string labels;
+    bool labels_everywhere = false;
+    std::optional<Eigen::Vector2f> mouse;
+    float zoom = 0.0f; // mouse wheel steps applied once the view is fitted (screenshots)
+    int benchmark_frames = 0; // > 0: orbit for that many frames once loaded, log the timings, quit
 };
 
 // Sets up logging for the application: terminal (default), a log file and an
@@ -77,9 +86,10 @@ class Application
     void import_file(const std::filesystem::path& path);
     // Resolves a viewport click with the configured picker and updates the selection.
     void handle_click(const ViewportClick& click);
-    // Saves the 3D view as PNG (F12: screenshots/ next to the executable).
-    void save_screenshot(const std::filesystem::path& path);
+    // Saves the 3D view (cropped from a window capture) as PNG (F12: screenshots/ next to the executable).
+    void save_screenshot(const Swapchain::Capture& capture, const std::filesystem::path& path);
     void handle_screenshots(bool animating);
+    void update_benchmark(bool animating, const std::array<double, Benchmark::num_phases>& phase_ms, double frame_ms);
     // Adds the next filter of ApplicationConfig::filters once its input exists.
     void advance_filter_chain(const std::vector<ObjectId>& added);
     Picker& active_picker();
@@ -96,7 +106,10 @@ class Application
 
     Camera m_camera;
     RenderSettings m_settings;
-    IdLabelResult m_labels; // id label lens, computed from the last hover
+    IdLabelResult m_labels;                       // id labels, computed from the last hover
+    std::vector<Eigen::Vector3f> m_label_pins;    // pinned id lenses (world points)
+    std::optional<Eigen::Vector2f> m_batch_mouse; // ApplicationConfig::mouse
+    float m_pending_zoom = 0.0f;                  // ApplicationConfig::zoom, until applied
     IdLabelCache m_label_cache;
     Selection m_selection;
     MenuState m_menu_state;
@@ -107,9 +120,17 @@ class Application
     std::filesystem::path m_batch_screenshot; // ApplicationConfig::screenshot
     int m_settled_frames = 0;                 // frames without background work / animation (batch screenshot)
     bool m_screenshot_requested = false;      // F12
-    std::vector<std::string> m_filter_chain;  // filters still to add (ApplicationConfig::filters)
-    ObjectId m_chain_input = 0;               // input of the next filter in the chain
-    ObjectId m_chain_filter = 0;              // last filter added by the chain
+    std::filesystem::path m_screenshot_path;  // where the pending capture goes
+    bool m_screenshot_quit = false;           // batch screenshot captured: quit after saving
+    Eigen::Vector2f m_view_origin = Eigen::Vector2f::Zero(); // 3D view panel (screenshots crop to it)
+    Eigen::Vector2f m_view_size = Eigen::Vector2f::Zero();
+    std::vector<std::string> m_filter_chain; // filters still to add (ApplicationConfig::filters)
+    ObjectId m_chain_input = 0;              // input of the next filter in the chain
+    ObjectId m_chain_filter = 0;             // last filter added by the chain
+    std::unique_ptr<Benchmark> m_benchmark;  // ApplicationConfig::benchmark_frames (null: off / done)
+    bool m_benchmark_running = false;        // loaded and settled: measuring
+    int m_benchmark_settled = 0;             // settled frames before measuring
+    double m_labels_ms_this_frame = 0.0;     // id labels recomputed this frame (benchmark)
 };
 
 } // namespace mesh_tools::viewer

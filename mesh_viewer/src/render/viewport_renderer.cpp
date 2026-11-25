@@ -22,7 +22,7 @@ constexpr float node_pull_to_camera = 1e-3f;
 
 ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
     : m_ctx(ctx), m_target(ctx), m_color_maps(ctx), m_selection(ctx, m_target.render_pass(), m_target.samples()),
-      m_glyphs(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout())
+      m_glyphs(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout()), m_timer(ctx)
 {
     const VkRenderPass pass = m_target.render_pass();
     const VkSampleCountFlagBits samples = m_target.samples();
@@ -88,10 +88,14 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     const Eigen::Matrix4f view_proj = proj * camera.view_matrix();
     const float shrink = 1.0f - settings.explode_value();
 
+    m_timer.begin(cb);
     // The outline mask is a separate render pass, so it goes before the viewport pass.
     m_selection.record_mask(cb, view_proj, highlight, shrink);
+    if (!highlight.empty())
+        m_timer.mark(cb, "selection mask");
 
     m_target.begin(cb, settings.background);
+    m_timer.mark(cb, "clear");
     const Eigen::Vector3f light_world = -camera.forward(); // headlight
 
     float node_max_size = 1.0f;
@@ -180,18 +184,39 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     // Transparent surfaces last, over the opaque edges / nodes: every surface layer in
     // front of an edge dims it, which keeps the depth order readable.
     if (settings.show_surface && !transparent)
+    {
         draw_surfaces();
+        m_timer.mark(cb, "surfaces");
+    }
     if (settings.show_edges)
+    {
         draw_edges();
+        m_timer.mark(cb, "edges");
+    }
     if (settings.show_nodes)
+    {
         draw_nodes();
-    m_glyphs.record(cb, view_proj, light_world, settings.lighting, m_color_maps.set(), glyphs);
+        m_timer.mark(cb, "nodes");
+    }
+    if (!glyphs.empty())
+    {
+        m_glyphs.record(cb, view_proj, light_world, settings.lighting, m_color_maps.set(), glyphs);
+        m_timer.mark(cb, "glyphs");
+    }
     if (settings.show_surface && transparent)
+    {
         draw_surfaces();
+        m_timer.mark(cb, "surfaces (transparent)");
+    }
 
-    m_selection.record_overlay(cb, view_proj, highlight, shrink, settings.highlight);
+    if (!highlight.empty())
+    {
+        m_selection.record_overlay(cb, view_proj, highlight, shrink, settings.highlight);
+        m_timer.mark(cb, "selection overlay");
+    }
 
     m_target.end(cb);
+    m_timer.mark(cb, "resolve");
 }
 
 } // namespace mesh_tools::viewer

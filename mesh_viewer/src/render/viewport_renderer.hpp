@@ -7,6 +7,7 @@
 #include "render_settings.hpp"
 #include "scene/selection.hpp"
 #include "selection_renderer.hpp"
+#include "vulkan/gpu_timer.hpp"
 #include "vulkan/pipeline.hpp"
 #include "vulkan/render_target.hpp"
 
@@ -17,7 +18,6 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -87,13 +87,13 @@ class ViewportRenderer
         const VkExtent2D e = m_target.extent();
         return {static_cast<float>(e.width), static_cast<float>(e.height)};
     }
-    // The last rendered image, RGBA8 rows top to bottom (screenshots; waits for the GPU).
-    std::vector<uint8_t> read_pixels() const
-    {
-        return m_target.read_pixels();
-    }
     // Largest supported line width (1 if the device lacks the wideLines feature).
     float max_line_width() const;
+    // GPU time of the passes of record() (a few frames behind).
+    const GpuTimer& gpu_timer() const
+    {
+        return m_timer;
+    }
 
   private:
     const VulkanContext& m_ctx;
@@ -105,6 +105,7 @@ class ViewportRenderer
     Pipeline m_node_pipeline;
     GlyphRenderer m_glyphs;
     SelectionRenderer m_selection;
+    mutable GpuTimer m_timer; // record() is const; the timer is bookkeeping only
 };
 
 } // namespace mesh_tools::viewer

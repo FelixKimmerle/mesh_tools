@@ -175,6 +175,8 @@ void Swapchain::create_swapchain(uint32_t width, uint32_t height)
     info.imageExtent = m_extent;
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+        info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // screenshots (take_capture())
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
                             ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
@@ -305,6 +307,8 @@ void Swapchain::render(ImDrawData* draw_data, const RecordFn& record_before)
     vkCmdBeginRenderPass(f.cb, &rp, VK_SUBPASS_CONTENTS_INLINE);
     ImGui_ImplVulkan_RenderDrawData(draw_data, f.cb);
     vkCmdEndRenderPass(f.cb);
+    if (m_capture_requested)
+        record_capture(f.cb);
 
     VK_CHECK(vkEndCommandBuffer(f.cb));
 
@@ -339,6 +343,60 @@ void Swapchain::present()
         VK_CHECK(err);
 
     m_frame = (m_frame + 1) % frames_in_flight;
+}
+
+void Swapchain::request_capture()
+{
+    m_capture_requested = true;
+}
+
+void Swapchain::record_capture(VkCommandBuffer cb)
+{
+    m_capture_requested = false;
+    const VkImage image = m_images[m_image_index];
+    m_capture_extent = m_extent;
+    m_capture = Buffer(m_ctx, VkDeviceSize(m_extent.width) * m_extent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    auto barrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags src, VkAccessFlags dst) {
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcAccessMask = src;
+        b.dstAccessMask = dst;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = image;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &b);
+    };
+    barrier(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {m_extent.width, m_extent.height, 1};
+    vkCmdCopyImageToBuffer(cb, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_capture.handle(), 1, &copy);
+    barrier(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_READ_BIT, 0);
+    m_capture_recorded = true;
+}
+
+std::optional<Swapchain::Capture> Swapchain::take_capture()
+{
+    if (!m_capture_recorded)
+        return std::nullopt;
+    m_capture_recorded = false;
+    m_ctx.wait_idle();
+    Capture capture{m_capture_extent.width, m_capture_extent.height, {}};
+    capture.rgba.resize(size_t(capture.width) * capture.height * 4);
+    m_capture.read(capture.rgba.data(), capture.rgba.size());
+    m_capture = {};
+    const bool bgr = m_format.format == VK_FORMAT_B8G8R8A8_UNORM || m_format.format == VK_FORMAT_B8G8R8A8_SRGB;
+    for (size_t i = 0; i < capture.rgba.size(); i += 4)
+    {
+        if (bgr)
+            std::swap(capture.rgba[i], capture.rgba[i + 2]);
+        capture.rgba[i + 3] = 255; // the window is opaque
+    }
+    return capture;
 }
 
 } // namespace mesh_tools::viewer

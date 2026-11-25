@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -29,56 +30,68 @@ struct LabelSource
     ObjectId object = 0;
 };
 
-// One label to draw, already placed and sized by the lens.
+// One label, placed on its entity and sized. Coordinates are in the units of
+// IdLabelRequest::viewport (origin top left). The shape tells the entity kind:
+//   node     text inside a filled circle at the node
+//   edge     text in a box at the edge midpoint, between two triangles whose
+//            tips lie on the edge; all rotated along the edge (or the box
+//            aligned with the screen: IdLabelSettings::edge_aligned)
+//   face     text at the face center (optional background box)
 struct IdLabel
 {
-    Eigen::Vector2f anchor;   // screen position of the entity, in the units of IdLabelRequest::viewport
-    Eigen::Vector2f position; // label box center (moved by the fish eye / to avoid overlaps)
-    Eigen::Vector2f box;      // label box size (text plus padding)
-    float padding = 0.0f;
-    float size = 0.0f; // font size
-    float alpha = 1.0f;
     proc::EntityKind kind = proc::EntityKind::Node;
-    bool original = true; // entity of the file (false: induced face / edge)
-    std::array<char, 40> text{};
+    bool original = true; // entity of the file (false: face / edge induced by an element)
+    Eigen::Vector2f center = Eigen::Vector2f::Zero();
+    Eigen::Vector2f text_size = Eigen::Vector2f::Zero();  // of the text at `font`
+    float font = 0.0f;                                    // font size
+    float alpha = 1.0f;                                   // opacity (fades at the lens cutoff)
+    float radius = 0.0f;                                  // node: circle radius
+    Eigen::Vector2f half_box = Eigen::Vector2f::Zero();   // edge / face: half size of the box (unrotated)
+    Eigen::Vector2f axis{1.0f, 0.0f};                     // direction of the text (edge labels: along the edge)
+    std::array<Eigen::Vector2f, 4> box{};                 // edge: corners of the (rotated) box
+    std::array<std::array<Eigen::Vector2f, 3>, 2> tips{}; // edge: the two triangles (base corner, base corner, tip)
+    std::array<char, 16> text{};
 };
 
 struct IdLabelRequest
 {
     const Camera* camera = nullptr;
-    Eigen::Vector2f viewport; // size of the view (any unit, e.g. ImGui pixels)
-    Eigen::Vector2f mouse;    // lens center in the same units (origin top left)
+    Eigen::Vector2f viewport;              // size of the view (any unit, e.g. ImGui pixels)
+    std::optional<Eigen::Vector2f> mouse;  // over the view: center of the lens (origin top left)
+    std::span<const Eigen::Vector3f> pins; // pinned lenses: world points (stay on the mesh)
     std::span<const LabelSource> sources;
     float shrink = 1.0f; // exploded view shrink factor
     const IdLabelSettings* settings = nullptr;
     bool transparent = false; // surfaces see-through: no occlusion test
     float ui_scale = 1.0f;    // multiplies the px sizes of the settings
-    // Label font metrics per unit of font size (monospaced pixel font), for the layout.
+    // Label font metrics per unit of font size (monospaced pixel font).
     float glyph_width = 0.6f;
     float glyph_height = 1.0f;
 };
 
 struct IdLabelResult
 {
-    std::vector<IdLabel> labels; // closest to the cursor first (drawing priority)
+    std::vector<IdLabel> labels;                // in priority order (closest to a lens center first)
+    std::optional<Eigen::Vector3f> mouse_world; // surface point under the mouse (to pin a lens there)
+    std::vector<Eigen::Vector2f> pin_screen;    // pinned lens centers on screen (visible ones)
+    float radius = 0.0f;                        // lens radius used (request units)
     bool waiting_for_topology = false;
-    float magnification = 1.0f; // of the fish eye at the cursor
     double milliseconds = 0.0;
 };
 
-// The id labels of the lens around the mouse:
-//   1. the mouse ray finds the surface point and the cell under the cursor (BVH),
-//   2. the lens radius grows to cover the hovered cell when zoomed in,
-//   3. the faces to label: those hit by a grid of rays inside the lens (about two
-//      per element, capped; this is the occlusion test too), or with transparent
-//      surfaces all faces of the cells near the lens center (BVH box query),
-//   4. their nodes / edges / faces / elements become candidates, sized and faded
-//      by their screen distance to the cursor; the hovered cell's entities first,
-//      always (also those on its hidden side),
-//   5. fish eye (adaptive to the element size on screen) and layout without overlaps.
-// All work is bounded by the lens (ray / candidate / label caps), independent of the
-// mesh size; nothing for the GPU but the text. Callers recompute only when an input
-// changes (IdLabelCache).
+// The id labels of a frame:
+//   1. regions: lenses (around the mouse and the pinned points, labels only
+//      inside the lens radius) or the whole view (Scope::Everywhere),
+//   2. visible faces: hit by a grid of rays over the regions (also the occlusion
+//      test), or with transparent surfaces all faces near the lens centers,
+//   3. their nodes / edges / faces become candidates; each gets the
+//      largest font its shape fits into on screen (node circle within its
+//      shortest edges, edge box between its nodes, face text inside the face),
+//   4. the font is magnified at a lens center and shrinks towards the lens border
+//      (border_scale); a label is shown only if readable there (the limit shrinks
+//      the same way), so labels get smaller towards the border instead of vanishing,
+//   5. closest to a lens center first, labels overlapping placed ones are dropped.
+// Labels never move away from their entity. Work is bounded by ray / label caps.
 IdLabelResult compute_id_labels(const IdLabelRequest& request);
 
 // Remembers the inputs of the last compute_id_labels() so unchanged frames (mouse
