@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/mesh_types.hpp"
+#include "core/spatial/ray.hpp"
 
 #include <Eigen/Dense>
 #include <limits>
@@ -52,6 +53,16 @@ Eigen::Vector3d cell_center(const Mesh64& mesh, CellRef cell);
 
 // Vertex averages of all cells: result[block][cell].
 std::vector<std::vector<Eigen::Vector3d>> compute_cell_centers(const Mesh64& mesh);
+
+// Bounding boxes of all cells, in global cell order (block 0 first, then block 1,
+// ...), in float relative to `origin` (keeps float precision for meshes far from
+// the coordinate origin). The box of a cell also contains every point of the
+// cell scaled about its vertex average (e.g. an exploded view). Parallel.
+std::vector<spatial::Aabb> cell_boxes(const Mesh64& mesh, const Eigen::Vector3d& origin = Eigen::Vector3d::Zero());
+
+// Mean length of the edges of all cells, every cell counting its own edges (a
+// typical element size). 0 without edges. Parallel.
+double mean_edge_length(const Mesh64& mesh);
 
 // Vertex average of a polygon loop.
 Eigen::Vector3d polygon_center(const Mesh64& mesh, std::span<const int64_t> loop);

@@ -7,7 +7,9 @@
 namespace mesh_tools::proc
 {
 
-LocalTriangulation triangulate_loop(std::span<const Eigen::Vector3d> loop)
+namespace
+{
+template <typename Vec> LocalTriangulation triangulate_loop_impl(std::span<const Vec> loop)
 {
     LocalTriangulation result;
     if (loop.size() == 3)
@@ -18,9 +20,7 @@ LocalTriangulation triangulate_loop(std::span<const Eigen::Vector3d> loop)
     else if (loop.size() == 4)
     {
         result.count = 2;
-        const double d02 = (loop[2] - loop[0]).squaredNorm();
-        const double d13 = (loop[3] - loop[1]).squaredNorm();
-        if (d02 <= d13)
+        if (quad_split_at_02(loop[0], loop[1], loop[2], loop[3]))
         {
             result.triangles[0] = {0, 1, 2};
             result.triangles[1] = {0, 2, 3};
@@ -32,6 +32,17 @@ LocalTriangulation triangulate_loop(std::span<const Eigen::Vector3d> loop)
         }
     }
     return result;
+}
+} // namespace
+
+LocalTriangulation triangulate_loop(std::span<const Eigen::Vector3d> loop)
+{
+    return triangulate_loop_impl(loop);
+}
+
+LocalTriangulation triangulate_loop(std::span<const Eigen::Vector3f> loop)
+{
+    return triangulate_loop_impl(loop);
 }
 
 LocalTriangulation triangulate_face(const Mesh64& mesh, const Face& face)

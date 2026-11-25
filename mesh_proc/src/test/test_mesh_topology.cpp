@@ -2,7 +2,8 @@
 // MeshTopology (unique ids of nodes / edges / faces / elements).
 #include "tests.hpp"
 
-#include "core/render/render_geometry.hpp"
+#include "core/cell_geometry.hpp"
+#include "core/spatial/element_ray.hpp"
 #include "core/topology/element_boundary.hpp"
 #include "core/topology/element_topology.hpp"
 #include "core/topology/mesh_topology.hpp"
@@ -208,34 +209,110 @@ void test_mixed_types()
     check(shared == 2, "mixed: triangle (tet / wedge) and quad (wedge / pyramid) are interior");
 }
 
-void test_render_face_mapping()
+// face_loops() / edge_node_pairs() number faces and edges like MeshTopology.
+void check_local_numbering(const Mesh64& m, const std::string& name)
 {
-    const int n = 3;
-    const Mesh64 m = hex_grid(n);
     const MeshTopology t = build_topology(m);
-    for (TopologyMode mode : {TopologyMode::Boundary, TopologyMode::PerCell})
+    bool faces_ok = true, edges_ok = true;
+    for (uint32_t b = 0; b < m.cell_blocks.size(); ++b)
     {
-        const RenderGeometry g = build_render_geometry(m, mode, Eigen::Vector3d::Zero());
-        const std::vector<uint32_t> ids = topology_faces(g, t);
-        bool all = ids.size() == g.face_count();
-        std::set<uint32_t> distinct;
-        for (size_t f = 0; f < ids.size() && all; ++f)
+        const auto& block = m.cell_blocks[b];
+        const auto loops = face_loops(block.element_type);
+        const auto pairs = edge_node_pairs(block.element_type);
+        for (uint64_t c = 0; c < num_cells(block); ++c)
         {
-            all = ids[f] != no_id;
-            distinct.insert(ids[f]);
-            // The render face's nodes are the topology face's nodes.
-            const auto [v0, v1] = g.face_vertices(f);
-            std::set<uint32_t> a(g.surface_vertex_node.begin() + v0, g.surface_vertex_node.begin() + v1);
-            const auto fn = t.face_nodes(ids[f]);
-            all = all && a == std::set<uint32_t>(fn.begin(), fn.end());
+            const uint32_t e = t.element_id({b, c});
+            const auto nodes = cell_nodes(block, c);
+            const auto faces = t.element_faces(e);
+            if (block.element_type.dim >= 2)
+            {
+                faces_ok = faces_ok && faces.size() == loops.size();
+                for (size_t k = 0; faces_ok && k < loops.size(); ++k)
+                {
+                    std::set<uint32_t> a, ref;
+                    for (uint8_t l : loops[k].local_nodes())
+                        a.insert(uint32_t(nodes[l]));
+                    for (uint32_t n : t.face_nodes(faces[k]))
+                        if (n != no_id)
+                            ref.insert(n);
+                    faces_ok = a == ref;
+                }
+            }
+            const auto edges = t.element_edges(e);
+            edges_ok = edges_ok && edges.size() == pairs.size();
+            for (size_t k = 0; edges_ok && k < pairs.size(); ++k)
+            {
+                const auto [x, y] = t.edge_nodes(edges[k]);
+                const std::set<uint32_t> a{uint32_t(nodes[pairs[k][0]]), uint32_t(nodes[pairs[k][1]])};
+                edges_ok = a == std::set<uint32_t>{x, y};
+            }
         }
-        check(all, "render faces map to topology faces with the same nodes");
-        if (mode == TopologyMode::Boundary)
-            check(distinct.size() == size_t(6) * n * n + size_t(n) * n - size_t(n) * n,
-                  "boundary: one topology face per outer face (bottom quads coincide with hex faces)");
-        else
-            check(distinct.size() == t.num_faces(), "per cell: every topology face is drawn");
     }
+    check(faces_ok, name + ": face_loops()[k] is MeshTopology::element_faces()[k]");
+    check(edges_ok, name + ": edge_node_pairs()[k] is MeshTopology::element_edges()[k]");
+}
+
+void test_face_loops()
+{
+    using namespace elements;
+    check_local_numbering(hex_grid(2), "hex grid");
+    Mesh64 m;
+    m.points = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0.5, -1, 0.5};
+    m.cell_blocks.push_back({"tet", Tet, {0, 1, 2, 3}, {}});
+    m.cell_blocks.push_back({"wedge", Wedge, {0, 1, 2, 4, 5, 6}, {}});
+    m.cell_blocks.push_back({"pyr", Pyramid, {0, 1, 4, 5, 7}, {}});
+    m.cell_blocks.push_back({"tri", Triangle, {0, 1, 2}, {}});
+    check_local_numbering(m, "mixed");
+
+    // Loops follow the element's edges.
+    for (ElementType type : {Triangle, Quad, Tet, Pyramid, Wedge, Hex})
+    {
+        bool ok = true;
+        const auto edges = node_sets(sub_elements(type, 1));
+        for (const FaceLoop& f : face_loops(type))
+            for (size_t k = 0; k < f.num_nodes; ++k)
+            {
+                std::vector<int> e{f.nodes[k], f.nodes[(k + 1) % f.num_nodes]};
+                std::sort(e.begin(), e.end());
+                ok = ok && edges.contains(e);
+            }
+        check(ok, std::string(type.get_friendly_name()) + ": face loops follow the edges");
+    }
+    check(face_loops(Line).empty() && edge_node_pairs(Line).size() == 1 && edge_node_pairs(Point).empty(),
+          "lines have one edge and no face, points neither");
+}
+
+void test_element_ray()
+{
+    // Unit hex in prism order; a ray from below through (0.25, 0.5) hits the bottom (z = 0) at t = 1.
+    std::vector<Eigen::Vector3f> nodes;
+    for (int k = 0; k < 2; ++k)
+        for (int j = 0; j < 2; ++j)
+            for (int i = 0; i < 2; ++i)
+                nodes.emplace_back(float(i), float(j), float(k));
+    spatial::Ray ray;
+    ray.origin = {0.25f, 0.5f, -1.0f};
+    ray.direction = {0.0f, 0.0f, 1.0f};
+    const auto loops = face_loops(elements::Hex);
+    const auto hit = spatial::intersect_element_faces(ray, loops, nodes);
+    check(hit && std::abs(hit->t - 1.0f) < 1e-6f, "element ray: closest face at t = 1");
+    if (hit)
+    {
+        bool bottom = true;
+        for (uint8_t l : loops[hit->face].local_nodes())
+            bottom = bottom && nodes[l].z() == 0.0f;
+        check(bottom, "element ray: the bottom face");
+    }
+    ray.origin = {2.0f, 0.5f, -1.0f};
+    check(!spatial::intersect_element_faces(ray, loops, nodes), "element ray: miss");
+
+    // Cell boxes and edge length of a unit hex grid.
+    const Mesh64 g = hex_grid(2);
+    const auto boxes = cell_boxes(g, Eigen::Vector3d(1, 1, 1));
+    check(boxes.size() == 8 + 4 + 2 + 1, "cell boxes: one per cell of every block");
+    check(boxes[0].min == Eigen::Vector3f(-1, -1, -1) && boxes[0].max == Eigen::Vector3f(0, 0, 0),
+          "cell boxes: relative to the origin");
+    check(std::abs(mean_edge_length(g) - 1.0) < 1e-12, "mean edge length of a unit grid");
 }
 
 } // namespace
@@ -249,7 +326,8 @@ int run_mesh_topology_tests()
     test_element_boundary();
     test_topology_counts();
     test_mixed_types();
-    test_render_face_mapping();
+    test_face_loops();
+    test_element_ray();
     std::cout << (g_failures == 0 ? "All mesh topology tests passed.\n"
                                   : std::format("{} mesh topology check(s) FAILED.\n", g_failures));
     return g_failures;

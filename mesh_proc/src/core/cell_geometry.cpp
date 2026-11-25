@@ -1,6 +1,9 @@
 #include "cell_geometry.hpp"
 
+#include "core/topology/element_boundary.hpp"
 #include "parallel/parallel.hpp"
+
+#include <cmath>
 
 namespace mesh_tools::proc
 {
@@ -63,6 +66,56 @@ Eigen::Vector3d polygon_normal(const Mesh64& mesh, std::span<const int64_t> loop
     }
     const double len = n.norm();
     return len > 0.0 ? Eigen::Vector3d(n / len) : Eigen::Vector3d::Zero();
+}
+
+std::vector<spatial::Aabb> cell_boxes(const Mesh64& mesh, const Eigen::Vector3d& origin)
+{
+    size_t total = 0;
+    for (const auto& block : mesh.cell_blocks)
+        total += num_cells(block);
+    std::vector<spatial::Aabb> boxes(total);
+    size_t first = 0;
+    for (const auto& block : mesh.cell_blocks)
+    {
+        const size_t n = num_cells(block);
+        parallel::for_each_index(
+            n,
+            [&](size_t c) {
+                spatial::Aabb& box = boxes[first + c];
+                for (int64_t node : cell_nodes(block, c))
+                    box.extend((point(mesh, node) - origin).cast<float>());
+            },
+            4096);
+        first += n;
+    }
+    return boxes;
+}
+
+double mean_edge_length(const Mesh64& mesh)
+{
+    double sum = 0.0;
+    size_t count = 0;
+    for (const auto& block : mesh.cell_blocks)
+    {
+        const auto edges = edge_node_pairs(block.element_type);
+        if (edges.empty())
+            continue;
+        std::vector<double> partial(parallel::thread_count(), 0.0);
+        parallel::for_chunks(num_cells(block), [&](size_t begin, size_t end, size_t chunk) {
+            double s = 0.0;
+            for (size_t c = begin; c < end; ++c)
+            {
+                const auto nodes = cell_nodes(block, c);
+                for (const auto& e : edges)
+                    s += (point(mesh, nodes[e[0]]) - point(mesh, nodes[e[1]])).norm();
+            }
+            partial[chunk] += s;
+        });
+        for (double s : partial)
+            sum += s;
+        count += num_cells(block) * edges.size();
+    }
+    return count > 0 ? sum / double(count) : 0.0;
 }
 
 } // namespace mesh_tools::proc

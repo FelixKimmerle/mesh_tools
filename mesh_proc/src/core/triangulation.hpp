@@ -25,6 +25,16 @@ struct LocalTriangulation
 //   quad     -> two triangles, split along the shorter diagonal (better shaped
 //               triangles and a more faithful look for warped quads)
 LocalTriangulation triangulate_loop(std::span<const Eigen::Vector3d> loop);
+// Same in float (e.g. positions relative to an origin, as stored for rendering).
+LocalTriangulation triangulate_loop(std::span<const Eigen::Vector3f> loop);
+
+// The quad rule of triangulate_loop() for the loop p0 p1 p2 p3: true -> split along
+// p0-p2 (triangles 0 1 2 and 0 2 3), false -> along p1-p3 (0 1 3 and 1 2 3). Ties
+// go to p0-p2. (A GPU shader that triangulates quads must use the same rule.)
+template <typename Vec> bool quad_split_at_02(const Vec& p0, const Vec& p1, const Vec& p2, const Vec& p3)
+{
+    return (p2 - p0).squaredNorm() <= (p3 - p1).squaredNorm();
+}
 
 // Same as triangulate_loop() for a face of `mesh`.
 LocalTriangulation triangulate_face(const Mesh64& mesh, const Face& face);

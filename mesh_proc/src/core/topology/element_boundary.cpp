@@ -171,4 +171,72 @@ std::vector<uint8_t> polygon_loop(const SubElement& face)
     return {face.nodes.begin(), face.nodes.begin() + face.num_nodes};
 }
 
+namespace
+{
+
+struct LoopCache
+{
+    std::mutex mutex;
+    std::map<uint16_t, std::vector<FaceLoop>> faces; // never moved once inserted (std::map)
+    std::map<uint16_t, std::vector<std::array<uint8_t, 2>>> edges;
+};
+
+LoopCache& loop_cache()
+{
+    static LoopCache c;
+    return c;
+}
+
+std::vector<FaceLoop> compute_face_loops(const ElementType& type)
+{
+    std::vector<FaceLoop> result;
+    auto add = [&](const SubElement& face) {
+        const std::vector<uint8_t> loop = polygon_loop(face);
+        if (loop.size() > max_loop_nodes)
+            throw std::invalid_argument("face_loops: face with more than 4 nodes");
+        FaceLoop l;
+        l.num_nodes = static_cast<uint8_t>(loop.size());
+        std::copy(loop.begin(), loop.end(), l.nodes.begin());
+        result.push_back(l);
+    };
+    if (type.dim == 3)
+        for (const SubElement& f : facets(type))
+            add(f);
+    else if (type.dim == 2)
+        for (const SubElement& f : sub_elements(type, 2)) // the element itself
+            add(f);
+    return result;
+}
+
+} // namespace
+
+std::span<const FaceLoop> face_loops(const ElementType& type)
+{
+    if (type.order != 1 || type.dim > 3)
+        return {};
+    LoopCache& c = loop_cache();
+    std::lock_guard lock(c.mutex); // facets() / sub_elements() use their own lock
+    auto it = c.faces.find(key_of(type));
+    if (it == c.faces.end())
+        it = c.faces.emplace(key_of(type), compute_face_loops(type)).first;
+    return it->second;
+}
+
+std::span<const std::array<uint8_t, 2>> edge_node_pairs(const ElementType& type)
+{
+    if (type.order != 1 || type.dim > 3 || type.dim == 0)
+        return {};
+    LoopCache& c = loop_cache();
+    std::lock_guard lock(c.mutex);
+    auto it = c.edges.find(key_of(type));
+    if (it == c.edges.end())
+    {
+        std::vector<std::array<uint8_t, 2>> pairs;
+        for (const SubElement& e : sub_elements(type, 1))
+            pairs.push_back({e.nodes[0], e.nodes[1]});
+        it = c.edges.emplace(key_of(type), std::move(pairs)).first;
+    }
+    return it->second;
+}
+
 } // namespace mesh_tools::proc

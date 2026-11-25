@@ -60,4 +60,37 @@ std::vector<uint8_t> polygon_loop(const SubElement& face);
 ElementType cone_of(const ElementType& base);
 ElementType prism_of(const ElementType& base);
 
+// ---- Faces and edges of an element, numbered like MeshTopology --------------
+//
+// Fixed per element type, so code that walks the cells of a mesh without
+// storing their faces (a ray tracer, a GPU vertex shader, an on-demand face
+// iterator) can enumerate them by (cell, local index) and still agree with the
+// unique ids: local face k of element e is MeshTopology::element_faces(e)[k],
+// local edge k is MeshTopology::element_edges(e)[k].
+
+// Largest polygon of a linear element's boundary (a quad).
+inline constexpr size_t max_loop_nodes = 4;
+
+// A face as a closed polygon loop of element-local nodes (polygon_loop() order).
+// The orientation is not normalized: where it matters (outward normals) compare
+// with the cell center, which also handles inverted elements.
+struct FaceLoop
+{
+    uint8_t num_nodes = 0;
+    std::array<uint8_t, max_loop_nodes> nodes{};
+
+    std::span<const uint8_t> local_nodes() const
+    {
+        return {nodes.data(), num_nodes};
+    }
+};
+
+// The 2D faces of an element: 3D -> its facets in facets() order, 2D -> the
+// element itself (one loop), 0D / 1D -> none. Cached per type.
+std::span<const FaceLoop> face_loops(const ElementType& type);
+
+// The edges of an element as node pairs, in sub_elements(type, 1) order (a line:
+// the line itself, a point: none). Cached per type.
+std::span<const std::array<uint8_t, 2>> edge_node_pairs(const ElementType& type);
+
 } // namespace mesh_tools::proc

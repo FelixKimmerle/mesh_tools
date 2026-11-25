@@ -1,7 +1,7 @@
 #include "tests.hpp"
 
 #include "core/cell_geometry.hpp"
-#include "core/render/render_geometry.hpp"
+#include "core/spatial/bvh.hpp"
 #include "core/surface.hpp"
 #include "core/topology/extraction.hpp"
 #include "core/triangulation.hpp"
@@ -277,19 +277,27 @@ size_t reference_boundary_count(const Mesh64& mesh)
     return count;
 }
 
+// Boxes of faces (float), for comparing BVH builds.
+std::vector<spatial::Aabb> face_boxes(const Mesh64& mesh, const std::vector<Face>& faces)
+{
+    std::vector<spatial::Aabb> boxes(faces.size());
+    for (size_t i = 0; i < faces.size(); ++i)
+        for (int64_t node : faces[i].loop())
+            boxes[i].extend(point(mesh, node).cast<float>());
+    return boxes;
+}
+
 void test_parallel_extraction()
 {
     const Mesh64 mesh = make_tet_grid(12);
     parallel::set_thread_count(1);
     const auto faces_serial = extract_boundary_faces(mesh);
     const auto edges_serial = extract_unique_edges(mesh, faces_serial);
-    const RenderGeometry geo_serial = build_render_geometry(mesh, TopologyMode::Boundary, Eigen::Vector3d::Zero());
-    const spatial::Bvh bvh_serial(triangle_boxes(geo_serial));
+    const spatial::Bvh bvh_serial(face_boxes(mesh, faces_serial));
     parallel::set_thread_count(7); // odd chunking on purpose
     const auto faces_par = extract_boundary_faces(mesh);
     const auto edges_par = extract_unique_edges(mesh, faces_par);
-    const RenderGeometry geo_par = build_render_geometry(mesh, TopologyMode::Boundary, Eigen::Vector3d::Zero());
-    const spatial::Bvh bvh_par(triangle_boxes(geo_par));
+    const spatial::Bvh bvh_par(face_boxes(mesh, faces_par));
     parallel::set_thread_count(0);
 
     check_eq(faces_serial.size(), reference_boundary_count(mesh), "boundary faces match the reference");
@@ -312,9 +320,6 @@ void test_parallel_extraction()
     for (const auto& f : faces_par)
         from_tris += f.cell.block == 1;
     check_eq(from_tris, size_t(12 * 12), "surface cells replace coincident volume faces");
-    check(geo_serial.surface_indices == geo_par.surface_indices &&
-              geo_serial.surface_vertex_node == geo_par.surface_vertex_node,
-          "render geometry: parallel == serial");
     bool same_bvh =
         bvh_serial.nodes().size() == bvh_par.nodes().size() && bvh_serial.primitives() == bvh_par.primitives();
     for (size_t i = 0; same_bvh && i < bvh_serial.nodes().size(); ++i)
@@ -322,10 +327,10 @@ void test_parallel_extraction()
                    bvh_serial.nodes()[i].count == bvh_par.nodes()[i].count;
     check(same_bvh, "BVH: parallel build == serial build");
 
-    const RenderGeometry cells = build_render_geometry(mesh, TopologyMode::PerCell, Eigen::Vector3d::Zero());
-    check_eq(cells.face_count(), size_t(6 * 12 * 12 * 12 * 4 + 12 * 12), "per-cell faces");
+    const size_t cell_faces = extract_cell_faces(mesh).size();
+    check_eq(cell_faces, size_t(6 * 12 * 12 * 12 * 4 + 12 * 12), "per-cell faces");
     const Mesh64 cell_surfaces = extract_cell_surfaces(mesh);
-    check_eq(num_cells(cell_surfaces.cell_blocks.at(0)), cells.face_count(), "extract_cell_surfaces: every face");
+    check_eq(num_cells(cell_surfaces.cell_blocks.at(0)), cell_faces, "extract_cell_surfaces: every face");
 }
 
 } // namespace
