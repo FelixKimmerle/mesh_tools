@@ -106,6 +106,10 @@ int main(int argc, char** argv)
         .system_include_dir(filedialog_src->dir())
         .system_include_dir(implot_src->dir())
         .define("USE_STD_FILESYSTEM", /*public=*/true)
+        // ImPlot instantiates every plot function for 10 numeric types by default, which makes
+        // implot_items.cpp take ~2 min at -O3 (the whole clean build waits for it); the viewer
+        // plots doubles only.
+        .define("IMPLOT_CUSTOM_NUMERIC_TYPES=(float)(double)", /*public=*/true)
         .define("NDEBUG");
     imgui->flags.opt = nob::Opt::O3;
     imgui->flags.warnings = nob::Warnings::Off;
@@ -113,10 +117,14 @@ int main(int argc, char** argv)
 
     // shaders are compiled straight into the output directory, next to the executable
     auto shaders = b.custom("shaders");
+    // files included by shaders (#include "cells.glsl"): every shader depends on them
+    const auto shader_includes = nob::find_files("mesh_viewer/src", {".glsl"});
     for (const auto& shader : nob::find_files("mesh_viewer/src", {".vert", ".frag", ".comp"}))
     {
         auto spv = b.output_dir() / (shader.filename().string() + ".spv");
-        shaders->add_command({"glslc", shader.string(), "-o", spv.string()}, {shader}, {spv});
+        std::vector<std::filesystem::path> inputs{shader};
+        inputs.insert(inputs.end(), shader_includes.begin(), shader_includes.end());
+        shaders->add_command({"glslc", shader.string(), "-o", spv.string()}, inputs, {spv});
     }
 
     auto viewer = b.executable("mesh_viewer", "mesh_viewer/src");

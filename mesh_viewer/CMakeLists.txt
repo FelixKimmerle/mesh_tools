@@ -61,6 +61,10 @@ add_library(imgui STATIC
     ${implot_SOURCE_DIR}/implot_demo.cpp
 )
 
+# ImPlot instantiates every plot function for 10 numeric types by default (implot_items.cpp
+# then takes ~2 min at -O3); the viewer plots doubles only.
+target_compile_definitions(imgui PUBLIC "IMPLOT_CUSTOM_NUMERIC_TYPES=(float)(double)")
+
 target_include_directories(imgui PUBLIC 
     ${imgui_SOURCE_DIR} 
     ${imgui_SOURCE_DIR}/backends
@@ -150,6 +154,9 @@ file(GLOB_RECURSE SHADER_SOURCES CONFIGURE_DEPENDS
     "src/*.comp"
 )
 
+# Files included by shaders (#include "cells.glsl"): every shader depends on them.
+file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS "src/*.glsl")
+
 set(SPV_FILES "")
 foreach(SHADER IN LISTS SHADER_SOURCES)
     # Get just the filename (e.g., "triangle.vert")
@@ -161,7 +168,7 @@ foreach(SHADER IN LISTS SHADER_SOURCES)
     add_custom_command(
         OUTPUT ${SPV_FILE}
         COMMAND ${GLSLC_EXE} ${SHADER} -o ${SPV_FILE}
-        DEPENDS ${SHADER}
+        DEPENDS ${SHADER} ${SHADER_INCLUDES}
         COMMENT "Compiling Vulkan Shader: ${SHADER_NAME}"
     )
     list(APPEND SPV_FILES ${SPV_FILE})
