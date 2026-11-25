@@ -231,14 +231,12 @@ void toggle_button(const char* label, bool& value, const char* tooltip)
     widgets::item_tooltip(tooltip);
 }
 
-void draw_toolbar(Camera& camera, RenderSettings& settings, SceneObject* active, ImVec2 view_min)
+void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     ImGui::SetCursorScreenPos(ImVec2(view_min.x + style.WindowPadding.x + 4.0f, view_min.y + 4.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
     ImGui::BeginGroup();
-    draw_camera_preset_buttons(camera, true);
-    ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
     const bool on = settings.explode.enabled;
     if (on)
         ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
@@ -358,6 +356,8 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         const bool keys = (hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && !io.KeyCtrl;
         if (keys && ImGui::IsKeyPressed(ImGuiKey_F, false))
             camera.fit();
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_T, false))
+            camera.set_view(ViewPreset::Isometric);
         if (keys && ImGui::IsKeyPressed(ImGuiKey_N, false))
             settings.labels.nodes = !settings.labels.nodes;
         if (keys && ImGui::IsKeyPressed(ImGuiKey_E, false))
@@ -372,7 +372,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             draw_id_labels(*state.labels, settings.labels, view_min, view_max);
         if (state.scene)
             draw_color_legends(*state.scene, view_min, view_max);
-        draw_toolbar(camera, settings, state.active, view_min);
+        draw_toolbar(settings, state.active, view_min);
         const bool over_triad = draw_axis_triad(camera, view_min, view_max);
         result.view_size = {size.x, size.y};
         result.view_origin = {view_min.x, view_min.y};

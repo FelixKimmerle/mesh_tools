@@ -16,6 +16,7 @@
 #include "vulkan/context.hpp"
 #include "vulkan/swapchain.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -119,6 +120,7 @@ class Application
     bool m_reveal_selection = false;          // selection changed in the viewport: show it in the entity browser
     std::filesystem::path m_batch_screenshot; // ApplicationConfig::screenshot
     int m_settled_frames = 0;                 // frames without background work / animation (batch screenshot)
+    std::chrono::steady_clock::time_point m_settled_since; // start of the current settled stretch
     bool m_screenshot_requested = false;      // F12
     std::filesystem::path m_screenshot_path;  // where the pending capture goes
     bool m_screenshot_quit = false;           // batch screenshot captured: quit after saving

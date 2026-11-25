@@ -108,12 +108,15 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   the Glyphs filter behind the scenes and keep the filter graph for editing it.
   Also: discoverability of filters in general (a *Filters* menu), and what the
   filter's input / output rows mean to a new user.
-- **One place for the camera controls.** They exist four times: the *View >
-  Camera* menu, the Settings panel, the toolbar at the top of the 3D view (Fit,
-  ±X/±Y/±Z, Iso) and the orientation gizmo (axis triad). The toolbar copy must go
-  (it covers the view and duplicates the gizmo); decide which of the rest stay and
-  what each one is for (e.g. the gizmo for directions, the menu for everything with
-  shortcuts, Settings only for camera parameters like the field of view).
+  Glyphs work, but they are easy to miss: on can.vtu the arrows sit inside the
+  mesh and only show once the mesh itself is hidden. Showing vectors should take
+  care of that (e.g. make the mesh transparent or hide it when arrows are turned
+  on, or say so). A good test mesh with a clear vector field is still missing
+  (the benchmark meshes of phase 1 could carry one, e.g. a rotation field on the
+  torus).
+- ~~One place for the camera controls~~: done. The toolbar and Settings copies are
+  gone; the orientation gizmo and *View > Camera* remain (`F` fit, `T` isometric,
+  shown in the menu with the mouse controls).
 - Render on demand: wait for events when nothing changes (battery, heat).
 - MSAA setting (1 / 2 / 4x), chosen after the laptop benchmark.
 - **Id labels: performance and settings.** Not good enough yet in daily use.
@@ -130,9 +133,12 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     and a laptop screen; fewer, better-chosen settings in the panel (some are
     probably not needed), sensible behavior when zoomed far out (no work at all
     when nothing can be readable).
-  - Known: label screenshots vary slightly between runs of the same command line
-    (probably the camera fit animation vs. the screenshot moment); make them
-    deterministic, so label changes can be checked pixel by pixel.
+  - Known: with *labels everywhere*, label screenshots of the same command line
+    come out in one of two variants that differ by one label (probably a label
+    exactly at a size / overlap threshold, the final camera differing by a hair).
+    The empty views (~1 in 20 batch screenshots, the mesh still coming into view)
+    are fixed: `--screenshot` now waits for 150 ms of settled frames and for the
+    face id table.
 - Outer surface extraction scales with cores (~650 ms at 4 threads).
 - Build: a precompiled header for std + Eigen (~3 s per file).
 - Storage buffer limit for vertex pulling (128 MB on some Intel drivers).

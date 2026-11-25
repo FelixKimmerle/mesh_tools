@@ -49,16 +49,20 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
                 struct Item
                 {
                     const char* label;
+                    const char* shortcut;
                     ViewPreset preset;
                 };
                 static constexpr Item items[] = {
-                    {"Look along +X", ViewPreset::PosX}, {"Look along -X", ViewPreset::NegX},
-                    {"Look along +Y", ViewPreset::PosY}, {"Look along -Y", ViewPreset::NegY},
-                    {"Look along +Z", ViewPreset::PosZ}, {"Look along -Z", ViewPreset::NegZ},
-                    {"Isometric", ViewPreset::Isometric}};
+                    {"Look along +X", nullptr, ViewPreset::PosX}, {"Look along -X", nullptr, ViewPreset::NegX},
+                    {"Look along +Y", nullptr, ViewPreset::PosY}, {"Look along -Y", nullptr, ViewPreset::NegY},
+                    {"Look along +Z", nullptr, ViewPreset::PosZ}, {"Look along -Z", nullptr, ViewPreset::NegZ},
+                    {"Isometric", "T", ViewPreset::Isometric}};
                 for (const auto& item : items)
-                    if (ImGui::MenuItem(item.label))
+                    if (ImGui::MenuItem(item.label, item.shortcut))
                         actions.view_preset = item.preset;
+                ImGui::Separator();
+                ImGui::TextDisabled("Right drag: rotate   Middle drag: pan   Wheel: zoom");
+                ImGui::TextDisabled("Axis gizmo (top right): click an axis to look along it");
                 ImGui::EndMenu();
             }
             ImGui::Separator();

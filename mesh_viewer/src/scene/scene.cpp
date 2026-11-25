@@ -265,7 +265,7 @@ bool Scene::busy() const
     if (!m_imports.empty())
         return true;
     for (const auto& obj : m_objects)
-        if (obj->pending_cells.valid() || obj->pending_topology.valid())
+        if (obj->pending_cells.valid() || obj->pending_topology.valid() || obj->boundary.pending_face_ids.valid())
             return true;
     for (const auto& node : m_filters)
         if (node->running())

@@ -1,7 +1,6 @@
 #include "settings_panel.hpp"
 
 #include "panel_names.hpp"
-#include "render/camera.hpp"
 #include "render/render_settings.hpp"
 #include "render/viewport_renderer.hpp"
 #include "vulkan/context.hpp"
@@ -14,45 +13,7 @@
 namespace mesh_tools::viewer
 {
 
-void draw_camera_preset_buttons(Camera& camera, bool compact)
-{
-    struct Preset
-    {
-        const char* label;
-        const char* tooltip;
-        ViewPreset preset;
-    };
-    static constexpr Preset presets[] = {
-        {"+X", "Look along +X", ViewPreset::PosX},
-        {"-X", "Look along -X", ViewPreset::NegX},
-        {"+Y", "Look along +Y", ViewPreset::PosY},
-        {"-Y", "Look along -Y", ViewPreset::NegY},
-        {"+Z", "Look along +Z", ViewPreset::PosZ},
-        {"-Z", "Look along -Z", ViewPreset::NegZ},
-        {"Iso", "Isometric (space diagonal)", ViewPreset::Isometric},
-    };
-
-    if (ImGui::SmallButton("Fit"))
-        camera.fit();
-    widgets::item_tooltip("Fit the scene into the view (F)");
-
-    // Lay buttons out in rows that fit the available width.
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    float x = ImGui::GetItemRectMax().x;
-    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-    for (const auto& p : presets)
-    {
-        const float w = ImGui::CalcTextSize(p.label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        if (compact || x + spacing + w <= right)
-            ImGui::SameLine();
-        if (ImGui::SmallButton(p.label))
-            camera.set_view(p.preset);
-        widgets::item_tooltip(p.tooltip);
-        x = ImGui::GetItemRectMax().x;
-    }
-}
-
-void draw_settings_panel(RenderSettings& s, Camera& camera, const ViewportRenderer& renderer, const VulkanContext& ctx)
+void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, const VulkanContext& ctx)
 {
     ImGui::Begin(panel_names::settings);
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.0f); // leave room for labels
@@ -155,10 +116,6 @@ void draw_settings_panel(RenderSettings& s, Camera& camera, const ViewportRender
     ImGui::SliderFloat("Outline", &s.highlight.outline_width, 1.0f, 8.0f, "%.0f px");
     widgets::wrapped_text("Click: object, click again: cell. B+click: cell block. Shift+click: add / remove. "
                           "Ctrl+click: one level up. Esc: clear.");
-
-    ImGui::SeparatorText("Camera");
-    draw_camera_preset_buttons(camera, false);
-    widgets::wrapped_text("RMB: rotate   MMB: pan   Wheel: zoom   F: fit");
 
     ImGui::PopItemWidth();
     ImGui::End();

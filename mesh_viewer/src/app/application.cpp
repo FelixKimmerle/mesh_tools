@@ -261,11 +261,15 @@ void Application::handle_screenshots(bool animating)
     }
     if (m_batch_screenshot.empty() || m_screenshot_quit)
         return;
-    // A few frames after everything settled: the last results are uploaded and drawn.
+    // Some time after everything settled: the last results are uploaded and drawn, and the
+    // mesh has come into view (frames alone are too short at a few hundred FPS).
     const bool settled =
         !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f;
+    const auto now = std::chrono::steady_clock::now();
+    if (settled && m_settled_frames == 0)
+        m_settled_since = now;
     m_settled_frames = settled ? m_settled_frames + 1 : 0;
-    if (m_settled_frames < 5)
+    if (m_settled_frames < 5 || now - m_settled_since < std::chrono::milliseconds(150))
         return;
     m_screenshot_path = m_batch_screenshot;
     m_screenshot_quit = true;
@@ -341,7 +345,7 @@ void Application::draw_ui()
         draw_scene_panel(*m_scene, m_selection, m_settings.highlight.color, m_reveal_selection);
     m_reveal_selection = false;
     draw_properties_panel(*m_scene, m_selection);
-    draw_settings_panel(m_settings, m_camera, *m_renderer, m_vulkan);
+    draw_settings_panel(m_settings, *m_renderer, m_vulkan);
     m_log_panel.draw(*m_logging.ui);
     // The coloring toolbar acts on the selected object (or the only one).
     SceneObject* active = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;

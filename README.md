@@ -28,11 +28,12 @@ mesh_viewer res/heart_coarse.vtu      # or File > Open (Ctrl+O)
 | Input | Action |
 |-------|--------|
 | right mouse drag / middle mouse drag / wheel | rotate / pan / zoom |
-| `F` | fit the view |
+| `F` / `T` | fit the view / isometric view |
 | `Ctrl+Space` or *Explode* | toggle the exploded view (gap in *Settings*) |
 | left click | select the object, click again for the cell under the cursor |
 | `B` + click, `Shift` + click, `Ctrl` + click | select a cell block, add / remove, one level up |
-| toolbar | view presets (±X/±Y/±Z, Iso) and coloring of the selected object |
+| axis gizmo (top right), *View > Camera* | look along an axis; the menu also has the isometric view |
+| toolbar | exploded view, id labels, coloring of the selected object |
 
 All controls, the internals (rendering, picking, highlighting) and the source layout are described in the
 [mesh_viewer README](mesh_viewer/README.md).

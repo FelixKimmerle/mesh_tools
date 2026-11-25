@@ -15,6 +15,7 @@ Controls (3D viewport):
 | middle mouse drag | pan |
 | wheel | zoom |
 | `F` | fit view |
+| `T` | isometric view (space diagonal) |
 | `Ctrl+Space` | toggle the exploded view (animated) |
 | `Ctrl+O` | open a mesh file |
 | left click | select: object, click again: cell (see Selection) |
@@ -23,10 +24,11 @@ Controls (3D viewport):
 | `Ctrl` + left click | selection one level up |
 | `Esc` | clear the selection (a second `Esc` quits) |
 | axis triad (top right) | click an axis to look along it |
-| toolbar (top left) | Fit, ±X/±Y/±Z (ParaView conventions), Iso (space diagonal), Explode, coloring of the selected object |
+| *View > Camera* | look along ±X/±Y/±Z (ParaView conventions), isometric; lists the mouse controls |
+| toolbar (top left) | Explode, id labels, coloring of the selected object |
 
 Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per mesh / block),
-**Properties** (coloring; details of the selected mesh, block or cell incl. data ranges), **Settings** (display, explode, style, camera),
+**Properties** (coloring; details of the selected mesh, block or cell incl. data ranges), **Settings** (display, explode, style, id labels, selection),
 **Log**. Properties and Settings start as tabs of one dock node; drag a tab to stack them.
 
 ## Source layout
@@ -364,9 +366,6 @@ view they come apart into their triangles.
   split them into triangles?
 * **Rectangle selection**: left mouse drag (currently unused) spans a 2D rectangle and selects the
   contained nodes / cells.
-* **Camera controls in one place**: today in *View > Camera*, in Settings, in the toolbar at the top of
-  the 3D view and in the orientation gizmo. The toolbar copy must go; decide which of the others stay
-  (details in `docs/roadmap.md`, phase 6).
 * **Glyph UI**: rethink it, it feels unnatural. Showing a vector field as arrows takes a right click
   on the mesh in the Scene panel, *Add filter > Glyphs*, selecting the filter row and picking the field in
   Properties: the pipeline's mechanics instead of "show this field as arrows". Ideas: an *Arrows* choice
