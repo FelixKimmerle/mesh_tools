@@ -1,0 +1,152 @@
+# Roadmap
+
+Next steps after the performance / vertex pulling / review work of November 2026,
+collected from the READMEs and the other docs
+([performance.md](performance.md), [mesh_proc_boundary.md](mesh_proc_boundary.md),
+[topology_and_visualization.md](topology_and_visualization.md)). Ordered by what
+unblocks what; testing the new work on a real display and the laptop comes first
+and is not listed again.
+
+Sizes: S = an afternoon, M = a few days, L = a week or more.
+
+## 0. Commit what exists (S)
+
+The working tree holds a lot of uncommitted work in several unrelated parts
+(the earlier labels / theme / swapchain work, profiling tools, vertex pulling,
+edge fading, the VTU split, docs). Commit it in reviewable pieces before
+building on it, e.g.:
+
+1. benchmark mode + GPU timers (`--benchmark`, `GpuTimer`)
+2. topology / label speedups (`mesh_topology.cpp`, parallel label rays)
+3. mesh_proc boundary: `RenderGeometry` -> viewer `MeshGeometry`, `face_loops()`,
+   `intersect_element_faces()`, `cell_boxes()`, `mean_edge_length()`
+4. exploded view by vertex pulling (`PerCellGeometry`, `GpuCells`, `cell_*` shaders)
+5. edge fading, shader includes, `SampledImageSet`, review fixes
+6. VTU reader / writer split, label pass split
+7. build: ImPlot types, shader include dependencies
+8. docs
+
+## 1. Benchmark geometries with known topology (M)
+
+Needed by everything in phase 2 (tests need meshes whose answer is known), and
+for laptop benchmarks of a chosen size. Today there is only `generate_uv_sphere()`
+(a surface), no volume meshes and no torus.
+
+- Generators in mesh_proc (`core/generators/`), all **volume** meshes (tets, or
+  hexes split into tets consistently), with a resolution parameter:
+
+  | shape | b0 | b1 | b2 | why |
+  |---|---|---|---|---|
+  | ball | 1 | 0 | 0 | the trivial case |
+  | spherical shell (ball with a cavity) | 1 | 0 | 1 | a cavity: H2 |
+  | solid torus | 1 | 1 | 0 | one loop: the first H1 / cut |
+  | solid double torus (genus 2) | 1 | 2 | 0 | two independent loops |
+  | two linked solid tori | 2 | 2 | 0 | loops that link: cuts must handle it |
+  | box with a hole through it | 1 | 1 | 0 | the same as a torus, but with flat faces |
+
+  Built from structured grids mapped onto the shape (periodic in the angles for the
+  tori), so they are manifolds by construction, and come out in mesh_io node order.
+- Their surfaces via the existing `extract_surface()`.
+- A small CLI (`mesh_tools_generate <shape> <resolution> out.vtu`) and a few
+  checked-in coarse versions in `res/`, so the viewer and Python can open them.
+- Tests: counts, Euler characteristic (`χ = b0 − b1 + b2`), `χ(∂M) = 2χ(M)`, every
+  boundary edge on exactly 2 boundary faces.
+
+## 2. Topology foundation in mesh_proc (M)
+
+The groundwork for cohomology, see [topology_and_visualization.md](topology_and_visualization.md):
+
+- Upward adjacency (node -> edges, edge -> faces, node / edge -> elements) as CSR
+  transposes; boundary / interior flags per dimension.
+- Oriented incidences with signs and the sparse matrices `D0, D1, D2`;
+  tests `D1·D0 = 0`, `D2·D1 = 0` on all generators and both hearts.
+- Counts and checks: χ, components, Betti numbers by rank over Z/2, a manifold
+  check listing non-manifold edges / nodes (the heart's 92 pinch edges).
+- Merge or cross-check the two element face tables (`element_topology` vs
+  `element_boundary`), open in [mesh_proc_boundary.md](mesh_proc_boundary.md).
+
+## 3. Entity sets and layers (M)
+
+The way to *see* topology, and the first teaching feature:
+
+- `proc::EntitySet` (one dimension, ids, optional values / signs, name).
+- Producers: boundary / interior nodes, edges, faces; non-manifold edges; star /
+  closure / link of a picked entity; later chains and cuts.
+- Viewer: entity sets as layers in the Scene panel (show / hide, color, by value
+  or sign), drawn on the surface and in the exploded view (vertex pulling makes
+  per-cell sets cheap: an index buffer of cells / faces).
+- A file format for sets (JSON next to the mesh, or a VTU field per dimension) so
+  Python can write them and the app can open them.
+
+## 4. Python (M)
+
+- Bind mesh_proc (nanobind, like mesh_io): topology, entity sets, incidence
+  matrices as scipy-compatible arrays, the generators.
+- mesh_io's remaining meshio gaps: VTK node order in the Python API (quads,
+  pyramids, wedges, hexes), `cells_dict` / meshio's `cell_data` layout.
+- `mesh_view.show(mesh, layers=[...])`, first version: write the files, launch
+  mesh_viewer (no shared process).
+
+## 5. Cohomology paths (L)
+
+On top of 2-4, checked on the generators of phase 1 (their Betti numbers are known):
+
+- Tree-cotree: a spanning tree of the 1-skeleton, a cotree on the dual graph;
+  the remaining edges give b1 homology loops.
+- H¹ / cuts (relative cohomology H¹(M, ∂M), thick cuts): face sets as cut
+  surfaces, edge cochains.
+- Shown as layers; pinch edges (non-manifold meshes) reported, not hidden.
+
+## 6. Viewer for laptops and daily use (S-M each, independent)
+
+- **Rethink the glyph UI.** Today arrows need: right-click the mesh in the Scene
+  panel, *Add filter > Glyphs*, select the new filter row, pick the field in the
+  Properties panel. That is the pipeline's mechanics showing, not a natural way to
+  ask "show this vector field as arrows". Ideas: offer *Arrows* right where a
+  vector field is chosen (the coloring combo in the toolbar / Properties > Coloring,
+  next to Magnitude / X / Y / Z), or a per-object *Show vectors* control; create
+  the Glyphs filter behind the scenes and keep the filter graph for editing it.
+  Also: discoverability of filters in general (a *Filters* menu), and what the
+  filter's input / output rows mean to a new user.
+- **One place for the camera controls.** They exist four times: the *View >
+  Camera* menu, the Settings panel, the toolbar at the top of the 3D view (Fit,
+  ±X/±Y/±Z, Iso) and the orientation gizmo (axis triad). The toolbar copy must go
+  (it covers the view and duplicates the gizmo); decide which of the rest stay and
+  what each one is for (e.g. the gizmo for directions, the menu for everything with
+  shortcuts, Settings only for camera parameters like the field of view).
+- Render on demand: wait for events when nothing changes (battery, heat).
+- MSAA setting (1 / 2 / 4x), chosen after the laptop benchmark.
+- **Id labels: performance and settings.** Not good enough yet in daily use.
+  - Cost: 4.8-5.9 ms per recompute on heart.vtu (32 threads; expect several times
+    that on a laptop), paid on every mouse or camera move. The ray grid is parallel
+    now; what remains is the single-threaded candidate stage (`unordered_map` per
+    entity, `clip_polygon` allocations per face, ~4.5 ms). Options: a flat hash map
+    or sort-and-merge, no allocations per face, candidates in parallel per source /
+    chunk of faces, a smaller ray grid while the camera moves (full quality once it
+    stops), reusing the faces of the last frame when only the mouse moved.
+  - Settings need tweaking: the defaults (lens radius 220 px, font 13 px, minimum
+    8 px, magnification 1.8, border scale 0.6, max 800 labels) were set by eye on
+    one mesh. Check them on the coarse heart, the full heart, the benchmark meshes
+    and a laptop screen; fewer, better-chosen settings in the panel (some are
+    probably not needed), sensible behavior when zoomed far out (no work at all
+    when nothing can be readable).
+  - Known: label screenshots vary slightly between runs of the same command line
+    (probably the camera fit animation vs. the screenshot moment); make them
+    deterministic, so label changes can be checked pixel by pixel.
+- Outer surface extraction scales with cores (~650 ms at 4 threads).
+- Build: a precompiled header for std + Eigen (~3 s per file).
+- Storage buffer limit for vertex pulling (128 MB on some Intel drivers).
+
+## 7. Later
+
+- Split the viewer into a library and the app; a real `mesh_view` Python module
+  with an embedded window and offscreen screenshots.
+- Publication screenshots (resolution independent of the window, white /
+  transparent background, legends as vector graphics).
+- Formats: Gmsh `.msh`, Exodus II; time steps.
+- Selection: node data of the selected element, rectangle selection, picking of
+  edges / nodes, hover highlight.
+- Pipeline: more filters (divergence, curl, normals, basis functions), multi-input
+  filters, a Filters menu, glyph legends, scripting.
+- Field data plot: overlay UX, caching, own panel, export.
+- `shrink_cells()` (the exploded view as a real mesh) when a solver needs it.

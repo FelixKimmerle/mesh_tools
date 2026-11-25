@@ -33,16 +33,16 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 
 | Folder      | Contents |
 |-------------|----------|
-| `app/`      | `Application` (owns all subsystems, main loop), logging setup, log channels |
+| `app/`      | `Application` (owns all subsystems, main loop), logging setup, log channels, `Benchmark` (`--benchmark`) |
 | `platform/` | `Window` (SDL init, window, event pump), executable / resource paths |
-| `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image) |
-| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `MeshGeometry` (= `proc::RenderGeometry`), `GpuMesh` / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
-| `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`) |
+| `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image), `SampledImageSet` (one sampled image as a descriptor set), `GpuTimer` (GPU time per pass, timestamp queries) |
+| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
+| `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
-| `labels/`   | Id labels (`compute_id_labels()`): lenses / whole view, visible faces, candidates with their room on screen, readability and overlap; drawn by the viewport panel |
+| `labels/`   | Id labels (`compute_id_labels()`, one `LabelPass` method per step): lenses / whole view, visible faces, candidates with their room on screen, readability and overlap; drawn by the viewport panel. `screen_geometry.*`: 2D clipping, centroids, distances, overlap of rotated boxes |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
 | `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
-| `shaders/`  | GLSL (`surface`, `edge`, `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`), compiled to SPIR-V next to the executable by CMake |
+| `shaders/`  | GLSL (`surface`, `edge`, `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`; `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `cells.glsl` vertex pulling, `edge_fade.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (nobcpp / CMake; every shader depends on all `.glsl` includes) |
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
@@ -74,16 +74,18 @@ hover a line for its source location). Libraries never decide where messages go.
 ## From file to pixels
 
 1. `Scene::import_file()` starts a background job: `mesh_io::read()` → `Mesh<int64_t, double>`
-   → `proc::build_render_geometry(mesh, TopologyMode::Boundary)` → `proc::build_surface_bvh()`.
+   → `build_mesh_geometry(mesh, TopologyMode::Boundary)` → `build_surface_bvh()` (`render/mesh_geometry.hpp`).
    The job reports its stage and progress (`JobProgress`), shown as progress bars in the 3D view and
    the Scene panel.
-2. All geometry work is in mesh_proc (no graphics API there): `extract_visible_topology()` (outer faces,
+2. The math is mesh_proc's (no graphics API there): `extract_visible_topology()` (outer faces,
    unique edges / nodes), `triangulate_face()` (quads split along the shorter diagonal),
-   `polygon_normal()` and cell centers, written into flat render arrays (`proc::RenderGeometry`).
-   Faces are oriented away from their owning 3D cell, so inverted elements still shade correctly.
-   The heavy steps run in parallel on all cores (see the mesh_proc notes below).
-3. `Scene::update()` uploads finished jobs on the main thread (`GpuMesh`); `render/vertex_formats.hpp`
-   only describes the Vulkan vertex layout of the mesh_proc vertices.
+   `polygon_normal()` and cell centers. The viewer writes the results into its render arrays
+   (`MeshGeometry`); faces are oriented away from their owning 3D cell, so inverted elements still
+   shade correctly. The heavy steps run in parallel on all cores (see the mesh_proc notes below).
+   Rule of thumb for new code: math (also in float / index form) goes to mesh_proc next to its
+   generic version; render layouts and GPU tricks stay here (`docs/mesh_proc_boundary.md`).
+3. `Scene::update()` uploads finished jobs on the main thread (`GpuMesh`, `GpuCells`);
+   `render/vertex_formats.hpp` describes the Vulkan vertex layouts and push constants.
 4. `ViewportRenderer::record()` draws surfaces, edges and nodes into the offscreen target,
    which the "3D Viewport" panel displays.
 
@@ -93,15 +95,22 @@ meshes far from the origin keep float precision.
 ## Exploded view
 
 `Ctrl+Space` (or the toolbar / Settings) toggles it; the gap animates from 0 to the configured value.
-Every vertex carries the center of the cell it belongs to, and the vertex shaders shrink each cell
-towards it (`params.x` push constant). Changing the gap is therefore free (no rebuild).
+The vertex shaders shrink each cell towards its center (`params.x` push constant), so changing the
+gap is free (no rebuild).
 
 Interior faces only become visible once cells are shrunk, so two geometries exist per object:
 
-* **Boundary** (always built): outer surface only, shared edges / nodes de-duplicated. Cheap.
-* **Per-cell**: every face, edge and node of every cell, duplicated per cell. Roughly
-  `faces_per_cell × nodes_per_face` vertices per cell. It is prefetched in a background job (with its BVH)
-  right after the import, so it is usually ready before the exploded view is first used.
+* **Boundary** (`MeshGeometry`, always built): outer surface only, shared edges / nodes
+  de-duplicated, explicit vertices that carry their cell center. Cheap.
+* **Per-cell** (`PerCellGeometry` + `GpuCells`): every face, edge and node of every cell, but nothing
+  is stored per face. The GPU gets the mesh itself (float positions relative to the origin, uint32
+  connectivity, cell centers, ~80 MB for 2.5 M tets) as storage buffers and draws without vertex
+  buffers: `shaders/cells.glsl` turns `gl_VertexIndex` into (cell, triangle / edge / node of the cell)
+  with small per-element-type tables from mesh_proc (`proc::face_loops()`, `proc::edge_node_pairs()`,
+  numbered like `MeshTopology`), one draw per cell block (block index = instance index). Quads are
+  split by the same rule as on the CPU (`proc::quad_split_at_02`), the flat normal is computed in the
+  shader. Built in a background job right after the import (well under a second for 2.5 M tets,
+  mostly the BVH), so the exploded view is ready when it is switched on.
 
 While the per-cell geometry is being built, the boundary geometry is shrunk as a preview
 (its faces already carry their owning cell centers).
@@ -125,16 +134,18 @@ selected cell highlights its block) and the panel scrolls to the primary item.
 ### Picking: two implementations of `Picker`
 
 Both pick exactly what is drawn (exploded shrink, hidden blocks) and map the hit to
-face -> (block, cell) via `MeshGeometry::face_cells`. Settings > Selection switches between them;
+face -> (block, cell) via `FaceGeometry::face_cell()`; both geometries use the same face ids on the
+CPU and the GPU (per-cell: `first_face + cell * faces_per_cell + local face`). Settings > Selection switches between them;
 "Compare both methods" runs both and logs timings and whether they agree.
 
-* **Ray tracing (`RayPicker`, CPU).** The pixel is unprojected into a world ray
-  (inverse view-projection), transformed into each object's model space and traced against a BVH
-  over the triangles, grouped by cell (`proc::SurfaceBvh`: one primitive per cell, a quarter of the
-  primitives of a per-triangle BVH for tets). The BVH (`proc::spatial::Bvh` in mesh_proc) only knows
+* **Ray tracing (`RayPicker`, CPU).** The pixel becomes a world ray built from the camera frame
+  (`RayPicker::pixel_ray`; the inverse view-projection is badly conditioned in float), transformed into each object's model space and traced with
+  `FaceGeometry::closest_hit()`: for the boundary a BVH over the triangles grouped by cell
+  (`SurfaceBvh`), for the per-cell geometry a BVH over the cells (`proc::cell_boxes()`) whose leaves
+  test the shrunk cell with `proc::spatial::intersect_element_faces()`. The BVH (`proc::spatial::Bvh` in mesh_proc) only knows
   boxes and asks a callback to intersect a primitive, so it can be reused for edges, points or a
   top-level BVH over objects. The exploded view is handled exactly without rebuilding: a shrunk vertex
-  lies between the original vertex and the cell center, so each box also contains its cell center.
+  lies between the original vertex and the cell center, so a box containing the cell also contains it.
   BVHs are built in the background together with the geometry, so the first pick does not wait.
   Extension points: SAH binning in `Bvh::build`, edge / node picking with a pixel tolerance, a
   two-level BVH for many objects, hover picking.
@@ -146,9 +157,9 @@ face -> (block, cell) via `MeshGeometry::face_cells`. Settings > Selection switc
 
 Selected objects use the triangles of the displayed geometry. The displayed (boundary) surface only
 contains the outer faces of the mesh, so selected cells and blocks get their own small highlight geometry
-(`proc::extract_cells()` + `build_geometry()`, cached per object until the selection changes): all faces
+(`proc::extract_cells()` + `build_mesh_geometry()`, cached per object until the selection changes): all faces
 of each selected cell, or the block's own outer surface (in the exploded view the per-cell geometry already
-has every face of a block, so its index range is used). The highlight triangles are drawn twice:
+has every face of a block, so the block is drawn again with `GpuCells`). The highlight triangles are drawn twice:
 
 1. **Fill**: translucent color with the surface's depth bias and `LESS_OR_EQUAL`, so only the
    visible part is tinted.
@@ -168,12 +179,13 @@ range ("Rescale" = data range) and toggles the legend (scalar bar, bottom right 
 How it works, and where to extend it:
 
 1. `ColorBy` (`scene/coloring.hpp`) says what is shown. `vertex_scalars()` turns it into one float per
-   surface vertex: point data through the vertex's mesh node (`MeshGeometry::surface_vertex_node`),
-   cell data through the cell of the vertex's face. Values a block does not have are NaN.
+   boundary vertex: point data through the vertex's mesh node (`MeshGeometry::surface_vertex_node`),
+   cell data through the cell of the vertex's face; `mesh_scalars()` into one float per node or per
+   cell for the per-cell geometry (the shader looks them up). Values a block does not have are NaN.
    New selectors (e.g. tensor eigenvalues, a time step) only need to change this step.
-2. `GpuMesh::set_scalars()` uploads them as a second vertex buffer (binding 1). `Scene::update()`
-   re-creates them only when the values change (not for a new range or color map), per geometry
-   (boundary and exploded).
+2. `GpuMesh::set_scalars()` uploads them as a second vertex buffer (binding 1), `GpuCells::set_scalars()`
+   as a storage buffer. `Scene::update()` re-creates them only when the values change (not for a new
+   range or color map), per geometry (boundary and exploded).
 3. `surface.frag` maps the interpolated value (smooth for point data, "interpolate scalars before
    mapping") through the range (push constants) into the color map lookup texture.
 4. Color maps (`render/color_map.cpp`: Cool to Warm, Viridis, Inferno, Blue to Red Rainbow, Jet,
@@ -202,7 +214,8 @@ label sits on its entity, the shape tells its kind, the colors are the theme acc
 Entities of the file (a 1D / 2D element) get a solid frame, induced ones (only part of an element) a
 dim one / none. Node ids are point indices; edge and face ids come from `proc::MeshTopology`
 (mesh_proc), built in the background when edge or face ids are switched on ("Topology" progress
-bar); `proc::topology_faces()` maps every drawn face to its topology face. In the exploded view every
+bar); `FaceGeometry::topology_face()` maps every drawn face to its topology face (boundary: a table
+built in the background, per-cell: local face k of a cell is `MeshTopology::element_faces()[k]`). In the exploded view every
 cell shows its own copy of shared faces / edges / nodes (same id).
 
 **Readable or nothing**: a label is only shown when its shape fits on its entity at a readable font
@@ -241,6 +254,14 @@ Typical cost: a few ms per recompute (heart.vtu, 10 M triangles: ~6 ms in lens m
 
 The font is the 5x7 pixel font in `res/nothing-font-5x7.ttf/` (ImGui rasterizes it at any size).
 
+## Dense meshes zoomed out
+
+Edges shorter than *Settings > Hide edges below* (default 4 px) fade out and are clipped away
+(`shaders/edge_fade.glsl`: both ends of an edge compute its screen length, so an edge disappears as a
+whole and costs no rasterization). Edges of 1-3 px already cover the surface, so a 1 px limit would
+hardly help. Off while the surface is hidden (then the edges are all there is). Nodes do the same
+below *Hide nodes below*.
+
 ## Transparent surfaces
 
 Settings > Style > Opacity below 1 makes all surfaces transparent, so inner surfaces (cavities) show
@@ -253,12 +274,13 @@ that). Picking still hits the nearest surface.
 
 ## Performance notes
 
-Measured on a generated mesh of 1.3 M tetrahedra (2 cores, so expect more with more cores):
+History, measured on a generated mesh of 1.3 M tetrahedra (2 cores). Current numbers for heart.vtu
+(2.5 M tets, 32 threads): `docs/performance.md`.
 
 | Step | before | now |
 |------|-------:|----:|
 | outer surface (boundary faces, edges, render arrays) | 2.1 s | 0.3 s |
-| exploded geometry (5.2 M triangles) | 5.9 s | 1.7 s |
+| exploded geometry (5.2 M triangles) | 5.9 s | 1.7 s (now: vertex pulling, see below) |
 | ray tracing BVH of the exploded geometry | 2.9 s | 0.5 s |
 | reading the VTU file | 0.51 s | 0.34 s |
 
@@ -273,8 +295,8 @@ Measured on a generated mesh of 1.3 M tetrahedra (2 cores, so expect more with m
 * Threads: `mesh_common/src/core/parallel/parallel.hpp` (`parallel::for_chunks`, `for_each_index`),
   plain `std::thread`, no dependencies; `parallel::set_thread_count(1)` makes everything serial.
 
-The exploded geometry is memory bound (about 40 bytes per vertex, 3 vertices per triangle); the next step
-would be a smaller vertex format (e.g. normals computed in the shader).
+The exploded view stores nothing per face (vertex pulling, see "Exploded view"): ~80 MB on the GPU
+for 2.5 M tets instead of 2.5 GB. Measurements and open items: `docs/performance.md`.
 
 ## Pipeline (filters)
 
@@ -342,6 +364,17 @@ view they come apart into their triangles.
   split them into triangles?
 * **Rectangle selection**: left mouse drag (currently unused) spans a 2D rectangle and selects the
   contained nodes / cells.
+* **Camera controls in one place**: today in *View > Camera*, in Settings, in the toolbar at the top of
+  the 3D view and in the orientation gizmo. The toolbar copy must go; decide which of the others stay
+  (details in `docs/roadmap.md`, phase 6).
+* **Glyph UI**: rethink it, it feels unnatural. Showing a vector field as arrows takes a right click
+  on the mesh in the Scene panel, *Add filter > Glyphs*, selecting the filter row and picking the field in
+  Properties: the pipeline's mechanics instead of "show this field as arrows". Ideas: an *Arrows* choice
+  where a vector field is picked for coloring, or a per-object *Show vectors* control that creates the
+  filter behind the scenes (details in `docs/roadmap.md`, phase 6).
+* **Id labels**: performance (~5 ms per recompute on heart.vtu, on every mouse / camera move; the
+  single-threaded candidate stage dominates) and the settings need tweaking (defaults chosen by eye on one
+  mesh, too many knobs). Details in `docs/roadmap.md`, phase 6.
 * **Pipeline**: more filters (divergence, curl, normals, basis functions + their scaling vectors),
   multi-input filters, a *Filters* main menu, glyph legends, glyph shapes other than arrows, mesh
   outputs that share the input mesh instead of copying it (memory), picking of glyphs, scripting.
