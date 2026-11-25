@@ -56,6 +56,13 @@ void Benchmark::report(const std::string& title) const
         viewer_log.info("  {:<26} {:8.3f} {:8.3f} {:8.3f} {:8.3f}", name, s.mean, s.p50, s.p95, s.max);
     };
     row("frame (CPU, wall clock)", frame);
+    if (!m_frame_ms.empty())
+    {
+        const size_t slowest = size_t(std::max_element(m_frame_ms.begin(), m_frame_ms.end()) - m_frame_ms.begin());
+        viewer_log.info("  slowest frame: #{} ({:.1f} ms; phases {:.1f} / {:.1f} / {:.1f} ms in ui / record / wait+submit)",
+                        slowest, m_frame_ms[slowest], m_phase_ms[Ui][slowest], m_phase_ms[Record][slowest],
+                        m_phase_ms[Submit][slowest]);
+    }
     for (size_t p = 0; p < num_phases; ++p)
         row(std::string("  ") + phase_names[p], stats(m_phase_ms[p]));
     if (m_gpu_total_ms.empty())
