@@ -5,11 +5,11 @@
 namespace mesh_tools::viewer
 {
 
-const GeometrySet& SceneObject::displayed(const RenderSettings& settings) const
+bool SceneObject::shows_cells(const RenderSettings& settings) const
 {
     // Until the per-cell geometry is ready, the boundary is shrunk instead
     // (its faces carry their owning cell centers, so this is a good preview).
-    return settings.exploded() && cells ? cells : boundary;
+    return settings.exploded() && static_cast<bool>(cells);
 }
 
 void SceneObject::set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component)

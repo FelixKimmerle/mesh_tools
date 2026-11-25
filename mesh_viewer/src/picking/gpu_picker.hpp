@@ -1,6 +1,7 @@
 #pragma once
 
 #include "picker.hpp"
+#include "render/gpu_cells.hpp"
 #include "vulkan/buffer.hpp"
 #include "vulkan/image.hpp"
 #include "vulkan/pipeline.hpp"
@@ -43,7 +44,9 @@ class GpuPicker : public Picker
     Buffer m_readback;
     VkRenderPass m_pass = VK_NULL_HANDLE;
     VkFramebuffer m_framebuffer = VK_NULL_HANDLE;
+    CellSetLayout m_cell_layout;
     Pipeline m_pipeline;
+    Pipeline m_cell_pipeline; // per-cell geometry (vertex pulling)
 };
 
 } // namespace mesh_tools::viewer

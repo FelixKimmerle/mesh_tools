@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_color;
@@ -8,15 +9,7 @@ layout(location = 2) in float v_scalar;
 // texels [0, w-1) map t = 0 ... 1, the last texel is the NaN color.
 layout(set = 0, binding = 0) uniform sampler2D color_maps;
 
-// Must match DrawPushConstants in render/vertex_formats.hpp
-layout(push_constant) uniform Push
-{
-    mat4 mvp;
-    vec4 light_dir; // xyz: direction towards the light (model space), w: surface opacity
-    vec4 color;     // uniform color (edges / nodes / solid surface)
-    vec4 params;    // x: shrink factor, y: point size, z: lighting on/off, w: color map row (-1 block, -2 solid)
-    vec4 depth;     // x: projection(2,3), y: pull towards the camera, z: scalar min, w: 1 / (max - min)
-} pc;
+#include "draw_push.glsl"
 
 layout(location = 0) out vec4 out_color;
 

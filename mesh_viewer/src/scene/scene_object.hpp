@@ -4,8 +4,10 @@
 #include "core/topology/mesh_topology.hpp"
 #include "job_progress.hpp"
 #include "mesh_info.hpp"
+#include "render/gpu_cells.hpp"
 #include "render/gpu_mesh.hpp"
 #include "render/mesh_geometry.hpp"
+#include "render/per_cell_geometry.hpp"
 #include "selection.hpp"
 
 #include <Eigen/Dense>
@@ -23,17 +25,30 @@ namespace mesh_tools::viewer
 
 struct RenderSettings;
 
-// CPU and GPU copy of one renderable geometry. The CPU copy is kept for
+// CPU and GPU copy of one explicit geometry. The CPU copy is kept for
 // picking (ray tracing) and for looking up cells / faces.
 struct GeometrySet
 {
     std::shared_ptr<const MeshGeometry> cpu;
     std::unique_ptr<GpuMesh> gpu;
     std::optional<ColorBy> scalars_for; // what the GPU scalars currently hold
-    // Topology face id of every render face (proc::topology_faces), built in the
+    // Topology face id of every render face (MeshGeometry::compute_face_ids), built in the
     // background once the object's topology exists (id labels).
     std::shared_ptr<const std::vector<uint32_t>> face_ids;
     std::future<std::vector<uint32_t>> pending_face_ids;
+
+    explicit operator bool() const
+    {
+        return cpu && gpu;
+    }
+};
+
+// The exploded view: every cell separately, drawn by vertex pulling.
+struct CellSet
+{
+    std::shared_ptr<const PerCellGeometry> cpu;
+    std::unique_ptr<GpuCells> gpu;
+    std::optional<ColorBy> scalars_for; // what the GPU scalars currently hold
 
     explicit operator bool() const
     {
@@ -62,11 +77,12 @@ struct SceneObject
 
     // Outer surface, always present.
     GeometrySet boundary;
-    // Every cell separately (exploded view). Prefetched in the background right
-    // after the import (with its BVH), so it is usually ready on first use.
-    GeometrySet cells;
-    std::shared_ptr<const MeshGeometry> reusable_cells; // shared with the input (derived meshes), uploaded on demand
-    std::future<MeshGeometry> pending_cells;
+    // Every cell separately (exploded view). Built in the background right after
+    // the import (cheap: the mesh in float / uint32 plus a BVH over cells), so it
+    // is ready when the exploded view is switched on.
+    CellSet cells;
+    std::shared_ptr<const PerCellGeometry> reusable_cells; // shared with the input (derived meshes), uploaded on demand
+    std::future<std::shared_ptr<const PerCellGeometry>> pending_cells;
     std::shared_ptr<JobProgress> cells_progress;
 
     // Unique ids of nodes / edges / faces / elements (proc::MeshTopology). Built on
@@ -86,8 +102,9 @@ struct SceneObject
     SelectionGeometry selected_cells;
     SelectionGeometry selected_blocks;
 
-    // The geometry currently drawn (per-cell geometry once ready in the exploded view).
-    const GeometrySet& displayed(const RenderSettings& settings) const;
+    // True if the per-cell geometry is drawn (exploded view, once it is ready);
+    // otherwise the boundary is (shrunk towards the cell centers when exploded).
+    bool shows_cells(const RenderSettings& settings) const;
 
     // Colors by a field (or solid with nullopt association) and rescales the
     // range to the data. GPU scalars are updated by Scene::update().

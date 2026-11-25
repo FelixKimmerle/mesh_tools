@@ -160,8 +160,10 @@ void draw_object(SceneObject& obj)
                                      format_count(obj.boundary.gpu->edge_count())));
         if (obj.cells)
             property_row("Exploded",
-                         std::format("{} triangles, {} edges", format_count(obj.cells.gpu->triangle_count()),
-                                     format_count(obj.cells.gpu->edge_count())));
+                         std::format("{} triangles, {} edges (vertex pulling, {:.0f} MB on the GPU)",
+                                     format_count(obj.cells.cpu->triangle_count()),
+                                     format_count(obj.cells.cpu->edge_count()),
+                                     double(obj.cells.gpu->memory_size()) / 1e6));
         widgets::end_property_table();
     }
     if (ImGui::CollapsingHeader("Bounds", ImGuiTreeNodeFlags_DefaultOpen))

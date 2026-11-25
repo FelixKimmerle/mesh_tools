@@ -72,7 +72,7 @@ struct InputData
     std::shared_ptr<const proc::Mesh64> mesh;
     const MeshInfo* info = nullptr;               // main thread only
     std::shared_ptr<const MeshGeometry> boundary; // outer surface (surface nodes, mean edge length)
-    std::shared_ptr<const MeshGeometry> cells;    // per-cell geometry if ready (nullptr otherwise)
+    std::shared_ptr<const PerCellGeometry> cells; // per-cell geometry if ready (nullptr otherwise)
 
     // Glyphs
     std::shared_ptr<const proc::GlyphSet> glyphs;

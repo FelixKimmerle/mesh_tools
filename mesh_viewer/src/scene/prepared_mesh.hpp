@@ -4,6 +4,7 @@
 #include "job_progress.hpp"
 #include "mesh_info.hpp"
 #include "render/mesh_geometry.hpp"
+#include "render/per_cell_geometry.hpp"
 
 #include <Eigen/Dense>
 
@@ -26,7 +27,7 @@ struct PreparedMesh
     MeshGeometry boundary;
     // Per-cell geometry that can be reused as is (derived meshes with the same
     // topology); otherwise it is built in the background after adding.
-    std::shared_ptr<const MeshGeometry> cells;
+    std::shared_ptr<const PerCellGeometry> cells;
 };
 
 // Summary, outer surface and BVH of a new mesh.
@@ -37,7 +38,7 @@ PreparedMesh prepare_mesh(std::string name, std::filesystem::path source, proc::
 // cells, e.g. a filter added a field): reuses the geometry of `like`, so only
 // the summary (data ranges) is computed.
 PreparedMesh prepare_same_topology(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& origin,
-                                   const MeshGeometry& boundary, std::shared_ptr<const MeshGeometry> cells);
+                                   const MeshGeometry& boundary, std::shared_ptr<const PerCellGeometry> cells);
 
 // Render geometry plus its ray tracing BVH (prebuilt so the first pick is instant),
 // reporting progress in [lo, hi].

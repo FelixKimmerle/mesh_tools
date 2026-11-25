@@ -114,6 +114,9 @@ void draw_settings_panel(RenderSettings& s, Camera& camera, const ViewportRender
     const float max_width = renderer.max_line_width();
     ImGui::BeginDisabled(max_width <= 1.0f);
     ImGui::SliderFloat("Edge width", &s.edge_width, 1.0f, std::min(max_width, 8.0f), "%.1f px");
+    ImGui::SliderFloat("Hide edges below", &s.edge_min_length, 0.0f, 8.0f, "%.1f px");
+    widgets::item_tooltip("Edges shorter than this on screen fade out (gone at half of it), so dense meshes\n"
+                          "stay readable when zoomed out. 0 draws every edge. Off while the surface is hidden.");
     ImGui::EndDisabled();
     if (max_width <= 1.0f)
         widgets::help_marker("This GPU / driver does not support wide lines (wideLines feature).");

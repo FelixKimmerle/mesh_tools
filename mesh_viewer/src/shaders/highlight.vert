@@ -1,18 +1,11 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Selection highlight: same vertex input and explode shrink as surface.vert.
 layout(location = 0) in vec3 in_position;
 layout(location = 2) in vec3 in_center; // center of the owning cell
 
-// Must match DrawPushConstants in render/vertex_formats.hpp
-layout(push_constant) uniform Push
-{
-    mat4 mvp;
-    vec4 light_dir; // xyz: direction towards the light (model space)
-    vec4 color;     // uniform color (edges / nodes)
-    vec4 params;    // x: shrink factor, y: point size, z: lighting on/off
-    vec4 depth;     // x: projection(2,3), y: pull towards the camera (fraction of distance)
-} pc;
+#include "draw_push.glsl"
 
 void main()
 {

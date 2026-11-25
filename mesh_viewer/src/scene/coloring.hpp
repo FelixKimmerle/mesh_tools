@@ -62,6 +62,11 @@ ValueRange data_range(const proc::Mesh64& mesh, const ColorBy& color);
 // the cell owning the vertex's face.
 std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color);
 
+// The values of the per-cell geometry (vertex pulling): one per mesh node for point
+// data, one per cell (global index over all blocks) for cell data (NaN where there
+// is no value). Empty if not colored by a field.
+std::vector<float> mesh_scalars(const proc::Mesh64& mesh, const ColorBy& color);
+
 // "pointVectors", "pointVectors (Magnitude)", "pointVectors (Y)", "z (Real, Magnitude)".
 std::string component_label(int component, size_t num_components);
 std::string color_by_title(const ColorBy& color, size_t num_components, bool complex);

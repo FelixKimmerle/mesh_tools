@@ -34,11 +34,6 @@ constexpr float edge_share = 0.9f;        // edge label length <= this x edge le
 constexpr float edge_share_nodes = 0.55f; // ... when node labels are on too
 constexpr float face_share = 0.9f;        // face label half diagonal <= this x face inradius on screen
 
-Eigen::Vector3f to_vec(const std::array<float, 3>& a)
-{
-    return {a[0], a[1], a[2]};
-}
-
 Eigen::Vector3f transform_point(const Eigen::Matrix4f& m, const Eigen::Vector3f& p)
 {
     return (m * p.homogeneous()).head<3>();
@@ -46,15 +41,7 @@ Eigen::Vector3f transform_point(const Eigen::Matrix4f& m, const Eigen::Vector3f&
 
 bool block_visible(const LabelSource& s, uint32_t block)
 {
-    return block >= s.visible_blocks.size() || s.visible_blocks[block];
-}
-
-// Model-space position of a surface vertex with the exploded-view shrink applied
-// (exactly like the vertex shader and the ray picker).
-Eigen::Vector3f shrunk_vertex(const MeshGeometry& g, uint32_t v, float shrink)
-{
-    const Eigen::Vector3f c = to_vec(g.surface_vertices[v].center);
-    return c + (to_vec(g.surface_vertices[v].position) - c) * shrink;
+    return block_shown(s.visible_blocks, block);
 }
 
 struct SurfaceHit
@@ -73,24 +60,14 @@ std::optional<SurfaceHit> closest_surface_hit(std::span<const LabelSource> sourc
     for (size_t s = 0; s < sources.size(); ++s)
     {
         const LabelSource& src = sources[s];
-        if (!src.geometry || !src.geometry->bvh)
+        if (!src.faces)
             continue;
-        const MeshGeometry& g = *src.geometry;
         proc::spatial::Ray ray = world_ray.transformed(src.model.inverse());
         ray.t_max = best_t;
-        auto test = [&](uint32_t triangle, const proc::spatial::Ray& r) -> std::optional<float> {
-            const uint32_t i0 = g.surface_indices[3 * triangle];
-            if (!block_visible(src, g.face_cells[g.surface_vertex_face[i0]].block))
-                return std::nullopt;
-            const auto hit = proc::spatial::intersect_triangle(
-                r, shrunk_vertex(g, i0, shrink), shrunk_vertex(g, g.surface_indices[3 * triangle + 1], shrink),
-                shrunk_vertex(g, g.surface_indices[3 * triangle + 2], shrink));
-            return hit ? std::optional<float>(hit->t) : std::nullopt;
-        };
-        if (const auto hit = g.bvh->closest_hit(ray, test))
+        if (const auto hit = src.faces->closest_hit(ray, shrink, src.visible_blocks))
         {
             best_t = hit->t;
-            best = SurfaceHit{hit->t, s, g.surface_vertex_face[g.surface_indices[3 * hit->triangle]]};
+            best = SurfaceHit{hit->t, s, hit->face};
         }
     }
     return best;
@@ -276,7 +253,8 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
         return result;
     const Camera& camera = *req.camera;
     for (const LabelSource& src : req.sources)
-        if (settings.needs_topology() && (!src.topology || !src.face_ids))
+        if (settings.needs_topology() &&
+            (!src.topology || (src.faces && src.faces->needs_face_ids() && !src.face_ids)))
             result.waiting_for_topology = true;
 
     const bool lens_scope = settings.scope == IdLabelSettings::Scope::Lens;
@@ -289,9 +267,6 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
 
     const Projector project{camera.position(), camera.orientation.conjugate().toRotationMatrix(),
                             std::tan(camera.fov_y / 2.0f), req.viewport.x() / req.viewport.y(), req.viewport};
-    auto world_of = [&](const LabelSource& src, uint32_t v) {
-        return transform_point(src.model, shrunk_vertex(*src.geometry, v, req.shrink));
-    };
     auto inside_view = [&](const Eigen::Vector2f& p) {
         return p.x() >= 0.0f && p.y() >= 0.0f && p.x() <= req.viewport.x() && p.y() <= req.viewport.y();
     };
@@ -408,13 +383,11 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
             for (size_t s = 0; s < req.sources.size(); ++s)
             {
                 const LabelSource& src = req.sources[s];
-                if (!src.geometry || !src.geometry->bvh)
+                if (!src.faces)
                     continue;
-                const MeshGeometry& g = *src.geometry;
-                const proc::SurfaceBvh& bvh = *g.bvh;
                 const float model_scale = src.model.topLeftCorner<3, 3>().colwise().norm().minCoeff();
                 const Eigen::Vector3f c_model = transform_point(src.model.inverse(), center);
-                std::vector<uint32_t> groups;
+                std::vector<std::pair<uint32_t, uint32_t>> groups; // face ranges of the cells found
                 float r = radius * world_per_unit / std::max(model_scale, 1e-12f);
                 for (int tries = 0; tries < 8; ++tries, r *= 0.5f)
                 {
@@ -422,16 +395,15 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
                     proc::spatial::Aabb box;
                     box.min = c_model - Eigen::Vector3f::Constant(r);
                     box.max = c_model + Eigen::Vector3f::Constant(r);
-                    if (bvh.bvh.query(box, [&](uint32_t group) {
-                            groups.push_back(group);
+                    if (src.faces->query_cells(box, [&](uint32_t first, uint32_t end) {
+                            groups.emplace_back(first, end);
                             return groups.size() < max_groups;
                         }))
                         break;
                 }
-                for (uint32_t group : groups)
-                    for (uint32_t tri = bvh.group_first_triangle[group]; tri < bvh.group_first_triangle[group + 1];
-                         ++tri)
-                        add_face(s, g.surface_vertex_face[g.surface_indices[3 * tri]]);
+                for (const auto& [first, end] : groups)
+                    for (uint32_t face = first; face < end; ++face)
+                        add_face(s, face);
             }
         }
     }
@@ -476,16 +448,16 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
     for (const FaceRef& ref : faces)
     {
         const LabelSource& src = req.sources[ref.source];
-        const MeshGeometry& g = *src.geometry;
-        const proc::CellRef cell = g.face_cells[ref.face];
+        const FaceGeometry& g = *src.faces;
+        const proc::CellRef cell = g.face_cell(ref.face);
         if (!block_visible(src, cell.block))
             continue;
         const proc::MeshTopology* topo = src.topology.get();
         const std::vector<uint32_t>* face_ids = src.face_ids.get();
         // In the exploded view every cell shows its own copy of shared entities.
         const uint64_t copy = exploded ? (uint64_t(cell.block) << 36 | cell.cell) : 0;
-        const auto [v0, v1] = g.face_vertices(ref.face);
-        const uint32_t n = v1 - v0;
+        const FaceGeometry::Loop loop = g.face_loop(ref.face, req.shrink);
+        const uint32_t n = loop.size;
         if (n < 2)
             continue;
 
@@ -494,7 +466,7 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
         bool complete = true;
         for (uint32_t k = 0; k < n; ++k)
         {
-            const auto p = project(world_of(src, v0 + k));
+            const auto p = project(transform_point(src.model, loop.points[k]));
             complete = complete && p.has_value();
             if (p)
                 screen[k] = *p;
@@ -507,7 +479,7 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
             {
                 Candidate c;
                 c.kind = EntityKind::Node;
-                c.id = g.surface_vertex_node[v0 + k];
+                c.id = loop.nodes[k];
                 c.original = true;
                 c.center = screen[k];
                 c.room =
@@ -516,9 +488,9 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
                 add(EntityKind::Node, c.id, ref.source, copy, c);
             }
 
-        if (!topo || !face_ids)
+        if (!topo || (g.needs_face_ids() && !face_ids))
             continue;
-        const uint32_t tf = (*face_ids)[ref.face];
+        const uint32_t tf = g.topology_face(ref.face, *topo, face_ids);
         if (settings.faces && tf != no_id)
         {
             // The label goes to the center of the face's visible part (zoomed in, faces
@@ -547,9 +519,9 @@ IdLabelResult compute_id_labels(const IdLabelRequest& req)
                 std::optional<Eigen::Vector2f> pa, pb;
                 for (uint32_t k = 0; k < n; ++k)
                 {
-                    if (g.surface_vertex_node[v0 + k] == a)
+                    if (loop.nodes[k] == a)
                         pa = screen[k];
-                    if (g.surface_vertex_node[v0 + k] == b)
+                    if (loop.nodes[k] == b)
                         pb = screen[k];
                 }
                 if (!pa || !pb)
@@ -791,7 +763,7 @@ bool IdLabelCache::changed(const IdLabelRequest& r)
         numbers.insert(numbers.end(), {pin.x(), pin.y(), pin.z()});
     for (const LabelSource& src : r.sources)
     {
-        pointers.insert(pointers.end(), {src.geometry.get(), src.topology.get(), src.face_ids.get()});
+        pointers.insert(pointers.end(), {src.faces.get(), src.topology.get(), src.face_ids.get()});
         numbers.insert(numbers.end(), src.model.data(), src.model.data() + 16);
         blocks.insert(blocks.end(), src.visible_blocks.begin(), src.visible_blocks.end());
         blocks.push_back(0xff);

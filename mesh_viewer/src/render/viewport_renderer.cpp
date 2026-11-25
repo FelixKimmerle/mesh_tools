@@ -21,49 +21,74 @@ constexpr float node_pull_to_camera = 1e-3f;
 } // namespace
 
 ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
-    : m_ctx(ctx), m_target(ctx), m_color_maps(ctx), m_selection(ctx, m_target.render_pass(), m_target.samples()),
+    : m_ctx(ctx), m_target(ctx), m_color_maps(ctx), m_cell_layout(ctx),
+      m_selection(ctx, m_target.render_pass(), m_target.samples()),
       m_glyphs(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout()), m_timer(ctx)
 {
     const VkRenderPass pass = m_target.render_pass();
     const VkSampleCountFlagBits samples = m_target.samples();
 
     // Faces: pushed back slightly in depth so edges / nodes on top don't z-fight.
-    auto surface_builder = [&] {
+    auto surface_builder = [&](bool cells) {
         PipelineBuilder b(ctx);
-        b.shaders(shader_path("surface.vert.spv"), shader_path("surface.frag.spv"))
-            .vertex_input(surface_vertex_layout_with_scalars())
-            .topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+        b.topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
             .depth_bias(1.25f, 1.75f)
             .samples(samples)
             .push_constant_size(sizeof(DrawPushConstants))
             .descriptor_set_layout(m_color_maps.set_layout());
+        if (cells)
+            b.shaders(shader_path("cell_surface.vert.spv"), shader_path("surface.frag.spv"))
+                .descriptor_set_layout(m_cell_layout.handle());
+        else
+            b.shaders(shader_path("surface.vert.spv"), shader_path("surface.frag.spv"))
+                .vertex_input(surface_vertex_layout_with_scalars());
         return b;
     };
-    m_surface_pipeline = surface_builder().build(pass);
+    m_surface_pipeline = surface_builder(false).build(pass);
+    m_cell_surface_pipeline = surface_builder(true).build(pass);
     // Transparent: blended, depth tested but not written, so every layer shows
     // (unsorted; with one color the result does not depend on the draw order).
     m_surface_blend_pipeline =
-        surface_builder().alpha_blending(true).depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL).build(pass);
+        surface_builder(false).alpha_blending(true).depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL).build(pass);
+    m_cell_surface_blend_pipeline =
+        surface_builder(true).alpha_blending(true).depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL).build(pass);
 
-    m_edge_pipeline = PipelineBuilder(ctx)
+    auto edge_builder = [&] {
+        PipelineBuilder b(ctx);
+        b.topology(VK_PRIMITIVE_TOPOLOGY_LINE_LIST)
+            .alpha_blending(true) // fading out when short
+            .depth(true, true, VK_COMPARE_OP_LESS_OR_EQUAL)
+            .dynamic_state(VK_DYNAMIC_STATE_LINE_WIDTH)
+            .samples(samples)
+            .push_constant_size(sizeof(DrawPushConstants));
+        return b;
+    };
+    m_edge_pipeline = edge_builder()
                           .shaders(shader_path("edge.vert.spv"), shader_path("edge.frag.spv"))
-                          .vertex_input(wire_vertex_layout())
-                          .topology(VK_PRIMITIVE_TOPOLOGY_LINE_LIST)
-                          .depth(true, true, VK_COMPARE_OP_LESS_OR_EQUAL)
-                          .dynamic_state(VK_DYNAMIC_STATE_LINE_WIDTH)
-                          .samples(samples)
-                          .push_constant_size(sizeof(DrawPushConstants))
+                          .vertex_input(edge_vertex_layout())
                           .build(pass);
+    m_cell_edge_pipeline = edge_builder()
+                               .shaders(shader_path("cell_edge.vert.spv"), shader_path("edge.frag.spv"))
+                               .descriptor_set_layout(m_cell_layout.handle())
+                               .build(pass);
 
-    m_node_pipeline = PipelineBuilder(ctx)
+    auto node_builder = [&] {
+        PipelineBuilder b(ctx);
+        b.topology(VK_PRIMITIVE_TOPOLOGY_POINT_LIST)
+            .alpha_blending(true) // fading out when small
+            .depth(true, true, VK_COMPARE_OP_LESS_OR_EQUAL)
+            .samples(samples)
+            .push_constant_size(sizeof(DrawPushConstants));
+        return b;
+    };
+    m_node_pipeline = node_builder()
                           .shaders(shader_path("node.vert.spv"), shader_path("node.frag.spv"))
                           .vertex_input(wire_vertex_layout())
-                          .topology(VK_PRIMITIVE_TOPOLOGY_POINT_LIST)
-                          .alpha_blending(true) // fading out when small
-                          .depth(true, true, VK_COMPARE_OP_LESS_OR_EQUAL)
-                          .samples(samples)
-                          .push_constant_size(sizeof(DrawPushConstants))
                           .build(pass);
+    m_cell_node_pipeline = node_builder()
+                               .shaders(shader_path("cell_node.vert.spv"), shader_path("node.frag.spv"))
+                               .descriptor_set_layout(m_cell_layout.handle())
+                               .build(pass);
 }
 
 float ViewportRenderer::max_line_width() const
@@ -120,44 +145,75 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     const float opacity = std::clamp(settings.surface_opacity, 0.0f, 1.0f);
     const bool transparent = opacity < 1.0f;
 
+    // Explicit meshes and per-cell geometry use different pipelines: bind on change only.
+    const Pipeline* bound = nullptr;
+    auto bind = [&](const Pipeline& p) {
+        if (bound == &p)
+            return;
+        p.bind(cb);
+        bound = &p;
+    };
+
     auto draw_surfaces = [&] {
+        bound = nullptr; // other renderers (glyphs) may have bound their pipelines in between
         const Pipeline& surface = transparent ? m_surface_blend_pipeline : m_surface_pipeline;
-        surface.bind(cb);
+        const Pipeline& cell_surface = transparent ? m_cell_surface_blend_pipeline : m_cell_surface_pipeline;
         const VkDescriptorSet set = m_color_maps.set();
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, surface.layout(), 0, 1, &set, 0, nullptr);
         pc.color = settings.surface_color;
         pc.depth[1] = 0.0f;
         for (const auto& item : items)
         {
+            const Pipeline& p = item.cells ? cell_surface : surface;
+            if (bound != &p)
+            {
+                bind(p);
+                vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, 1, &set, 0, nullptr);
+            }
             set_object(item);
             pc.params[3] = float(item.color_map);
             const float span = item.range_max - item.range_min;
             pc.depth[2] = item.range_min;
             pc.depth[3] = span > 0.0f ? 1.0f / span : 0.0f;
             pc.light_dir[3] = opacity;
-            surface.push_constants(cb, pc);
-            item.mesh->draw_surface(cb, item.visible_blocks);
+            p.push_constants(cb, pc);
+            if (item.cells)
+                item.cells->draw_surface(cb, p.layout(), 1, item.visible_blocks);
+            else if (item.mesh)
+                item.mesh->draw_surface(cb, item.visible_blocks);
         }
         pc.params[3] = float(DrawItem::solid_color);
         pc.depth[2] = pc.depth[3] = 0.0f;
     };
 
     auto draw_edges = [&] {
-        m_edge_pipeline.bind(cb);
-        vkCmdSetLineWidth(cb, std::clamp(settings.edge_width, 1.0f, max_line_width()));
+        bound = nullptr;
         // Without a surface, edges are a wireframe on the background and need a contrasting color.
         pc.color = settings.show_surface ? settings.edge_color : settings.wireframe_color;
         pc.depth[1] = 0.0f;
+        // Without a surface the edges are all there is to see: no fading then.
+        pc.params[1] = settings.show_surface ? std::max(settings.edge_min_length, 0.0f) : 0.0f;
+        pc.depth[2] = 0.5f * static_cast<float>(m_target.extent().width);
+        pc.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
         for (const auto& item : items)
         {
+            const Pipeline& p = item.cells ? m_cell_edge_pipeline : m_edge_pipeline;
+            if (bound != &p)
+            {
+                bind(p);
+                vkCmdSetLineWidth(cb, std::clamp(settings.edge_width, 1.0f, max_line_width()));
+            }
             set_object(item);
-            m_edge_pipeline.push_constants(cb, pc);
-            item.mesh->draw_edges(cb, item.visible_blocks);
+            p.push_constants(cb, pc);
+            if (item.cells)
+                item.cells->draw_edges(cb, p.layout(), 0, item.visible_blocks);
+            else if (item.mesh)
+                item.mesh->draw_edges(cb, item.visible_blocks);
         }
     };
 
     auto draw_nodes = [&] {
-        m_node_pipeline.bind(cb);
+        bound = nullptr;
+        pc.params[1] = node_max_size;
         pc.color = settings.node_color;
         pc.depth[1] = node_pull_to_camera; // nodes win against the edges ending in them
         // Pixel diameter = world diameter * proj(1,1) * height / 2 / eye depth (= clip w);
@@ -172,11 +228,16 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         {
             set_object(item);
             const float model_scale = item.model.topLeftCorner<3, 3>().col(0).norm();
-            const float edge = item.geometry ? item.geometry->mean_edge_length * model_scale : 0.0f;
+            const float edge = item.faces ? item.faces->mean_edge_length() * model_scale : 0.0f;
             // No edge length (e.g. a point cloud): fixed size, like before.
             pc.depth[2] = edge > 0.0f ? settings.node_scale * explode_factor * edge * px_per_world_at_depth_1 : 0.0f;
-            m_node_pipeline.push_constants(cb, pc);
-            item.mesh->draw_nodes(cb, item.visible_blocks);
+            const Pipeline& p = item.cells ? m_cell_node_pipeline : m_node_pipeline;
+            bind(p);
+            p.push_constants(cb, pc);
+            if (item.cells)
+                item.cells->draw_nodes(cb, p.layout(), 0, item.visible_blocks);
+            else if (item.mesh)
+                item.mesh->draw_nodes(cb, item.visible_blocks);
         }
     };
 

@@ -4,8 +4,6 @@
 #include "core/spatial/ray.hpp"
 #include "picker.hpp"
 
-#include <memory>
-#include <unordered_map>
 
 namespace mesh_tools::viewer
 {
@@ -14,10 +12,9 @@ namespace mesh_tools::viewer
 //
 //   1. The clicked pixel becomes a world-space ray from the camera frame (no matrix inverse).
 //   2. Per draw item the ray is transformed into model space (inverse model matrix).
-//   3. A BVH over the item's triangles (usually prebuilt with the geometry by
-//      proc::build_surface_bvh(), else built on first use and cached)
-//      finds the closest triangle; the exploded-view shrink is applied exactly.
-//   4. The closest hit over all items wins; its triangle maps to face -> cell.
+//   3. The item's FaceGeometry finds the closest face (BVH over triangles or cells,
+//      built with the geometry); the exploded-view shrink is applied exactly.
+//   4. The closest hit over all items wins; its face maps to the cell.
 class RayPicker : public Picker
 {
   public:
@@ -31,15 +28,6 @@ class RayPicker : public Picker
     static proc::spatial::Ray pixel_ray(const Camera& camera, const Eigen::Vector2f& pixel,
                                         const Eigen::Vector2f& viewport);
 
-  private:
-    struct Cached
-    {
-        std::weak_ptr<const MeshGeometry> geometry; // detects geometry that was freed / replaced
-        std::shared_ptr<const proc::SurfaceBvh> bvh;
-    };
-    const proc::SurfaceBvh& bvh_for(const std::shared_ptr<const MeshGeometry>& geometry);
-
-    std::unordered_map<const MeshGeometry*, Cached> m_cache;
 };
 
 } // namespace mesh_tools::viewer

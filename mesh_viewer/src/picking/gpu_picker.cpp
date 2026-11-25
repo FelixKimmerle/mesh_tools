@@ -53,7 +53,7 @@ Eigen::Matrix4f pick_matrix(const Eigen::Vector2f& pixel, const Eigen::Vector2f&
 
 } // namespace
 
-GpuPicker::GpuPicker(const VulkanContext& ctx) : m_ctx(ctx)
+GpuPicker::GpuPicker(const VulkanContext& ctx) : m_ctx(ctx), m_cell_layout(ctx)
 {
     m_ids = Image(ctx, {1, 1, id_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                         VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT});
@@ -118,6 +118,12 @@ GpuPicker::GpuPicker(const VulkanContext& ctx) : m_ctx(ctx)
                      .depth(true, true, VK_COMPARE_OP_LESS)
                      .push_constant_size(sizeof(PickPushConstants))
                      .build(m_pass);
+    m_cell_pipeline = PipelineBuilder(ctx)
+                          .shaders(shader_path("cell_pick.vert.spv"), shader_path("pick.frag.spv"))
+                          .descriptor_set_layout(m_cell_layout.handle())
+                          .depth(true, true, VK_COMPARE_OP_LESS)
+                          .push_constant_size(sizeof(PickPushConstants))
+                          .build(m_pass);
 }
 
 GpuPicker::~GpuPicker()
@@ -151,17 +157,21 @@ PickResult GpuPicker::pick(const PickRequest& req)
         vkCmdSetViewport(cb, 0, 1, &viewport);
         vkCmdSetScissor(cb, 0, 1, &scissor);
 
-        m_pipeline.bind(cb);
         for (size_t i = 0; i < req.items.size(); ++i)
         {
             const DrawItem& item = req.items[i];
+            const Pipeline& pipeline = item.cells ? m_cell_pipeline : m_pipeline;
+            pipeline.bind(cb);
             PickPushConstants pc{};
             const Eigen::Matrix4f mvp = view_proj * item.model;
             std::copy_n(mvp.data(), 16, pc.mvp.begin());
             pc.shrink = req.shrink;
             pc.object = static_cast<uint32_t>(i + 1);
-            m_pipeline.push_constants(cb, pc);
-            item.mesh->draw_surface_ids(cb, item.visible_blocks);
+            pipeline.push_constants(cb, pc);
+            if (item.cells)
+                item.cells->draw_surface(cb, pipeline.layout(), 0, item.visible_blocks);
+            else if (item.mesh)
+                item.mesh->draw_surface_ids(cb, item.visible_blocks);
         }
         vkCmdEndRenderPass(cb);
 
@@ -177,9 +187,9 @@ PickResult GpuPicker::pick(const PickRequest& req)
     if (ids[0] > 0 && ids[0] <= req.items.size())
     {
         const DrawItem& item = req.items[ids[0] - 1];
-        if (item.geometry && ids[1] < item.geometry->face_cells.size())
+        if (item.faces && ids[1] < item.faces->face_count())
         {
-            const proc::CellRef cell = item.geometry->face_cells[ids[1]];
+            const proc::CellRef cell = item.faces->face_cell(ids[1]);
             result.hit = PickHit{item.object, cell.block, cell.cell};
         }
     }

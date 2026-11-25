@@ -93,6 +93,14 @@ SceneObject& Scene::add_prepared(PreparedMesh&& r, bool prefetch_cells)
     return *m_objects.back();
 }
 
+namespace
+{
+double ms_since(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+} // namespace
+
 void Scene::start_cell_geometry(SceneObject& obj)
 {
     if (obj.cells || obj.pending_cells.valid())
@@ -100,20 +108,27 @@ void Scene::start_cell_geometry(SceneObject& obj)
     if (obj.reusable_cells)
     {
         // Same topology as the input of the filter that made it: upload the input's geometry.
-        obj.cells.gpu = std::make_unique<GpuMesh>(m_ctx, *obj.reusable_cells);
-        obj.cells.cpu = obj.reusable_cells;
+        try
+        {
+            obj.cells.gpu = std::make_unique<GpuCells>(m_ctx, *obj.reusable_cells);
+            obj.cells.cpu = obj.reusable_cells;
+        }
+        catch (const std::exception& e)
+        {
+            viewer_log.error("{}: per-cell geometry failed: {}", obj.name, e.what());
+        }
+        obj.reusable_cells.reset(); // tried once
         return;
     }
     obj.cells_progress = std::make_shared<JobProgress>("Exploded view: " + obj.name);
     obj.pending_cells = std::async(
         std::launch::async, [mesh = obj.mesh, origin = obj.origin, name = obj.name, progress = obj.cells_progress] {
             const auto start = std::chrono::steady_clock::now();
-            MeshGeometry g =
-                build_geometry_with_bvh(*mesh, proc::TopologyMode::PerCell, origin, progress.get(), 0.0f, 1.0f);
-            viewer_log.info("{}: per-cell geometry + BVH in {:.0f} ms ({} triangles)", name,
-                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
-                            g.surface_indices.size() / 3);
-            return g;
+            auto g = std::make_shared<const PerCellGeometry>(
+                *mesh, origin, [&](std::string_view stage, float f) { progress->set(stage, f); });
+            viewer_log.info("{}: per-cell geometry + BVH in {:.0f} ms ({} triangles drawn by vertex pulling)", name,
+                            ms_since(start), g->triangle_count());
+            return std::shared_ptr<const PerCellGeometry>(std::move(g));
         });
 }
 
@@ -145,12 +160,20 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
     for (auto& obj : m_objects)
     {
         // Scalars for color mapping, per geometry, whenever the colored values change.
-        for (GeometrySet* g : {&obj->boundary, &obj->cells})
-            if (*g && obj->color.active() && !(g->scalars_for && g->scalars_for->same_values(obj->color)))
-            {
-                g->gpu->set_scalars(m_ctx, vertex_scalars(*obj->mesh, *g->cpu, obj->color));
-                g->scalars_for = obj->color;
-            }
+        if (obj->boundary && obj->color.active() &&
+            !(obj->boundary.scalars_for && obj->boundary.scalars_for->same_values(obj->color)))
+        {
+            obj->boundary.gpu->set_scalars(m_ctx, vertex_scalars(*obj->mesh, *obj->boundary.cpu, obj->color));
+            obj->boundary.scalars_for = obj->color;
+        }
+        if (obj->cells && obj->color.active() &&
+            !(obj->cells.scalars_for && obj->cells.scalars_for->same_values(obj->color)))
+        {
+            const auto mode = *obj->color.association == FieldAssociation::Point ? GpuCells::ScalarMode::Point
+                                                                                  : GpuCells::ScalarMode::Cell;
+            obj->cells.gpu->set_scalars(mode, mesh_scalars(*obj->mesh, obj->color));
+            obj->cells.scalars_for = obj->color;
+        }
 
         // Per-cell geometry for the exploded view (normally already prefetched after the import).
         if (settings.explode.active())
@@ -160,19 +183,18 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
         {
             try
             {
-                auto cpu = std::make_shared<const MeshGeometry>(obj->pending_cells.get());
+                std::shared_ptr<const PerCellGeometry> cpu = obj->pending_cells.get();
                 const auto start = std::chrono::steady_clock::now();
-                obj->cells.gpu = std::make_unique<GpuMesh>(m_ctx, *cpu);
+                obj->cells.gpu = std::make_unique<GpuCells>(m_ctx, *cpu);
                 viewer_log.info("{}: per-cell geometry uploaded in {:.0f} ms ({:.0f} MB on the GPU)", obj->name,
-                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
-                                double(obj->cells.gpu->memory_size()) / 1e6);
+                                ms_since(start), double(obj->cells.gpu->memory_size()) / 1e6);
                 obj->cells.cpu = std::move(cpu);
-                obj->cells_progress.reset();
             }
             catch (const std::exception& e)
             {
                 viewer_log.error("{}: per-cell geometry failed: {}", obj->name, e.what());
             }
+            obj->cells_progress.reset();
         }
     }
     return added;
@@ -207,16 +229,16 @@ void Scene::update_topology(SceneObject& obj, const RenderSettings& settings)
         obj.topology_progress.reset();
     }
     // Face ids of the geometry sets (cheap, but O(faces): in the background too).
-    for (GeometrySet* g : {&obj.boundary, &obj.cells})
+    // (Only the explicit boundary needs them; the per-cell geometry knows them from its structure.)
+    GeometrySet& g = obj.boundary;
+    if (obj.topology && g)
     {
-        if (!obj.topology || !*g)
-            continue;
-        if (!g->face_ids && !g->pending_face_ids.valid())
-            g->pending_face_ids = std::async(std::launch::async, [topology = obj.topology, geometry = g->cpu] {
-                return proc::topology_faces(*geometry, *topology);
+        if (!g.face_ids && !g.pending_face_ids.valid())
+            g.pending_face_ids = std::async(std::launch::async, [topology = obj.topology, geometry = g.cpu] {
+                return geometry->compute_face_ids(*topology);
             });
-        if (is_ready(g->pending_face_ids))
-            g->face_ids = std::make_shared<const std::vector<uint32_t>>(g->pending_face_ids.get());
+        if (is_ready(g.pending_face_ids))
+            g.face_ids = std::make_shared<const std::vector<uint32_t>>(g.pending_face_ids.get());
     }
 }
 
@@ -298,14 +320,29 @@ std::vector<DrawItem> Scene::draw_items(const RenderSettings& settings) const
     {
         if (!obj->visible)
             continue;
-        const GeometrySet& geometry = obj->displayed(settings);
-        if (!geometry)
+        DrawItem item;
+        const std::optional<ColorBy>* scalars_for = nullptr;
+        if (obj->shows_cells(settings))
+        {
+            item.cells = obj->cells.gpu.get();
+            item.faces = obj->cells.cpu;
+            scalars_for = &obj->cells.scalars_for;
+        }
+        else if (obj->boundary)
+        {
+            item.mesh = obj->boundary.gpu.get();
+            item.faces = obj->boundary.cpu;
+            scalars_for = &obj->boundary.scalars_for;
+        }
+        else
             continue;
-        DrawItem item{geometry.gpu.get(), geometry.cpu, obj->model, obj->block_visible, obj->id};
+        item.model = obj->model;
+        item.visible_blocks = obj->block_visible;
+        item.object = obj->id;
         const ColorBy& c = obj->color;
         item.color_map = c.block_colors ? DrawItem::block_colors : DrawItem::solid_color;
         // Colored once the scalars match (the first frame after a change still shows the old colors).
-        if (c.active() && geometry.scalars_for && geometry.scalars_for->same_values(c))
+        if (c.active() && *scalars_for && (*scalars_for)->same_values(c))
         {
             item.color_map = static_cast<int>(c.color_map);
             item.range_min = c.range.valid() ? float(c.range.min) : 0.0f;
@@ -323,15 +360,19 @@ std::vector<LabelSource> Scene::label_sources(const RenderSettings& settings) co
     {
         if (!obj->visible)
             continue;
-        const GeometrySet& g = obj->displayed(settings);
-        if (!g)
-            continue;
         LabelSource s;
-        s.geometry = g.cpu;
+        if (obj->shows_cells(settings))
+            s.faces = obj->cells.cpu;
+        else if (obj->boundary)
+        {
+            s.faces = obj->boundary.cpu;
+            s.face_ids = obj->boundary.face_ids;
+        }
+        else
+            continue;
         s.model = obj->model;
         s.visible_blocks = obj->block_visible;
         s.topology = obj->topology;
-        s.face_ids = g.face_ids;
         s.object = obj->id;
         sources.push_back(std::move(s));
     }
@@ -368,7 +409,7 @@ void update_selection_geometry(const VulkanContext& ctx, const SceneObject& obj,
     try
     {
         auto cpu = std::make_shared<const MeshGeometry>(
-            proc::build_render_geometry(proc::extract_cells(*obj.mesh, cells), mode, obj.origin));
+            build_mesh_geometry(proc::extract_cells(*obj.mesh, cells), mode, obj.origin));
         sel.geometry.gpu = std::make_unique<GpuMesh>(ctx, *cpu);
         sel.geometry.cpu = std::move(cpu);
     }
@@ -407,27 +448,38 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
             continue;
         }
 
-        const GeometrySet& g = obj.displayed(settings);
         auto add_range = [&](const GeometrySet& set, uint32_t first, uint32_t count) {
             if (set && count > 0)
                 items.push_back({set.gpu.get(), obj.model, first, count});
         };
-        const auto& ranges = g ? g.cpu->blocks : std::vector<BlockRange>{};
+        auto add_cells = [&](int block) {
+            HighlightItem h;
+            h.model = obj.model;
+            h.cells = obj.cells.gpu.get();
+            h.block = block;
+            h.visible_blocks = obj.block_visible;
+            items.push_back(h);
+        };
+        const bool per_cell = obj.shows_cells(settings);
 
-        if (whole)
+        if (whole && per_cell)
+            add_cells(-1);
+        else if (whole && obj.boundary)
+        {
+            const auto& ranges = obj.boundary.cpu->blocks;
             for (size_t b = 0; b < ranges.size(); ++b)
                 if (b >= obj.block_visible.size() || obj.block_visible[b])
-                    add_range(g, ranges[b].first_index, ranges[b].index_count);
+                    add_range(obj.boundary, ranges[b].first_index, ranges[b].index_count);
+        }
 
         // Blocks: in the exploded per-cell geometry every face of the block is
         // there already; otherwise use the block's own outer surface.
         std::sort(blocks.begin(), blocks.end(), [](const auto& a, const auto& b) { return a.block < b.block; });
-        const bool per_cell = settings.exploded() && obj.cells && &g == &obj.cells;
         if (per_cell)
         {
             for (const auto& item : blocks)
-                if (item.block < ranges.size())
-                    add_range(g, ranges[item.block].first_index, ranges[item.block].index_count);
+                if (item.block < obj.cells.cpu->blocks().size())
+                    add_cells(static_cast<int>(item.block));
             blocks.clear();
         }
         update_selection_geometry(m_ctx, obj, obj.selected_blocks, std::move(blocks), proc::TopologyMode::Boundary);

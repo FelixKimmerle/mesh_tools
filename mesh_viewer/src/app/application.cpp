@@ -228,8 +228,8 @@ void Application::update_benchmark(bool animating, const std::array<double, Benc
         return;
     size_t triangles = 0;
     for (const DrawItem& item : m_scene->draw_items(m_settings))
-        if (item.geometry)
-            triangles += item.geometry->surface_indices.size() / 3;
+        if (item.faces)
+            triangles += item.faces->triangle_count();
     const Eigen::Vector2f view = m_renderer->size();
     m_benchmark->report(std::format("{}x{} px, {} triangles{}{}{}", int(view.x()), int(view.y()), triangles,
                                     m_settings.explode.enabled ? ", exploded" : "",

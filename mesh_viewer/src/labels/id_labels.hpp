@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/topology/mesh_topology.hpp"
-#include "render/mesh_geometry.hpp"
+#include "render/face_geometry.hpp"
 #include "scene/selection.hpp"
 
 #include <Eigen/Dense>
@@ -22,11 +22,11 @@ struct IdLabelSettings;
 // What the labels need of one drawn object.
 struct LabelSource
 {
-    std::shared_ptr<const MeshGeometry> geometry; // the displayed geometry (with its BVH)
+    std::shared_ptr<const FaceGeometry> faces; // the displayed geometry (picking structure included)
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
     std::span<const uint8_t> visible_blocks;               // empty: all visible
     std::shared_ptr<const proc::MeshTopology> topology;    // null until built (only node ids then)
-    std::shared_ptr<const std::vector<uint32_t>> face_ids; // render face -> topology face, null until built
+    std::shared_ptr<const std::vector<uint32_t>> face_ids; // render face -> topology face (if faces->needs_face_ids())
     ObjectId object = 0;
 };
 

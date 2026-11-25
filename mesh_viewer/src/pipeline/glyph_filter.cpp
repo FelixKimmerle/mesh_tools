@@ -163,7 +163,7 @@ class GlyphFilter : public Filter
                 surface_nodes = in.boundary->surface_vertex_node;
                 std::sort(surface_nodes.begin(), surface_nodes.end());
                 surface_nodes.erase(std::unique(surface_nodes.begin(), surface_nodes.end()), surface_nodes.end());
-                spacing = in.boundary->mean_edge_length;
+                spacing = in.boundary->mean_edge_length();
             }
             OutputData out;
             out.kind = DataKind::Glyphs;

@@ -74,6 +74,39 @@ std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& 
     return scalars;
 }
 
+std::vector<float> mesh_scalars(const proc::Mesh64& mesh, const ColorBy& color)
+{
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    if (!color.active())
+        return {};
+    const auto fields = find_fields(mesh, *color.association, color.field);
+    if (fields.empty())
+        return {};
+    if (*color.association == FieldAssociation::Point)
+    {
+        std::vector<float> values(proc::num_points(mesh), nan);
+        parallel::for_each_index(values.size(), [&](size_t n) {
+            values[n] = float(field_value(*fields[0], n, color.component, color.complex_part));
+        });
+        return values;
+    }
+    size_t cells = 0;
+    for (const auto& block : mesh.cell_blocks)
+        cells += proc::num_cells(block);
+    std::vector<float> values(cells, nan);
+    size_t first = 0;
+    for (size_t b = 0; b < mesh.cell_blocks.size(); ++b)
+    {
+        const size_t n = proc::num_cells(mesh.cell_blocks[b]);
+        if (b < fields.size() && fields[b])
+            parallel::for_each_index(n, [&](size_t c) {
+                values[first + c] = float(field_value(*fields[b], c, color.component, color.complex_part));
+            });
+        first += n;
+    }
+    return values;
+}
+
 std::string component_label(int component, size_t num_components)
 {
     if (component < 0)

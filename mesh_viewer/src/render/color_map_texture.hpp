@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkan/image.hpp"
+#include "vulkan/sampled_image_set.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -28,23 +29,19 @@ class ColorMapTexture
 
     VkDescriptorSetLayout set_layout() const
     {
-        return m_set_layout;
+        return m_descriptor.layout();
     }
     VkDescriptorSet set() const
     {
-        return m_set;
+        return m_descriptor.set();
     }
 
   private:
     void upload();
-    void create_descriptors();
 
     const VulkanContext& m_ctx;
     Image m_image;
-    VkSampler m_sampler = VK_NULL_HANDLE;
-    VkDescriptorSetLayout m_set_layout = VK_NULL_HANDLE;
-    VkDescriptorPool m_pool = VK_NULL_HANDLE;
-    VkDescriptorSet m_set = VK_NULL_HANDLE;
+    SampledImageSet m_descriptor; // linear filtering between neighboring LUT entries (smooth gradients)
 };
 
 } // namespace mesh_tools::viewer

@@ -2,8 +2,9 @@
 
 #include "camera.hpp"
 #include "color_map_texture.hpp"
+#include "face_geometry.hpp"
 #include "glyph_renderer.hpp"
-#include "mesh_geometry.hpp"
+#include "gpu_cells.hpp"
 #include "render_settings.hpp"
 #include "scene/selection.hpp"
 #include "selection_renderer.hpp"
@@ -25,11 +26,13 @@ namespace mesh_tools::viewer
 class VulkanContext;
 class GpuMesh;
 
-// One mesh instance to draw.
+// One mesh instance to draw: explicit geometry (GpuMesh) or the exploded per-cell
+// geometry drawn by vertex pulling (GpuCells), plus its CPU side.
 struct DrawItem
 {
     const GpuMesh* mesh = nullptr;
-    std::shared_ptr<const MeshGeometry> geometry; // CPU copy of `mesh` (picking)
+    const GpuCells* cells = nullptr;
+    std::shared_ptr<const FaceGeometry> faces; // CPU side of `mesh` / `cells` (picking, labels, node size)
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
     std::span<const uint8_t> visible_blocks; // empty: all blocks visible
     ObjectId object = 0;
@@ -103,6 +106,12 @@ class ViewportRenderer
     Pipeline m_surface_blend_pipeline; // transparent surfaces (opacity < 1)
     Pipeline m_edge_pipeline;
     Pipeline m_node_pipeline;
+    // Per-cell geometry (vertex pulling, GpuCells): same passes, no vertex input.
+    CellSetLayout m_cell_layout;
+    Pipeline m_cell_surface_pipeline; // set 0: color maps, set 1: cells
+    Pipeline m_cell_surface_blend_pipeline;
+    Pipeline m_cell_edge_pipeline; // set 0: cells
+    Pipeline m_cell_node_pipeline;
     GlyphRenderer m_glyphs;
     SelectionRenderer m_selection;
     mutable GpuTimer m_timer; // record() is const; the timer is bookkeeping only

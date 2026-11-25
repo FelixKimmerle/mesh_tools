@@ -18,10 +18,10 @@ MeshGeometry build_geometry_with_bvh(const proc::Mesh64& mesh, proc::TopologyMod
                                      JobProgress* progress, float lo, float hi)
 {
     const float split = lo + 0.8f * (hi - lo);
-    MeshGeometry g = proc::build_render_geometry(mesh, mode, origin, sub_progress(progress, lo, split));
+    MeshGeometry g = build_mesh_geometry(mesh, mode, origin, sub_progress(progress, lo, split));
     if (progress)
         progress->set("Building ray tracing BVH", split);
-    g.bvh = proc::build_surface_bvh(g);
+    g.bvh = build_surface_bvh(g);
     return g;
 }
 
@@ -40,7 +40,7 @@ PreparedMesh prepare_mesh(std::string name, std::filesystem::path source, proc::
 }
 
 PreparedMesh prepare_same_topology(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& origin,
-                                   const MeshGeometry& boundary, std::shared_ptr<const MeshGeometry> cells)
+                                   const MeshGeometry& boundary, std::shared_ptr<const PerCellGeometry> cells)
 {
     PreparedMesh r;
     r.name = std::move(name);

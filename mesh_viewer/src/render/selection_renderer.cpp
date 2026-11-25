@@ -26,28 +26,42 @@ DrawPushConstants make_push(const Eigen::Matrix4f& mvp, float shrink)
 
 SelectionRenderer::SelectionRenderer(const VulkanContext& ctx, VkRenderPass main_pass,
                                      VkSampleCountFlagBits main_samples)
-    : m_ctx(ctx)
+    : m_ctx(ctx), m_mask_set(ctx, VK_FILTER_NEAREST), m_cell_layout(ctx)
 {
     create_mask_pass();
-    create_descriptors();
 
-    m_mask_pipeline = PipelineBuilder(ctx)
+    auto mask_builder = [&] {
+        PipelineBuilder b(ctx);
+        b.depth(false, false).push_constant_size(sizeof(DrawPushConstants));
+        return b;
+    };
+    m_mask_pipeline = mask_builder()
                           .shaders(shader_path("highlight.vert.spv"), shader_path("mask.frag.spv"))
-                          .vertex_input(surface_vertex_layout())
-                          .depth(false, false)
-                          .push_constant_size(sizeof(DrawPushConstants))
+                          .vertex_input(surface_position_layout())
                           .build(m_mask_pass);
+    m_cell_mask_pipeline = mask_builder()
+                               .shaders(shader_path("cell_highlight.vert.spv"), shader_path("mask.frag.spv"))
+                               .descriptor_set_layout(m_cell_layout.handle())
+                               .build(m_mask_pass);
 
     // Same depth bias as the surface pipeline, so the fill lands exactly on the surface.
-    m_fill_pipeline = PipelineBuilder(ctx)
+    auto fill_builder = [&] {
+        PipelineBuilder b(ctx);
+        b.depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
+            .depth_bias(1.25f, 1.75f)
+            .alpha_blending(true)
+            .samples(main_samples)
+            .push_constant_size(sizeof(DrawPushConstants));
+        return b;
+    };
+    m_fill_pipeline = fill_builder()
                           .shaders(shader_path("highlight.vert.spv"), shader_path("highlight.frag.spv"))
-                          .vertex_input(surface_vertex_layout())
-                          .depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
-                          .depth_bias(1.25f, 1.75f)
-                          .alpha_blending(true)
-                          .samples(main_samples)
-                          .push_constant_size(sizeof(DrawPushConstants))
+                          .vertex_input(surface_position_layout())
                           .build(main_pass);
+    m_cell_fill_pipeline = fill_builder()
+                               .shaders(shader_path("cell_highlight.vert.spv"), shader_path("highlight.frag.spv"))
+                               .descriptor_set_layout(m_cell_layout.handle())
+                               .build(main_pass);
 
     m_outline_pipeline = PipelineBuilder(ctx)
                              .shaders(shader_path("fullscreen.vert.spv"), shader_path("outline.frag.spv"))
@@ -55,7 +69,7 @@ SelectionRenderer::SelectionRenderer(const VulkanContext& ctx, VkRenderPass main
                              .alpha_blending(true)
                              .samples(main_samples)
                              .push_constant_size(sizeof(DrawPushConstants))
-                             .descriptor_set_layout(m_set_layout)
+                             .descriptor_set_layout(m_mask_set.layout())
                              .build(main_pass);
 }
 
@@ -64,9 +78,6 @@ SelectionRenderer::~SelectionRenderer()
     const VkDevice device = m_ctx.device();
     if (m_mask_framebuffer)
         vkDestroyFramebuffer(device, m_mask_framebuffer, nullptr);
-    vkDestroyDescriptorPool(device, m_pool, nullptr); // frees m_set
-    vkDestroyDescriptorSetLayout(device, m_set_layout, nullptr);
-    vkDestroySampler(device, m_sampler, nullptr);
     vkDestroyRenderPass(device, m_mask_pass, nullptr);
 }
 
@@ -114,43 +125,6 @@ void SelectionRenderer::create_mask_pass()
     VK_CHECK(vkCreateRenderPass(m_ctx.device(), &info, nullptr, &m_mask_pass));
 }
 
-void SelectionRenderer::create_descriptors()
-{
-    const VkDevice device = m_ctx.device();
-
-    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    sampler.magFilter = VK_FILTER_NEAREST;
-    sampler.minFilter = VK_FILTER_NEAREST;
-    sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    sampler.maxLod = 0.0f;
-    VK_CHECK(vkCreateSampler(device, &sampler, nullptr, &m_sampler));
-
-    VkDescriptorSetLayoutBinding binding{};
-    binding.binding = 0;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    layout.bindingCount = 1;
-    layout.pBindings = &binding;
-    VK_CHECK(vkCreateDescriptorSetLayout(device, &layout, nullptr, &m_set_layout));
-
-    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
-    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool.maxSets = 1;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &size;
-    VK_CHECK(vkCreateDescriptorPool(device, &pool, nullptr, &m_pool));
-
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool = m_pool;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &m_set_layout;
-    VK_CHECK(vkAllocateDescriptorSets(device, &alloc, &m_set));
-}
-
 void SelectionRenderer::resize(uint32_t width, uint32_t height)
 {
     if (width == 0 || height == 0 || (width == m_width && height == m_height))
@@ -174,14 +148,7 @@ void SelectionRenderer::resize(uint32_t width, uint32_t height)
     fb.layers = 1;
     VK_CHECK(vkCreateFramebuffer(m_ctx.device(), &fb, nullptr, &m_mask_framebuffer));
 
-    const VkDescriptorImageInfo image{m_sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = m_set;
-    write.dstBinding = 0;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.pImageInfo = &image;
-    vkUpdateDescriptorSets(m_ctx.device(), 1, &write, 0, nullptr);
+    m_mask_set.set_image(view);
 }
 
 void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
@@ -204,12 +171,8 @@ void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& v
     vkCmdSetViewport(cb, 0, 1, &viewport);
     vkCmdSetScissor(cb, 0, 1, &scissor);
 
-    m_mask_pipeline.bind(cb);
     for (const auto& item : items)
-    {
-        m_mask_pipeline.push_constants(cb, make_push(view_proj * item.model, shrink));
-        item.mesh->draw_surface_range(cb, item.first_index, item.index_count);
-    }
+        draw(cb, m_mask_pipeline, m_cell_mask_pipeline, item, make_push(view_proj * item.model, shrink));
     vkCmdEndRenderPass(cb);
 }
 
@@ -221,23 +184,42 @@ void SelectionRenderer::record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f
         return;
 
     // 1. Translucent fill of the visible part.
-    m_fill_pipeline.bind(cb);
     for (const auto& item : items)
     {
         DrawPushConstants pc = make_push(view_proj * item.model, shrink);
         pc.color = {style.color[0], style.color[1], style.color[2], style.fill_alpha};
-        m_fill_pipeline.push_constants(cb, pc);
-        item.mesh->draw_surface_range(cb, item.first_index, item.index_count);
+        draw(cb, m_fill_pipeline, m_cell_fill_pipeline, item, pc);
     }
 
     // 2. Screen-space outline from the mask (full-screen triangle).
     m_outline_pipeline.bind(cb);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_outline_pipeline.layout(), 0, 1, &m_set, 0, nullptr);
+    const VkDescriptorSet mask_set = m_mask_set.set();
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_outline_pipeline.layout(), 0, 1, &mask_set, 0, nullptr);
     DrawPushConstants pc{};
     pc.color = style.color;
     pc.params = {std::clamp(style.outline_width, 1.0f, 8.0f), 0.0f, 0.0f, 0.0f};
     m_outline_pipeline.push_constants(cb, pc);
     vkCmdDraw(cb, 3, 1, 0, 0);
+}
+
+void SelectionRenderer::draw(VkCommandBuffer cb, const Pipeline& mesh_pipeline, const Pipeline& cell_pipeline,
+                             const HighlightItem& item, const DrawPushConstants& pc) const
+{
+    if (item.cells)
+    {
+        cell_pipeline.bind(cb);
+        cell_pipeline.push_constants(cb, pc);
+        if (item.block >= 0)
+            item.cells->draw_block_surface(cb, cell_pipeline.layout(), 0, static_cast<uint32_t>(item.block));
+        else
+            item.cells->draw_surface(cb, cell_pipeline.layout(), 0, item.visible_blocks);
+    }
+    else if (item.mesh)
+    {
+        mesh_pipeline.bind(cb);
+        mesh_pipeline.push_constants(cb, pc);
+        item.mesh->draw_surface_range(cb, item.first_index, item.index_count);
+    }
 }
 
 } // namespace mesh_tools::viewer

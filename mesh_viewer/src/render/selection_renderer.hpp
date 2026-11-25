@@ -1,8 +1,10 @@
 #pragma once
 
+#include "gpu_cells.hpp"
 #include "render_settings.hpp"
 #include "vulkan/image.hpp"
 #include "vulkan/pipeline.hpp"
+#include "vulkan/sampled_image_set.hpp"
 
 #include <Eigen/Dense>
 #include <vulkan/vulkan.h>
@@ -16,14 +18,20 @@ namespace mesh_tools::viewer
 
 class VulkanContext;
 class GpuMesh;
+struct DrawPushConstants;
 
-// A triangle range of one mesh to highlight.
+// What to highlight: a triangle range of an explicit mesh, or the faces of the
+// per-cell geometry (one block, or all visible blocks).
 struct HighlightItem
 {
     const GpuMesh* mesh = nullptr;
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
     uint32_t first_index = 0;
     uint32_t index_count = 0;
+
+    const GpuCells* cells = nullptr;         // instead of `mesh`
+    int block = -1;                          // cells: one block, or -1 for all of `visible_blocks`
+    std::span<const uint8_t> visible_blocks; // cells, block == -1
 };
 
 // Draws the selection in two layers:
@@ -61,7 +69,6 @@ class SelectionRenderer
 
   private:
     void create_mask_pass();
-    void create_descriptors();
 
     const VulkanContext& m_ctx;
     uint32_t m_width = 0, m_height = 0;
@@ -69,13 +76,16 @@ class SelectionRenderer
     Image m_mask;
     VkRenderPass m_mask_pass = VK_NULL_HANDLE;
     VkFramebuffer m_mask_framebuffer = VK_NULL_HANDLE;
-    VkSampler m_sampler = VK_NULL_HANDLE;
-    VkDescriptorSetLayout m_set_layout = VK_NULL_HANDLE;
-    VkDescriptorPool m_pool = VK_NULL_HANDLE;
-    VkDescriptorSet m_set = VK_NULL_HANDLE;
+    SampledImageSet m_mask_set; // the mask, sampled by the outline pass (nearest)
 
+    void draw(VkCommandBuffer cb, const Pipeline& mesh_pipeline, const Pipeline& cell_pipeline,
+              const HighlightItem& item, const DrawPushConstants& pc) const;
+
+    CellSetLayout m_cell_layout;
     Pipeline m_mask_pipeline;
     Pipeline m_fill_pipeline;
+    Pipeline m_cell_mask_pipeline; // per-cell geometry (vertex pulling)
+    Pipeline m_cell_fill_pipeline;
     Pipeline m_outline_pipeline;
 };
 

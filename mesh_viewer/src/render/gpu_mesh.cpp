@@ -82,11 +82,11 @@ void GpuMesh::set_scalars(const VulkanContext& ctx, std::span<const float> scala
     m_surface_scalars = Buffer::create_device_local(ctx, scalars, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 }
 
-void GpuMesh::draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible) const
+void GpuMesh::draw_surface_with(VkCommandBuffer cb, const Buffer& per_vertex, std::span<const uint8_t> visible) const
 {
-    if (m_index_count == 0)
+    if (m_index_count == 0 || !per_vertex.valid())
         return;
-    const VkBuffer vbs[2] = {m_surface_vertices.handle(), m_surface_scalars.handle()};
+    const VkBuffer vbs[2] = {m_surface_vertices.handle(), per_vertex.handle()};
     const VkDeviceSize offsets[2] = {0, 0};
     vkCmdBindVertexBuffers(cb, 0, 2, vbs, offsets);
     vkCmdBindIndexBuffer(cb, m_surface_indices.handle(), 0, VK_INDEX_TYPE_UINT32);
@@ -95,17 +95,14 @@ void GpuMesh::draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible)
         [cb](uint32_t first, uint32_t count) { vkCmdDrawIndexed(cb, count, 1, first, 0, 0); });
 }
 
+void GpuMesh::draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible) const
+{
+    draw_surface_with(cb, m_surface_scalars, visible);
+}
+
 void GpuMesh::draw_surface_ids(VkCommandBuffer cb, std::span<const uint8_t> visible) const
 {
-    if (m_index_count == 0 || !m_surface_face_ids.valid())
-        return;
-    const VkBuffer vbs[2] = {m_surface_vertices.handle(), m_surface_face_ids.handle()};
-    const VkDeviceSize offsets[2] = {0, 0};
-    vkCmdBindVertexBuffers(cb, 0, 2, vbs, offsets);
-    vkCmdBindIndexBuffer(cb, m_surface_indices.handle(), 0, VK_INDEX_TYPE_UINT32);
-    for_visible_runs(
-        m_blocks, visible, m_index_count, [](const BlockRange& r) { return std::pair{r.first_index, r.index_count}; },
-        [cb](uint32_t first, uint32_t count) { vkCmdDrawIndexed(cb, count, 1, first, 0, 0); });
+    draw_surface_with(cb, m_surface_face_ids, visible);
 }
 
 void GpuMesh::draw_surface_range(VkCommandBuffer cb, uint32_t first_index, uint32_t index_count) const

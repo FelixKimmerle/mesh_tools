@@ -60,6 +60,9 @@ class GpuMesh
     }
 
   private:
+    // The surface with `per_vertex` as vertex binding 1 (scalars or face ids).
+    void draw_surface_with(VkCommandBuffer cb, const Buffer& per_vertex, std::span<const uint8_t> visible) const;
+
     Buffer m_surface_vertices;
     Buffer m_surface_indices;
     Buffer m_edge_vertices;
