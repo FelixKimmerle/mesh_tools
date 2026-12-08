@@ -2,10 +2,10 @@
 
 #include "core/mesh_types.hpp"
 #include "core/progress.hpp"
-#include "face_geometry.hpp"
 #include "core/spatial/bvh.hpp"
 #include "core/topology/extraction.hpp"
 #include "core/topology/mesh_topology.hpp"
+#include "face_geometry.hpp"
 
 #include <Eigen/Dense>
 
@@ -79,24 +79,29 @@ struct SurfaceBvh
 
     // Closest triangle along the ray; `test(triangle, ray)` returns the hit
     // distance t (within [ray.t_min, ray.t_max]) or nullopt.
-    template <typename TriangleTest> std::optional<Hit> closest_hit(const proc::spatial::Ray& ray, TriangleTest&& test) const
+    template <typename TriangleTest>
+    std::optional<Hit> closest_hit(const proc::spatial::Ray& ray, TriangleTest&& test) const
     {
         uint32_t best_triangle = 0;
         auto group_test = [&](uint32_t group, const proc::spatial::Ray& r) -> std::optional<float> {
             proc::spatial::Ray local = r;
             std::optional<float> best;
             for (uint32_t t = group_first_triangle[group]; t < group_first_triangle[group + 1]; ++t)
+            {
                 if (const std::optional<float> hit = test(t, local))
                 {
                     best = hit;
                     best_triangle = t; // the BVH only accepts closer hits, so the last one wins
                     local.t_max = *hit;
                 }
+            }
             return best;
         };
         const auto hit = bvh.closest_hit(ray, group_test);
         if (!hit)
+        {
             return std::nullopt;
+        }
         return Hit{best_triangle, hit->t};
     }
 };
@@ -112,7 +117,7 @@ struct MeshGeometry final : FaceGeometry
 
     // --- Face bookkeeping (picking, highlighting, coloring) ---
     // Faces are stored sorted by (block, cell), so all faces of a cell are contiguous.
-    std::vector<proc::CellRef> face_cells;           // owning cell per face
+    std::vector<proc::CellRef> face_cells;     // owning cell per face
     std::vector<uint32_t> face_first_index;    // first entry in surface_indices per face
     std::vector<uint32_t> surface_vertex_face; // face per surface vertex
     std::vector<uint32_t> surface_vertex_node; // mesh node per surface vertex

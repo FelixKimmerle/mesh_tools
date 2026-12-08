@@ -1,14 +1,18 @@
 /build/
+mesh_io/build/
+/dist/
+*.egg-info/
+__pycache__/
 /.cache/
-/compile_commands.json
+compile_commands.json
 /.vs/
 /tmp/
 # nobcpp build script binary (nobcpp.lock is committed)
-/nobcpp
-/nobcpp.old
-/nobcpp.exe
-/nobcpp.exe.old
-/nobcpp.obj
+nobcpp
+nobcpp.old
+nobcpp.exe
+nobcpp.exe.old
+nobcpp.obj
 
 ## Core latex/pdflatex auxiliary files:
 *.aux

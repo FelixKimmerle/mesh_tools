@@ -8,7 +8,6 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <format>
 
 namespace mesh_tools::viewer
@@ -17,7 +16,6 @@ namespace mesh_tools::viewer
 namespace
 {
 
-using filter_ui::field_combo;
 using filter_ui::find_info;
 using filter_ui::is_vector;
 
@@ -51,32 +49,42 @@ class GlyphFilter : public Filter
     void init_parameters(std::span<const InputData> inputs) override
     {
         if (inputs.empty() || !inputs[0].info)
+        {
             return;
+        }
         const MeshInfo& info = *inputs[0].info;
         const auto& current = location == proc::FieldLocation::Point ? info.point_fields : info.cell_fields;
         if (const FieldInfo* f = find_info(current, field); f && is_vector(*f))
+        {
             return;
+        }
         field.clear();
         for (const auto& f : info.point_fields)
+        {
             if (is_vector(f))
             {
                 field = f.name;
                 location = proc::FieldLocation::Point;
                 return;
             }
+        }
         for (const auto& f : info.cell_fields)
+        {
             if (is_vector(f))
             {
                 field = f.name;
                 location = proc::FieldLocation::Cell;
                 return;
             }
+        }
     }
 
     bool draw_parameters(std::span<const InputData> inputs) override
     {
         if (inputs.empty() || !inputs[0].info)
+        {
             return false;
+        }
         const MeshInfo& info = *inputs[0].info;
         bool changed = false;
 
@@ -88,7 +96,9 @@ class GlyphFilter : public Filter
                 for (const auto& f : fields)
                 {
                     if (!is_vector(f))
+                    {
                         continue;
+                    }
                     const bool is_selected = f.name == field && loc == location;
                     if (ImGui::Selectable(std::format("{}{}", f.name, tag).c_str(), is_selected) && !is_selected)
                     {
@@ -125,13 +135,17 @@ class GlyphFilter : public Filter
         {
             ImGui::SliderInt("Max glyphs", &max_glyphs, 100, 1000000, "%d", ImGuiSliderFlags_Logarithmic);
             if (ImGui::IsItemDeactivatedAfterEdit())
+            {
                 changed = true;
+            }
         }
         else if (thinning == proc::GlyphThinning::Stride)
         {
             ImGui::SliderInt("Every n-th", &stride, 1, 1000, "%d", ImGuiSliderFlags_Logarithmic);
             if (ImGui::IsItemDeactivatedAfterEdit())
+            {
                 changed = true;
+            }
         }
         return changed;
     }
@@ -139,9 +153,13 @@ class GlyphFilter : public Filter
     std::string check(std::span<const InputData> inputs) const override
     {
         if (inputs.empty() || !inputs[0].mesh)
+        {
             return "No input mesh.";
+        }
         if (field.empty())
+        {
             return "The input has no vector data (2 or 3 components). Tip: Gradient filter first.";
+        }
         return {};
     }
 

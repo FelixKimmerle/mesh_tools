@@ -30,13 +30,21 @@ double element_measure(const std::vector<double>& p, const mesh_tools::ElementTy
 {
     using namespace mesh_tools::elements;
     if (el == Point)
+    {
         return 0.0;
+    }
     if (el == Line)
+    {
         return std::sqrt(std::pow(p[3] - p[0], 2) + std::pow(p[4] - p[1], 2) + std::pow(p[5] - p[2], 2));
+    }
     if (el == Triangle)
+    {
         return tri_area2(&p[0], &p[3], &p[6]);
+    }
     if (el == Quad) // prism order: (0,0)(1,0)(0,1)(1,1) -> fan from node 0
+    {
         return tri_area2(&p[0], &p[3], &p[6]) + tri_area2(&p[0], &p[6], &p[9]);
+    }
     if (el == Tet)
     {
         const double u[3] = {p[3] - p[0], p[4] - p[1], p[5] - p[2]};
@@ -52,9 +60,13 @@ double element_measure(const std::vector<double>& p, const mesh_tools::ElementTy
         return base / 3.0;
     }
     if (el == Wedge) // triangle base extruded one unit
+    {
         return tri_area2(&p[0], &p[3], &p[6]);
+    }
     if (el == Hex) // quad base extruded one unit
+    {
         return tri_area2(&p[0], &p[3], &p[6]) + tri_area2(&p[0], &p[6], &p[9]);
+    }
     return -1.0;
 }
 
@@ -62,19 +74,33 @@ double expected_measure(const mesh_tools::ElementType& el)
 {
     using namespace mesh_tools::elements;
     if (el == Point)
+    {
         return 0.0;
+    }
     if (el == Line)
+    {
         return 1.0;
+    }
     if (el == Triangle)
+    {
         return 0.5;
+    }
     if (el == Quad)
+    {
         return 1.0;
+    }
     if (el == Tet)
+    {
         return 1.0 / 6.0;
+    }
     if (el == Pyramid)
+    {
         return 1.0 / 3.0;
+    }
     if (el == Wedge)
+    {
         return 0.5;
+    }
     return 1.0; // Hex
 }
 
@@ -82,31 +108,16 @@ double expected_measure(const mesh_tools::ElementType& el)
 
 int main()
 {
-    mesh_tools::io::vtu::register_format();
-
-    // Read dynamic, then explicitly cast topology and geometry to static types
-    //auto mesh = mesh_tools::io::read("res/vox8.vtu").cast<int64_t, float>();
-
-    //std::println("Mesh: {}", mesh);
-
-    // Write works seamlessly on the static mesh via automatic to_dynamic() conversion
-    //mesh_tools::io::write(mesh, "res/out_static.vtu", {{"format", "ascii"}});
-
-    // mesh_tools::io::write(m, "res/out_app.vtu", {{"format", "appended"}, {"compress", true}});
-    // mesh_tools::io::write(static_mesh, "res/out_bin.vtu", {{"format", "binary"}, {"compress", true}});
-    // mesh_tools::io::write(mesh, "res/out_ascii.vtu", {{"format", "ascii"}});
-
-    // mesh_tools::io::write(mesh, "res/out_app.vtu", {{"format", "appended"}, {"compress", true}});
-    // mesh_tools::io::write(mesh, "res/out_bin.vtu", {{"format", "binary"}, {"compress", true}});
-    // mesh_tools::io::write(mesh, "res/out_ascii.vtu", {{"format", "ascii"}});
-    mesh_tools::test::run_vtu_tests();
+    int failures = mesh_tools::test::run_vtu_tests();
+    failures += mesh_tools::test::run_exodus_tests();
+    failures += mesh_tools::test::run_gmsh_tests();
+    failures += mesh_tools::test::run_extra_format_tests();
 
     using namespace mesh_tools;
     using namespace mesh_tools::elements;
 
     ElementType c = Point;
     size_t counter = 0;
-    int failures = 0;
     while (c.dim <= 3)
     {
         std::println("{}", c);
@@ -146,9 +157,13 @@ int main()
     std::println("{}", Hex);
 
     if (failures > 0)
+    {
         std::println(std::cerr, "{} primitive measure checks failed", failures);
+    }
     else
+    {
         std::println("All primitive measure checks passed");
+    }
 
     return failures;
 }

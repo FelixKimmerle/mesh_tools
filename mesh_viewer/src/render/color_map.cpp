@@ -10,20 +10,30 @@ namespace mesh_tools::viewer
 Rgb ColorMap::sample(float t) const
 {
     if (points.empty())
+    {
         return {1.0f, 1.0f, 1.0f};
+    }
     if (std::isnan(t))
+    {
         return nan_color;
+    }
     if (t <= points.front().x)
+    {
         return points.front().color;
+    }
     if (t >= points.back().x)
+    {
         return points.back().color;
+    }
     const auto hi =
         std::upper_bound(points.begin(), points.end(), t, [](float v, const ControlPoint& p) { return v < p.x; });
     const auto lo = hi - 1;
     const float f = hi->x > lo->x ? (t - lo->x) / (hi->x - lo->x) : 0.0f;
     Rgb c;
     for (int i = 0; i < 3; ++i)
+    {
         c[i] = lo->color[i] + f * (hi->color[i] - lo->color[i]);
+    }
     return c;
 }
 
@@ -34,7 +44,9 @@ std::vector<std::array<uint8_t, 4>> ColorMap::bake(size_t n) const
     {
         const Rgb c = sample(n > 1 ? float(i) / float(n - 1) : 0.0f);
         for (int k = 0; k < 3; ++k)
+        {
             texels[i][k] = static_cast<uint8_t>(std::lround(std::clamp(c[k], 0.0f, 1.0f) * 255.0f));
+        }
         texels[i][3] = 255;
     }
     return texels;
@@ -55,7 +67,9 @@ std::vector<ColorMap::ControlPoint> even(std::initializer_list<Rgb> colors)
     const size_t n = colors.size();
     size_t i = 0;
     for (const Rgb& c : colors)
+    {
         pts.push_back({n > 1 ? float(i++) / float(n - 1) : 0.0f, c});
+    }
     return pts;
 }
 

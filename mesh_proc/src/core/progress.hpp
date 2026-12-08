@@ -14,7 +14,9 @@ using ProgressFn = std::function<void(std::string_view stage, float fraction)>;
 inline void report(const ProgressFn& progress, std::string_view stage, float fraction)
 {
     if (progress)
+    {
         progress(stage, fraction);
+    }
 }
 
 } // namespace mesh_tools::proc

@@ -1,7 +1,7 @@
 #include "geometry.hpp"
+#include <Eigen/Dense>
 #include <cmath>
 #include <cstdint>
-#include <Eigen/Dense>
 
 template <typename T> int sgn(T val)
 {
@@ -77,7 +77,9 @@ mesh_tools::Mesh<uint64_t, double> generate_uv_sphere(uint64_t long_subdiv, uint
 void transform(mesh_tools::Mesh<uint64_t, double>& mesh, const Eigen::Matrix4d& transformation)
 {
     if (mesh.points.empty())
+    {
         return;
+    }
 
     // Map the entire std::vector<double> as a 3 x N matrix in-place
     auto pts = Eigen::Map<Eigen::Matrix3Xd>(mesh.points.data(), 3, mesh.points.size() / 3);

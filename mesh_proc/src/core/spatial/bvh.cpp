@@ -23,9 +23,13 @@ bool is_leaf(uint32_t count, int depth)
 uint32_t subtree_size(uint32_t count, int depth, std::map<std::pair<uint32_t, int>, uint32_t>& memo)
 {
     if (is_leaf(count, depth))
+    {
         return 1;
+    }
     if (const auto it = memo.find({count, depth}); it != memo.end())
+    {
         return it->second;
+    }
     const uint32_t left = count / 2;
     const uint32_t size = 1 + subtree_size(left, depth + 1, memo) + subtree_size(count - left, depth + 1, memo);
     memo[{count, depth}] = size;
@@ -51,7 +55,9 @@ struct Bvh::BuildContext
 Bvh::Bvh(std::span<const Aabb> boxes)
 {
     if (boxes.empty())
+    {
         return;
+    }
     BuildContext ctx;
     ctx.boxes = boxes;
     m_primitives.resize(boxes.size());
@@ -61,7 +67,9 @@ Bvh::Bvh(std::span<const Aabb> boxes)
 
     // 2^parallel_depth subtrees run concurrently: enough to keep all threads busy.
     while ((1u << ctx.parallel_depth) < 2 * parallel::thread_count() && ctx.parallel_depth < 8)
+    {
         ++ctx.parallel_depth;
+    }
 
     m_nodes.resize(subtree_size(static_cast<uint32_t>(boxes.size()), 0));
     build(ctx, 0, 1, 0, static_cast<uint32_t>(boxes.size()), 0);

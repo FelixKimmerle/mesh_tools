@@ -78,11 +78,17 @@ Image& Image::operator=(Image&& other) noexcept
 void Image::destroy()
 {
     if (m_view)
+    {
         vkDestroyImageView(m_device, m_view, nullptr);
+    }
     if (m_image)
+    {
         vkDestroyImage(m_device, m_image, nullptr);
+    }
     if (m_memory)
+    {
         vkFreeMemory(m_device, m_memory, nullptr);
+    }
     m_view = VK_NULL_HANDLE;
     m_image = VK_NULL_HANDLE;
     m_memory = VK_NULL_HANDLE;

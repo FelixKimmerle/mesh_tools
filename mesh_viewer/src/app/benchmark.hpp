@@ -20,19 +20,19 @@ class Benchmark
     // CPU phases of a frame (milliseconds), in the order of Application::frame().
     enum Phase
     {
-        Events,     // event polling, swapchain update
-        SceneJobs,  // finished background jobs (uploads), scene bounds
-        Ui,         // ImGui frame (panels, overlays, picking), without:
-        Labels,     // computing the id labels (compute_id_labels)
-        DrawLists,  // draw / highlight items
-        Record,     // recording the viewport command buffer
-        Submit,     // fence wait (GPU still busy with an older frame), ImGui pass, submit
-        Present,    // platform windows, present
+        Events,    // event polling, swapchain update
+        SceneJobs, // finished background jobs (uploads), scene bounds
+        Ui,        // ImGui frame (panels, overlays, picking), without:
+        Labels,    // computing the id labels (compute_id_labels)
+        DrawLists, // draw / highlight items
+        Record,    // recording the viewport command buffer
+        Submit,    // fence wait (GPU still busy with an older frame), ImGui pass, submit
+        Present,   // platform windows, present
         num_phases
     };
     static constexpr std::array<const char*, num_phases> phase_names = {
-        "events", "scene jobs / uploads", "ui", "id labels (compute)", "draw lists", "record viewport", "wait + submit",
-        "present"};
+        "events",          "scene jobs / uploads", "ui",     "id labels (compute)", "draw lists",
+        "record viewport", "wait + submit",        "present"};
 
     explicit Benchmark(int frames) : m_frames(frames)
     {
@@ -58,7 +58,7 @@ class Benchmark
     std::vector<double> m_frame_ms;
     std::array<std::vector<double>, num_phases> m_phase_ms;
     std::vector<double> m_gpu_total_ms;
-    std::vector<std::string> m_gpu_order;            // section names in recording order
+    std::vector<std::string> m_gpu_order;             // section names in recording order
     std::map<std::string, std::vector<double>> m_gpu; // per section
 };
 

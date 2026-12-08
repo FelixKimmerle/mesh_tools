@@ -1,0 +1,5 @@
+# nobcpp.lock: the exact commits of fetched dependencies, commit this file.
+# './nobcpp update' moves tags and branches to their current commit.
+nanobind	https://github.com/wjakob/nanobind	v2.5.0	4ccbe6e005fc017652312305f280742da49d3dd5
+seacas	https://github.com/sandialabs/seacas	v2026-08-11	789b71d5629eb51833bed321b867044f252e6acb
+zlib	https://github.com/madler/zlib	v1.3.1	51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf

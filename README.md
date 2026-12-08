@@ -1,28 +1,92 @@
 # mesh_tools
 
-C++23 tools for unstructured volume meshes: reading and writing VTK's `.vtu` files, mesh processing (surface
-extraction, triangulation, geometry), a Python module, and **mesh_viewer**, a lightweight ParaView replacement
-built on Vulkan, SDL3 and Dear ImGui.
+C++23 tools for unstructured volume meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
 
-![The heart model (17 821 tetrahedra) in mesh_viewer](docs/images/heart.png)
+![Time-series scalar field, vector glyphs, and timeline playback in mesh_viewer](docs/images/heart.png)
 
-The exploded view shrinks every cell towards its center, so the inside of a volume mesh becomes visible:
+The exploded view shrinks every cell towards its center so the interior of a volume mesh becomes visible:
 
 ![Exploded view of the heart model](docs/images/heart_exploded.png)
+
+Selection and hover ID labels distinguish surface faces from whole 3D elements, with leader-line callouts and an inspector card:
+
+![Selection and hover ID labels on a tetrahedron in mesh_viewer](docs/images/heart_id_labels.png)
 
 ## Components
 
 | Directory | What it is |
 |-----------|------------|
-| [`mesh_common`](mesh_common) | Shared infrastructure: logging (channels, sinks for terminal / file / UI) and a minimal `parallel::for_chunks` (plain `std::thread`). |
-| [`mesh_io`](mesh_io/README.md) | The mesh data structure and file formats. VTU: ascii, binary and appended (raw / base64), zlib compression, all numeric types, point / cell / field data, polygons and composite cells decomposed to primitives. Planned as a C++ successor of [meshio](https://github.com/nschloe/meshio), including a meshio compatible Python module (`mesh_io`, built with nanobind). |
-| `mesh_proc` | Computational geometry and topology on top of mesh_io (with Eigen), parallel where it matters: outer surface / edge / node extraction, unique ids of nodes / edges / faces / elements (`MeshTopology`: original vs induced, adjacency), face triangulation, normals, cell centers and boxes, element face / edge tables numbered like the topology, subsets, transformations, a BVH and ray tests (triangles, element faces). Math only: rendering lives in the viewer. |
-| [`mesh_viewer`](mesh_viewer/README.md) | Interactive viewer: dockable panels (scene, properties, settings, log), exploded view, selection of objects / blocks / cells by ray tracing or a GPU ID buffer, coloring by point and cell data with color maps and legends. |
+| [`mesh_common`](mesh_common) | Shared infrastructure: logging (channels, sinks for terminal / file / UI) and parallel execution helpers (`parallel::for_chunks`, `for_each_index`, `invoke` on `std::jthread`). |
+| [`mesh_io`](mesh_io/README.md) | Mesh data structures, file formats, and a nanobind Python module (`pip` / `uv` installable). Formats: **VTU** (`.vtu`, ascii / binary / appended, zlib, all numeric types, composite cell decomposition), **Legacy VTK** (`.vtk`), **Exodus II** (`.e` / `.exo` / `.ex2` / `.g` / `.gen`, single-step and multi-step time series), **Gmsh** (`.msh` v2.2 & v4.1, ascii & binary), **ParaView PVD** (`.pvd` time series), **STL** (`.stl`), and **Wavefront OBJ** (`.obj`). |
+| `mesh_proc` | Computational geometry, topology, and filters on top of `mesh_io` (with Eigen), parallel where it matters: outer surface / edge / node extraction, unique entity IDs (`MeshTopology`: original vs induced, adjacency), face triangulation, normals, cell centers / boxes, subsets, BVH + ray intersection, gradient filter, and spatially uniform glyph thinning. Math only — no graphics dependencies. |
+| [`mesh_viewer`](mesh_viewer/README.md) | Interactive viewer: dockable panels (Scene, Properties, Settings, Log), streaming Exodus II & PVD time-series playback, processing pipeline (Gradient, Glyphs), exploded view (vertex pulling), CPU ray-tracing / GPU ID-buffer picking, coloring with legends, field-data plots (ImPlot), and Selection+Hover / Whole-Element ID labels. |
+
+## Using `mesh_io` from Python
+
+Install directly with `pip` or `uv` (builds via `nobcpp` using the included PEP 517/660 backend):
+
+```sh
+pip install .            # or: uv pip install .
+pip install -e .         # editable development install
+```
+
+`mesh_io` is a drop-in replacement for `nschloe/meshio` for the most common unstructured-mesh workflows, returning zero-copy NumPy views where possible:
+
+```python
+import numpy as np
+import mesh_io
+
+# Single-mesh read / write (supports VTU, VTK, Exodus II, Gmsh, STL, OBJ)
+mesh = mesh_io.read("res/heart_coarse.vtu")
+print([(b.type, len(b)) for b in mesh.cells])   # [('tetra', 17821)]
+mesh_io.write("out.vtu", mesh, binary=True, compression="zlib")
+
+# Streaming time series (Exodus II or ParaView PVD)
+with mesh_io.TimeSeriesWriter("sim.exo", compression_level=1) as writer:
+    writer.write_points_cells(mesh.points, mesh.cells)
+    for k, t in enumerate([0.0, 0.5, 1.0]):
+        writer.write_data(t, point_data={"u": np.full(len(mesh.points), t)})
+
+with mesh_io.TimeSeriesReader("sim.exo") as reader:
+    pts, cells = reader.read_points_cells()
+    t1, pd1, cd1 = reader.read_data(1)
+```
+
+See [`mesh_io/README.md`](mesh_io/README.md) for the complete Python API, node-order notes, and supported formats.
+
+## Using `mesh_io` from C++
+
+Formats register lazily on first call. Both single-mesh and streaming time-series I/O are available in `mesh_tools::io`:
+
+```cpp
+#include <mesh_io.hpp>
+
+using namespace mesh_tools;
+
+// Read and convert to concrete index / coordinate types if desired
+io::DynamicMesh dyn = io::read("res/heart_coarse.vtu");
+auto mesh = dyn.cast<int64_t, double>();
+
+// Write in any registered format (inferred from extension or {"file_format", ...})
+io::write(dyn, "out.msh", {{"file_format", "gmsh41"}, {"binary", true}});
+
+// Streaming / random-access time series (Exodus II or PVD)
+auto reader = io::open_time_series_reader("sim.exo");
+io::DynamicMesh base = reader->read_mesh();
+for (size_t k = 0; k < reader->num_steps(); ++k)
+{
+    io::TimeStep step = reader->read_step(k);
+    io::apply_time_step(base, std::move(step));
+}
+```
+
+To embed `mesh_io` into another `nobcpp` project without `mesh_proc` or `mesh_viewer`, use `nob::Scope` with `mesh_common_build.hpp` and `mesh_io_build.hpp` (see [`mesh_io/README.md`](mesh_io/README.md#standalone-c-nobcpp)).
 
 ## Using the viewer
 
 ```sh
-mesh_viewer res/heart_coarse.vtu      # or File > Open (Ctrl+O)
+mesh_viewer res/heart_coarse.vtu       # or File > Open (Ctrl+O)
+mesh_viewer sim.exo --color wave       # opens a time series with the timeline bar
 ```
 
 | Input | Action |
@@ -32,48 +96,50 @@ mesh_viewer res/heart_coarse.vtu      # or File > Open (Ctrl+O)
 | `Ctrl+Space` or *Explode* | toggle the exploded view (gap in *Settings*) |
 | left click | select the object, click again for the cell under the cursor |
 | `B` + click, `Shift` + click, `Ctrl` + click | select a cell block, add / remove, one level up |
-| axis gizmo (top right), *View > Camera* | look along an axis; the menu also has the isometric view |
-| toolbar | exploded view, id labels, coloring of the selected object |
+| `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
+| `Space` / `Left` / `Right` (`[` / `]`) | play/pause / step through a loaded time series |
+| `F12` | save a cropped PNG screenshot of the 3D view |
+| axis triad (top right), *View > Camera* | look along an axis or isometric view |
+| toolbar | explode, ID labels, hover mode (Face / Element), coloring of the selected object |
 
-All controls, the internals (rendering, picking, highlighting) and the source layout are described in the
-[mesh_viewer README](mesh_viewer/README.md).
-
-## Using mesh_io from Python
-
-```python
-import mesh_io
-
-mesh = mesh_io.read("res/heart_coarse.vtu")
-print([(b.element_type, b.num_cells) for b in mesh.cell_blocks])   # [('Tetrahedron', 17821)]
-mesh_io.write(mesh, "out.vtu", format="appended", compress=True)
-```
-
-The module (`mesh_io.cpython-*.so`) ends up next to the executables, add that directory to `PYTHONPATH`.
+All controls, CLI options (`--screenshot`, `--filter`, `--color`, `--step`, `--select-cell`, ...), rendering internals, and source layout are documented in [`mesh_viewer/README.md`](mesh_viewer/README.md).
 
 ## Building
 
-Requirements for both ways: a C++23 compiler (GCC 14+, Clang 18+, MSVC 2022), `git`, `cmake`,
-the Vulkan SDK (headers, loader and `glslc`) and the Python development headers for the Python module.
-All other dependencies (SDL3, Dear ImGui (docking), ImGuiFileDialog, zlib, nanobind, Eigen) are downloaded and
-built automatically.
+### Prerequisites
 
-### With nobcpp
+- A **C++23 compiler** (GCC 14+, Clang 18+, or MSVC 2022)
+- `git` and `cmake` (used for fetched third-party libraries)
+- **NetCDF C development headers** for Exodus II (e.g. `libnetcdf-dev` on Debian/Ubuntu, `netcdf` on Arch/Homebrew)
+- **Python 3.10+ development headers** (only for the `mesh_io` Python module)
+- **Vulkan SDK** (headers, loader, and `glslc`; only for `mesh_viewer`)
 
-[nobcpp](https://github.com/FelixKimmerle/nobcpp) is a single header build tool: the build is described in C++
-in [`nobcpp.cpp`](nobcpp.cpp), which rebuilds itself whenever it changes. Dependencies are pinned to the commits
-in [`nobcpp.lock`](nobcpp.lock).
+All other dependencies (zlib, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built automatically from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
+
+### With `nobcpp` (recommended)
+
+[nobcpp](https://github.com/FelixKimmerle/nobcpp) is a single-header C++ build tool: the build graph lives in [`nobcpp.cpp`](nobcpp.cpp) and rebuilds itself automatically whenever it changes.
 
 ```sh
-c++ -std=c++20 -o nobcpp nobcpp.cpp   # once, afterwards ./nobcpp keeps itself up to date
-./nobcpp                              # debug build of everything
-./nobcpp run mesh_viewer              # build and start the viewer
-./nobcpp release run mesh_io_test     # release build, run the mesh_io tests
-./nobcpp stats                        # compile time of every file
-./nobcpp help                         # all commands and options
+c++ -std=c++20 -o nobcpp nobcpp.cpp    # once; afterwards ./nobcpp keeps itself up to date
+./nobcpp                               # debug build of all targets
+./nobcpp release                       # release build of all targets
+./nobcpp run mesh_viewer               # build and start the viewer
+./nobcpp release run mesh_io_test      # release build + run mesh_io tests
+./nobcpp stats                         # per-file compile times
+./nobcpp help                          # all commands and options
 ```
 
-Everything ends up in `build/nob/<profile>/`: the executables, the Python module and the compiled shaders.
-`compile_commands.json` for clangd is written to the repository root on every build.
+Outputs are placed in `build/nob/<profile>/` (executables, Python extension `mesh_io.cpython-*.so`, and compiled SPIR-V shaders), and `compile_commands.json` is written to the repository root on every build.
+
+To build **`mesh_io` standalone** (without `mesh_proc`, `mesh_viewer`, or Vulkan):
+
+```sh
+cd mesh_io
+c++ -std=c++20 -o nobcpp nobcpp.cpp
+./nobcpp release build mesh_io
+./nobcpp release run mesh_io_test
+```
 
 ### With CMake
 
@@ -83,16 +149,25 @@ cmake --build build
 ./build/mesh_viewer/mesh_viewer res/heart_coarse.vtu
 ```
 
-On Windows the presets in [`CMakePresets.json`](CMakePresets.json) can be used (`cmake --preset windows-default`).
-CMake builds the executables into `build/<component>/`, the shaders are copied next to `mesh_viewer`.
+On Windows, the presets in [`CMakePresets.json`](CMakePresets.json) can be used (`cmake --preset windows-default`).
 
 ## Tests
 
-`mesh_common_test`, `mesh_io_test` (VTU round trips of every format and data type, the VTK test corpus in
-[`mesh_io/test_meshes`](mesh_io/test_meshes/README.md)) and `mesh_proc_test` exit with a non-zero code on failure:
+C++ test suites (`mesh_common_test`, `mesh_io_test`, `mesh_proc_test`) cover logging/parallelism, VTU/VTK/Exodus II/Gmsh/PVD/STL/OBJ round trips, the VTK test corpus in [`mesh_io/test_meshes`](mesh_io/test_meshes/README.md), topology extraction, BVH ray tests, and filters:
 
 ```sh
-./nobcpp run mesh_io_test
+./nobcpp release run mesh_common_test
+./nobcpp release run mesh_io_test
+./nobcpp release run mesh_proc_test
 ```
 
-They write their scratch files to `tmp/` in the repository, which git ignores.
+Python tests (`mesh_io` API + cross-validation against `nschloe/meshio` and VTK when installed) run either directly or via `pytest`:
+
+```sh
+PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_mesh_io.py
+PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_meshio_compat.py
+# or, with mesh_io installed in a virtualenv:
+pytest mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py
+```
+
+Scratch test outputs are written to `tmp/` in the repository (gitignored).

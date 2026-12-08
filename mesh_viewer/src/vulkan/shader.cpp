@@ -12,11 +12,15 @@ std::vector<uint32_t> load_spirv(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::ate | std::ios::binary);
     if (!file)
+    {
         throw std::runtime_error("Failed to open shader: " + path.string());
+    }
 
     const auto size = static_cast<size_t>(file.tellg());
     if (size == 0 || size % sizeof(uint32_t) != 0)
+    {
         throw std::runtime_error("Invalid SPIR-V file size: " + path.string());
+    }
 
     std::vector<uint32_t> code(size / sizeof(uint32_t));
     file.seekg(0);
@@ -40,7 +44,9 @@ ShaderModule::ShaderModule(VkDevice device, const std::filesystem::path& spirv_p
 ShaderModule::~ShaderModule()
 {
     if (m_module)
+    {
         vkDestroyShaderModule(m_device, m_module, nullptr);
+    }
 }
 
 } // namespace mesh_tools::viewer

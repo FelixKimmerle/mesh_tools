@@ -16,7 +16,9 @@ Eigen::Quaternionf frame_looking_along(const Eigen::Vector3f& direction, const E
     const Eigen::Vector3f f = direction.normalized();
     Eigen::Vector3f r = f.cross(up_hint);
     if (r.squaredNorm() < 1e-12f) // up parallel to direction: pick any perpendicular
+    {
         r = f.cross(std::abs(f.z()) < 0.9f ? Eigen::Vector3f::UnitZ() : Eigen::Vector3f::UnitX());
+    }
     r.normalize();
     const Eigen::Vector3f u = r.cross(f);
 
@@ -189,7 +191,9 @@ void Camera::animate_to(const Eigen::Vector3f& new_target, float new_distance,
 bool Camera::update(float dt)
 {
     if (!m_anim_active)
+    {
         return false;
+    }
     m_anim_time += dt;
     const float t = smoothstep01(m_anim_time / m_anim_duration);
     target = m_from_target + (m_to_target - m_from_target) * t;
@@ -197,7 +201,9 @@ bool Camera::update(float dt)
     distance = m_from_distance * std::pow(m_to_distance / m_from_distance, t);
     orientation = m_from_orientation.slerp(t, m_to_orientation).normalized();
     if (m_anim_time >= m_anim_duration)
+    {
         m_anim_active = false;
+    }
     return true;
 }
 

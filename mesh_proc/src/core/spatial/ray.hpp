@@ -75,12 +75,16 @@ inline std::optional<float> intersect(const Aabb& box, const Ray& ray, const Eig
         float near_t = (box.min[a] - ray.origin[a]) * inv_dir[a];
         float far_t = (box.max[a] - ray.origin[a]) * inv_dir[a];
         if (near_t > far_t)
+        {
             std::swap(near_t, far_t);
+        }
         // NaN (0 * inf for rays parallel to a slab through its border) must not shrink the interval.
         t0 = near_t > t0 ? near_t : t0;
         t1 = far_t < t1 ? far_t : t1;
         if (t0 > t1)
+        {
             return std::nullopt;
+        }
     }
     return t0;
 }
@@ -99,19 +103,27 @@ inline std::optional<TriangleHit> intersect_triangle(const Ray& ray, const Eigen
     const Eigen::Vector3f pv = ray.direction.cross(e2);
     const float det = e1.dot(pv);
     if (std::abs(det) < 1e-20f)
+    {
         return std::nullopt; // parallel or degenerate
+    }
     const float inv_det = 1.0f / det;
     const Eigen::Vector3f tv = ray.origin - p0;
     const float u = tv.dot(pv) * inv_det;
     if (u < 0.0f || u > 1.0f)
+    {
         return std::nullopt;
+    }
     const Eigen::Vector3f qv = tv.cross(e1);
     const float v = ray.direction.dot(qv) * inv_det;
     if (v < 0.0f || u + v > 1.0f)
+    {
         return std::nullopt;
+    }
     const float t = e2.dot(qv) * inv_det;
     if (t < ray.t_min || t > ray.t_max)
+    {
         return std::nullopt;
+    }
     return TriangleHit{t, u, v};
 }
 

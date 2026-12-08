@@ -2,10 +2,10 @@
 
 #include "sinks.hpp"
 
-#include <algorithm>
 #include <atomic>
 #include <ctime>
 #include <mutex>
+#include <vector>
 
 namespace mesh_tools::logging
 {
@@ -77,6 +77,10 @@ Logger& Logger::instance()
 
 void Logger::add_sink(std::shared_ptr<Sink> sink)
 {
+    if (!sink)
+    {
+        return;
+    }
     std::lock_guard lock(m_impl->mutex);
     m_impl->sinks.push_back(std::move(sink));
 }
@@ -106,20 +110,30 @@ Level Logger::min_level() const
 void Logger::write(Record record)
 {
     if (record.level < m_impl->min_level)
+    {
         return;
+    }
     std::lock_guard lock(m_impl->mutex);
     for (const auto& sink : m_impl->sinks)
+    {
         sink->write(record);
+    }
     if (record.level >= Level::Error)
+    {
         for (const auto& sink : m_impl->sinks)
+        {
             sink->flush();
+        }
+    }
 }
 
 void Logger::flush()
 {
     std::lock_guard lock(m_impl->mutex);
     for (const auto& sink : m_impl->sinks)
+    {
         sink->flush();
+    }
 }
 
 void write(Level level, std::string_view channel, std::string message, std::source_location location)

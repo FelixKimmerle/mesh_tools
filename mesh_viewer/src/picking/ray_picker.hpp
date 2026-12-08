@@ -4,7 +4,6 @@
 #include "core/spatial/ray.hpp"
 #include "picker.hpp"
 
-
 namespace mesh_tools::viewer
 {
 
@@ -27,7 +26,6 @@ class RayPicker : public Picker
     // World-space ray through a pixel (also useful for other tools, e.g. measuring).
     static proc::spatial::Ray pixel_ray(const Camera& camera, const Eigen::Vector2f& pixel,
                                         const Eigen::Vector2f& viewport);
-
 };
 
 } // namespace mesh_tools::viewer

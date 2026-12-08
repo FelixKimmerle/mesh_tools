@@ -21,7 +21,6 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace mesh_tools::logging
 {
@@ -118,25 +117,29 @@ struct Channel
 
     template <typename... Args> void debug(Fmt<Args...> f, Args&&... args) const
     {
-        emit(Level::Debug, f.location, std::format(f.fmt, std::forward<Args>(args)...));
+        emit_fmt(Level::Debug, f, std::forward<Args>(args)...);
     }
     template <typename... Args> void info(Fmt<Args...> f, Args&&... args) const
     {
-        emit(Level::Info, f.location, std::format(f.fmt, std::forward<Args>(args)...));
+        emit_fmt(Level::Info, f, std::forward<Args>(args)...);
     }
     template <typename... Args> void warning(Fmt<Args...> f, Args&&... args) const
     {
-        emit(Level::Warning, f.location, std::format(f.fmt, std::forward<Args>(args)...));
+        emit_fmt(Level::Warning, f, std::forward<Args>(args)...);
     }
     template <typename... Args> void error(Fmt<Args...> f, Args&&... args) const
     {
-        emit(Level::Error, f.location, std::format(f.fmt, std::forward<Args>(args)...));
+        emit_fmt(Level::Error, f, std::forward<Args>(args)...);
     }
 
   private:
-    void emit(Level level, const std::source_location& location, std::string message) const
+    template <typename... Args> void emit_fmt(Level level, Fmt<Args...> f, Args&&... args) const
     {
-        write(level, name, std::move(message), location);
+        if (level < Logger::instance().min_level())
+        {
+            return;
+        }
+        write(level, name, std::format(f.fmt, std::forward<Args>(args)...), f.location);
     }
 };
 
@@ -145,19 +148,19 @@ inline constexpr Channel app{"app"};
 
 template <typename... Args> void debug(Fmt<Args...> f, Args&&... args)
 {
-    write(Level::Debug, app.name, std::format(f.fmt, std::forward<Args>(args)...), f.location);
+    app.debug(f, std::forward<Args>(args)...);
 }
 template <typename... Args> void info(Fmt<Args...> f, Args&&... args)
 {
-    write(Level::Info, app.name, std::format(f.fmt, std::forward<Args>(args)...), f.location);
+    app.info(f, std::forward<Args>(args)...);
 }
 template <typename... Args> void warning(Fmt<Args...> f, Args&&... args)
 {
-    write(Level::Warning, app.name, std::format(f.fmt, std::forward<Args>(args)...), f.location);
+    app.warning(f, std::forward<Args>(args)...);
 }
 template <typename... Args> void error(Fmt<Args...> f, Args&&... args)
 {
-    write(Level::Error, app.name, std::format(f.fmt, std::forward<Args>(args)...), f.location);
+    app.error(f, std::forward<Args>(args)...);
 }
 
 } // namespace mesh_tools::logging

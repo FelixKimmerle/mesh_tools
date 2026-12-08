@@ -169,9 +169,13 @@ PickResult GpuPicker::pick(const PickRequest& req)
             pc.object = static_cast<uint32_t>(i + 1);
             pipeline.push_constants(cb, pc);
             if (item.cells)
+            {
                 item.cells->draw_surface(cb, pipeline.layout(), 0, item.visible_blocks);
+            }
             else if (item.mesh)
+            {
                 item.mesh->draw_surface_ids(cb, item.visible_blocks);
+            }
         }
         vkCmdEndRenderPass(cb);
 

@@ -29,25 +29,45 @@ namespace mesh_tools::io::vtu::detail
 template <typename T> const char* vtu_type_str()
 {
     if constexpr (std::is_same_v<T, int8_t>)
+    {
         return "Int8";
+    }
     if constexpr (std::is_same_v<T, uint8_t>)
+    {
         return "UInt8";
+    }
     if constexpr (std::is_same_v<T, int16_t>)
+    {
         return "Int16";
+    }
     if constexpr (std::is_same_v<T, uint16_t>)
+    {
         return "UInt16";
+    }
     if constexpr (std::is_same_v<T, int32_t>)
+    {
         return "Int32";
+    }
     if constexpr (std::is_same_v<T, uint32_t>)
+    {
         return "UInt32";
+    }
     if constexpr (std::is_same_v<T, int64_t>)
+    {
         return "Int64";
+    }
     if constexpr (std::is_same_v<T, uint64_t>)
+    {
         return "UInt64";
+    }
     if constexpr (std::is_same_v<T, float>)
+    {
         return "Float32";
+    }
     if constexpr (std::is_same_v<T, double>)
+    {
         return "Float64";
+    }
     throw std::runtime_error("Unsupported VTU type mapping.");
 }
 
@@ -56,40 +76,68 @@ template <typename T> const char* vtu_type_str()
 template <typename Fn> bool visit_vtu_type(std::string_view type, Fn&& fn)
 {
     if (type == "Int8" || type == "Char")
+    {
         fn(std::type_identity<int8_t>{});
+    }
     else if (type == "UInt8")
+    {
         fn(std::type_identity<uint8_t>{});
+    }
     else if (type == "Int16")
+    {
         fn(std::type_identity<int16_t>{});
+    }
     else if (type == "UInt16")
+    {
         fn(std::type_identity<uint16_t>{});
+    }
     else if (type == "Int32")
+    {
         fn(std::type_identity<int32_t>{});
+    }
     else if (type == "UInt32")
+    {
         fn(std::type_identity<uint32_t>{});
+    }
     else if (type == "Int64")
+    {
         fn(std::type_identity<int64_t>{});
+    }
     else if (type == "UInt64")
+    {
         fn(std::type_identity<uint64_t>{});
+    }
     else if (type == "Float32")
+    {
         fn(std::type_identity<float>{});
+    }
     else if (type == "Float64")
+    {
         fn(std::type_identity<double>{});
+    }
     else
+    {
         return false;
+    }
     return true;
 }
 
 template <typename T> std::vector<T> bytes_to_vector(std::vector<unsigned char>& bytes, const BinaryLayout& layout)
 {
     if (bytes.size() % sizeof(T) != 0)
+    {
         throw std::runtime_error("VTU data size is not a multiple of its element size.");
+    }
     const size_t count = bytes.size() / sizeof(T);
     if (layout.big_endian != host_is_big_endian() && sizeof(T) > 1)
+    {
         byteswap_inplace(bytes.data(), sizeof(T), count);
+    }
     std::vector<T> out(count);
     if (count)
+    {
         std::memcpy(out.data(), bytes.data(), bytes.size());
+    }
     return out;
 }
 
@@ -101,26 +149,46 @@ template <typename T> std::vector<T> parse_ascii(std::string_view text)
     while (pos < text.size())
     {
         while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos])))
+        {
             ++pos;
+        }
         if (pos >= text.size())
+        {
             break;
+        }
         size_t end = pos;
         while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end])))
+        {
             ++end;
+        }
         std::string_view token = text.substr(pos, end - pos);
         if (!token.empty() && token.front() == '+')
+        {
             token.remove_prefix(1);
+        }
 
         T value{};
         const auto [ptr, ec] = std::from_chars(token.data(), token.data() + token.size(), value);
         if (ec != std::errc{} || ptr != token.data() + token.size())
         {
-            // Integer arrays occasionally contain values like "1.0e+00".
-            double d = 0.0;
-            const auto [dptr, dec] = std::from_chars(token.data(), token.data() + token.size(), d);
-            if (!std::is_integral_v<T> || dec != std::errc{} || dptr != token.data() + token.size())
+            if constexpr (std::is_integral_v<T>)
+            {
+                // Integer arrays occasionally contain values like "1.0e+00".
+                double d = 0.0;
+                const auto [dptr, dec] = std::from_chars(token.data(), token.data() + token.size(), d);
+                if (dec == std::errc{} && dptr == token.data() + token.size())
+                {
+                    value = static_cast<T>(d);
+                }
+                else
+                {
+                    throw std::runtime_error(std::format("Invalid ASCII value '{}' in VTU file.", token));
+                }
+            }
+            else
+            {
                 throw std::runtime_error(std::format("Invalid ASCII value '{}' in VTU file.", token));
-            value = static_cast<T>(d);
+            }
         }
         out.push_back(value);
         pos = end;
@@ -133,13 +201,21 @@ template <typename T> std::vector<T> parse_ascii(std::string_view text)
 template <typename VariantType, typename T> VariantType to_variant(std::vector<T>&& values)
 {
     if constexpr (std::is_constructible_v<VariantType, std::vector<T>>)
+    {
         return VariantType{std::move(values)};
+    }
     else if constexpr (std::is_integral_v<T> && std::is_constructible_v<VariantType, std::vector<int64_t>>)
+    {
         return VariantType{std::vector<int64_t>(values.begin(), values.end())};
+    }
     else if constexpr (std::is_constructible_v<VariantType, std::vector<double>>)
+    {
         return VariantType{std::vector<double>(values.begin(), values.end())};
+    }
     else
+    {
         throw std::runtime_error("VTU data type cannot be stored in this array type.");
+    }
 }
 
 template <typename T> std::vector<T> cast_vector(const auto& values)
@@ -177,24 +253,32 @@ template <typename VariantType> VariantType read_array(pugi::xml_node array_node
 
         std::vector<unsigned char> bytes;
         if (format == "binary")
+        {
             bytes = read_binary_base64(array_node.child_value(), ctx.layout);
+        }
         else if (format == "appended")
         {
             const size_t offset = array_node.attribute("offset").as_ullong();
             const std::string_view appended = ctx.appended_raw.empty() ? ctx.appended_base64 : ctx.appended_raw;
             if (offset > appended.size())
+            {
                 throw std::runtime_error("Appended offset is out of bounds.");
+            }
             bytes = ctx.appended_raw.empty() ? read_binary_base64(appended.substr(offset), ctx.layout)
                                              : read_binary_raw(appended.substr(offset), ctx.layout);
         }
         else
+        {
             throw std::runtime_error(std::format("Unsupported VTU DataArray format '{}'.", format));
+        }
 
         result = to_variant<VariantType>(bytes_to_vector<T>(bytes, ctx.layout));
     });
 
     if (!numeric)
+    {
         throw std::runtime_error(std::format("Unsupported VTU data type '{}'.", type));
+    }
     return std::move(*result);
 }
 
@@ -213,10 +297,16 @@ template <typename T> std::vector<T> read_int_array(pugi::xml_node array_node, c
 template <typename VariantType> VariantType concat_variants(const std::vector<const VariantType*>& parts)
 {
     if (parts.empty())
+    {
         throw std::runtime_error("Cannot concatenate zero data arrays.");
+    }
     for (const auto* p : parts)
+    {
         if (p->index() != parts.front()->index())
+        {
             throw std::runtime_error("Cannot concatenate data arrays of different types.");
+        }
+    }
 
     return std::visit(
         [&parts](const auto& first) -> VariantType {
@@ -224,7 +314,9 @@ template <typename VariantType> VariantType concat_variants(const std::vector<co
             std::vector<T> out;
             size_t total = 0;
             for (const auto* p : parts)
+            {
                 total += std::get<std::vector<T>>(*p).size();
+            }
             out.reserve(total);
             for (const auto* p : parts)
             {
@@ -242,7 +334,9 @@ template <typename VariantType> VariantType concat_variants(const std::vector<Va
     std::vector<const VariantType*> pointers;
     pointers.reserve(parts.size());
     for (const auto& p : parts)
+    {
         pointers.push_back(&p);
+    }
     return concat_variants(pointers);
 }
 

@@ -21,7 +21,8 @@ struct Dynamic
 {
 };
 
-using IndexVariant = std::variant<std::vector<int32_t>, std::vector<int64_t>, std::vector<uint64_t>, std::vector<uint32_t>>;
+using IndexVariant =
+    std::variant<std::vector<int32_t>, std::vector<int64_t>, std::vector<uint64_t>, std::vector<uint32_t>>;
 using CoordsVariant = std::variant<std::vector<float>, std::vector<double>>;
 // One alternative per numeric VTU/VTK type (Int8 ... Float64), so data keeps its exact type
 // through read / write (like numpy dtypes in meshio), plus complex<double>.
@@ -53,7 +54,9 @@ inline void merge_complex_fields(std::unordered_map<std::string, Field>& fields)
         {
             std::string base = name.substr(0, name.size() - suffix.size());
             if (fields.count(base + "_imag"))
+            {
                 bases.push_back(std::move(base));
+            }
         }
     }
 
@@ -62,7 +65,9 @@ inline void merge_complex_fields(std::unordered_map<std::string, Field>& fields)
         Field& re = fields.at(base + "_real");
         Field& im = fields.at(base + "_imag");
         if (re.num_components != im.num_components)
+        {
             throw std::runtime_error("Cannot merge complex field '" + base + "': component counts differ.");
+        }
 
         const auto* re_d = std::get_if<std::vector<double>>(&re.data);
         const auto* im_d = std::get_if<std::vector<double>>(&im.data);
@@ -72,18 +77,28 @@ inline void merge_complex_fields(std::unordered_map<std::string, Field>& fields)
         std::vector<std::complex<double>> merged;
         auto fill = [&merged, &base](const auto& rv, const auto& iv) {
             if (rv.size() != iv.size())
+            {
                 throw std::runtime_error("Cannot merge complex field '" + base + "': size mismatch.");
+            }
             merged.reserve(rv.size());
             for (size_t i = 0; i < rv.size(); ++i)
+            {
                 merged.emplace_back(rv[i], iv[i]);
+            }
         };
         if (re_d && im_d)
+        {
             fill(*re_d, *im_d);
+        }
         else if (re_f && im_f)
+        {
             fill(*re_f, *im_f);
+        }
         else
+        {
             throw std::runtime_error("Cannot merge complex field '" + base +
                                      "': parts must both be Float64 or both be Float32.");
+        }
 
         Field field;
         field.name = base;
@@ -193,12 +208,15 @@ template <typename T_INDEX = Dynamic, typename T_COORDS = Dynamic> class Mesh
 
     // Merges '<name>_real' / '<name>_imag' field pairs (as written by the VTU
     // writer for complex data) back into complex<double> fields, for point
-    // data and every cell block.
+    // data, every cell block, and field data.
     void merge_complex()
     {
         merge_complex_fields(point_data);
         for (auto& block : cell_blocks)
+        {
             merge_complex_fields(block.cell_data);
+        }
+        merge_complex_fields(field_data);
     }
 
   private:
@@ -211,17 +229,23 @@ template <typename T_INDEX = Dynamic, typename T_COORDS = Dynamic> class Mesh
                 [](const auto& vec) -> std::vector<T_OUT> {
                     using T_IN = typename std::decay_t<decltype(vec)>::value_type;
                     if constexpr (std::is_same_v<T_IN, T_OUT>)
+                    {
                         return vec;
+                    }
                     else if constexpr (std::is_constructible_v<T_OUT, T_IN>)
                     {
                         std::vector<T_OUT> casted;
                         casted.reserve(vec.size());
                         for (const auto& val : vec)
+                        {
                             casted.push_back(static_cast<T_OUT>(val));
+                        }
                         return casted;
                     }
                     else
+                    {
                         throw std::runtime_error("Incompatible field cast requested.");
+                    }
                 },
                 in_data);
         }
@@ -229,17 +253,23 @@ template <typename T_INDEX = Dynamic, typename T_COORDS = Dynamic> class Mesh
         {
             using T_IN = typename T_IN_CONTAINER::value_type;
             if constexpr (std::is_same_v<T_IN, T_OUT>)
+            {
                 return in_data;
+            }
             else if constexpr (std::is_constructible_v<T_OUT, T_IN>)
             {
                 std::vector<T_OUT> casted;
                 casted.reserve(in_data.size());
                 for (const auto& val : in_data)
+                {
                     casted.push_back(static_cast<T_OUT>(val));
+                }
                 return casted;
             }
             else
+            {
                 throw std::runtime_error("Incompatible field cast requested.");
+            }
         }
     }
 
@@ -290,8 +320,11 @@ inline Mesh<int64_t, double> generate_primitive_mesh(ElementType element_type)
     Mesh<int64_t, double> result;
     Mesh<int64_t, double>::CellBlock cellblock;
     cellblock.element_type = element_type;
-    // cellblock.connectivity = {0};
-    cellblock.connectivity.append_range(std::views::iota(0, static_cast<int64_t>(element_type.num_linear_nodes)));
+    cellblock.connectivity.resize(element_type.num_linear_nodes);
+    for (int64_t i = 0; i < static_cast<int64_t>(element_type.num_linear_nodes); ++i)
+    {
+        cellblock.connectivity[static_cast<size_t>(i)] = i;
+    }
 
     result.points.resize(element_type.num_linear_nodes * 3, 0.0);
 

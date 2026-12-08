@@ -13,11 +13,15 @@ namespace mesh_tools::viewer
 Window::Window(const WindowConfig& config)
 {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
+    {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
+    }
 
     m_content_scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
     if (m_content_scale <= 0.0f)
+    {
         m_content_scale = 1.0f;
+    }
 
     const SDL_WindowFlags flags =
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -34,7 +38,9 @@ Window::Window(const WindowConfig& config)
 Window::~Window()
 {
     if (m_window)
+    {
         SDL_DestroyWindow(m_window);
+    }
     SDL_Quit();
 }
 
@@ -43,7 +49,9 @@ std::vector<const char*> Window::required_vulkan_extensions() const
     Uint32 count = 0;
     const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
     if (!names)
+    {
         throw std::runtime_error(std::string("SDL_Vulkan_GetInstanceExtensions failed: ") + SDL_GetError());
+    }
     return std::vector<const char*>(names, names + count);
 }
 
@@ -51,7 +59,9 @@ VkSurfaceKHR Window::create_surface(VkInstance instance) const
 {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     if (!SDL_Vulkan_CreateSurface(m_window, instance, nullptr, &surface))
+    {
         throw std::runtime_error(std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError());
+    }
     return surface;
 }
 
@@ -61,15 +71,23 @@ void Window::poll_events()
     while (SDL_PollEvent(&event))
     {
         if (ImGui::GetCurrentContext())
+        {
             ImGui_ImplSDL3_ProcessEvent(&event);
+        }
 
         if (event.type == SDL_EVENT_QUIT)
+        {
             m_should_close = true;
+        }
         if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(m_window))
+        {
             m_should_close = true;
+        }
 
         if (m_event_handler)
+        {
             m_event_handler(event);
+        }
     }
 }
 

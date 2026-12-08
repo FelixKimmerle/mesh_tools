@@ -9,6 +9,7 @@
 #include "render/mesh_geometry.hpp"
 #include "render/per_cell_geometry.hpp"
 #include "selection.hpp"
+#include "time_series.hpp"
 
 #include <Eigen/Dense>
 
@@ -18,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -101,6 +103,36 @@ struct SceneObject
     };
     SelectionGeometry selected_cells;
     SelectionGeometry selected_blocks;
+
+    // Optional time-series state when loaded from a multi-step dataset (Exodus II / PVD).
+    // Geometry / topology / BVH / GPU mesh stay fixed; switching steps replaces only field data.
+    struct TimeSeriesState
+    {
+        std::shared_ptr<io::TimeSeriesReader> reader;
+        std::vector<double> times;
+        size_t current_step = 0;
+        bool playing = false;
+        bool loop = true;
+        float fps = 8.0f;
+        double accumulator = 0.0;
+        bool lock_color_range = false;
+        std::unordered_map<size_t, TimeStep> cache;
+
+        size_t num_steps() const
+        {
+            return times.size();
+        }
+        double current_time() const
+        {
+            return current_step < times.size() ? times[current_step] : 0.0;
+        }
+    };
+    std::optional<TimeSeriesState> time_series;
+
+    bool has_time_series() const
+    {
+        return time_series && time_series->num_steps() > 1;
+    }
 
     // True if the per-cell geometry is drawn (exploded view, once it is ready);
     // otherwise the boundary is (shrunk towards the cell centers when exploded).

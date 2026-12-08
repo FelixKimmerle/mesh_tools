@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 
 namespace mesh_tools::viewer
@@ -38,9 +39,11 @@ void Scene::import_file(const std::filesystem::path& path)
         };
         const auto t0 = clock::now();
         progress->set("Reading file", -1.0f); // mesh_io has no progress callback: unknown
-        proc::Mesh64 mesh = load_mesh_file(path);
+        LoadedMesh loaded = load_mesh_or_series(path);
         const auto t1 = clock::now();
-        PreparedMesh r = prepare_mesh(path.filename().string(), path, std::move(mesh), progress.get());
+        PreparedMesh r = prepare_mesh(path.filename().string(), path, std::move(loaded.mesh), progress.get());
+        r.time_series = std::move(loaded.time_series);
+        r.initial_step = std::move(loaded.step0);
         const auto t2 = clock::now();
         viewer_log.info("{}: read in {:.0f} ms, surface + BVH in {:.0f} ms", r.name, ms(t0, t1), ms(t1, t2));
         return r;
@@ -71,6 +74,17 @@ std::unique_ptr<SceneObject> Scene::make_object(PreparedMesh&& r)
     obj->boundary.gpu = std::make_unique<GpuMesh>(m_ctx, *boundary_cpu);
     obj->boundary.cpu = std::move(boundary_cpu);
     obj->reusable_cells = std::move(r.cells);
+    if (r.time_series && r.time_series->num_steps() > 1)
+    {
+        SceneObject::TimeSeriesState ts;
+        ts.reader = std::move(r.time_series);
+        ts.times = ts.reader->times();
+        if (r.initial_step)
+        {
+            ts.cache.emplace(0, std::move(*r.initial_step));
+        }
+        obj->time_series = std::move(ts);
+    }
     return obj;
 }
 
@@ -79,17 +93,29 @@ SceneObject& Scene::add_prepared(PreparedMesh&& r, bool prefetch_cells)
     std::unique_ptr<SceneObject> obj = make_object(std::move(r));
 
     for (const auto& block : obj->info.blocks)
+    {
         if (!block.supported)
+        {
             viewer_log.warning("{}: block '{}' ({}) is not supported yet and is not displayed.", obj->name, block.name,
                                block.element_type);
+        }
+    }
 
     viewer_log.info("{}: {} points, {} cells in {} block(s); surface: {} triangles, {} edges", obj->name,
                     obj->info.num_points, obj->info.num_cells, obj->info.blocks.size(),
                     obj->boundary.gpu->triangle_count(), obj->boundary.gpu->edge_count());
+    if (obj->has_time_series())
+    {
+        const auto& ts = *obj->time_series;
+        viewer_log.info("{}: time series with {} steps (t in [{:.4g}, {:.4g}])", obj->name, ts.num_steps(),
+                        ts.times.front(), ts.times.back());
+    }
 
     m_objects.push_back(std::move(obj));
     if (prefetch_cells && !m_objects.back()->reusable_cells)
+    {
         start_cell_geometry(*m_objects.back()); // prefetch: likely ready before the exploded view is used
+    }
     return *m_objects.back();
 }
 
@@ -104,7 +130,9 @@ double ms_since(std::chrono::steady_clock::time_point start)
 void Scene::start_cell_geometry(SceneObject& obj)
 {
     if (obj.cells || obj.pending_cells.valid())
+    {
         return;
+    }
     if (obj.reusable_cells)
     {
         // Same topology as the input of the filter that made it: upload the input's geometry.
@@ -170,14 +198,16 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
             !(obj->cells.scalars_for && obj->cells.scalars_for->same_values(obj->color)))
         {
             const auto mode = *obj->color.association == FieldAssociation::Point ? GpuCells::ScalarMode::Point
-                                                                                  : GpuCells::ScalarMode::Cell;
+                                                                                 : GpuCells::ScalarMode::Cell;
             obj->cells.gpu->set_scalars(mode, mesh_scalars(*obj->mesh, obj->color));
             obj->cells.scalars_for = obj->color;
         }
 
         // Per-cell geometry for the exploded view (normally already prefetched after the import).
         if (settings.explode.active())
+        {
             start_cell_geometry(*obj);
+        }
         update_topology(*obj, settings);
         if (is_ready(obj->pending_cells))
         {
@@ -198,6 +228,168 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
         }
     }
     return added;
+}
+
+bool Scene::set_time_step(ObjectId id, size_t step)
+{
+    SceneObject* obj = find(id);
+    if (!obj || !obj->time_series || step >= obj->time_series->num_steps())
+    {
+        return false;
+    }
+    auto& ts = *obj->time_series;
+    if (step == ts.current_step)
+    {
+        return true;
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    const TimeStep* data = nullptr;
+    bool from_cache = false;
+    if (auto it = ts.cache.find(step); it != ts.cache.end())
+    {
+        data = &it->second;
+        from_cache = true;
+    }
+    else
+    {
+        try
+        {
+            TimeStep loaded = ts.reader->read_step(step);
+            constexpr size_t max_cached_steps = 64;
+            if (ts.cache.size() >= max_cached_steps)
+            {
+                // Evict an arbitrary step that is not the current one.
+                for (auto it = ts.cache.begin(); it != ts.cache.end(); ++it)
+                {
+                    if (it->first != ts.current_step)
+                    {
+                        ts.cache.erase(it);
+                        break;
+                    }
+                }
+            }
+            data = &ts.cache.emplace(step, std::move(loaded)).first->second;
+        }
+        catch (const std::exception& e)
+        {
+            viewer_log.error("{}: failed to read step {}: {}", obj->name, step, e.what());
+            ts.playing = false;
+            return false;
+        }
+    }
+
+    // Create a fresh immutable Mesh64 copying only geometry/connectivity (skipping old
+    // field maps) so any running background jobs holding the previous shared_ptr stay race-free.
+    auto next_mesh = std::make_shared<proc::Mesh64>();
+    next_mesh->points = obj->mesh->points;
+    next_mesh->cell_blocks.reserve(obj->mesh->cell_blocks.size());
+    for (const auto& blk : obj->mesh->cell_blocks)
+    {
+        proc::Mesh64::CellBlock nb;
+        nb.name = blk.name;
+        nb.element_type = blk.element_type;
+        nb.connectivity = blk.connectivity;
+        next_mesh->cell_blocks.push_back(std::move(nb));
+    }
+    apply_time_step(*next_mesh, *data);
+    obj->mesh = std::move(next_mesh);
+    update_mesh_fields_info(obj->info, *obj->mesh);
+
+    // Geometry, topology, and BVH are unchanged: invalidate only the GPU scalar buffers.
+    obj->boundary.scalars_for.reset();
+    obj->cells.scalars_for.reset();
+
+    if (obj->color.active() && !ts.lock_color_range)
+    {
+        if (!find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
+        {
+            obj->color.range = data_range(*obj->mesh, obj->color);
+        }
+    }
+
+    ts.current_step = step;
+    ++obj->version;
+    viewer_log.info("{}: step {}/{} (t = {:.4g}){} in {:.1f} ms", obj->name, step + 1, ts.num_steps(),
+                    ts.current_time(), from_cache ? " [cached]" : "", ms_since(start));
+    return true;
+}
+
+bool Scene::update_time_series(float dt)
+{
+    bool any_playing = false;
+    for (auto& obj_ptr : m_objects)
+    {
+        SceneObject& obj = *obj_ptr;
+        if (!obj.has_time_series() || !obj.time_series->playing)
+        {
+            continue;
+        }
+        any_playing = true;
+
+        // Pause advancing while a downstream filter is still busy computing the current step.
+        bool downstream_busy = false;
+        for (ObjectId dep : dependents(obj.id))
+        {
+            if (const FilterNode* f = find_filter(dep); f && f->running())
+            {
+                downstream_busy = true;
+                break;
+            }
+        }
+        if (downstream_busy)
+        {
+            continue;
+        }
+
+        auto& ts = *obj.time_series;
+        const double period = 1.0 / double(std::max(ts.fps, 0.1f));
+        ts.accumulator += double(dt);
+        if (ts.accumulator < period)
+        {
+            continue;
+        }
+        ts.accumulator = std::fmod(ts.accumulator, period);
+        size_t next = ts.current_step + 1;
+        if (next >= ts.num_steps())
+        {
+            if (ts.loop)
+            {
+                next = 0;
+            }
+            else
+            {
+                ts.playing = false;
+                continue;
+            }
+        }
+        set_time_step(obj.id, next);
+    }
+    return any_playing;
+}
+
+SceneObject* Scene::first_time_series_object()
+{
+    for (auto& obj : m_objects)
+    {
+        if (obj->has_time_series())
+        {
+            return obj.get();
+        }
+    }
+    return nullptr;
+}
+
+const SceneObject* Scene::first_time_series_object() const
+{
+    for (const auto& obj : m_objects)
+    {
+        if (obj->has_time_series())
+        {
+            return obj.get();
+        }
+    }
+    return nullptr;
 }
 
 void Scene::update_topology(SceneObject& obj, const RenderSettings& settings)
@@ -234,11 +426,22 @@ void Scene::update_topology(SceneObject& obj, const RenderSettings& settings)
     if (obj.topology && g)
     {
         if (!g.face_ids && !g.pending_face_ids.valid())
+        {
             g.pending_face_ids = std::async(std::launch::async, [topology = obj.topology, geometry = g.cpu] {
                 return geometry->compute_face_ids(*topology);
             });
+        }
         if (is_ready(g.pending_face_ids))
-            g.face_ids = std::make_shared<const std::vector<uint32_t>>(g.pending_face_ids.get());
+        {
+            try
+            {
+                g.face_ids = std::make_shared<const std::vector<uint32_t>>(g.pending_face_ids.get());
+            }
+            catch (const std::exception& e)
+            {
+                viewer_log.error("{}: face id lookup failed: {}", obj.name, e.what());
+            }
+        }
     }
 }
 
@@ -246,46 +449,74 @@ std::vector<JobProgress::Snapshot> Scene::jobs() const
 {
     std::vector<JobProgress::Snapshot> result;
     for (const auto& job : m_imports)
+    {
         result.push_back(job.progress->snapshot());
+    }
     for (const auto& obj : m_objects)
     {
         if (obj->pending_cells.valid() && obj->cells_progress)
+        {
             result.push_back(obj->cells_progress->snapshot());
+        }
         if (obj->pending_topology.valid() && obj->topology_progress)
+        {
             result.push_back(obj->topology_progress->snapshot());
+        }
     }
     for (const auto& node : m_filters)
+    {
         if (node->running() && node->progress)
+        {
             result.push_back(node->progress->snapshot());
+        }
+    }
     return result;
 }
 
 bool Scene::busy() const
 {
     if (!m_imports.empty())
+    {
         return true;
+    }
     for (const auto& obj : m_objects)
+    {
         if (obj->pending_cells.valid() || obj->pending_topology.valid() || obj->boundary.pending_face_ids.valid())
+        {
             return true;
+        }
+    }
     for (const auto& node : m_filters)
+    {
         if (node->running())
+        {
             return true;
+        }
+    }
     return false;
 }
 
 SceneObject* Scene::find(ObjectId id)
 {
     for (auto& obj : m_objects)
+    {
         if (obj->id == id)
+        {
             return obj.get();
+        }
+    }
     return nullptr;
 }
 
 const SceneObject* Scene::find(ObjectId id) const
 {
     for (const auto& obj : m_objects)
+    {
         if (obj->id == id)
+        {
             return obj.get();
+        }
+    }
     return nullptr;
 }
 
@@ -295,8 +526,12 @@ void Scene::remove(ObjectId id)
     auto is_doomed = [&](ObjectId x) { return std::find(doomed.begin(), doomed.end(), x) != doomed.end(); };
     m_ctx.wait_idle(); // buffers may still be used by frames in flight
     for (auto& node : m_filters)
+    {
         if (is_doomed(node->id) && node->running())
+        {
             node->job.wait(); // a job holds shared data only, but let it end before its node goes
+        }
+    }
     std::erase_if(m_objects, [&](const auto& obj) { return is_doomed(obj->id); });
     std::erase_if(m_glyphs, [&](const auto& g) { return is_doomed(g->id); });
     std::erase_if(m_filters, [&](const auto& f) { return is_doomed(f->id); });
@@ -306,8 +541,12 @@ void Scene::clear()
 {
     m_ctx.wait_idle();
     for (auto& node : m_filters)
+    {
         if (node->running())
+        {
             node->job.wait();
+        }
+    }
     m_filters.clear();
     m_glyphs.clear();
     m_objects.clear();
@@ -319,7 +558,9 @@ std::vector<DrawItem> Scene::draw_items(const RenderSettings& settings) const
     for (const auto& obj : m_objects)
     {
         if (!obj->visible)
+        {
             continue;
+        }
         DrawItem item;
         const std::optional<ColorBy>* scalars_for = nullptr;
         if (obj->shows_cells(settings))
@@ -335,7 +576,9 @@ std::vector<DrawItem> Scene::draw_items(const RenderSettings& settings) const
             scalars_for = &obj->boundary.scalars_for;
         }
         else
+        {
             continue;
+        }
         item.model = obj->model;
         item.visible_blocks = obj->block_visible;
         item.object = obj->id;
@@ -359,17 +602,25 @@ std::vector<LabelSource> Scene::label_sources(const RenderSettings& settings) co
     for (const auto& obj : m_objects)
     {
         if (!obj->visible)
+        {
             continue;
+        }
         LabelSource s;
         if (obj->shows_cells(settings))
+        {
             s.faces = obj->cells.cpu;
+        }
         else if (obj->boundary)
         {
             s.faces = obj->boundary.cpu;
             s.face_ids = obj->boundary.face_ids;
         }
         else
+        {
             continue;
+        }
+        s.mesh = obj->mesh;
+        s.origin = obj->origin;
         s.model = obj->model;
         s.visible_blocks = obj->block_visible;
         s.topology = obj->topology;
@@ -386,25 +637,39 @@ namespace
 void update_selection_geometry(const VulkanContext& ctx, const SceneObject& obj, SceneObject::SelectionGeometry& sel,
                                std::vector<SelectionItem> items, proc::TopologyMode mode)
 {
-    if (sel.key == items && (sel.geometry || items.empty()))
+    if (sel.key == items)
+    {
         return;
+    }
     sel.key = std::move(items);
     if (sel.geometry)
+    {
         ctx.wait_idle(); // the old buffers may still be used by frames in flight
+    }
     sel.geometry = {};
     if (sel.key.empty())
+    {
         return;
+    }
 
     std::vector<proc::CellRef> cells;
     for (const auto& item : sel.key)
     {
         if (item.block >= obj.mesh->cell_blocks.size())
+        {
             continue;
+        }
         if (item.kind == SelectionItem::Kind::Cell)
+        {
             cells.push_back({item.block, item.cell});
+        }
         else
+        {
             for (uint64_t c = 0; c < proc::num_cells(obj.mesh->cell_blocks[item.block]); ++c)
+            {
                 cells.push_back({item.block, c});
+            }
+        }
     }
     try
     {
@@ -432,15 +697,23 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         for (const auto& item : selection.items)
         {
             if (item.object != obj.id)
+            {
                 continue;
+            }
             const bool block_shown = item.block >= obj.block_visible.size() || obj.block_visible[item.block];
             if (item.kind == SelectionItem::Kind::Object)
+            {
                 whole = true;
+            }
             else if (block_shown)
+            {
                 (item.kind == SelectionItem::Kind::Cell ? cells : blocks).push_back(item);
+            }
         }
         if (!obj.visible)
+        {
             continue;
+        }
         if (!whole && cells.empty() && blocks.empty())
         {
             update_selection_geometry(m_ctx, obj, obj.selected_blocks, {}, proc::TopologyMode::Boundary);
@@ -450,7 +723,9 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
 
         auto add_range = [&](const GeometrySet& set, uint32_t first, uint32_t count) {
             if (set && count > 0)
+            {
                 items.push_back({set.gpu.get(), obj.model, first, count});
+            }
         };
         auto add_cells = [&](int block) {
             HighlightItem h;
@@ -463,13 +738,19 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         const bool per_cell = obj.shows_cells(settings);
 
         if (whole && per_cell)
+        {
             add_cells(-1);
+        }
         else if (whole && obj.boundary)
         {
             const auto& ranges = obj.boundary.cpu->blocks;
             for (size_t b = 0; b < ranges.size(); ++b)
+            {
                 if (b >= obj.block_visible.size() || obj.block_visible[b])
+                {
                     add_range(obj.boundary, ranges[b].first_index, ranges[b].index_count);
+                }
+            }
         }
 
         // Blocks: in the exploded per-cell geometry every face of the block is
@@ -478,18 +759,26 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         if (per_cell)
         {
             for (const auto& item : blocks)
+            {
                 if (item.block < obj.cells.cpu->blocks().size())
+                {
                     add_cells(static_cast<int>(item.block));
+                }
+            }
             blocks.clear();
         }
         update_selection_geometry(m_ctx, obj, obj.selected_blocks, std::move(blocks), proc::TopologyMode::Boundary);
         if (obj.selected_blocks.geometry)
+        {
             add_range(obj.selected_blocks.geometry, 0, obj.selected_blocks.geometry.gpu->triangle_count() * 3);
+        }
 
         // Cells: every face of each selected cell.
         update_selection_geometry(m_ctx, obj, obj.selected_cells, std::move(cells), proc::TopologyMode::PerCell);
         if (obj.selected_cells.geometry)
+        {
             add_range(obj.selected_cells.geometry, 0, obj.selected_cells.geometry.gpu->triangle_count() * 3);
+        }
     }
     return items;
 }
@@ -502,7 +791,9 @@ std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds() const
     for (const auto& obj : m_objects)
     {
         if (!obj->visible || !obj->info.bounds.valid())
+        {
             continue;
+        }
         const Eigen::Vector3f c = obj->world_center();
         const float r = obj->world_radius();
         lo = lo.cwiseMin(c - Eigen::Vector3f::Constant(r));
@@ -510,12 +801,16 @@ std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds() const
         spheres.emplace_back(c, r);
     }
     if (spheres.empty())
+    {
         return std::nullopt;
+    }
 
     const Eigen::Vector3f center = 0.5f * (lo + hi);
     float radius = 0.0f;
     for (const auto& [c, r] : spheres)
+    {
         radius = std::max(radius, (c - center).norm() + r);
+    }
     return std::make_pair(center, radius);
 }
 

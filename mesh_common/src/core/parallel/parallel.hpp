@@ -29,7 +29,9 @@ inline unsigned thread_count()
 {
     const unsigned forced = detail::thread_count_override().load(std::memory_order_relaxed);
     if (forced > 0)
+    {
         return forced;
+    }
     const unsigned hw = std::thread::hardware_concurrency();
     return hw > 0 ? hw : 1;
 }
@@ -46,7 +48,9 @@ inline void set_thread_count(unsigned count)
 template <typename Fn> size_t for_chunks(size_t n, Fn&& fn, size_t min_chunk = 4096)
 {
     if (n == 0)
+    {
         return 0;
+    }
     const size_t max_chunks = std::max<size_t>(1, n / std::max<size_t>(min_chunk, 1));
     const size_t chunks = std::min<size_t>(thread_count(), max_chunks);
     if (chunks <= 1)
@@ -57,8 +61,11 @@ template <typename Fn> size_t for_chunks(size_t n, Fn&& fn, size_t min_chunk = 4
 
     std::exception_ptr error;
     std::mutex error_mutex;
+    const size_t base = n / chunks;
+    const size_t rem = n % chunks;
     auto run = [&](size_t c) {
-        const size_t begin = n * c / chunks, end = n * (c + 1) / chunks;
+        const size_t begin = base * c + std::min(c, rem);
+        const size_t end = begin + base + (c < rem ? 1 : 0);
         try
         {
             fn(begin, end, c);
@@ -67,18 +74,24 @@ template <typename Fn> size_t for_chunks(size_t n, Fn&& fn, size_t min_chunk = 4
         {
             std::lock_guard lock(error_mutex);
             if (!error)
+            {
                 error = std::current_exception();
+            }
         }
     };
-    std::vector<std::thread> workers;
-    workers.reserve(chunks - 1);
-    for (size_t c = 1; c < chunks; ++c)
-        workers.emplace_back(run, c);
-    run(0);
-    for (auto& w : workers)
-        w.join();
+    {
+        std::vector<std::jthread> workers;
+        workers.reserve(chunks - 1);
+        for (size_t c = 1; c < chunks; ++c)
+        {
+            workers.emplace_back(run, c);
+        }
+        run(0);
+    }
     if (error)
+    {
         std::rethrow_exception(error);
+    }
     return chunks;
 }
 
@@ -89,14 +102,27 @@ template <typename Fn> void for_each_index(size_t n, Fn&& fn, size_t min_chunk =
         n,
         [&](size_t begin, size_t end, size_t) {
             for (size_t i = begin; i < end; ++i)
+            {
                 fn(i);
+            }
         },
         min_chunk);
 }
 
-// Runs the given callables concurrently and waits for all of them.
-template <typename... Fns> void invoke(Fns&&... fns)
+// Runs the given callables concurrently (respecting thread_count()) and waits for all of them.
+template <typename First, typename... Rest> void invoke(First&& first, Rest&&... rest)
 {
+    if constexpr (sizeof...(Rest) == 0)
+    {
+        first();
+        return;
+    }
+    if (thread_count() <= 1)
+    {
+        first();
+        (rest(), ...);
+        return;
+    }
     std::exception_ptr error;
     std::mutex error_mutex;
     auto guarded = [&](auto& f) {
@@ -108,15 +134,21 @@ template <typename... Fns> void invoke(Fns&&... fns)
         {
             std::lock_guard lock(error_mutex);
             if (!error)
+            {
                 error = std::current_exception();
+            }
         }
     };
-    std::vector<std::thread> workers;
-    (workers.emplace_back([&] { guarded(fns); }), ...);
-    for (auto& w : workers)
-        w.join();
+    {
+        std::vector<std::jthread> workers;
+        workers.reserve(sizeof...(Rest));
+        (workers.emplace_back([&] { guarded(rest); }), ...);
+        guarded(first);
+    }
     if (error)
+    {
         std::rethrow_exception(error);
+    }
 }
 
 } // namespace mesh_tools::parallel

@@ -43,7 +43,9 @@ void test_gradient()
         Mesh64 mesh = generate_primitive_mesh(type);
         std::vector<double> f(num_points(mesh));
         for (size_t p = 0; p < f.size(); ++p)
+        {
             f[p] = 2.0 * mesh.points[3 * p] - 3.0 * mesh.points[3 * p + 1] + 0.5 * mesh.points[3 * p + 2] + 1.0;
+        }
         mesh.point_data["f"] = Field{"f", 1, DataVariant{f}};
         // 2D elements of the reference set lie in z = 0: only the in-plane gradient exists.
         const double gz = type.dim == 3 ? 0.5 : 0.0;
@@ -59,7 +61,9 @@ void test_gradient()
         const auto& gp = mesh.get_point_field<double>(pname);
         bool all = true;
         for (size_t p = 0; p < num_points(mesh); ++p)
+        {
             all &= near(gp[3 * p], 2.0) && near(gp[3 * p + 1], -3.0) && near(gp[3 * p + 2], gz);
+        }
         check(all, name + " point gradient");
     }
 }
@@ -70,12 +74,16 @@ Mesh64 make_cloud(size_t n)
     Mesh64 mesh;
     std::vector<double> v;
     for (size_t i = 0; i < n; ++i)
+    {
         for (size_t j = 0; j < n; ++j)
+        {
             for (size_t k = 0; k < n; ++k)
             {
                 mesh.points.insert(mesh.points.end(), {double(i), double(j), double(k)});
                 v.insert(v.end(), {1.0, 0.0, 0.0});
             }
+        }
+    }
     v[0] = std::numeric_limits<double>::quiet_NaN();
     mesh.point_data["v"] = Field{"v", 3, DataVariant{v}};
     return mesh;
@@ -128,7 +136,9 @@ int run_filter_tests()
     test_gradient();
     test_glyphs();
     if (g_failures == 0)
+    {
         std::cout << "All filter tests passed.\n";
+    }
     return g_failures;
 }
 } // namespace mesh_tools::test

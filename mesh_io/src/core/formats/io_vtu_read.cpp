@@ -53,27 +53,45 @@ LoadedFile load_vtu_file(const std::string& path)
 {
     std::ifstream in(path, std::ios::binary);
     if (!in)
+    {
         throw std::runtime_error(std::format("Cannot open file: {}", path));
+    }
     LoadedFile f;
     in.seekg(0, std::ios::end);
-    f.xml.resize(static_cast<size_t>(in.tellg()));
+    const std::streamoff end_pos = in.tellg();
+    if (end_pos < 0)
+    {
+        throw std::runtime_error(std::format("Cannot determine size of VTU file: {}", path));
+    }
+    f.xml.resize(static_cast<size_t>(end_pos));
     in.seekg(0, std::ios::beg);
-    in.read(f.xml.data(), static_cast<std::streamsize>(f.xml.size()));
+    if (!f.xml.empty() && !in.read(f.xml.data(), static_cast<std::streamsize>(f.xml.size())))
+    {
+        throw std::runtime_error(std::format("Failed reading VTU file: {}", path));
+    }
 
     const size_t tag = f.xml.find("<AppendedData");
     if (tag == std::string::npos)
+    {
         return f;
+    }
     const size_t tag_end = f.xml.find('>', tag);
     if (tag_end == std::string::npos)
+    {
         return f;
+    }
     const std::string_view tag_text = std::string_view(f.xml).substr(tag, tag_end - tag);
     if (tag_text.find("\"raw\"") == std::string_view::npos && tag_text.find("'raw'") == std::string_view::npos)
+    {
         return f; // base64: valid XML, handled by pugixml
+    }
 
     const size_t marker = f.xml.find('_', tag_end);
     const size_t close = f.xml.rfind("</AppendedData>");
     if (marker == std::string::npos || close == std::string::npos || close < marker)
+    {
         throw std::runtime_error("Malformed raw <AppendedData> section.");
+    }
     f.raw_appended = f.xml.substr(marker + 1, close - marker - 1);
     f.xml.erase(marker + 1, close - marker - 1);
     f.has_raw_appended = true;
@@ -84,12 +102,18 @@ std::string_view get_appended_base64(const pugi::xml_document& doc)
 {
     pugi::xml_node app_node = doc.child("VTKFile").child("AppendedData");
     if (!app_node)
+    {
         return {};
+    }
     std::string_view text = app_node.child_value();
     while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+    {
         text.remove_prefix(1);
+    }
     if (!text.empty() && text.front() == '_')
+    {
         text.remove_prefix(1);
+    }
     return text;
 }
 
@@ -101,24 +125,36 @@ ReadContext read_encoding(const pugi::xml_document& doc, const LoadedFile& file)
     ReadContext ctx;
     const std::string_view header_type = vtk_file_node.attribute("header_type").value();
     if (header_type.empty() || header_type == "UInt32")
+    {
         ctx.layout.header_bytes = 4;
+    }
     else if (header_type == "UInt64")
+    {
         ctx.layout.header_bytes = 8;
+    }
     else
+    {
         throw std::runtime_error(std::format("Unsupported VTU header_type '{}'.", header_type));
+    }
 
     const std::string_view byte_order = vtk_file_node.attribute("byte_order").value();
     ctx.layout.big_endian = byte_order == "BigEndian";
 
     const std::string_view compressor = vtk_file_node.attribute("compressor").value();
     if (!compressor.empty() && compressor != "vtkZLibDataCompressor")
+    {
         throw std::runtime_error(std::format("Unsupported VTU compressor '{}' (only zlib is supported).", compressor));
+    }
     ctx.layout.compressed = !compressor.empty();
 
     if (file.has_raw_appended)
+    {
         ctx.appended_raw = file.raw_appended;
+    }
     else
+    {
         ctx.appended_base64 = get_appended_base64(doc);
+    }
     return ctx;
 }
 
@@ -142,7 +178,9 @@ void read_field_data(pugi::xml_node grid, const ReadContext& ctx, const std::str
     {
         auto data = read_data_array(arr, ctx, path);
         if (!data)
+        {
             continue;
+        }
         Field field;
         field.name = arr.attribute("Name").value();
         field.num_components = arr.attribute("NumberOfComponents").as_uint(1);
@@ -166,15 +204,23 @@ PieceCells read_piece_cells(pugi::xml_node piece, const ReadContext& ctx)
     {
         const std::string_view name = arr.attribute("Name").value();
         if (name == "types")
+        {
             cells.types = read_int_array<uint8_t>(arr, ctx);
+        }
         else if (name == "connectivity")
+        {
             cells.connectivity = read_int_array<int64_t>(arr, ctx);
+        }
         else if (name == "offsets")
+        {
             cells.offsets = read_int_array<int64_t>(arr, ctx);
+        }
         // "faces" / "faceoffsets" (polyhedra) are ignored: polyhedra are not supported.
     }
     if (cells.offsets.size() != cells.types.size())
+    {
         throw std::runtime_error("VTU cell 'offsets' and 'types' arrays differ in length.");
+    }
     return cells;
 }
 
@@ -194,12 +240,16 @@ struct DataParts
             std::string name = arr.attribute("Name").value();
             auto data = read_data_array(arr, ctx, path);
             if (!data)
+            {
                 continue;
+            }
             size_t comps = arr.attribute("NumberOfComponents").as_uint(1);
             auto [it, inserted] = components.try_emplace(name, comps);
             if (!inserted && it->second != comps)
+            {
                 throw std::runtime_error(
                     std::format("{} '{}' has inconsistent NumberOfComponents across pieces.", section, name));
+            }
             parts[name].push_back(std::move(*data));
         }
     }
@@ -209,7 +259,9 @@ struct DataParts
     {
         const auto& p = parts.at(name);
         if (p.size() != piece_count)
+        {
             throw std::runtime_error(std::format("{} '{}' is missing in some pieces.", section, name));
+        }
         return concat_variants(p);
     }
 };
@@ -244,13 +296,19 @@ class PieceMerger
     void finish()
     {
         if (m_empty_cells > 0)
+        {
             io_log.info("{}: dropped {} empty cell(s) (VTK_EMPTY_CELL).", m_path, m_empty_cells);
+        }
         for (const auto& [type, count] : m_skipped_cells)
+        {
             io_log.warning("{}: skipped {} cell(s) of unsupported type {}.", m_path, count, vtk_cell_type_name(type));
+        }
 
         m_mesh.points = m_point_parts.empty() ? CoordsVariant{std::vector<double>{}} : concat_variants(m_point_parts);
         for (const auto& [name, comps] : m_point_data.components)
+        {
             m_mesh.point_data[name] = Field{name, comps, m_point_data.merged(name, m_piece_count)};
+        }
         slice_cell_data_into_blocks();
     }
 
@@ -264,7 +322,9 @@ class PieceMerger
         if (!points_arr)
         {
             if (piece.attribute("NumberOfPoints").as_ullong() != 0)
+            {
                 throw std::runtime_error("Invalid VTU format: Piece is missing its Points DataArray.");
+            }
             return nullptr;
         }
         m_point_parts.push_back(read_array<CoordsVariant>(points_arr, m_ctx));
@@ -283,7 +343,9 @@ class PieceMerger
         {
             const int64_t end = cells.offsets[i];
             if (end < begin)
+            {
                 throw std::runtime_error("VTU cell offsets are not monotonically increasing.");
+            }
             add_cell(cells, cells.types[i], begin, end, m_cell_base + static_cast<int64_t>(i), points);
             begin = end;
         }
@@ -303,17 +365,23 @@ class PieceMerger
         {
             // Offsets tell us where the next cell starts, so skipping is safe.
             if (!m_skip_unsupported)
+            {
                 throw std::runtime_error(
                     std::format("Unsupported VTK cell type: {} (cell {}). Pass skip_unsupported_cells=true "
                                 "to ignore such cells.",
                                 vtk_cell_type_name(type), global_cell_id));
+            }
             ++m_skipped_cells[type];
             return;
         }
         if (is_direct_vtk_type(*vtk_type))
+        {
             add_direct_cell(cells, type, *vtk_type, begin, end, global_cell_id);
+        }
         else
+        {
             add_decomposed_cell(cells, *vtk_type, begin, end, global_cell_id, points);
+        }
     }
 
     // A cell of a type that maps 1:1 onto an element type.
@@ -330,15 +398,21 @@ class PieceMerger
         }
         const int64_t n_in = end - begin;
         if (n_in != direct.num_nodes)
+        {
             throw std::runtime_error(std::format("VTU cell {} (type {}) references {} nodes, expected {}.",
                                                  global_cell_id, type, n_in, direct.num_nodes));
+        }
         if (end > static_cast<int64_t>(cells.connectivity.size()))
+        {
             throw std::runtime_error("VTU cell offsets exceed the connectivity array.");
+        }
 
         auto& conn_vec = std::get<std::vector<int64_t>>(m_mesh.cell_blocks[direct.block].connectivity);
         const int64_t* cell = cells.connectivity.data() + begin;
         for (int64_t n = 0; n < n_in; ++n)
+        {
             conn_vec.push_back(cell[direct.permutation.empty() ? n : direct.permutation[n]] + m_point_offset);
+        }
         m_block_cell_ids[direct.block].push_back(global_cell_id);
     }
 
@@ -350,7 +424,9 @@ class PieceMerger
         const size_t n_in = static_cast<size_t>(end - begin);
         auto node_at = [&](int64_t index) -> int64_t {
             if (index < 0 || size_t(index) >= cells.connectivity.size())
+            {
                 throw std::runtime_error("VTU cell offsets exceed the connectivity array.");
+            }
             return cells.connectivity[size_t(index)];
         };
 
@@ -360,11 +436,15 @@ class PieceMerger
             decomp = decompose_polygon(n_in, [&](size_t k) {
                 const int64_t local = node_at(begin + static_cast<int64_t>(k));
                 if (!points)
+                {
                     throw std::runtime_error("VTU polygon references a node out of range.");
+                }
                 return std::visit(
                     [&](const auto& pts) {
                         if (local < 0 || size_t(3 * local + 2) >= pts.size())
+                        {
                             throw std::runtime_error("VTU polygon references a node out of range.");
+                        }
                         return std::array<double, 3>{double(pts[3 * local]), double(pts[3 * local + 1]),
                                                      double(pts[3 * local + 2])};
                     },
@@ -372,14 +452,18 @@ class PieceMerger
             });
         }
         else
+        {
             decomp = decompose_vtk_cell(vtk_type, n_in);
+        }
 
         const size_t block = block_for(decomp.element);
         auto& conn_vec = std::get<std::vector<int64_t>>(m_mesh.cell_blocks[block].connectivity);
         for (const auto& child : decomp.children)
         {
             for (int64_t idx : child)
+            {
                 conn_vec.push_back(node_at(begin + idx) + m_point_offset);
+            }
             m_block_cell_ids[block].push_back(global_cell_id);
         }
     }
@@ -389,7 +473,9 @@ class PieceMerger
     {
         auto it = std::ranges::find(m_mesh.cell_blocks, el_type, &DynamicMesh::CellBlock::element_type);
         if (it != m_mesh.cell_blocks.end())
+        {
             return size_t(std::distance(m_mesh.cell_blocks.begin(), it));
+        }
         DynamicMesh::CellBlock block;
         block.name = el_type.get_friendly_name() + "_block";
         block.element_type = el_type;
@@ -404,11 +490,37 @@ class PieceMerger
     void slice_cell_data_into_blocks()
     {
         if (m_mesh.cell_blocks.empty())
+        {
             return;
+        }
+        // Fast path: 1 cell block with identity 0..N-1 order -> move directly without copying.
+        bool identity_single_block = (m_mesh.cell_blocks.size() == 1);
+        if (identity_single_block)
+        {
+            const auto& ids = m_block_cell_ids[0];
+            for (size_t i = 0; i < ids.size(); ++i)
+            {
+                if (ids[i] != static_cast<int64_t>(i))
+                {
+                    identity_single_block = false;
+                    break;
+                }
+            }
+        }
         for (const auto& [name, comps] : m_cell_data.components)
         {
-            const DataVariant data = m_cell_data.merged(name, m_piece_count);
+            DataVariant data = m_cell_data.merged(name, m_piece_count);
             const size_t k = comps;
+            if (identity_single_block)
+            {
+                const size_t expected = m_block_cell_ids[0].size() * k;
+                const size_t actual = std::visit([](const auto& vec) { return vec.size(); }, data);
+                if (actual == expected)
+                {
+                    m_mesh.cell_blocks[0].cell_data[name] = Field{name, k, std::move(data)};
+                    continue;
+                }
+            }
             for (size_t b = 0; b < m_mesh.cell_blocks.size(); ++b)
             {
                 const auto& ids = m_block_cell_ids[b];
@@ -420,10 +532,14 @@ class PieceMerger
                         for (int64_t cell : ids)
                         {
                             if ((size_t(cell) + 1) * k > vec.size())
+                            {
                                 throw std::runtime_error(
                                     std::format("CellData '{}' is shorter than the cell count.", name));
+                            }
                             for (size_t c = 0; c < k; ++c)
+                            {
                                 out.push_back(vec[size_t(cell) * k + c]);
+                            }
                         }
                         return DataVariant{std::move(out)};
                     },
@@ -473,26 +589,36 @@ DynamicMesh read_vtu(const std::string& path, const IOArgs& args)
     const LoadedFile file = load_vtu_file(path);
     pugi::xml_document doc;
     if (!doc.load_buffer(file.xml.data(), file.xml.size()))
+    {
         throw std::runtime_error(std::format("Failed to parse XML: {}", path));
+    }
     if (std::string_view(doc.child("VTKFile").attribute("type").value()) != "UnstructuredGrid")
+    {
         throw std::runtime_error(std::format("Not a VTU (UnstructuredGrid) file: {}", path));
+    }
     const ReadContext ctx = read_encoding(doc, file);
 
     const pugi::xml_node grid = doc.child("VTKFile").child("UnstructuredGrid");
     if (!grid.child("Piece"))
+    {
         throw std::runtime_error("Invalid VTU format: missing Piece.");
+    }
 
     DynamicMesh mesh;
     read_field_data(grid, ctx, path, mesh);
 
     PieceMerger merger(mesh, ctx, path, bool_arg("skip_unsupported_cells", false));
     for (pugi::xml_node piece = grid.child("Piece"); piece; piece = piece.next_sibling("Piece"))
+    {
         merger.add_piece(piece);
+    }
     merger.finish();
 
     // Complex fields are stored as '<name>_real' / '<name>_imag' pairs (VTU has no complex type).
     if (bool_arg("merge_complex", false))
+    {
         mesh.merge_complex();
+    }
     return mesh;
 }
 

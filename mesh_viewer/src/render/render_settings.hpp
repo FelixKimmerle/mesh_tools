@@ -23,7 +23,9 @@ struct ExplodeControl
     {
         const float target = enabled ? gap : 0.0f;
         if (value == target)
+        {
             return false;
+        }
         const float step = (gap > 0.0f ? gap : 1.0f) * dt / duration;
         value = value < target ? (value + step > target ? target : value + step)
                                : (value - step < target ? target : value - step);
@@ -50,42 +52,47 @@ struct HighlightStyle
     float outline_width = 2.0f; // px
 };
 
-// Id labels in the viewport (labels/id_labels.hpp). Each entity kind has its
-// own shape: node ids inside the node circle, edge ids in a box with two
-// triangles pointing along the edge, face ids at the face center. A label is only shown when its shape fits on its
-// entity at a readable font size; near the mouse (and pinned lenses) labels are
-// magnified.
+// Id labels in the viewport (labels/id_labels.hpp).
+//   SelectionAndHover: labels selected cells (whole 3D element) plus the single
+//                      hovered surface face or whole element under the mouse.
+//   SelectionOnly:     labels selected cells only (zero work on mouse move).
+//   Everywhere:        camera-only zoomed-in labels (zero work on mouse move).
 struct IdLabelSettings
 {
     enum class Scope
     {
-        Lens,       // only inside the lenses (mouse + pinned ones)
-        Everywhere, // wherever readable in the whole view
+        SelectionAndHover,
+        SelectionOnly,
+        Everywhere,
     };
 
-    bool nodes = false; // node ids (point index)
-    bool edges = false; // edge ids (MeshTopology)
-    bool faces = false; // face ids (MeshTopology)
+    enum class Target
+    {
+        SurfaceFace,  // single hit surface face (e.g. 1 triangle)
+        WholeElement, // full owning 3D element (e.g. all 4 faces/6 edges/4 nodes of a tet)
+    };
 
-    Scope scope = Scope::Lens;
-    float radius = 220.0f;        // lens radius in px: no labels outside (Scope::Lens)
-    float font_size = 13.0f;      // normal label font size in px
-    float min_font_size = 8.0f;   // smaller labels are not shown (not readable)
-    float magnification = 1.8f;   // font size factor at a lens center
-    float border_scale = 0.6f;    // font size factor at the lens border (labels shrink towards it)
-    bool edge_aligned = true;     // edge labels rotated along the edge (false: aligned with the screen)
-    int max_labels = 800;         // upper limit per frame (closest to a lens center win)
-    bool occlusion = true;        // hide labels of hidden entities (always off for transparent surfaces)
-    bool face_background = false; // dark box behind face ids
+    bool nodes = false;    // node ids (point index)
+    bool edges = false;    // edge ids (MeshTopology)
+    bool faces = false;    // face ids (MeshTopology)
+    bool elements = false; // element / cell ids (MeshTopology)
+
+    Scope scope = Scope::SelectionAndHover;
+    Target hover_target = Target::SurfaceFace;
+    float font_size = 13.0f;     // crisp fixed label font size in px
+    bool edge_aligned = false;   // edge labels rotated along the edge (false: upright pill)
+    int max_labels = 400;        // upper limit per frame in Everywhere / large selections
+    bool occlusion = true;       // hide occluded labels in Everywhere mode (off for transparent)
+    bool face_background = true; // dark pill behind face / element ids
 
     bool any() const
     {
-        return nodes || edges || faces;
+        return nodes || edges || faces || elements;
     }
-    // Edge / face ids need the mesh topology (built in the background).
+    // Edge / face / element ids need the mesh topology (built in the background).
     bool needs_topology() const
     {
-        return edges || faces;
+        return edges || faces || elements;
     }
 };
 

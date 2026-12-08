@@ -1,62 +1,162 @@
 # mesh_io
 
-mesh_io is planned to be a nschloe/meshio drop in replacement for 90% of use cases.
-Since nschloe/meshio is not maintained any more, the plan is to replace it with a c++ version.
+`mesh_io` is a C++23 mesh I/O library and Python module designed as a fast, drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) for the most common unstructured mesh workflows.
 
-This repository contains the core library which implements the core Mesh data structure and the read/write operations for the various formats.
-This core library should be tested in the test/ directory and should be usable trough consumer c++ code (like the mesh processing library in /mesh_proc, or the mesh viewer in /mesh_viewer).
-In python the python binding is to be implemented, it should be as compatible to nschloe/meshio api as possible to allow it to be a drop in replacement.
+## Installation & Building
 
-## Python module
+### Python (`pip` and `uv`)
 
-Built with nanobind (`mesh_io.cpython-*.so`, next to the executables). Every `std::variant` of the C++ mesh
-(coordinates, connectivity, data arrays of any type) is a NumPy array:
+`mesh_io` ships with a pure-stdlib PEP 517 / PEP 660 build backend (`mesh_io/packaging/backend.py`) powered by `nobcpp` (requires a C++23 compiler, CMake, and NetCDF development headers for Exodus II):
 
-* reading gives **views without copying**; an array keeps its mesh alive, so it stays valid on its own;
-* assigning copies the array in and keeps its dtype (`int8` stays `int8`, `complex128` stays complex, ...);
-* data arrays with one component are 1D `(n,)`, others `(n, components)`, like meshio.
+```bash
+# Install with pip or uv (from the repository root)
+pip install .
+uv pip install .
 
-```python
-import numpy as np, mesh_io
+# Editable development install (rebuilds with ./nobcpp release build mesh_io take effect immediately)
+pip install -e .
+uv pip install -e .
 
-mesh = mesh_io.read("res/heart_coarse.vtu")
-mesh.points                       # (n, 3) float32 / float64 view
-mesh.point_data["phi_final"]      # live mapping name -> array (also cell_data per block, field_data)
-block = mesh.cell_blocks[0]       # name, element_type, meshio_type, num_cells, nodes_per_cell
-block.connectivity                # (num_cells, nodes_per_cell) view
-block.cell_data["material"] = np.zeros(block.num_cells, dtype=np.int32)
-
-tet = mesh_io.Mesh(np.eye(4, 3), [("tetra", np.array([[0, 1, 2, 3]]))])
-tet.point_data["x"] = tet.points[:, 0].copy()
-tet.write("tet.vtu", format="appended", compress=True)
+# Build distributable sdist (.tar.gz) and wheel (.whl)
+uv build
+pip wheel . -w dist/
 ```
 
-Not yet meshio compatible: connectivity uses mesh_io's internal node order ("prism order", e.g. a quad's loop is
-0-1-3-2), which differs from VTK / meshio for quads, pyramids, wedges and hexahedra, and there is no
-`cells_dict` / `cell_data` in meshio's layout yet. Tests: `mesh_io/src/python/test_mesh_io.py`.
-For the binding we use nanobind!
+The generated source distribution (`mesh_io-*.tar.gz`) includes only `mesh_io`, `mesh_common`, `nobcpp.hpp`, and `nobcpp.lock` (no `mesh_proc`, `mesh_viewer`, or sample assets).
+
+### Standalone C++ (`nobcpp`)
+
+`mesh_io` can be built standalone without `mesh_proc` or `mesh_viewer`, or embedded into another `nobcpp` project via `nob::Scope`:
+
+```bash
+# Standalone from inside mesh_io/
+cd mesh_io
+c++ -std=c++20 -o nobcpp nobcpp.cpp
+./nobcpp release build mesh_io
+./nobcpp release run mesh_io_test
+```
+
+Embedding in another `nobcpp` project:
+
+```cpp
+#include "nobcpp.hpp"
+#include "../mesh_tools/mesh_common/mesh_common_build.hpp"
+#include "../mesh_tools/mesh_io/mesh_io_build.hpp"
+
+auto common = mesh_tools_build::add_mesh_common(b.scope("../mesh_tools/mesh_common"));
+auto io = mesh_tools_build::add_mesh_io(b.scope("../mesh_tools/mesh_io"), common,
+                                        {.with_tests = false, .with_python = false});
+my_target->link(io.core);
+```
+
+## Python module (`nschloe/meshio` drop-in)
+
+Built with [nanobind](https://github.com/wjakob/nanobind) (`mesh_io.cpython-*.so`, next to the executables). Every `std::variant` of the C++ mesh (coordinates, connectivity, data arrays of any type) is exposed as a NumPy array:
+
+* reading gives **zero-copy views** whenever node ordering matches; an array keeps its mesh alive via nanobind ownership, so it stays valid on its own;
+* assigning copies the array in and keeps its exact dtype (`int8` stays `int8`, `complex128` stays complex, ...); non-contiguous slices and Python lists are accepted directly;
+* data arrays with one component are 1D `(n,)`, multi-component arrays are 2D `(n, components)`, matching `meshio`;
+* `CellBlock.data`, `Mesh.cells_dict`, `Mesh.get_cells_type()`, `Mesh(points, cells)`, `CellBlock(type, data)`, and `Mesh.add_cells()` use standard **VTK / meshio cyclic node order**; `CellBlock.connectivity` exposes a zero-copy view in `mesh_io`'s internal C++ "prism order" (helper: `mesh_io.to_vtk_order("quad")`).
+
+```python
+import numpy as np
+import mesh_io  # drop-in replacement for `import meshio`
+
+mesh = mesh_io.read("res/heart_coarse.vtu")
+mesh.points                     # (n, 3) float32 / float64 view
+mesh.cells                      # list[CellBlock] (block.type, block.data, block.dim, len(block))
+mesh.cells_dict["tetra"]        # concatenated connectivity in VTK / meshio node order
+mesh.point_data["phi_final"]    # live FieldMap name -> ndarray
+mesh.cell_data                  # live CellDataMap name -> list[ndarray] (meshio layout)
+mesh.cell_data_dict             # dict[name, dict[cell_type, ndarray]]
+
+# Construct and write (supports both meshio write(path, mesh) and write(mesh, path))
+quad = mesh_io.Mesh(
+    [[0, 0], [1, 0], [1, 1], [0, 1]],
+    [("quad", [[0, 1, 2, 3]])],
+    point_data={"u": [0.0, 1.0, 2.0, 3.0]},
+    cell_data={"mat": [[7]]},
+)
+mesh_io.write("quad.vtu", quad, binary=True, compression="zlib")
+```
+
+### Time series (Exodus II & ParaView PVD)
+
+Geometry and topology are stored **once**; each time step carries only its timestamp and varying point/cell/field data. Both one-shot (`read_time_series` / `write_time_series`) and streaming / random-access (`TimeSeriesReader` / `TimeSeriesWriter`, matching `meshio`'s context-manager API) are supported for **Exodus II** (`.exo`, `.e`, `.ex2`, ...) and **ParaView PVD** (`.pvd`):
+
+```python
+with mesh_io.TimeSeriesWriter("sim.exo", compression_level=1) as writer:
+    writer.write_points_cells(points, cells)
+    for t, pd, cd in steps:
+        writer.write_data(t, point_data=pd, cell_data=cd)
+
+with mesh_io.TimeSeriesReader("sim.exo") as reader:
+    points, cells = reader.read_points_cells()
+    for k in range(reader.num_steps):
+        t, pd, cd = reader.read_data(k)
+```
+
+Tests (run directly or with `pytest`):
+- C++: `./nobcpp release run mesh_io_test`
+- Python API: `PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_mesh_io.py`
+- Cross-compatibility against `nschloe/meshio` and VTK: `PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_meshio_compat.py`
+
+## C++ Usage
+
+Formats are **auto-registered lazily** on first `mesh_tools::io::read()`, `write()`, `open_time_series_reader()`, or `open_time_series_writer()`.
+
+```cpp
+#include <mesh_io.hpp>
+
+using namespace mesh_tools;
+
+// Single-mesh read / write
+io::DynamicMesh dyn = io::read("res/heart_coarse.vtu");
+io::write(dyn, "out.vtu", {{"format", "appended"}, {"compress", true}});
+
+// Convert DynamicMesh to strongly typed Mesh<int64_t, double>
+auto mesh = dyn.cast<int64_t, double>();
+
+// Streaming time series (Exodus II or PVD)
+auto writer = io::open_time_series_writer("sim.exo", {{"compression_level", 1}});
+writer->write_mesh(dyn);
+io::TimeStep s0;
+s0.time = 0.0;
+s0.point_data["u"] = io::Field{"u", 1, std::vector<double>(mesh.points.size() / 3, 1.0)};
+writer->write_step(s0);
+writer->close();
+
+auto reader = io::open_time_series_reader("sim.exo");
+io::DynamicMesh base = reader->read_mesh();
+io::apply_time_step(base, reader->read_step(0));
+```
+
+Additional C++ helpers:
+* `mesh_tools::to_vtk_order(ElementType)` / `from_vtk_order(ElementType)` / `needs_vtk_reorder(ElementType)` convert between `mesh_io`'s internal prism node order and VTK / cyclic order.
+* `Mesh::merge_complex()` merges `<name>_real` / `<name>_imag` pairs across `point_data`, all `cell_blocks[b].cell_data`, and `field_data`.
 
 ## Formats
-Goal is to implement as many usefull formats as possible.
-For the beginning we focus on
 
-- [ ] vtu
-  - [x] reading geometry data
-  - [x] reading cell- and point data
-  - [x] ascii mode
-  - [x] appended mode (base64 and raw)
-  - [x] header_type UInt32 and UInt64, zlib compression, LittleEndian and BigEndian
-  - [x] all numeric VTU types (Int8 ... UInt64, Float32, Float64) keep their exact type
-  - [x] FieldData (numeric arrays; String arrays are skipped with a warning)
-  - [x] ASCII nan / inf
-  - [x] `skip_unsupported_cells` option (higher-order, polyhedra, ...) with a warning per type
-  - [x] test corpus in `test_meshes/` (see its README)
-  - [ ] implement all necessary permutations
-  - [x] Decompose POLY_VERTEX, POLY_LINE, TRIANGLE_STRIP, PENTAGONAL_PRISM, HEXAGONAL_PRISM to primitives
-        (children inherit the parent's cell data)
-  - [x] POLYGON (convex or concave) triangulated by ear clipping in the polygon's plane (`polygon.hpp`)
-  - [x] EMPTY_CELL is dropped (info message)
-  - [x] point / cell data checked against the `RangeMin` / `RangeMax` VTK wrote into the test meshes
-
-- [ ] exodus
-- [ ] gmsh
+- [x] **VTU** (`.vtu`)
+  - [x] reading and writing geometry, point, cell, and field data
+  - [x] ascii, inline binary (base64), and appended (base64 / raw)
+  - [x] `header_type` `UInt32` and `UInt64`, zlib compression (VTK/meshio-compatible contiguous base64 payload), LittleEndian and BigEndian
+  - [x] all numeric VTU types (`Int8` ... `UInt64`, `Float32`, `Float64`) keep their exact type; `complex<double>` via `_real`/`_imag`
+  - [x] `skip_unsupported_cells`, composite cell decomposition (`POLY_VERTEX`, `POLY_LINE`, `TRIANGLE_STRIP`, `PENTAGONAL_PRISM`, `HEXAGONAL_PRISM`, concave `POLYGON`)
+  - [x] verified against `nschloe/meshio`, VTK `vtkXMLUnstructuredGridReader`/`Writer`, and the VTK test corpus in `test_meshes/`
+- [x] **Legacy VTK** (`.vtk`)
+  - [x] `UNSTRUCTURED_GRID` and `POLYDATA`, ASCII and BigEndian binary, VTK <= 4.2 and VTK 5.1 (`OFFSETS`/`CONNECTIVITY`)
+  - [x] `SCALARS`, `VECTORS`, `NORMALS`, `TENSORS`, `COLOR_SCALARS`, `FIELD`, complex `_real`/`_imag`
+- [x] **Exodus II** (`.e`, `.exo`, `.ex2`, `.g`, `.gen`, `.exodus`) via Sandia SEACAS Exodus II + NetCDF
+  - [x] single-mesh and multi-step time-series I/O (in-memory `TimeSeries` + streaming / random-access `TimeSeriesReader` / `TimeSeriesWriter`)
+  - [x] all linear element types (`SPHERE`, `BAR2`, `TRI3`, `QUAD4`, `TETRA`, `PYRAMID`, `WEDGE`, `HEX8` + aliases)
+  - [x] nodal variables (`point_data`), per-block element variables with truth table (`cell_data`), global variables (`field_data`), vector grouping/splitting (`X`/`Y`/`Z`, `_0`/`_1`/...), complex `_real`/`_imag`, NetCDF-4 zlib compression
+  - [x] verified against `nschloe/meshio` and VTK `vtkExodusIIReader`
+- [x] **Gmsh** (`.msh`, `gmsh`, `gmsh22`, `gmsh41`)
+  - [x] MSH versions **2.2** and **4.1**, ASCII and binary (with endianness check)
+  - [x] `$PhysicalNames` (`field_data`), `$Entities` (`gmsh:physical` / `gmsh:geometrical`), sparse 1-based node tags, `$NodeData`, `$ElementData`, `skip_unsupported_cells`, complex `_real`/`_imag`
+  - [x] verified against `nschloe/meshio`
+- [x] **ParaView PVD** (`.pvd`)
+  - [x] ParaView `<VTKFile type="Collection">` time-series reader & writer wrapping VTU via `TimeSeriesReader` / `TimeSeriesWriter`
+- [x] **STL** (`.stl`) — ASCII and binary, exact vertex deduplication, `facet_normals`
+- [x] **Wavefront OBJ** (`.obj`) — vertices, triangles, quads, ear-clipped polygons, lines, points

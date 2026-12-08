@@ -20,7 +20,9 @@ void for_visible_runs(const std::vector<BlockRange>& blocks, std::span<const uin
     if (visible.empty() || blocks.empty())
     {
         if (total > 0)
+        {
             draw(0u, total);
+        }
         return;
     }
     uint32_t run_first = 0, run_count = 0;
@@ -31,18 +33,24 @@ void for_visible_runs(const std::vector<BlockRange>& blocks, std::span<const uin
         if (shown && count > 0)
         {
             if (run_count > 0 && run_first + run_count == first)
+            {
                 run_count += count;
+            }
             else
             {
                 if (run_count > 0)
+                {
                     draw(run_first, run_count);
+                }
                 run_first = first;
                 run_count = count;
             }
         }
     }
     if (run_count > 0)
+    {
         draw(run_first, run_count);
+    }
 }
 
 void bind_vertices(VkCommandBuffer cb, const Buffer& buffer)
@@ -77,7 +85,9 @@ GpuMesh::GpuMesh(const VulkanContext& ctx, const MeshGeometry& g)
 void GpuMesh::set_scalars(const VulkanContext& ctx, std::span<const float> scalars)
 {
     if (scalars.size() * sizeof(float) != m_surface_scalars.size())
-        return;      // one scalar per surface vertex expected
+    {
+        return; // one scalar per surface vertex expected
+    }
     ctx.wait_idle(); // the old buffer may still be used by frames in flight
     m_surface_scalars = Buffer::create_device_local(ctx, scalars, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 }
@@ -85,7 +95,9 @@ void GpuMesh::set_scalars(const VulkanContext& ctx, std::span<const float> scala
 void GpuMesh::draw_surface_with(VkCommandBuffer cb, const Buffer& per_vertex, std::span<const uint8_t> visible) const
 {
     if (m_index_count == 0 || !per_vertex.valid())
+    {
         return;
+    }
     const VkBuffer vbs[2] = {m_surface_vertices.handle(), per_vertex.handle()};
     const VkDeviceSize offsets[2] = {0, 0};
     vkCmdBindVertexBuffers(cb, 0, 2, vbs, offsets);
@@ -108,7 +120,9 @@ void GpuMesh::draw_surface_ids(VkCommandBuffer cb, std::span<const uint8_t> visi
 void GpuMesh::draw_surface_range(VkCommandBuffer cb, uint32_t first_index, uint32_t index_count) const
 {
     if (index_count == 0 || first_index + index_count > m_index_count)
+    {
         return;
+    }
     bind_vertices(cb, m_surface_vertices);
     vkCmdBindIndexBuffer(cb, m_surface_indices.handle(), 0, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cb, index_count, 1, first_index, 0, 0);
@@ -117,7 +131,9 @@ void GpuMesh::draw_surface_range(VkCommandBuffer cb, uint32_t first_index, uint3
 void GpuMesh::draw_edges(VkCommandBuffer cb, std::span<const uint8_t> visible) const
 {
     if (m_edge_vertex_count == 0)
+    {
         return;
+    }
     bind_vertices(cb, m_edge_vertices);
     for_visible_runs(
         m_blocks, visible, m_edge_vertex_count,
@@ -128,7 +144,9 @@ void GpuMesh::draw_edges(VkCommandBuffer cb, std::span<const uint8_t> visible) c
 void GpuMesh::draw_nodes(VkCommandBuffer cb, std::span<const uint8_t> visible) const
 {
     if (m_node_vertex_count == 0)
+    {
         return;
+    }
     bind_vertices(cb, m_node_vertices);
     for_visible_runs(
         m_blocks, visible, m_node_vertex_count,

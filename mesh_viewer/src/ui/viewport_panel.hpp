@@ -6,7 +6,9 @@
 
 #include <Eigen/Dense>
 
+#include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -24,6 +26,7 @@ struct ViewportPanelState
     std::vector<JobProgress::Snapshot> jobs; // shown as progress bars
     const Scene* scene = nullptr;            // for the color legends
     SceneObject* active = nullptr;           // object the coloring toolbar acts on (may be null)
+    SceneObject* time_object = nullptr;      // object the timeline transport bar acts on (may be null)
     const IdLabelResult* labels = nullptr;   // id labels of the lens (computed from the last hover)
 };
 
@@ -43,8 +46,8 @@ struct ViewportPanelResult
     std::optional<Eigen::Vector2f> hover;
     Eigen::Vector2f view_size = Eigen::Vector2f::Zero();
     Eigen::Vector2f view_origin = Eigen::Vector2f::Zero(); // top left in ImGui screen coordinates
-    bool pin = false;                                      // P: pin an id lens at the mouse
-    bool clear_pins = false;                               // Shift+P: remove the pinned id lenses
+    // Time step change requested from the timeline bar or keyboard shortcuts.
+    std::optional<std::pair<ObjectId, size_t>> set_time_step;
 };
 
 // The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,

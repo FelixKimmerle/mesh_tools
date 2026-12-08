@@ -18,24 +18,36 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
     MenuActions actions;
 
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal))
+    {
         actions.open_file = true;
+    }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal))
+    {
         actions.toggle_explode = true;
+    }
 
     if (ImGui::BeginMainMenuBar())
     {
         if (ImGui::BeginMenu("File"))
         {
             if (ImGui::MenuItem("Open...", "Ctrl+O"))
+            {
                 actions.open_file = true;
+            }
             if (ImGui::MenuItem("Add UV sphere"))
+            {
                 actions.add_uv_sphere = true;
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Close all"))
+            {
                 actions.close_all = true;
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Exit", "Alt+F4"))
+            {
                 actions.exit = true;
+            }
             ImGui::EndMenu();
         }
         ImGui::Separator(); // vertical divider in the menu bar
@@ -43,7 +55,9 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
         if (ImGui::BeginMenu("View"))
         {
             if (ImGui::MenuItem("Fit view", "F"))
+            {
                 actions.fit_view = true;
+            }
             if (ImGui::BeginMenu("Camera"))
             {
                 struct Item
@@ -58,8 +72,12 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
                     {"Look along +Z", nullptr, ViewPreset::PosZ}, {"Look along -Z", nullptr, ViewPreset::NegZ},
                     {"Isometric", "T", ViewPreset::Isometric}};
                 for (const auto& item : items)
+                {
                     if (ImGui::MenuItem(item.label, item.shortcut))
+                    {
                         actions.view_preset = item.preset;
+                    }
+                }
                 ImGui::Separator();
                 ImGui::TextDisabled("Right drag: rotate   Middle drag: pan   Wheel: zoom");
                 ImGui::TextDisabled("Axis gizmo (top right): click an axis to look along it");
@@ -67,7 +85,9 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Exploded view", "Ctrl+Space", explode_enabled))
+            {
                 actions.toggle_explode = true;
+            }
             ImGui::EndMenu();
         }
         ImGui::Separator();
@@ -89,7 +109,9 @@ void MeshFileDialog::open()
     // e.g. "Mesh files{.vtu,.vtk},.vtu,.vtk"
     std::string list;
     for (const auto& ext : readable_extensions())
+    {
         list += (list.empty() ? "." : ",.") + ext;
+    }
     const std::string filters = "Mesh files{" + list + "}," + list;
 
     IGFD::FileDialogConfig config;

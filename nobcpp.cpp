@@ -6,76 +6,35 @@
 //     ./nobcpp tree                           what gets built
 #include "nobcpp.hpp"
 
+#include "mesh_common/mesh_common_build.hpp"
+#include "mesh_io/mesh_io_build.hpp"
+
 int main(int argc, char** argv)
 {
-    nob::rebuild_self(__FILE__, argc, argv, {"nobcpp.hpp"});
+    nob::rebuild_self(__FILE__, argc, argv,
+                      {"nobcpp.hpp", "mesh_common/mesh_common_build.hpp", "mesh_io/mesh_io_build.hpp"});
 
     nob::Build b(argc, argv);
     b.build_dir = "build/nob"; // build/ itself belongs to CMake
     b.flags.std = 23;
     b.flags.defines = {"_USE_MATH_DEFINES",
                        "PROJECT_ROOT_DIR=\"" + std::filesystem::current_path().generic_string() + "\""};
-    const bool gcc_like = !b.toolchain().msvc_like();
 
     // ---------------------------------------------------------------- mesh_common
-    auto common = b.static_lib("mesh_common", "mesh_common/src/core");
-    if (!nob::target_windows)
-    {
-        common->link_lib("pthread");
-    }
-    b.executable("mesh_common_test", "mesh_common/src/test")->link(common);
+    auto common = mesh_tools_build::add_mesh_common(b.scope("mesh_common"), /*with_tests=*/true);
 
     // ---------------------------------------------------------------- mesh_io
-    // zlib 1.3.1 installs no CMake package, CMake's FindZLIB finds it in the install dir
-    auto zlib = b.cmake(b.fetch("zlib", {.git = "https://github.com/madler/zlib", .ref = "v1.3.1"}),
-                        {.targets = {"ZLIB::ZLIB"},
-                         .package = "ZLIB",
-                         .probe_variables = {"ZLIB_USE_STATIC_LIBS=ON"},
-                         .build_type = "Release"});
-
-    auto io = b.static_lib("mesh_io_core", "mesh_io/src/core");
-    io->link(zlib).link(common);
-    b.executable("mesh_io_test", "mesh_io/src/test")->link(io);
-
-    // Python module: what nanobind_add_module() does, a static libnanobind and a shared
-    // module named like Python wants it (mesh_io.cpython-314-x86_64-linux-gnu.so)
-    auto python = nob::run_capture(
-        {"python3", "-c",
-         "import sysconfig; print(sysconfig.get_paths()['include']); print(sysconfig.get_config_var('EXT_SUFFIX'))"});
-    if (python.exit_code == 0 && gcc_like)
-    {
-        auto lines = nob::split(python.output, '\n');
-        auto nanobind_src =
-            b.fetch("nanobind", {.git = "https://github.com/wjakob/nanobind", .ref = "v2.5.0", .submodules = true});
-        auto nanobind = b.static_lib("nanobind");
-        // the same files as nanobind's CMake build (nb_combined.cpp is outdated)
-        for (const auto& f : nob::find_files(*nanobind_src / "src", {".cpp"}, false))
-        {
-            if (f.filename() != "nb_combined.cpp")
-                nanobind->add_source(f);
-        }
-        nanobind->system_include_dir(*nanobind_src / "include")
-            .system_include_dir(*nanobind_src / "ext/robin_map/include")
-            .system_include_dir(lines.at(0));
-        nanobind->flags.opt = nob::Opt::Os; // like nanobind's own build, it's big
-        nanobind->flags.warnings = nob::Warnings::Off;
-        nanobind->flags.compile_flags = {"-fvisibility=hidden", "-fno-strict-aliasing"};
-
-        auto module = b.shared_lib("mesh_io", "mesh_io/src/python");
-        module->output_name = "mesh_io" + lines.at(1);
-        module->flags.compile_flags = {"-fvisibility=hidden"};
-        module->link(nanobind).link(io);
-    }
+    auto io_targets =
+        mesh_tools_build::add_mesh_io(b.scope("mesh_io"), common, {.with_tests = true, .with_python = true});
+    auto io = io_targets.core;
+    auto zlib = io_targets.zlib;
 
     // ---------------------------------------------------------------- mesh_proc
     auto eigen_src = b.fetch("eigen", {.url = "https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz"});
     auto eigen = b.header_lib("eigen", eigen_src->dir(), /*system=*/true);
 
     auto proc = b.static_lib("mesh_proc");
-    for (const auto& f : nob::find_files("mesh_proc/src/core", {".cpp"}))
-    {
-        proc->add_source(f);
-    }
+    proc->add_sources("mesh_proc/src/core");
     proc->include_dir("mesh_proc/src").link(io).link(eigen);
     b.executable("mesh_proc_test", "mesh_proc/src/test")->link(proc);
 
@@ -98,8 +57,10 @@ int main(int argc, char** argv)
     {
         imgui->add_source(*imgui_src / f);
     }
-    for (const char* f : {"implot.cpp", "implot_items.cpp", "implot_demo.cpp"})
+    for (const char* f : {"implot.cpp", "implot_items.cpp"})
+    {
         imgui->add_source(*implot_src / f);
+    }
     imgui->add_source(*filedialog_src / "ImGuiFileDialog.cpp")
         .system_include_dir(imgui_src->dir())
         .system_include_dir(*imgui_src / "backends")

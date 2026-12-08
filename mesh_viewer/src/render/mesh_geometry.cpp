@@ -20,7 +20,9 @@ template <typename T> void sort_by_block(std::vector<T>& items)
 {
     auto by_block = [](const T& a, const T& b) { return a.cell.block < b.cell.block; };
     if (!std::is_sorted(items.begin(), items.end(), by_block))
+    {
         std::stable_sort(items.begin(), items.end(), by_block);
+    }
 }
 
 // Calls fn(block, first, end) for every run [first, end) of items 0 .. count-1 that
@@ -32,7 +34,9 @@ template <typename BlockOf, typename Fn> void for_each_block_run(size_t count, B
         const uint32_t block = block_of(first);
         size_t end = first;
         while (end < count && block_of(end) == block)
+        {
             ++end;
+        }
         fn(block, first, end);
         first = end;
     }
@@ -55,12 +59,16 @@ MeshGeometry build_mesh_geometry(const Mesh64& mesh, TopologyMode mode, const Ei
         return a.cell.block != b.cell.block ? a.cell.block < b.cell.block : a.cell.cell < b.cell.cell;
     };
     if (!std::is_sorted(topo.faces.begin(), topo.faces.end(), by_cell))
+    {
         std::stable_sort(topo.faces.begin(), topo.faces.end(), by_cell);
+    }
     sort_by_block(topo.edges);
     sort_by_block(topo.nodes);
 
     if (num_points(mesh) > std::numeric_limits<uint32_t>::max())
+    {
         throw std::runtime_error("Mesh too large for 32-bit node ids.");
+    }
 
     auto to_float = [&](const Eigen::Vector3d& p) {
         const Eigen::Vector3d r = p - origin;
@@ -83,7 +91,9 @@ MeshGeometry build_mesh_geometry(const Mesh64& mesh, TopologyMode mode, const Ei
     }
     if (vertex_offset.back() > std::numeric_limits<uint32_t>::max() ||
         index_offset.back() > std::numeric_limits<uint32_t>::max())
+    {
         throw std::runtime_error("Mesh too large for 32-bit indices.");
+    }
 
     g.surface_vertices.resize(vertex_offset.back());
     g.surface_vertex_face.resize(vertex_offset.back());
@@ -123,8 +133,12 @@ MeshGeometry build_mesh_geometry(const Mesh64& mesh, TopologyMode mode, const Ei
             const LocalTriangulation tris = triangulate_face(mesh, face);
             uint32_t* out = g.surface_indices.data() + index_offset[f];
             for (uint8_t t = 0; t < tris.count; ++t)
+            {
                 for (uint8_t k : tris.triangles[t])
+                {
                     *out++ = base + k;
+                }
+            }
         },
         1024);
 
@@ -185,9 +199,13 @@ MeshGeometry build_mesh_geometry(const Mesh64& mesh, TopologyMode mode, const Ei
     });
     double edge_sum = 0.0;
     for (double s : partial)
+    {
         edge_sum += s;
+    }
     if (num_edges > 0)
+    {
         g.edge_length = static_cast<float>(edge_sum / double(num_edges));
+    }
 
     report(progress, "Done", 1.0f);
     return g;
@@ -199,22 +217,34 @@ std::shared_ptr<const SurfaceBvh> build_surface_bvh(const MeshGeometry& g)
     // Groups: runs of faces of the same cell (faces are sorted by cell).
     std::vector<uint32_t> group_first_face;
     for (size_t f = 0; f < g.face_cells.size(); ++f)
+    {
         if (f == 0 || !(g.face_cells[f] == g.face_cells[f - 1]))
+        {
             group_first_face.push_back(static_cast<uint32_t>(f));
+        }
+    }
     const size_t groups = group_first_face.size();
     result->group_first_triangle.resize(groups + 1);
     for (size_t k = 0; k < groups; ++k)
+    {
         result->group_first_triangle[k] = g.face_first_index[group_first_face[k]] / 3;
+    }
     result->group_first_triangle[groups] = static_cast<uint32_t>(g.surface_indices.size() / 3);
 
     auto vec = [](const std::array<float, 3>& a) { return Eigen::Vector3f(a[0], a[1], a[2]); };
     std::vector<spatial::Aabb> boxes(groups);
     parallel::for_each_index(groups, [&](size_t k) {
         for (uint32_t t = result->group_first_triangle[k]; t < result->group_first_triangle[k + 1]; ++t)
+        {
             for (int v = 0; v < 3; ++v)
+            {
                 boxes[k].extend(vec(g.surface_vertices[g.surface_indices[3 * t + v]].position));
+            }
+        }
         if (result->group_first_triangle[k] < result->group_first_triangle[k + 1]) // shrink target
+        {
             boxes[k].extend(vec(g.surface_vertices[g.surface_indices[3 * result->group_first_triangle[k]]].center));
+        }
     });
     result->bvh = spatial::Bvh(boxes);
     return result;
@@ -229,19 +259,24 @@ std::vector<uint32_t> MeshGeometry::compute_face_ids(const MeshTopology& topolog
             const CellRef cell = face_cells[f];
             const uint32_t element = topology.element_id(cell);
             if (element >= topology.num_elements())
+            {
                 return;
+            }
             const auto [first, end] = face_vertices(f);
             std::array<int64_t, max_face_nodes> nodes{};
             size_t n = 0;
             for (uint32_t v = first; v < end && n < nodes.size(); ++v)
+            {
                 nodes[n++] = surface_vertex_node[v];
+            }
             if (const auto face = topology.find_face(element, std::span(nodes.data(), n)))
+            {
                 result[f] = *face;
+            }
         },
         4096);
     return result;
 }
-
 
 uint32_t MeshGeometry::topology_face(uint32_t face, const MeshTopology&, const std::vector<uint32_t>* face_ids) const
 {
@@ -273,11 +308,15 @@ std::optional<FaceGeometry::Hit> MeshGeometry::closest_hit(const spatial::Ray& r
                                                            std::span<const uint8_t> visible_blocks) const
 {
     if (!bvh)
+    {
         return std::nullopt;
+    }
     auto test = [&](uint32_t triangle, const spatial::Ray& r) -> std::optional<float> {
         const uint32_t i0 = surface_indices[3 * triangle];
         if (!block_shown(visible_blocks, face_cells[surface_vertex_face[i0]].block))
+        {
             return std::nullopt;
+        }
         // The exploded-view shrink, exactly like the vertex shader.
         const Eigen::Vector3f c = to_vec(surface_vertices[i0].center);
         auto vertex = [&](int k) {
@@ -289,18 +328,24 @@ std::optional<FaceGeometry::Hit> MeshGeometry::closest_hit(const spatial::Ray& r
     };
     const auto hit = bvh->closest_hit(ray, test);
     if (!hit)
+    {
         return std::nullopt;
+    }
     return Hit{surface_vertex_face[surface_indices[3 * hit->triangle]], hit->t};
 }
 
 bool MeshGeometry::query_cells(const spatial::Aabb& box, const std::function<bool(uint32_t, uint32_t)>& visit) const
 {
     if (!bvh)
+    {
         return true;
+    }
     return bvh->bvh.query(box, [&](uint32_t group) {
         const uint32_t t0 = bvh->group_first_triangle[group], t1 = bvh->group_first_triangle[group + 1];
         if (t0 >= t1)
+        {
             return true;
+        }
         const uint32_t first = surface_vertex_face[surface_indices[3 * t0]];
         const uint32_t last = surface_vertex_face[surface_indices[3 * (t1 - 1)]];
         return visit(first, last + 1);

@@ -55,20 +55,30 @@ bool Scene::contains(ObjectId id) const
 std::string Scene::name_of(ObjectId id) const
 {
     if (const auto* o = find(id))
+    {
         return o->name;
+    }
     if (const auto* g = find_glyphs(id))
+    {
         return g->name;
+    }
     if (const auto* f = find_filter(id))
+    {
         return f->name;
+    }
     return "?";
 }
 
 uint64_t Scene::version_of(ObjectId id) const
 {
     if (const auto* o = find(id))
+    {
         return o->version;
+    }
     if (const auto* g = find_glyphs(id))
+    {
         return g->version;
+    }
     return 0;
 }
 
@@ -81,19 +91,29 @@ std::vector<ObjectId> Scene::dependents(ObjectId id) const
         const ObjectId x = todo.front();
         todo.pop_front();
         if (std::find(result.begin(), result.end(), x) != result.end())
+        {
             continue;
+        }
         result.push_back(x);
         if (const FilterNode* f = find_filter(x))
         {
             for (ObjectId out : f->outputs)
+            {
                 if (out)
+                {
                     todo.push_back(out);
+                }
+            }
         }
         else
         {
             for (const auto& f : m_filters)
+            {
                 if (std::find(f->inputs.begin(), f->inputs.end(), x) != f->inputs.end())
+                {
                     todo.push_back(f->id);
+                }
+            }
         }
     }
     return result;
@@ -131,8 +151,12 @@ std::vector<InputData> Scene::filter_inputs(const FilterNode& node) const
 {
     std::vector<InputData> inputs;
     for (ObjectId id : node.inputs)
+    {
         if (auto in = input_data(id))
+        {
             inputs.push_back(std::move(*in));
+        }
+    }
     return inputs;
 }
 
@@ -140,11 +164,19 @@ std::vector<ObjectId> Scene::data_objects(DataKind kind) const
 {
     std::vector<ObjectId> ids;
     if (kind == DataKind::Mesh)
+    {
         for (const auto& o : m_objects)
+        {
             ids.push_back(o->id);
+        }
+    }
     else
+    {
         for (const auto& g : m_glyphs)
+        {
             ids.push_back(g->id);
+        }
+    }
     return ids;
 }
 
@@ -161,13 +193,19 @@ ObjectId Scene::add_filter(std::string_view type, ObjectId input)
     node->filter = t->create();
     int number = 1;
     for (const auto& f : m_filters)
+    {
         if (std::string_view(f->filter->type_name()) == type)
+        {
             ++number;
+        }
+    }
     node->name = std::format("{} {}", t->name, number);
     node->inputs.assign(node->filter->input_ports().size(), 0);
     node->outputs.assign(node->filter->output_ports().size(), 0);
     if (!node->inputs.empty())
+    {
         node->inputs[0] = input;
+    }
     node->filter->init_parameters(filter_inputs(*node));
     viewer_log.info("{}: added on {}", node->name, name_of(input));
     m_filters.push_back(std::move(node));
@@ -178,7 +216,9 @@ bool Scene::connect(ObjectId filter, size_t port, ObjectId data)
 {
     FilterNode* node = find_filter(filter);
     if (!node || port >= node->inputs.size())
+    {
         return false;
+    }
     const auto downstream = dependents(filter);
     if (std::find(downstream.begin(), downstream.end(), data) != downstream.end())
     {
@@ -195,21 +235,29 @@ void Scene::rename_filter(ObjectId filter, std::string name)
 {
     FilterNode* node = find_filter(filter);
     if (!node || name.empty())
+    {
         return;
+    }
     node->name = std::move(name);
     for (size_t i = 0; i < node->outputs.size(); ++i)
     {
         if (SceneObject* o = find(node->outputs[i]))
+        {
             o->name = output_name(*node, i);
+        }
         if (GlyphObject* g = find_glyphs(node->outputs[i]))
+        {
             g->name = output_name(*node, i);
+        }
     }
 }
 
 void Scene::touch(ObjectId filter)
 {
     if (FilterNode* node = find_filter(filter))
+    {
         ++node->params_version;
+    }
 }
 
 void Scene::update_filters()
@@ -234,7 +282,9 @@ void Scene::update_filters()
             node.progress.reset();
         }
         if (node.running())
+        {
             continue;
+        }
 
         // (Re-)run when parameters or inputs changed since the last run.
         std::vector<uint64_t> versions;
@@ -251,14 +301,20 @@ void Scene::update_filters()
             const GlyphObject* g = find_glyphs(id);
             const ObjectId producer = o ? o->producer : (g ? g->producer : 0);
             if (const FilterNode* up = find_filter(producer); up && up->running())
+            {
                 inputs_ready = false;
+            }
         }
         if (node.params_version == node.ran_params_version && versions == node.ran_input_versions)
+        {
             continue;
+        }
         if (!inputs_ready)
         {
             if (std::find(versions.begin(), versions.end(), 0u) != versions.end())
+            {
                 node.error = "Input missing: connect a data object in the Properties panel.";
+            }
             continue;
         }
         node.ran_params_version = node.params_version;
@@ -267,7 +323,9 @@ void Scene::update_filters()
         const std::vector<InputData> inputs = filter_inputs(node);
         node.error = node.filter->check(inputs);
         if (!node.error.empty())
+        {
             continue;
+        }
         node.progress = std::make_shared<JobProgress>(node.name);
         node.job = std::async(
             std::launch::async, [job = node.filter->make_job(inputs), progress = node.progress, name = node.name] {
@@ -297,14 +355,20 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
                 obj.model = out.model;
                 node.outputs[i] = obj.id;
                 if (out.hides_input)
+                {
                     for (ObjectId in : node.inputs)
+                    {
                         if (SceneObject* input = find(in))
                         {
                             input->visible = false;
                             obj.color = input->color; // same look as the input it replaces
                             if (obj.color.active())
+                            {
                                 obj.set_color_by(obj.color.association, obj.color.field, obj.color.component);
+                            }
                         }
+                    }
+                }
                 continue;
             }
             // Re-run: new data under the same id, keeping the display state.
@@ -316,18 +380,29 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
             obj->visible = old->visible;
             obj->model = out.model;
             if (old->block_visible.size() == obj->block_visible.size())
+            {
                 obj->block_visible = old->block_visible;
+            }
             obj->color = old->color;
             if (obj->color.active())
             {
                 if (find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
+                {
                     obj->set_solid_coloring(false);
+                }
                 else
+                {
                     obj->color.range = data_range(*obj->mesh, obj->color);
+                }
             }
             for (auto& slot : m_objects)
+            {
                 if (slot->id == obj->id)
+                {
                     slot = std::move(obj);
+                    break;
+                }
+            }
         }
         else if (out.kind == DataKind::Glyphs && out.glyphs)
         {
@@ -343,7 +418,9 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
                 g = m_glyphs.back().get();
             }
             else
+            {
                 m_ctx.wait_idle(); // the old instance buffer may be in use
+            }
             g->name = output_name(node, i);
             g->data = std::move(out.glyphs);
             g->origin = out.origin;
@@ -365,12 +442,16 @@ std::vector<GlyphDrawItem> Scene::glyph_draw_items() const
     for (const auto& g : m_glyphs)
     {
         if (!g->visible || !g->gpu || !g->data || g->gpu->count() == 0)
+        {
             continue;
+        }
         const GlyphStyle& s = g->style;
         // Automatic size: the longest glyph spans about one glyph spacing, so they don't overlap.
         float spacing = g->data->spacing;
         if (!(spacing > 0.0f))
+        {
             spacing = 1.0f;
+        }
         GlyphDrawItem item;
         item.glyphs = g->gpu.get();
         item.model = g->model;

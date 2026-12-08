@@ -36,11 +36,15 @@ struct EntityLayout
         {
             const auto& block = mesh.cell_blocks[b];
             if (!is_supported(block.element_type))
+            {
                 continue;
+            }
             const size_t k = per_cell(block);
             const size_t n = num_cells(block);
             if (k == 0 || n == 0)
+            {
                 continue;
+            }
             ranges.push_back({b, total, k, n});
             total += k * n;
         }
@@ -57,7 +61,9 @@ struct EntityLayout
         // Few blocks: a linear scan beats a binary search.
         size_t r = 0;
         while (r + 1 < ranges.size() && ranges[r + 1].first <= i)
+        {
             ++r;
+        }
         const size_t off = i - ranges[r].first;
         return {ranges[r].block, off / ranges[r].per_cell, static_cast<uint32_t>(off % ranges[r].per_cell)};
     }
@@ -75,7 +81,9 @@ struct Buckets
 template <typename BucketOf> Buckets bucket_by_node(size_t num_items, size_t num_nodes, BucketOf&& bucket_of)
 {
     if (num_items > std::numeric_limits<uint32_t>::max())
+    {
         throw std::runtime_error("Mesh too large: more than 2^32 faces / edges.");
+    }
     Buckets b;
     b.offsets.assign(num_nodes + 1, 0);
     std::vector<uint32_t> key(num_items);
@@ -84,13 +92,17 @@ template <typename BucketOf> Buckets bucket_by_node(size_t num_items, size_t num
         std::atomic_ref<uint32_t>(b.offsets[key[i] + 1]).fetch_add(1, std::memory_order_relaxed);
     });
     for (size_t n = 0; n < num_nodes; ++n)
+    {
         b.offsets[n + 1] += b.offsets[n];
+    }
 
     // Serial scatter keeps items ascending within a bucket (it is a cheap, linear pass).
     std::vector<uint32_t> cursor(b.offsets.begin(), b.offsets.end() - 1);
     b.items.resize(num_items);
     for (size_t i = 0; i < num_items; ++i)
+    {
         b.items[cursor[key[i]]++] = static_cast<uint32_t>(i);
+    }
     return b;
 }
 
@@ -104,17 +116,25 @@ template <typename T, typename Make> std::vector<T> compact(const std::vector<ui
     const size_t chunks = parallel::for_chunks(n, [&](size_t begin, size_t end, size_t c) {
         size_t k = 0;
         for (size_t i = begin; i < end; ++i)
+        {
             k += selected[i] != 0;
+        }
         counts[c + 1] = k;
     });
     for (size_t c = 0; c < chunks; ++c)
+    {
         counts[c + 1] += counts[c];
+    }
     std::vector<T> out(counts[chunks]);
     parallel::for_chunks(n, [&](size_t begin, size_t end, size_t c) {
         size_t k = counts[c];
         for (size_t i = begin; i < end; ++i)
+        {
             if (selected[i])
+            {
                 out[k++] = make(i);
+            }
+        }
     });
     return out;
 }

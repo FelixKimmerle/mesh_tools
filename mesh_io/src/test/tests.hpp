@@ -16,4 +16,10 @@ inline std::string test_output_path(const std::string& name)
 
 // Runs all VTU data I/O tests; returns the number of failed checks.
 int run_vtu_tests();
+// Runs all Exodus II & TimeSeries I/O tests; returns the number of failed checks.
+int run_exodus_tests();
+// Runs all Gmsh (.msh v2.2 / v4.1) I/O tests; returns the number of failed checks.
+int run_gmsh_tests();
+// Runs Legacy VTK, STL, OBJ, and PVD I/O tests; returns the number of failed checks.
+int run_extra_format_tests();
 } // namespace mesh_tools::test

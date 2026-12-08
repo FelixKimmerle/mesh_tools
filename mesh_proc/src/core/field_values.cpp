@@ -18,9 +18,13 @@ void ValueRange::add(double v)
         return;
     }
     if (v < min)
+    {
         min = v;
+    }
     if (v > max)
+    {
         max = v;
+    }
 }
 
 void ValueRange::merge(const ValueRange& other)
@@ -70,7 +74,9 @@ template <typename T> double to_real(const T& v, ComplexPart part)
         return std::abs(v);
     }
     else
+    {
         return static_cast<double>(v);
+    }
 }
 
 // Calls fn(values, n) with the typed value vector and the component count.
@@ -95,12 +101,18 @@ double field_value(const Field& field, size_t tuple, int component, ComplexPart 
 {
     return visit_values(field, [&](const auto& values, size_t n) -> double {
         if (n == 0 || (tuple + 1) * n > values.size() || component >= int(n))
+        {
             return std::numeric_limits<double>::quiet_NaN();
+        }
         const auto* t = values.data() + tuple * n;
         if (component >= 0)
+        {
             return to_real(t[component], part);
+        }
         if (n == 1)
+        {
             return to_real(t[0], part); // a scalar is its own "magnitude" (keeps the sign)
+        }
         double sq = 0.0;
         for (size_t c = 0; c < n; ++c)
         {
@@ -116,16 +128,22 @@ ValueRange field_range(const Field& field, int component, ComplexPart part)
     ValueRange r;
     const size_t n = num_tuples(field);
     for (size_t t = 0; t < n; ++t)
+    {
         r.add(field_value(field, t, component, part));
+    }
     return r;
 }
 
 void FieldRanges::merge(const FieldRanges& other)
 {
     if (components.size() < other.components.size())
+    {
         components.resize(other.components.size());
+    }
     for (size_t c = 0; c < other.components.size(); ++c)
+    {
         components[c].merge(other.components[c]);
+    }
     magnitude.merge(other.magnitude);
 }
 
@@ -135,7 +153,9 @@ FieldRanges compute_ranges(const Field& field)
     r.components.resize(field.num_components);
     visit_values(field, [&](const auto& values, size_t n) {
         if (n == 0)
+        {
             return 0;
+        }
         for (size_t t = 0; (t + 1) * n <= values.size(); ++t)
         {
             double sq = 0.0;
@@ -150,7 +170,9 @@ FieldRanges compute_ranges(const Field& field)
         return 0;
     });
     if (field.num_components == 1)
+    {
         r.magnitude = r.components[0];
+    }
     return r;
 }
 

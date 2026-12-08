@@ -43,8 +43,12 @@ struct MeshInfo
     const FieldInfo* find_field(bool point_data, const std::string& name) const
     {
         for (const auto& f : point_data ? point_fields : cell_fields)
+        {
             if (f.name == name)
+            {
                 return &f;
+            }
+        }
         return nullptr;
     }
     proc::Aabb bounds;
@@ -53,5 +57,9 @@ struct MeshInfo
 // Summary of a mesh: sizes, blocks, data arrays with their ranges, bounds.
 // Reads every value once (ranges), so run it on a worker thread for big meshes.
 MeshInfo describe_mesh(const proc::Mesh64& mesh);
+
+// Refreshes only the field summaries (point_fields, cell_fields, per-block cell_fields,
+// field_data) without recomputing bounds or block topology metadata (for time-step switches).
+void update_mesh_fields_info(MeshInfo& info, const proc::Mesh64& mesh);
 
 } // namespace mesh_tools::viewer

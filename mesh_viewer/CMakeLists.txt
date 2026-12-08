@@ -58,7 +58,6 @@ add_library(imgui STATIC
     ${imguifiledialog_SOURCE_DIR}/ImGuiFileDialog.cpp
     ${implot_SOURCE_DIR}/implot.cpp
     ${implot_SOURCE_DIR}/implot_items.cpp
-    ${implot_SOURCE_DIR}/implot_demo.cpp
 )
 
 # ImPlot instantiates every plot function for 10 numeric types by default (implot_items.cpp

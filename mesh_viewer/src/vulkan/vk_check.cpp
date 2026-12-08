@@ -54,7 +54,9 @@ const char* vk_result_name(VkResult result)
 void vk_check(VkResult result, const char* expression, const char* file, int line)
 {
     if (result >= 0)
+    {
         return;
+    }
     throw std::runtime_error(std::format("Vulkan error {} ({}) in '{}' at {}:{}", vk_result_name(result), int(result),
                                          expression, file, line));
 }
@@ -62,7 +64,9 @@ void vk_check(VkResult result, const char* expression, const char* file, int lin
 void check_vk_result(VkResult result)
 {
     if (result == VK_SUCCESS)
+    {
         return;
+    }
     if (result < 0)
     {
         vulkan_log.error("VkResult = {} ({})", int(result), vk_result_name(result));

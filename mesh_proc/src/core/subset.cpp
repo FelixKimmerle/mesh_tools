@@ -20,13 +20,17 @@ Mesh64 extract_cells(const Mesh64& mesh, std::span<const CellRef> cells)
     for (const CellRef& c : cells)
     {
         if (c.block >= mesh.cell_blocks.size() || c.cell >= num_cells(mesh.cell_blocks[c.block]))
+        {
             throw std::out_of_range("extract_cells: cell reference out of range");
+        }
         auto& conn = sub.cell_blocks[c.block].connectivity;
         for (int64_t node : cell_nodes(mesh.cell_blocks[c.block], c.cell))
         {
             const auto [it, inserted] = new_id.try_emplace(node, static_cast<int64_t>(sub.points.size() / 3));
             if (inserted)
+            {
                 sub.points.insert(sub.points.end(), mesh.points.begin() + 3 * node, mesh.points.begin() + 3 * node + 3);
+            }
             conn.push_back(it->second);
         }
     }

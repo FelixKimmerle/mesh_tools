@@ -89,7 +89,9 @@ void test_element_boundary()
     // Facet types of a wedge: 2 triangles and 3 quads; quads are valid quads in prism order.
     size_t tris = 0, quads = 0;
     for (const auto& f : facets(Wedge))
+    {
         (f.type == Triangle ? tris : quads) += 1;
+    }
     check(tris == 2 && quads == 3, "wedge facets: 2 triangles + 3 quads");
     for (const auto& f : facets(Hex))
     {
@@ -107,27 +109,51 @@ Mesh64 hex_grid(int n)
 {
     Mesh64 m;
     for (int k = 0; k <= n; ++k)
+    {
         for (int j = 0; j <= n; ++j)
+        {
             for (int i = 0; i <= n; ++i)
+            {
                 m.points.insert(m.points.end(), {double(i), double(j), double(k)});
+            }
+        }
+    }
     auto id = [&](int i, int j, int k) { return int64_t(i + (n + 1) * (j + (n + 1) * k)); };
     Mesh64::CellBlock hexes{"hexes", elements::Hex, {}, {}};
     for (int k = 0; k < n; ++k)
+    {
         for (int j = 0; j < n; ++j)
+        {
             for (int i = 0; i < n; ++i)
+            {
                 for (int dk = 0; dk < 2; ++dk)
+                {
                     for (int dj = 0; dj < 2; ++dj)
+                    {
                         for (int di = 0; di < 2; ++di)
+                        {
                             hexes.connectivity.push_back(id(i + di, j + dj, k + dk)); // prism order
+                        }
+                    }
+                }
+            }
+        }
+    }
     // A boundary-condition surface: the quads of the bottom (z = 0), and lines along x = 0, y = 0.
     Mesh64::CellBlock bottom{"bottom", elements::Quad, {}, {}};
     for (int j = 0; j < n; ++j)
+    {
         for (int i = 0; i < n; ++i)
+        {
             bottom.connectivity.insert(bottom.connectivity.end(),
                                        {id(i, j, 0), id(i + 1, j, 0), id(i, j + 1, 0), id(i + 1, j + 1, 0)});
+        }
+    }
     Mesh64::CellBlock lines{"axis", elements::Line, {}, {}};
     for (int i = 0; i < n; ++i)
+    {
         lines.connectivity.insert(lines.connectivity.end(), {id(i, 0, 0), id(i + 1, 0, 0)});
+    }
     Mesh64::CellBlock vertex{"corner", elements::Point, {0}, {}};
     m.cell_blocks = {hexes, bottom, lines, vertex};
     return m;
@@ -154,7 +180,9 @@ void test_topology_counts()
     check(boundary == size_t(6) * n * n, "faces: outer surface faces have one volume element");
     size_t original_edges = 0;
     for (uint32_t e = 0; e < t.num_edges(); ++e)
+    {
         original_edges += t.edge_is_original(e);
+    }
     check(original_edges == size_t(n), "edges: the axis lines are original");
 
     // A bottom quad element and the hex below it name the same face.
@@ -169,7 +197,9 @@ void test_topology_counts()
     check(t.node_element(0) == t.element_id({3, 0}), "vertex element at node 0");
     check(t.face_edges(face).size() == 4, "a quad face has 4 edges");
     for (uint32_t e : t.face_edges(face))
+    {
         check(e != no_id, "face edges are known");
+    }
     const std::vector<int64_t> nodes{0, 1, int64_t(n + 1), int64_t(n + 2)};
     check(t.find_face(hex0, nodes) == face, "find_face by node set");
 
@@ -181,10 +211,14 @@ void test_topology_counts()
     parallel::set_thread_count(0);
     bool same = serial.num_faces() == par.num_faces() && serial.num_edges() == par.num_edges();
     for (uint32_t f = 0; same && f < serial.num_faces(); ++f)
+    {
         same = std::ranges::equal(serial.face_nodes(f), par.face_nodes(f));
+    }
     for (uint32_t e = 0; same && e < hexes; ++e)
+    {
         same = std::ranges::equal(serial.element_faces(e), par.element_faces(e)) &&
                std::ranges::equal(serial.element_edges(e), par.element_edges(e));
+    }
     check(same, "topology: parallel == serial");
     // Ids follow element order: hex 0's faces are the first faces.
     check(*std::min_element(t.element_faces(hex0).begin(), t.element_faces(hex0).end()) == 0,
@@ -205,7 +239,9 @@ void test_mixed_types()
     check(t.num_edges() == 6 + 9 + 8 - 3 - 4, "mixed: shared edges counted once");
     size_t shared = 0;
     for (uint32_t f = 0; f < t.num_faces(); ++f)
+    {
         shared += t.face_volumes(f).size() == 2;
+    }
     check(shared == 2, "mixed: triangle (tet / wedge) and quad (wedge / pyramid) are interior");
 }
 
@@ -231,10 +267,16 @@ void check_local_numbering(const Mesh64& m, const std::string& name)
                 {
                     std::set<uint32_t> a, ref;
                     for (uint8_t l : loops[k].local_nodes())
+                    {
                         a.insert(uint32_t(nodes[l]));
+                    }
                     for (uint32_t n : t.face_nodes(faces[k]))
+                    {
                         if (n != no_id)
+                        {
                             ref.insert(n);
+                        }
+                    }
                     faces_ok = a == ref;
                 }
             }
@@ -270,12 +312,14 @@ void test_face_loops()
         bool ok = true;
         const auto edges = node_sets(sub_elements(type, 1));
         for (const FaceLoop& f : face_loops(type))
+        {
             for (size_t k = 0; k < f.num_nodes; ++k)
             {
                 std::vector<int> e{f.nodes[k], f.nodes[(k + 1) % f.num_nodes]};
                 std::sort(e.begin(), e.end());
                 ok = ok && edges.contains(e);
             }
+        }
         check(ok, std::string(type.get_friendly_name()) + ": face loops follow the edges");
     }
     check(face_loops(Line).empty() && edge_node_pairs(Line).size() == 1 && edge_node_pairs(Point).empty(),
@@ -287,9 +331,15 @@ void test_element_ray()
     // Unit hex in prism order; a ray from below through (0.25, 0.5) hits the bottom (z = 0) at t = 1.
     std::vector<Eigen::Vector3f> nodes;
     for (int k = 0; k < 2; ++k)
+    {
         for (int j = 0; j < 2; ++j)
+        {
             for (int i = 0; i < 2; ++i)
+            {
                 nodes.emplace_back(float(i), float(j), float(k));
+            }
+        }
+    }
     spatial::Ray ray;
     ray.origin = {0.25f, 0.5f, -1.0f};
     ray.direction = {0.0f, 0.0f, 1.0f};
@@ -300,7 +350,9 @@ void test_element_ray()
     {
         bool bottom = true;
         for (uint8_t l : loops[hit->face].local_nodes())
+        {
             bottom = bottom && nodes[l].z() == 0.0f;
+        }
         check(bottom, "element ray: the bottom face");
     }
     ray.origin = {2.0f, 0.5f, -1.0f};

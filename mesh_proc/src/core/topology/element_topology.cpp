@@ -76,44 +76,74 @@ size_t nodes_per_cell(const ElementType& type)
 std::span<const LocalFace> element_faces(const ElementType& type)
 {
     if (!is_supported(type))
+    {
         return {};
+    }
 
     using namespace elements;
     if (type == Triangle)
+    {
         return triangle_faces;
+    }
     if (type == Quad)
+    {
         return quad_faces;
+    }
     if (type == Tet)
+    {
         return tet_faces;
+    }
     if (type == Pyramid)
+    {
         return pyramid_faces;
+    }
     if (type == Wedge)
+    {
         return wedge_faces;
+    }
     if (type == Hex)
+    {
         return hex_faces;
+    }
     return {};
 }
 
 std::span<const LocalEdge> element_edges(const ElementType& type)
 {
     if (!is_supported(type))
+    {
         return {};
+    }
 
     using namespace elements;
     if (type == Line)
+    {
         return line_edges;
+    }
     if (type == Triangle)
+    {
         return triangle_edges;
+    }
     if (type == Quad)
+    {
         return quad_edges;
+    }
     if (type == Tet)
+    {
         return tet_edges;
+    }
     if (type == Pyramid)
+    {
         return pyramid_edges;
+    }
     if (type == Wedge)
+    {
         return wedge_edges;
+    }
     if (type == Hex)
+    {
         return hex_edges;
+    }
     return {};
 }
 

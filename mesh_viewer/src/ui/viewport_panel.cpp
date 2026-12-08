@@ -18,6 +18,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <vector>
 
@@ -68,7 +69,9 @@ bool draw_axis_triad(Camera& camera, ImVec2 view_min, ImVec2 view_max)
     {
         const ImVec2 p = screen_of(a.dir);
         if ((mouse.x - p.x) * (mouse.x - p.x) + (mouse.y - p.y) * (mouse.y - p.y) <= knob * knob)
+        {
             hovered = &a; // last (= nearest) wins
+        }
     }
 
     for (const auto& a : axes)
@@ -107,13 +110,13 @@ bool draw_axis_triad(Camera& camera, ImVec2 view_min, ImVec2 view_max)
     return dx * dx + dy * dy <= r * r;
 }
 
-// Id label colors per entity kind, from the theme's accents: nodes yellow (like
-// the node points), edges green, faces cyan.
+// Id label colors per entity kind: nodes yellow, edges green, faces cyan, elements warm orange.
 ImU32 label_color(proc::EntityKind kind, float alpha)
 {
     ImVec4 c = kind == proc::EntityKind::Node   ? alert_color()
                : kind == proc::EntityKind::Edge ? value_color()
-                                                : action_color();
+               : kind == proc::EntityKind::Face ? action_color()
+                                                : ImVec4(1.0f, 0.68f, 0.28f, 1.0f);
     c.w *= alpha;
     return ImGui::ColorConvertFloat4ToU32(c);
 }
@@ -138,78 +141,111 @@ void centered_text(ImDrawList* dl, const IdLabel& label, ImVec2 center, ImU32 co
     // Rotated text (edge labels along their edge): turn the glyph quads around the center.
     const float cs = label.axis.x(), sn = label.axis.y();
     if (sn != 0.0f)
+    {
         for (int i = first; i < dl->VtxBuffer.Size; ++i)
         {
             ImVec2& v = dl->VtxBuffer[i].pos;
             const float x = v.x - center.x, y = v.y - center.y;
             v = ImVec2(center.x + x * cs - y * sn, center.y + x * sn + y * cs);
         }
+    }
 }
 
 // Id labels as laid out by compute_id_labels(): every label sits on its entity.
-// Original entities (of the file) get a solid frame, induced ones a dimmer one.
+// Surface / original entities get crisp borders; interior entities of a 3D element are softer.
 void draw_id_labels(const IdLabelResult& labels, const IdLabelSettings& settings, ImVec2 view_min, ImVec2 view_max)
 {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(view_min, view_max, true);
-    // Pinned lenses: their center and border.
-    for (const Eigen::Vector2f& pin : labels.pin_screen)
+    // Hovered surface face or whole-element 3D wireframe (interior edges first, surface edges on top).
+    for (const OverlayEdge& e : labels.hover_wireframe)
     {
-        const ImVec2 c = to_imvec(view_min, pin);
-        if (settings.scope == IdLabelSettings::Scope::Lens)
-            dl->AddCircle(c, labels.radius, IM_COL32(255, 255, 255, 40), 0, 1.0f);
-        dl->AddCircle(c, 5.0f, IM_COL32(255, 255, 255, 200), 0, 1.5f);
-        dl->AddCircleFilled(c, 1.5f, IM_COL32(255, 255, 255, 200));
+        if (!e.surface)
+        {
+            dl->AddLine(to_imvec(view_min, e.a), to_imvec(view_min, e.b), IM_COL32(255, 175, 70, 145), 1.4f);
+        }
     }
-    // Lowest priority first, so the labels at the lens centers end up on top.
+    for (const OverlayEdge& e : labels.hover_wireframe)
+    {
+        if (e.surface)
+        {
+            dl->AddLine(to_imvec(view_min, e.a), to_imvec(view_min, e.b), IM_COL32(90, 225, 255, 235), 2.2f);
+        }
+    }
+    // Leader lines for radially fanned labels (drawn beneath all badges).
+    for (const IdLabel& label : labels.labels)
+    {
+        if (label.has_leader)
+        {
+            const ImVec2 a = to_imvec(view_min, label.anchor);
+            const ImVec2 c = to_imvec(view_min, label.center);
+            const ImU32 col = label_color(label.kind, 0.85f * label.alpha);
+            dl->AddLine(a, c, dark(0.75f * label.alpha), 2.6f);
+            dl->AddLine(a, c, col, 1.2f);
+            dl->AddCircleFilled(a, 2.8f, col);
+        }
+    }
+    // Lowest priority first, so highest-priority labels end up on top.
     for (auto it = labels.labels.rbegin(); it != labels.labels.rend(); ++it)
     {
         const IdLabel& label = *it;
         const ImVec2 c = to_imvec(view_min, label.center);
-        const float frame = label.original ? 1.0f : 0.45f;
-        // Fading at the lens cutoff: the background goes first, the text stays readable
-        // almost to the end (fading both alike leaves empty gray boxes).
-        const float text_alpha = 1.0f - (1.0f - label.alpha) * (1.0f - label.alpha);
-        const float bg_alpha = label.alpha * label.alpha;
+        const float frame = label.surface ? 1.0f : 0.55f;
+        const float text_alpha = label.alpha;
+        const float bg_alpha = label.surface ? 1.0f : 0.88f;
         switch (label.kind)
         {
         case proc::EntityKind::Node:
-            // The id inside the node circle: filled in the node color, dark text.
-            dl->AddCircleFilled(c, label.radius, label_color(label.kind, bg_alpha));
-            dl->AddCircle(c, label.radius, dark(0.8f * bg_alpha), 0, 1.0f);
-            centered_text(dl, label, c, dark(text_alpha));
+            dl->AddCircleFilled(c, label.radius, label_color(label.kind, label.surface ? 1.0f : 0.75f));
+            dl->AddCircle(c, label.radius, dark(0.9f), 0, label.surface ? 1.4f : 0.9f);
+            centered_text(dl, label, c, dark(1.0f));
             break;
         case proc::EntityKind::Edge: {
-            // Box between two triangles pointing along the edge (box and text rotated
-            // along the edge, or aligned with the screen).
-            for (const auto& t : label.tips)
-                dl->AddTriangleFilled(to_imvec(view_min, t[0]), to_imvec(view_min, t[1]), to_imvec(view_min, t[2]),
-                                      label_color(label.kind, 0.6f * frame * bg_alpha));
+            if (label.has_tips)
+            {
+                for (const auto& t : label.tips)
+                {
+                    dl->AddTriangleFilled(to_imvec(view_min, t[0]), to_imvec(view_min, t[1]), to_imvec(view_min, t[2]),
+                                          label_color(label.kind, 0.7f * frame * bg_alpha));
+                }
+            }
             ImVec2 box[4];
             for (int k = 0; k < 4; ++k)
+            {
                 box[k] = to_imvec(view_min, label.box[k]);
+            }
             dl->AddQuadFilled(box[0], box[1], box[2], box[3], dark(bg_alpha));
-            dl->AddQuad(box[0], box[1], box[2], box[3], label_color(label.kind, frame * bg_alpha), 1.0f);
+            dl->AddQuad(box[0], box[1], box[2], box[3], label_color(label.kind, frame * bg_alpha),
+                        label.surface ? 1.2f : 0.8f);
             centered_text(dl, label, c, label_color(label.kind, text_alpha));
             break;
         }
-        case proc::EntityKind::Face:
-        case proc::EntityKind::Element: {
+        case proc::EntityKind::Face: {
+            const ImVec2 b0(c.x - label.half_box.x(), c.y - label.half_box.y());
+            const ImVec2 b1(c.x + label.half_box.x(), c.y + label.half_box.y());
             if (settings.face_background || label.original)
             {
-                const ImVec2 b0(c.x - label.half_box.x(), c.y - label.half_box.y());
-                const ImVec2 b1(c.x + label.half_box.x(), c.y + label.half_box.y());
                 if (settings.face_background)
-                    dl->AddRectFilled(b0, b1, dark(0.8f * bg_alpha));
-                if (label.original)
-                    dl->AddRect(b0, b1, label_color(label.kind, bg_alpha), 0.0f, 0, 1.0f);
+                {
+                    dl->AddRectFilled(b0, b1, dark(0.82f * bg_alpha), 3.0f);
+                }
+                dl->AddRect(b0, b1, label_color(label.kind, frame * bg_alpha), 3.0f, 0, label.surface ? 1.2f : 0.8f);
             }
             else
             {
-                // No background: a dark outline keeps the text readable on any surface color.
                 for (const ImVec2 d : {ImVec2(-1, 0), ImVec2(1, 0), ImVec2(0, -1), ImVec2(0, 1)})
+                {
                     centered_text(dl, label, ImVec2(c.x + d.x, c.y + d.y), dark(text_alpha));
+                }
             }
+            centered_text(dl, label, c, label_color(label.kind, text_alpha));
+            break;
+        }
+        case proc::EntityKind::Element: {
+            const ImVec2 b0(c.x - label.half_box.x(), c.y - label.half_box.y());
+            const ImVec2 b1(c.x + label.half_box.x(), c.y + label.half_box.y());
+            dl->AddRectFilled(b0, b1, dark(0.9f * bg_alpha), 4.0f);
+            dl->AddRect(b0, b1, label_color(label.kind, bg_alpha), 4.0f, 0, 1.6f);
             centered_text(dl, label, c, label_color(label.kind, text_alpha));
             break;
         }
@@ -218,16 +254,80 @@ void draw_id_labels(const IdLabelResult& labels, const IdLabelSettings& settings
     dl->PopClipRect();
 }
 
+// Compact bottom-left readout card distinguishing the hit surface face from the full 3D element.
+void draw_inspect_card(const InspectInfo& info, ImVec2 view_min, ImVec2 view_max, bool has_jobs)
+{
+    const float line = ImGui::GetTextLineHeight();
+    const float pad = 8.0f;
+    struct Row
+    {
+        const std::string* text;
+        ImU32 color;
+    };
+    std::vector<Row> rows;
+    if (!info.title.empty())
+    {
+        rows.push_back({&info.title, IM_COL32(255, 190, 95, 255)});
+    }
+    if (!info.surface_face.empty())
+    {
+        rows.push_back({&info.surface_face, ImGui::ColorConvertFloat4ToU32(action_color())});
+    }
+    if (!info.faces_line.empty())
+    {
+        rows.push_back({&info.faces_line, IM_COL32(215, 235, 245, 255)});
+    }
+    if (!info.edges_line.empty())
+    {
+        rows.push_back({&info.edges_line, ImGui::ColorConvertFloat4ToU32(value_color())});
+    }
+    if (!info.nodes_line.empty())
+    {
+        rows.push_back({&info.nodes_line, ImGui::ColorConvertFloat4ToU32(alert_color())});
+    }
+    if (rows.empty())
+    {
+        return;
+    }
+
+    float max_w = 0.0f;
+    for (const Row& r : rows)
+    {
+        max_w = std::max(max_w, ImGui::CalcTextSize(r.text->c_str()).x);
+    }
+    const float card_h = pad * 2.0f + float(rows.size()) * (line + 2.0f) - 2.0f;
+    const float card_w = max_w + pad * 2.0f;
+    const float bottom = view_max.y - line - (has_jobs ? 56.0f : 14.0f);
+    const ImVec2 b0(view_min.x + 8.0f, bottom - card_h);
+    const ImVec2 b1(b0.x + card_w, bottom);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(b0, b1, IM_COL32(10, 12, 16, 205), 5.0f);
+    dl->AddRect(b0, b1, IM_COL32(110, 130, 150, 140), 5.0f, 0, 1.0f);
+    float y = b0.y + pad;
+    for (const Row& r : rows)
+    {
+        dl->AddText(ImVec2(b0.x + pad, y), r.color, r.text->c_str());
+        y += line + 2.0f;
+    }
+}
+
 // A toggle button of the toolbar (highlighted while on).
 void toggle_button(const char* label, bool& value, const char* tooltip)
 {
     const bool on = value;
     if (on)
+    {
         ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+    }
     if (ImGui::SmallButton(label))
+    {
         value = !value;
+    }
     if (on)
+    {
         ImGui::PopStyleColor();
+    }
     widgets::item_tooltip(tooltip);
 }
 
@@ -239,21 +339,48 @@ void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min
     ImGui::BeginGroup();
     const bool on = settings.explode.enabled;
     if (on)
+    {
         ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+    }
     if (ImGui::SmallButton("Explode"))
+    {
         settings.explode.toggle();
+    }
     if (on)
+    {
         ImGui::PopStyleColor();
+    }
     widgets::item_tooltip("Toggle the exploded view (Ctrl+Space)");
     ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
     ImGui::TextUnformatted("IDs");
     ImGui::SameLine();
-    toggle_button("Nodes##ids", settings.labels.nodes, "Node ids inside the node circles (N)");
+    toggle_button("Nodes##ids", settings.labels.nodes, "Node ids (N)");
     ImGui::SameLine();
-    toggle_button("Edges##ids", settings.labels.edges,
-                  "Edge ids at the edge midpoints, between triangles pointing along the edge (E)");
+    toggle_button("Edges##ids", settings.labels.edges, "Edge ids (E)");
     ImGui::SameLine();
-    toggle_button("Faces##ids", settings.labels.faces, "Face ids at the face centers (G)");
+    toggle_button("Faces##ids", settings.labels.faces, "Face ids (G)");
+    ImGui::SameLine();
+    toggle_button("Cells##ids", settings.labels.elements, "Element / cell ids (C)");
+    if (settings.labels.any() && settings.labels.scope == IdLabelSettings::Scope::SelectionAndHover)
+    {
+        ImGui::SameLine();
+        const bool whole = settings.labels.hover_target == IdLabelSettings::Target::WholeElement;
+        if (whole)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+        }
+        if (ImGui::SmallButton(whole ? "Hover: Element##ids_tgt" : "Hover: Face##ids_tgt"))
+        {
+            settings.labels.hover_target =
+                whole ? IdLabelSettings::Target::SurfaceFace : IdLabelSettings::Target::WholeElement;
+        }
+        if (whole)
+        {
+            ImGui::PopStyleColor();
+        }
+        widgets::item_tooltip("Toggle whether hovering labels only the hit surface face (e.g. triangle)\n"
+                              "or the entire 3D element (e.g. all faces/edges/nodes of a tetrahedron)");
+    }
 
     // Coloring of the active object, like ParaView's "Active Variable Controls".
     ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
@@ -261,13 +388,17 @@ void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
     if (active)
+    {
         draw_color_by_combos(*active, 14.0f * em, 7.0f * em);
+    }
     else
     {
         ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(14.0f * em);
         if (ImGui::BeginCombo("##color_by_none", "Solid Color"))
+        {
             ImGui::EndCombo();
+        }
         ImGui::EndDisabled();
         widgets::item_tooltip("Select an object to color it by its data");
     }
@@ -277,11 +408,108 @@ void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min
     ImGui::PopStyleColor();
 }
 
+// Compact timeline transport bar below the top toolbar when a multi-step dataset is loaded.
+std::optional<size_t> draw_time_bar(SceneObject& obj, ImVec2 view_min)
+{
+    if (!obj.has_time_series())
+    {
+        return std::nullopt;
+    }
+    auto& ts = *obj.time_series;
+    const size_t n = ts.num_steps();
+    std::optional<size_t> requested;
+
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize();
+    const float row_y = view_min.y + ImGui::GetTextLineHeightWithSpacing() + 10.0f;
+    const ImVec2 pos(view_min.x + style.WindowPadding.x + 4.0f, row_y);
+
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.58f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.58f));
+
+    ImGui::BeginGroup();
+    if (ImGui::SmallButton("|<##ts_first"))
+    {
+        ts.playing = false;
+        requested = 0;
+    }
+    widgets::item_tooltip("First time step");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("<##ts_prev"))
+    {
+        ts.playing = false;
+        requested = ts.current_step > 0 ? ts.current_step - 1 : (ts.loop ? n - 1 : 0);
+    }
+    widgets::item_tooltip("Previous time step (Left arrow / [)");
+    ImGui::SameLine();
+    {
+        const bool playing = ts.playing;
+        if (playing)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+        }
+        if (ImGui::SmallButton(playing ? "Pause##ts_play" : "Play##ts_play"))
+        {
+            ts.playing = !ts.playing;
+            ts.accumulator = 0.0;
+        }
+        if (playing)
+        {
+            ImGui::PopStyleColor();
+        }
+        widgets::item_tooltip("Play / pause time series (Space)");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton(">##ts_next"))
+    {
+        ts.playing = false;
+        requested = ts.current_step + 1 < n ? ts.current_step + 1 : (ts.loop ? 0 : n - 1);
+    }
+    widgets::item_tooltip("Next time step (Right arrow / ])");
+    ImGui::SameLine();
+    if (ImGui::SmallButton(">|##ts_last"))
+    {
+        ts.playing = false;
+        requested = n - 1;
+    }
+    widgets::item_tooltip("Last time step");
+
+    ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
+    int step_1based = static_cast<int>(ts.current_step) + 1;
+    const std::string fmt = std::format("Step {}/{}  (t = {:.4g})", step_1based, n, ts.current_time());
+    ImGui::SetNextItemWidth(16.0f * em);
+    if (ImGui::SliderInt("##ts_slider", &step_1based, 1, static_cast<int>(n), fmt.c_str()))
+    {
+        ts.playing = false;
+        requested = static_cast<size_t>(std::clamp(step_1based - 1, 0, static_cast<int>(n - 1)));
+    }
+    widgets::item_tooltip("Scrub time step");
+
+    ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
+    toggle_button("Loop##ts_loop", ts.loop, "Loop playback back to step 1 after the last step");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(5.5f * em);
+    ImGui::DragFloat("##ts_fps", &ts.fps, 0.25f, 0.5f, 60.0f, "%.1f fps");
+    widgets::item_tooltip("Playback speed in steps per second");
+    ImGui::SameLine();
+    toggle_button("Lock range##ts_lock", ts.lock_color_range,
+                  "Keep the color bar min/max fixed when switching time steps");
+    ImGui::EndGroup();
+
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
+    return requested;
+}
+
 // Progress bars of the background jobs, stacked above the status line.
 void draw_jobs(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& state)
 {
     if (state.jobs.empty())
+    {
         return;
+    }
     const float width = std::min(28.0f * ImGui::GetFontSize(), (view_max.x - view_min.x) * 0.6f);
     const float row = ImGui::GetFrameHeightWithSpacing();
     float y = view_max.y - ImGui::GetTextLineHeight() - 12.0f - row * float(state.jobs.size());
@@ -301,12 +529,17 @@ void draw_status(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& sta
     const ImGuiIO& io = ImGui::GetIO();
     char labels[64] = "";
     if (state.labels && !state.labels->labels.empty())
+    {
         std::snprintf(labels, sizeof(labels), "  |  %zu ids %.2f ms", state.labels->labels.size(),
                       state.labels->milliseconds);
+    }
     else if (state.labels && state.labels->waiting_for_topology)
+    {
         std::snprintf(labels, sizeof(labels), "  |  ids: building topology ...");
+    }
+    const float frame_ms = io.Framerate > 0.0f ? 1000.0f / io.Framerate : 0.0f;
     char text[160];
-    std::snprintf(text, sizeof(text), "%.0f FPS  %.2f ms%s%s", io.Framerate, 1000.0f / io.Framerate, labels,
+    std::snprintf(text, sizeof(text), "%.0f FPS  %.2f ms%s%s", io.Framerate, frame_ms, labels,
                   state.busy ? "  |  working ..." : "");
     const ImVec2 size = ImGui::CalcTextSize(text);
     const ImVec2 pos(view_min.x + 8.0f, view_max.y - size.y - 6.0f);
@@ -336,7 +569,9 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         const ImVec2 view_min = ImGui::GetCursorScreenPos();
         const ImVec2 view_max(view_min.x + size.x, view_min.y + size.y);
         if (renderer.ready())
+        {
             ImGui::GetWindowDrawList()->AddImage(renderer.texture_id(), view_min, view_max);
+        }
 
         // Input surface for the camera. Overlay widgets submitted afterwards win the hover.
         ImGui::SetNextItemAllowOverlap();
@@ -348,37 +583,94 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         const bool active = ImGui::IsItemActive();
         const ImGuiIO& io = ImGui::GetIO();
         if (hovered && io.MouseWheel != 0.0f)
+        {
             camera.zoom(io.MouseWheel);
+        }
         if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Right))
+        {
             camera.orbit(io.MouseDelta.x, io.MouseDelta.y);
+        }
         if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+        {
             camera.pan(io.MouseDelta.x, io.MouseDelta.y, size.y);
+        }
         const bool keys = (hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && !io.KeyCtrl;
         if (keys && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        {
             camera.fit();
+        }
         if (keys && ImGui::IsKeyPressed(ImGuiKey_T, false))
+        {
             camera.set_view(ViewPreset::Isometric);
+        }
         if (keys && ImGui::IsKeyPressed(ImGuiKey_N, false))
+        {
             settings.labels.nodes = !settings.labels.nodes;
+        }
         if (keys && ImGui::IsKeyPressed(ImGuiKey_E, false))
+        {
             settings.labels.edges = !settings.labels.edges;
+        }
         if (keys && ImGui::IsKeyPressed(ImGuiKey_G, false))
+        {
             settings.labels.faces = !settings.labels.faces;
-        // P pins an id lens at the mouse, Shift+P removes all pins.
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_P, false))
-            (io.KeyShift ? result.clear_pins : result.pin) = true;
+        }
+        if (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))
+        {
+            settings.labels.elements = !settings.labels.elements;
+        }
+        // Time-series playback shortcuts: Space play/pause, Left/Right or [/] step.
+        if (keys && state.time_object && state.time_object->has_time_series())
+        {
+            auto& ts = *state.time_object->time_series;
+            const size_t n = ts.num_steps();
+            if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+            {
+                ts.playing = !ts.playing;
+                ts.accumulator = 0.0;
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true) || ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))
+            {
+                ts.playing = false;
+                const size_t prev = ts.current_step > 0 ? ts.current_step - 1 : (ts.loop ? n - 1 : 0);
+                result.set_time_step = {state.time_object->id, prev};
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true) || ImGui::IsKeyPressed(ImGuiKey_RightBracket, true))
+            {
+                ts.playing = false;
+                const size_t next = ts.current_step + 1 < n ? ts.current_step + 1 : (ts.loop ? 0 : n - 1);
+                result.set_time_step = {state.time_object->id, next};
+            }
+        }
 
         if (state.labels)
+        {
             draw_id_labels(*state.labels, settings.labels, view_min, view_max);
+            if (state.labels->inspect)
+            {
+                draw_inspect_card(*state.labels->inspect, view_min, view_max, !state.jobs.empty());
+            }
+        }
         if (state.scene)
+        {
             draw_color_legends(*state.scene, view_min, view_max);
+        }
         draw_toolbar(settings, state.active, view_min);
+        if (state.time_object && state.time_object->has_time_series())
+        {
+            if (auto req = draw_time_bar(*state.time_object, view_min))
+            {
+                result.set_time_step = {state.time_object->id, *req};
+            }
+        }
         const bool over_triad = draw_axis_triad(camera, view_min, view_max);
         result.view_size = {size.x, size.y};
         result.view_origin = {view_min.x, view_min.y};
         // The lens follows the mouse over the view, also while orbiting (item active).
         if ((hovered || active) && !over_triad)
+        {
             result.hover = Eigen::Vector2f(io.MousePos.x - view_min.x, io.MousePos.y - view_min.y);
+        }
         draw_status(view_min, view_max, state);
         draw_jobs(view_min, view_max, state);
 

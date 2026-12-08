@@ -24,12 +24,18 @@ std::optional<uint32_t> MeshTopology::find_face(uint32_t element, std::span<cons
     {
         const auto fn = face_nodes(f);
         if (fn.size() != nodes.size())
+        {
             continue;
+        }
         bool all = true;
         for (int64_t n : nodes)
+        {
             all = all && std::find(fn.begin(), fn.end(), static_cast<uint32_t>(n)) != fn.end();
+        }
         if (all)
+        {
             return f;
+        }
     }
     return std::nullopt;
 }
@@ -40,7 +46,9 @@ std::optional<uint32_t> MeshTopology::find_edge(uint32_t element, int64_t a, int
     {
         const auto [x, y] = m_edge_nodes[e];
         if ((x == uint32_t(a) && y == uint32_t(b)) || (x == uint32_t(b) && y == uint32_t(a)))
+        {
             return e;
+        }
     }
     return std::nullopt;
 }
@@ -70,8 +78,12 @@ std::vector<std::span<const SubElement>> sub_element_tables(const Mesh64& mesh, 
 {
     std::vector<std::span<const SubElement>> tables(mesh.cell_blocks.size());
     for (size_t b = 0; b < mesh.cell_blocks.size(); ++b)
+    {
         if (mesh.cell_blocks[b].element_type.dim >= dim)
+        {
             tables[b] = sub_elements(mesh.cell_blocks[b].element_type, dim);
+        }
+    }
     return tables;
 }
 
@@ -82,7 +94,9 @@ Candidates dedup(const Mesh64& mesh, uint8_t dim)
                                       [dim](const Mesh64::CellBlock& block) {
                                           const ElementType& t = block.element_type;
                                           if (t.dim < dim)
+                                          {
                                               return size_t(0);
+                                          }
                                           return t.dim == dim ? size_t(1) : sub_elements(t, dim).size();
                                       }),
                  {},
@@ -97,7 +111,9 @@ Candidates dedup(const Mesh64& mesh, uint8_t dim)
         const SubElement& s = c.sub_element(e.block, e.local);
         const auto cell = cell_nodes(block, e.cell);
         for (uint8_t k = 0; k < s.num_nodes; ++k)
+        {
             out[k] = cell[s.nodes[k]];
+        }
         return s.num_nodes;
     };
 
@@ -136,7 +152,9 @@ Candidates dedup(const Mesh64& mesh, uint8_t dim)
                         rep[cand] = first;
                         const auto e = c.layout.decode(cand);
                         if (original[first] == no_id && mesh.cell_blocks[e.block].element_type.dim == dim)
+                        {
                             original[first] = cand;
+                        }
                     }
                     a = b;
                 }
@@ -148,12 +166,14 @@ Candidates dedup(const Mesh64& mesh, uint8_t dim)
     std::vector<uint32_t> id_of_rep(n, no_id);
     uint32_t next = 0;
     for (size_t i = 0; i < n; ++i)
+    {
         if (rep[i] == i)
         {
             id_of_rep[i] = next++;
             c.first_of.push_back(static_cast<uint32_t>(i));
             c.original_of.push_back(original[i]);
         }
+    }
     c.entity.resize(n);
     parallel::for_each_index(n, [&](size_t i) { c.entity[i] = id_of_rep[rep[i]]; });
     return c;
@@ -167,10 +187,16 @@ std::vector<uint64_t> layout_offsets(const Mesh64& mesh, const detail::EntityLay
     std::vector<uint64_t> offsets(num_elements + 1, 0);
     std::vector<uint64_t> per_element(num_elements, 0);
     for (const auto& r : layout.ranges)
+    {
         for (size_t c = 0; c < r.cells; ++c)
+        {
             per_element[block_first[r.block] + c] = r.per_cell;
+        }
+    }
     for (size_t e = 0; e < num_elements; ++e)
+    {
         offsets[e + 1] = offsets[e] + per_element[e];
+    }
     (void)mesh;
     return offsets;
 }
@@ -180,22 +206,30 @@ std::vector<uint64_t> layout_offsets(const Mesh64& mesh, const detail::EntityLay
 MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
 {
     if (num_points(mesh) >= no_id)
+    {
         throw std::runtime_error("build_topology: too many points for 32-bit ids.");
+    }
     MeshTopology t;
 
     // ---- Elements ----
     t.m_block_first.assign(mesh.cell_blocks.size() + 1, 0);
     for (size_t b = 0; b < mesh.cell_blocks.size(); ++b)
+    {
         t.m_block_first[b + 1] = t.m_block_first[b] + num_cells(mesh.cell_blocks[b]);
+    }
     if (t.m_block_first.back() >= no_id)
+    {
         throw std::runtime_error("build_topology: too many elements for 32-bit ids.");
+    }
     t.m_element_type.resize(t.m_block_first.back());
     for (size_t b = 0; b < mesh.cell_blocks.size(); ++b)
     {
         const ElementType& type = mesh.cell_blocks[b].element_type;
         auto it = std::find(t.m_types.begin(), t.m_types.end(), type);
         if (it == t.m_types.end())
+        {
             it = t.m_types.insert(t.m_types.end(), type);
+        }
         std::fill(t.m_element_type.begin() + t.m_block_first[b], t.m_element_type.begin() + t.m_block_first[b + 1],
                   static_cast<uint8_t>(it - t.m_types.begin()));
     }
@@ -223,7 +257,9 @@ MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
             const auto cell = cell_nodes(block, e.cell);
             std::array<uint32_t, 4> nodes{no_id, no_id, no_id, no_id};
             for (uint8_t k = 0; k < s.num_nodes; ++k)
+            {
                 nodes[k] = static_cast<uint32_t>(cell[s.nodes[k]]);
+            }
             t.m_face_nodes[f] = nodes;
             t.m_face_element[f] = c.original_of[f] != no_id ? element_of(c.layout, c.original_of[f]) : no_id;
         });
@@ -240,16 +276,22 @@ MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
         // them in element order (deterministic).
         parallel::for_each_index(num_cands, [&](size_t i) {
             if (is_volume(i))
+            {
                 std::atomic_ref<uint64_t>(t.m_face_volumes_offsets[t.m_element_faces[i] + 1])
                     .fetch_add(1, std::memory_order_relaxed);
+            }
         });
         for (size_t f = 0; f < num_faces; ++f)
+        {
             t.m_face_volumes_offsets[f + 1] += t.m_face_volumes_offsets[f];
+        }
         t.m_face_volumes.resize(t.m_face_volumes_offsets.back());
         std::vector<uint64_t> cursor(t.m_face_volumes_offsets.begin(), t.m_face_volumes_offsets.end() - 1);
         parallel::for_each_index(num_cands, [&](size_t i) {
             if (!is_volume(i))
+            {
                 return;
+            }
             const uint64_t slot =
                 std::atomic_ref<uint64_t>(cursor[t.m_element_faces[i]]).fetch_add(1, std::memory_order_relaxed);
             t.m_face_volumes[slot] = element_of(c.layout, static_cast<uint32_t>(i));
@@ -286,7 +328,9 @@ MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
         const size_t num_faces = t.m_face_nodes.size();
         t.m_face_edges_offsets.assign(num_faces + 1, 0);
         for (size_t f = 0; f < num_faces; ++f)
+        {
             t.m_face_edges_offsets[f + 1] = t.m_face_edges_offsets[f] + t.face_nodes(uint32_t(f)).size();
+        }
         t.m_face_edges.assign(t.m_face_edges_offsets.back(), no_id);
         parallel::for_each_index(num_faces, [&](size_t f) {
             // Any element having the face knows the edge ids of its own edges.
@@ -310,12 +354,16 @@ MeshTopology build_topology(const Mesh64& mesh, const ProgressFn& progress)
     {
         const auto& block = mesh.cell_blocks[b];
         if (block.element_type.dim != 0)
+        {
             continue;
+        }
         for (uint64_t c = 0; c < num_cells(block); ++c)
         {
             uint32_t& slot = t.m_node_element[cell_nodes(block, c)[0]];
             if (slot == no_id)
+            {
                 slot = static_cast<uint32_t>(t.m_block_first[b] + c);
+            }
         }
     }
     report(progress, "Done", 1.0f);

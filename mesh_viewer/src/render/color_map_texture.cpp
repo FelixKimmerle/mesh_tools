@@ -33,7 +33,9 @@ void ColorMapTexture::upload()
         texels.insert(texels.end(), row.begin(), row.end());
         std::array<uint8_t, 4> nan{0, 0, 0, 255};
         for (int k = 0; k < 3; ++k)
+        {
             nan[k] = static_cast<uint8_t>(std::clamp(map.nan_color[k], 0.0f, 1.0f) * 255.0f + 0.5f);
+        }
         texels.push_back(nan);
     }
 

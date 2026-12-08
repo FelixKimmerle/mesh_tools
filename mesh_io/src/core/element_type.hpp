@@ -1,8 +1,9 @@
 #pragma once
-#include <cmath>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <ostream>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -55,7 +56,7 @@ class ElementType
         return nodes;
     }
 
-    uint8_t static get_lsb_mask_u8(int n)
+    static constexpr uint8_t get_lsb_mask_u8(int n)
     {
         if (n <= 0)
         {
@@ -150,7 +151,7 @@ class ElementType
         return os;
     }
 
-    bool operator==(const ElementType other) const
+    constexpr bool operator==(const ElementType& other) const noexcept
     {
         return (this->dim == other.dim) && (this->topology_bits == other.topology_bits) && (this->order == other.order);
     }
@@ -175,6 +176,72 @@ constexpr ElementType Wedge(0b10, 3);   // Triangle -> Prism
 constexpr ElementType Hex(0b11, 3);     // Quad -> Prism
 
 } // namespace elements
+
+// True if mesh_io's internal ("prism") node order differs from standard VTK /
+// cyclic node order (also used by meshio and Exodus II for linear elements).
+[[nodiscard]] constexpr bool needs_vtk_reorder(ElementType el) noexcept
+{
+    return el == elements::Quad || el == elements::Pyramid || el == elements::Hex;
+}
+
+// Node permutation between mesh_io's internal ("prism") node order and VTK /
+// cyclic node order:
+//   vtk_node[k]      = internal_node[perm[k]]
+//   internal_node[k] = vtk_node[perm[k]]
+// All permutations are involutions (self-inverse). Returns an empty span only
+// for unsupported / higher-order element types.
+[[nodiscard]] constexpr std::span<const int> to_vtk_order(ElementType el) noexcept
+{
+    static constexpr std::array<int, 1> point = {0};
+    static constexpr std::array<int, 2> line = {0, 1};
+    static constexpr std::array<int, 3> tri = {0, 1, 2};
+    static constexpr std::array<int, 4> quad = {0, 1, 3, 2};
+    static constexpr std::array<int, 4> tet = {0, 1, 2, 3};
+    static constexpr std::array<int, 5> pyramid = {0, 1, 3, 2, 4};
+    static constexpr std::array<int, 6> wedge = {0, 1, 2, 3, 4, 5};
+    static constexpr std::array<int, 8> hex = {0, 1, 3, 2, 4, 5, 7, 6};
+
+    if (el == elements::Point)
+    {
+        return point;
+    }
+    if (el == elements::Line)
+    {
+        return line;
+    }
+    if (el == elements::Triangle)
+    {
+        return tri;
+    }
+    if (el == elements::Quad)
+    {
+        return quad;
+    }
+    if (el == elements::Tet)
+    {
+        return tet;
+    }
+    if (el == elements::Pyramid)
+    {
+        return pyramid;
+    }
+    if (el == elements::Wedge)
+    {
+        return wedge;
+    }
+    if (el == elements::Hex)
+    {
+        return hex;
+    }
+    return {};
+}
+
+// Inverse of to_vtk_order() (identical since every linear permutation is an involution).
+[[nodiscard]] constexpr std::span<const int> from_vtk_order(ElementType el) noexcept
+{
+    return to_vtk_order(el);
+}
+
 } // namespace mesh_tools
 
 template <> struct std::formatter<mesh_tools::ElementType>

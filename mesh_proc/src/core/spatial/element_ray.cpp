@@ -17,7 +17,9 @@ std::optional<ElementFaceHit> intersect_element_faces(const Ray& ray, std::span<
     {
         const FaceLoop& face = faces[f];
         for (uint8_t k = 0; k < face.num_nodes; ++k)
+        {
             loop[k] = nodes[face.nodes[k]];
+        }
         const LocalTriangulation tris = triangulate_loop(std::span<const Eigen::Vector3f>(loop.data(), face.num_nodes));
         for (uint8_t t = 0; t < tris.count; ++t)
         {

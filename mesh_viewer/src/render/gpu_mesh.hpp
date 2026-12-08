@@ -55,8 +55,8 @@ class GpuMesh
     // Bytes of all its GPU buffers.
     VkDeviceSize memory_size() const
     {
-        return m_surface_vertices.size() + m_surface_indices.size() + m_edge_vertices.size() +
-               m_node_vertices.size() + m_surface_face_ids.size() + m_surface_scalars.size();
+        return m_surface_vertices.size() + m_surface_indices.size() + m_edge_vertices.size() + m_node_vertices.size() +
+               m_surface_face_ids.size() + m_surface_scalars.size();
     }
 
   private:

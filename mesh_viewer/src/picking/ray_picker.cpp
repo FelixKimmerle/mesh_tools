@@ -42,7 +42,9 @@ PickResult RayPicker::pick(const PickRequest& req)
     for (const DrawItem& item : req.items)
     {
         if (!item.faces)
+        {
             continue;
+        }
         // Model space ray; t stays comparable between items (affine transform).
         proc::spatial::Ray ray = world_ray.transformed(item.model.inverse());
         ray.t_max = best_t;

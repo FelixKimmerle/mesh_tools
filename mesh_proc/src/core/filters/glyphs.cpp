@@ -8,6 +8,7 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace mesh_tools::proc
 {
@@ -25,8 +26,10 @@ Eigen::Vector3d vector_value(const Field& field, size_t i)
 void check_vector_field(const Field& field)
 {
     if (field.num_components < 2 || field.num_components > 3)
+    {
         throw std::runtime_error("Glyphs: '" + field.name + "' has " + std::to_string(field.num_components) +
                                  " components, a vector needs 2 or 3.");
+    }
 }
 
 struct Candidate
@@ -54,13 +57,19 @@ CellKey key_of(const Eigen::Vector3d& p, const Eigen::Vector3d& lo, double h)
             int64_t(std::floor((p.z() - lo.z()) / h))};
 }
 
-size_t occupied_cells(const std::vector<Candidate>& c, const Eigen::Vector3d& lo, double h)
+bool exceeds_occupied_cells(const std::vector<Candidate>& c, const Eigen::Vector3d& lo, double h, size_t limit)
 {
-    std::unordered_map<CellKey, char, CellKeyHash> cells;
-    cells.reserve(c.size());
+    std::unordered_set<CellKey, CellKeyHash> cells;
+    cells.reserve(std::min(c.size(), limit + 1));
     for (const auto& a : c)
-        cells.emplace(key_of(a.position, lo, h), 0);
-    return cells.size();
+    {
+        cells.insert(key_of(a.position, lo, h));
+        if (cells.size() > limit)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -72,24 +81,32 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
     std::vector<Candidate> candidates;
     auto add = [&](const Eigen::Vector3d& p, const Eigen::Vector3d& v) {
         if (v.allFinite())
+        {
             candidates.push_back({p, v});
+        }
     };
 
     if (options.location == FieldLocation::Point)
     {
         const auto it = mesh.point_data.find(options.field);
         if (it == mesh.point_data.end())
+        {
             throw std::runtime_error("Glyphs: point data array '" + options.field + "' not found.");
+        }
         check_vector_field(it->second);
         if (options.surface_only)
         {
             for (uint32_t node : surface_nodes)
+            {
                 add(point(mesh, node), vector_value(it->second, node));
+            }
         }
         else
         {
             for (size_t p = 0; p < num_points(mesh); ++p)
+            {
                 add(point(mesh, int64_t(p)), vector_value(it->second, p));
+            }
         }
     }
     else
@@ -100,14 +117,20 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
             const auto& block = mesh.cell_blocks[b];
             const auto it = block.cell_data.find(options.field);
             if (it == block.cell_data.end())
+            {
                 continue;
+            }
             found = true;
             check_vector_field(it->second);
             for (size_t c = 0; c < num_cells(block); ++c)
+            {
                 add(cell_center(mesh, {uint32_t(b), c}), vector_value(it->second, c));
+            }
         }
         if (!found)
+        {
             throw std::runtime_error("Glyphs: cell data array '" + options.field + "' not found.");
+        }
     }
 
     GlyphSet result;
@@ -119,7 +142,9 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
         std::vector<Candidate> thinned;
         thinned.reserve(candidates.size() / options.stride + 1);
         for (size_t i = 0; i < candidates.size(); i += options.stride)
+        {
             thinned.push_back(candidates[i]);
+        }
         candidates = std::move(thinned);
         // Spacing grows roughly with the cube root (volume) .. square root (surface) of the stride.
         result.spacing = fallback_spacing * std::pow(float(options.stride), 1.0f / 2.5f);
@@ -130,7 +155,9 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
         // Bisection (in log space) on the cube size so that ~max_glyphs cubes are occupied.
         Aabb box;
         for (const auto& c : candidates)
+        {
             box.extend(c.position);
+        }
         const Eigen::Vector3d lo = box.min;
         double h_small = std::max(box.extent().maxCoeff(), 1e-12) * 1e-6;
         double h_large = std::max(box.extent().maxCoeff(), 1e-12) * 2.0;
@@ -138,12 +165,18 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
         {
             report(progress, "Thinning out", 0.1f + 0.7f * float(iteration) / 24.0f);
             const double h = std::sqrt(h_small * h_large);
-            if (occupied_cells(candidates, lo, h) > options.max_glyphs)
+            if (exceeds_occupied_cells(candidates, lo, h, options.max_glyphs))
+            {
                 h_small = h;
+            }
             else
+            {
                 h_large = h;
+            }
             if (h_large / h_small < 1.02)
+            {
                 break;
+            }
         }
         const double h = h_large; // at most max_glyphs cubes
 
@@ -159,17 +192,23 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
             auto [it, inserted] = best.emplace(k, i);
             if (!inserted && (candidates[i].position - center).squaredNorm() <
                                  (candidates[it->second].position - center).squaredNorm())
+            {
                 it->second = i;
+            }
         }
         std::vector<size_t> keep;
         keep.reserve(best.size());
         for (const auto& [k, i] : best)
+        {
             keep.push_back(i);
+        }
         std::sort(keep.begin(), keep.end()); // deterministic order
         std::vector<Candidate> thinned;
         thinned.reserve(keep.size());
         for (size_t i : keep)
+        {
             thinned.push_back(candidates[i]);
+        }
         candidates = std::move(thinned);
         result.spacing = float(h);
     }

@@ -13,15 +13,19 @@ Aabb compute_bounds(const Mesh64& mesh)
     std::vector<Aabb> partial(parallel::thread_count());
     parallel::for_chunks(num_points(mesh), [&](size_t begin, size_t end, size_t c) {
         for (size_t i = begin; i < end; ++i)
+        {
             partial[c].extend(point(mesh, static_cast<int64_t>(i)));
+        }
     });
     Aabb box;
     for (const Aabb& p : partial)
+    {
         if (p.valid())
         {
             box.extend(p.min);
             box.extend(p.max);
         }
+    }
     return box;
 }
 
@@ -29,9 +33,13 @@ Eigen::Vector3d polygon_center(const Mesh64& mesh, std::span<const int64_t> loop
 {
     Eigen::Vector3d c = Eigen::Vector3d::Zero();
     if (loop.empty())
+    {
         return c;
+    }
     for (int64_t n : loop)
+    {
         c += point(mesh, n);
+    }
     return c / static_cast<double>(loop.size());
 }
 
@@ -72,7 +80,9 @@ std::vector<spatial::Aabb> cell_boxes(const Mesh64& mesh, const Eigen::Vector3d&
 {
     size_t total = 0;
     for (const auto& block : mesh.cell_blocks)
+    {
         total += num_cells(block);
+    }
     std::vector<spatial::Aabb> boxes(total);
     size_t first = 0;
     for (const auto& block : mesh.cell_blocks)
@@ -83,7 +93,9 @@ std::vector<spatial::Aabb> cell_boxes(const Mesh64& mesh, const Eigen::Vector3d&
             [&](size_t c) {
                 spatial::Aabb& box = boxes[first + c];
                 for (int64_t node : cell_nodes(block, c))
+                {
                     box.extend((point(mesh, node) - origin).cast<float>());
+                }
             },
             4096);
         first += n;
@@ -99,7 +111,9 @@ double mean_edge_length(const Mesh64& mesh)
     {
         const auto edges = edge_node_pairs(block.element_type);
         if (edges.empty())
+        {
             continue;
+        }
         std::vector<double> partial(parallel::thread_count(), 0.0);
         parallel::for_chunks(num_cells(block), [&](size_t begin, size_t end, size_t chunk) {
             double s = 0.0;
@@ -107,12 +121,16 @@ double mean_edge_length(const Mesh64& mesh)
             {
                 const auto nodes = cell_nodes(block, c);
                 for (const auto& e : edges)
+                {
                     s += (point(mesh, nodes[e[0]]) - point(mesh, nodes[e[1]])).norm();
+                }
             }
             partial[chunk] += s;
         });
         for (double s : partial)
+        {
             sum += s;
+        }
         count += num_cells(block) * edges.size();
     }
     return count > 0 ? sum / double(count) : 0.0;

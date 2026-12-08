@@ -10,8 +10,12 @@ void go_up(Selection& s)
 {
     std::vector<SelectionItem> parents;
     for (const auto& item : s.items)
+    {
         if (const auto p = item.parent(); p && std::find(parents.begin(), parents.end(), *p) == parents.end())
+        {
             parents.push_back(*p);
+        }
+    }
     // Keep the primary's parent last (it stays the primary).
     if (const SelectionItem* primary = s.primary(); primary && primary->parent())
     {
@@ -33,7 +37,9 @@ void apply_pick(Selection& s, const std::optional<PickHit>& hit, ClickModifiers 
     if (!hit)
     {
         if (!mod.toggle)
+        {
             s.clear();
+        }
         return;
     }
 
@@ -45,11 +51,17 @@ void apply_pick(Selection& s, const std::optional<PickHit>& hit, ClickModifiers 
     {
         const SelectionItem* primary = s.primary();
         if (mod.block)
+        {
             s.toggle(block);
+        }
         else if (primary && primary->kind != SelectionItem::Kind::Object)
+        {
             s.toggle(primary->kind == SelectionItem::Kind::Block ? block : cell);
+        }
         else
+        {
             s.toggle(object);
+        }
         return;
     }
 
@@ -60,9 +72,13 @@ void apply_pick(Selection& s, const std::optional<PickHit>& hit, ClickModifiers 
     }
     const SelectionItem* primary = s.primary();
     if (primary && primary->object == hit->object)
+    {
         s.set(cell); // drill down into the object, or a sibling cell
+    }
     else
+    {
         s.set(object);
+    }
 }
 
 } // namespace mesh_tools::viewer

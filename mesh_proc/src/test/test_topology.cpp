@@ -43,21 +43,39 @@ Mesh64 make_hex_grid(int nx, int ny, int nz)
 {
     Mesh64 mesh;
     for (int k = 0; k <= nz; ++k)
+    {
         for (int j = 0; j <= ny; ++j)
+        {
             for (int i = 0; i <= nx; ++i)
+            {
                 mesh.points.insert(mesh.points.end(), {double(i), double(j), double(k)});
+            }
+        }
+    }
 
     auto id = [&](int i, int j, int k) { return int64_t(i + (nx + 1) * (j + (ny + 1) * k)); };
 
     Mesh64::CellBlock block{"hexes", elements::Hex, {}, {}};
     for (int k = 0; k < nz; ++k)
+    {
         for (int j = 0; j < ny; ++j)
+        {
             for (int i = 0; i < nx; ++i)
+            {
                 // prism order: x fastest, then y, then z
                 for (int dk = 0; dk < 2; ++dk)
+                {
                     for (int dj = 0; dj < 2; ++dj)
+                    {
                         for (int di = 0; di < 2; ++di)
+                        {
                             block.connectivity.push_back(id(i + di, j + dj, k + dk));
+                        }
+                    }
+                }
+            }
+        }
+    }
     mesh.cell_blocks.push_back(std::move(block));
     return mesh;
 }
@@ -68,11 +86,15 @@ bool faces_point_outward(const Mesh64& mesh, const std::vector<Face>& faces)
     for (const auto& f : faces)
     {
         if (mesh.cell_blocks[f.cell.block].element_type.dim != 3)
+        {
             continue;
+        }
         const Eigen::Vector3d n = polygon_normal(mesh, f.loop());
         const Eigen::Vector3d d = polygon_center(mesh, f.loop()) - cell_center(mesh, f.cell);
         if (n.dot(d) <= 0.0)
+        {
             return false;
+        }
     }
     return true;
 }
@@ -107,7 +129,9 @@ void test_reference_elements()
 
         // Faces of the reference elements are planar and non-degenerate.
         for (const auto& f : boundary.faces)
+        {
             check(polygon_normal(mesh, f.loop()).norm() > 0.5, name + " face normal non-degenerate");
+        }
     }
 }
 
@@ -148,7 +172,9 @@ void test_surface_block_on_volume()
     check_eq(faces.size(), 6, "no duplicate face for the bc quad");
     size_t from_bc = 0;
     for (const auto& f : faces)
+    {
         from_bc += f.cell.block == 1;
+    }
     check_eq(from_bc, 1, "bc quad kept instead of the hex face");
 }
 
@@ -231,9 +257,15 @@ Mesh64 make_tet_grid(int n)
 {
     Mesh64 m;
     for (int k = 0; k <= n; ++k)
+    {
         for (int j = 0; j <= n; ++j)
+        {
             for (int i = 0; i <= n; ++i)
+            {
                 m.points.insert(m.points.end(), {i + 0.1 * std::sin(3.0 * j + k), double(j), double(k)});
+            }
+        }
+    }
     auto id = [&](int i, int j, int k) { return int64_t(i + (n + 1) * (j + (n + 1) * k)); };
     static const int kuhn[6][4][3] = {
         {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}}, {{0, 0, 0}, {1, 1, 0}, {0, 1, 0}, {1, 1, 1}},
@@ -241,15 +273,29 @@ Mesh64 make_tet_grid(int n)
         {{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}}, {{0, 0, 0}, {1, 0, 1}, {1, 0, 0}, {1, 1, 1}}};
     Mesh64::CellBlock tets{"tets", elements::Tet, {}, {}};
     for (int k = 0; k < n; ++k)
+    {
         for (int j = 0; j < n; ++j)
+        {
             for (int i = 0; i < n; ++i)
+            {
                 for (const auto& t : kuhn)
+                {
                     for (const auto& v : t)
+                    {
                         tets.connectivity.push_back(id(i + v[0], j + v[1], k + v[2]));
+                    }
+                }
+            }
+        }
+    }
     Mesh64::CellBlock tris{"bottom", elements::Triangle, {}, {}};
     for (int j = 0; j < n; ++j)
+    {
         for (int i = 0; i < n; ++i)
+        {
             tris.connectivity.insert(tris.connectivity.end(), {id(i, j, 0), id(i + 1, j, 0), id(i + 1, j + 1, 0)});
+        }
+    }
     m.cell_blocks.push_back(std::move(tets));
     m.cell_blocks.push_back(std::move(tris));
     return m;
@@ -260,20 +306,28 @@ size_t reference_boundary_count(const Mesh64& mesh)
 {
     std::map<std::array<int64_t, 4>, std::pair<int, int>> faces; // key -> (#3D, #2D)
     for (const auto& block : mesh.cell_blocks)
+    {
         for (uint64_t c = 0; c < num_cells(block); ++c)
+        {
             for (const auto& lf : element_faces(block.element_type))
             {
                 std::array<int64_t, 4> key{-1, -1, -1, -1};
                 const auto nodes = cell_nodes(block, c);
                 for (uint8_t i = 0; i < lf.num_nodes; ++i)
+                {
                     key[i] = nodes[lf.nodes[i]];
+                }
                 std::sort(key.begin(), key.begin() + lf.num_nodes);
                 auto& e = faces[key];
                 (block.element_type.dim == 3 ? e.first : e.second)++;
             }
+        }
+    }
     size_t count = 0;
     for (const auto& [key, e] : faces)
+    {
         count += (e.second > 0 || e.first == 1) ? 1 : 0;
+    }
     return count;
 }
 
@@ -282,8 +336,12 @@ std::vector<spatial::Aabb> face_boxes(const Mesh64& mesh, const std::vector<Face
 {
     std::vector<spatial::Aabb> boxes(faces.size());
     for (size_t i = 0; i < faces.size(); ++i)
+    {
         for (int64_t node : faces[i].loop())
+        {
             boxes[i].extend(point(mesh, node).cast<float>());
+        }
+    }
     return boxes;
 }
 
@@ -303,11 +361,15 @@ void test_parallel_extraction()
     check_eq(faces_serial.size(), reference_boundary_count(mesh), "boundary faces match the reference");
     bool same_faces = faces_serial.size() == faces_par.size();
     for (size_t i = 0; same_faces && i < faces_serial.size(); ++i)
+    {
         same_faces = faces_serial[i].nodes == faces_par[i].nodes && faces_serial[i].cell == faces_par[i].cell;
+    }
     check(same_faces, "boundary faces: parallel == serial (same order)");
     bool same_edges = edges_serial.size() == edges_par.size();
     for (size_t i = 0; same_edges && i < edges_serial.size(); ++i)
+    {
         same_edges = edges_serial[i].nodes == edges_par[i].nodes;
+    }
     check(same_edges, "unique edges: parallel == serial");
     check(std::is_sorted(faces_par.begin(), faces_par.end(),
                          [](const Face& a, const Face& b) {
@@ -318,13 +380,17 @@ void test_parallel_extraction()
     // The triangle block covers the bottom: those faces win over the coincident tet faces.
     size_t from_tris = 0;
     for (const auto& f : faces_par)
+    {
         from_tris += f.cell.block == 1;
+    }
     check_eq(from_tris, size_t(12 * 12), "surface cells replace coincident volume faces");
     bool same_bvh =
         bvh_serial.nodes().size() == bvh_par.nodes().size() && bvh_serial.primitives() == bvh_par.primitives();
     for (size_t i = 0; same_bvh && i < bvh_serial.nodes().size(); ++i)
+    {
         same_bvh = bvh_serial.nodes()[i].first == bvh_par.nodes()[i].first &&
                    bvh_serial.nodes()[i].count == bvh_par.nodes()[i].count;
+    }
     check(same_bvh, "BVH: parallel build == serial build");
 
     const size_t cell_faces = extract_cell_faces(mesh).size();

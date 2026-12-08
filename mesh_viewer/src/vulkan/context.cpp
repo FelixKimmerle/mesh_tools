@@ -26,8 +26,12 @@ constexpr const char* validation_layer = "VK_LAYER_KHRONOS_validation";
 bool has_extension(const std::vector<VkExtensionProperties>& available, const char* name)
 {
     for (const auto& p : available)
+    {
         if (std::strcmp(p.extensionName, name) == 0)
+        {
             return true;
+        }
+    }
     return false;
 }
 
@@ -38,8 +42,12 @@ bool has_layer(const char* name)
     std::vector<VkLayerProperties> layers(count);
     vkEnumerateInstanceLayerProperties(&count, layers.data());
     for (const auto& l : layers)
+    {
         if (std::strcmp(l.layerName, name) == 0)
+        {
             return true;
+        }
+    }
     return false;
 }
 
@@ -48,9 +56,13 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
                                               const VkDebugUtilsMessengerCallbackDataEXT* data, void* /*user*/)
 {
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+    {
         vulkan_log.error("{}", data->pMessage);
+    }
     else
+    {
         vulkan_log.warning("{}", data->pMessage);
+    }
     return VK_FALSE;
 }
 
@@ -78,10 +90,14 @@ VulkanContext::~VulkanContext()
         auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
             vkGetInstanceProcAddr(m_instance, "vkDestroyDebugUtilsMessengerEXT"));
         if (destroy)
+        {
             destroy(m_instance, m_debug_messenger, allocator());
+        }
     }
     if (m_instance)
+    {
         vkDestroyInstance(m_instance, allocator());
+    }
 }
 
 void VulkanContext::create_instance(std::span<const char* const> instance_extensions)
@@ -95,7 +111,9 @@ void VulkanContext::create_instance(std::span<const char* const> instance_extens
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
 
     if (has_extension(available, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
+    {
         extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+    }
 #ifdef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
     if (has_extension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
     {
@@ -138,7 +156,9 @@ void VulkanContext::create_instance(std::span<const char* const> instance_extens
                           VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
         dbg.pfnUserCallback = debug_callback;
         if (create)
+        {
             VK_CHECK(create(m_instance, &dbg, allocator(), &m_debug_messenger));
+        }
     }
 }
 
@@ -155,8 +175,12 @@ void VulkanContext::select_physical_device()
         std::vector<VkQueueFamilyProperties> families(n);
         vkGetPhysicalDeviceQueueFamilyProperties(dev, &n, families.data());
         for (uint32_t i = 0; i < n; ++i)
+        {
             if (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
+            {
                 return i;
+            }
+        }
         return UINT32_MAX;
     };
 
@@ -168,10 +192,14 @@ void VulkanContext::select_physical_device()
             VkPhysicalDeviceProperties props;
             vkGetPhysicalDeviceProperties(dev, &props);
             if (pass == 0 && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+            {
                 continue;
+            }
             const uint32_t family = graphics_family(dev);
             if (family == UINT32_MAX)
+            {
                 continue;
+            }
             m_physical_device = dev;
             m_queue_family = family;
             m_properties = props;
@@ -179,7 +207,9 @@ void VulkanContext::select_physical_device()
         }
     }
     if (!m_physical_device)
+    {
         throw std::runtime_error("No Vulkan device with a graphics queue found.");
+    }
 
     vulkan_log.info("Using device: {} (Vulkan {}.{}.{})", m_properties.deviceName,
                     VK_API_VERSION_MAJOR(m_properties.apiVersion), VK_API_VERSION_MINOR(m_properties.apiVersion),
@@ -196,7 +226,9 @@ void VulkanContext::create_device()
     std::vector<const char*> extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 #ifdef VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME
     if (has_extension(available, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME))
+    {
         extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+    }
 #endif
 
     // Optional features used by the mesh renderer (points > 1px, thick lines, wireframe).
@@ -240,7 +272,9 @@ uint32_t VulkanContext::find_memory_type(uint32_t type_filter, VkMemoryPropertyF
     for (uint32_t i = 0; i < mem.memoryTypeCount; ++i)
     {
         if ((type_filter & (1u << i)) && (mem.memoryTypes[i].propertyFlags & properties) == properties)
+        {
             return i;
+        }
     }
     throw std::runtime_error("No suitable Vulkan memory type found.");
 }
@@ -250,8 +284,12 @@ VkSampleCountFlagBits VulkanContext::max_usable_samples(VkSampleCountFlagBits re
     const VkSampleCountFlags supported =
         m_properties.limits.framebufferColorSampleCounts & m_properties.limits.framebufferDepthSampleCounts;
     for (uint32_t s = requested; s > VK_SAMPLE_COUNT_1_BIT; s >>= 1)
+    {
         if (supported & s)
+        {
             return static_cast<VkSampleCountFlagBits>(s);
+        }
+    }
     return VK_SAMPLE_COUNT_1_BIT;
 }
 

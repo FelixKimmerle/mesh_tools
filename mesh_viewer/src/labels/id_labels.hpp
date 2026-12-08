@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/mesh_types.hpp"
 #include "core/topology/mesh_topology.hpp"
 #include "render/face_geometry.hpp"
 #include "scene/selection.hpp"
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -23,6 +25,8 @@ struct IdLabelSettings;
 struct LabelSource
 {
     std::shared_ptr<const FaceGeometry> faces; // the displayed geometry (picking structure included)
+    std::shared_ptr<const proc::Mesh64> mesh;  // source mesh (for whole-element inspection)
+    Eigen::Vector3d origin = Eigen::Vector3d::Zero();
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
     std::span<const uint8_t> visible_blocks;               // empty: all visible
     std::shared_ptr<const proc::MeshTopology> topology;    // null until built (only node ids then)
@@ -30,82 +34,97 @@ struct LabelSource
     ObjectId object = 0;
 };
 
-// One label, placed on its entity and sized. Coordinates are in the units of
-// IdLabelRequest::viewport (origin top left). The shape tells the entity kind:
-//   node     text inside a filled circle at the node
-//   edge     text in a box at the edge midpoint, between two triangles whose
-//            tips lie on the edge; all rotated along the edge (or the box
-//            aligned with the screen: IdLabelSettings::edge_aligned)
-//   face     text at the face center (optional background box)
+// One label, placed on its entity. Coordinates are in IdLabelRequest::viewport units
+// (origin top left).
 struct IdLabel
 {
     proc::EntityKind kind = proc::EntityKind::Node;
-    bool original = true; // entity of the file (false: face / edge induced by an element)
+    bool original = true; // entity of the file (false: induced by a higher-dim element)
+    bool surface = true;  // outer surface / hit face entity (false: interior / back entity of a 3D element)
     Eigen::Vector2f center = Eigen::Vector2f::Zero();
-    Eigen::Vector2f text_size = Eigen::Vector2f::Zero();  // of the text at `font`
-    float font = 0.0f;                                    // font size
-    float alpha = 1.0f;                                   // opacity (fades at the lens cutoff)
+    Eigen::Vector2f anchor = Eigen::Vector2f::Zero(); // exact entity position on screen (when nudged)
+    bool has_leader = false;                          // true if nudged away from anchor with a leader line
+    Eigen::Vector2f text_size = Eigen::Vector2f::Zero();
+    float font = 0.0f;
+    float alpha = 1.0f;
     float radius = 0.0f;                                  // node: circle radius
-    Eigen::Vector2f half_box = Eigen::Vector2f::Zero();   // edge / face: half size of the box (unrotated)
-    Eigen::Vector2f axis{1.0f, 0.0f};                     // direction of the text (edge labels: along the edge)
-    std::array<Eigen::Vector2f, 4> box{};                 // edge: corners of the (rotated) box
-    std::array<std::array<Eigen::Vector2f, 3>, 2> tips{}; // edge: the two triangles (base corner, base corner, tip)
+    Eigen::Vector2f half_box = Eigen::Vector2f::Zero();   // edge / face / element: half size of the box
+    Eigen::Vector2f axis{1.0f, 0.0f};                     // direction of the text (aligned edge labels)
+    std::array<Eigen::Vector2f, 4> box{};                 // edge: corners of the box
+    std::array<std::array<Eigen::Vector2f, 3>, 2> tips{}; // edge: optional pointer triangles along the edge
+    bool has_tips = false;
     std::array<char, 16> text{};
+};
+
+// Compact structured readout for the hovered or primary selected element, useful even
+// when zoomed out on tiny triangles and to distinguish the hit surface face from its
+// owning 3D element.
+struct InspectInfo
+{
+    std::string title;        // e.g. "Hover: Tetrahedron #412" or "Selected: Tetrahedron #412"
+    std::string surface_face; // e.g. "Surface face #1891 (Triangle): nodes 102, 415, 418"
+    std::string faces_line;   // e.g. "Element faces (4): 1891*  1892  1893  1894  (* surface)"
+    std::string edges_line;   // e.g. "Element edges (6): 901  904  912  915  918  920"
+    std::string nodes_line;   // e.g. "Element nodes (4): 102  415  418  882"
 };
 
 struct IdLabelRequest
 {
     const Camera* camera = nullptr;
-    Eigen::Vector2f viewport;              // size of the view (any unit, e.g. ImGui pixels)
-    std::optional<Eigen::Vector2f> mouse;  // over the view: center of the lens (origin top left)
-    std::span<const Eigen::Vector3f> pins; // pinned lenses: world points (stay on the mesh)
+    Eigen::Vector2f viewport;             // size of the view (ImGui pixels)
+    std::optional<Eigen::Vector2f> mouse; // over the view (only used in SelectionAndHover)
+    std::span<const SelectionItem> selection;
     std::span<const LabelSource> sources;
     float shrink = 1.0f; // exploded view shrink factor
     const IdLabelSettings* settings = nullptr;
-    bool transparent = false; // surfaces see-through: no occlusion test
+    bool transparent = false; // surfaces see-through: no occlusion test in Everywhere mode
     float ui_scale = 1.0f;    // multiplies the px sizes of the settings
     // Label font metrics per unit of font size (monospaced pixel font).
     float glyph_width = 0.6f;
     float glyph_height = 1.0f;
 };
 
+// Screen-space wireframe edge for highlighting the hovered surface face or whole element.
+struct OverlayEdge
+{
+    Eigen::Vector2f a = Eigen::Vector2f::Zero();
+    Eigen::Vector2f b = Eigen::Vector2f::Zero();
+    bool surface = true;
+};
+
 struct IdLabelResult
 {
-    std::vector<IdLabel> labels;                // in priority order (closest to a lens center first)
-    std::optional<Eigen::Vector3f> mouse_world; // surface point under the mouse (to pin a lens there)
-    std::vector<Eigen::Vector2f> pin_screen;    // pinned lens centers on screen (visible ones)
-    float radius = 0.0f;                        // lens radius used (request units)
+    std::vector<IdLabel> labels;              // in priority order (highest priority first)
+    std::vector<OverlayEdge> hover_wireframe; // edges of the hovered face or whole 3D element
+    std::optional<InspectInfo> inspect;       // structured readout of hovered / selected element
     bool waiting_for_topology = false;
     double milliseconds = 0.0;
 };
 
-// The id labels of a frame:
-//   1. regions: lenses (around the mouse and the pinned points, labels only
-//      inside the lens radius) or the whole view (Scope::Everywhere),
-//   2. visible faces: hit by a grid of rays over the regions (also the occlusion
-//      test), or with transparent surfaces all faces near the lens centers,
-//   3. their nodes / edges / faces become candidates; each gets the
-//      largest font its shape fits into on screen (node circle within its
-//      shortest edges, edge box between its nodes, face text inside the face),
-//   4. the font is magnified at a lens center and shrinks towards the lens border
-//      (border_scale); a label is shown only if readable there (the limit shrinks
-//      the same way), so labels get smaller towards the border instead of vanishing,
-//   5. closest to a lens center first, labels overlapping placed ones are dropped.
-// Labels never move away from their entity. Work is bounded by ray / label caps.
+// Computes the ID labels for the current frame:
+//   - SelectionAndHover / SelectionOnly: labels selected cells (whole 3D element,
+//     distinguishing surface vs interior faces) and optionally the single face or
+//     element under the mouse (1 ray cast, < 0.1 ms).
+//   - Everywhere: camera-only zoomed-in labeling with screen-size culling, O(1)
+//     spatial grid overlap checks, fixed font size, and deterministic depth order.
 IdLabelResult compute_id_labels(const IdLabelRequest& request);
 
-// Remembers the inputs of the last compute_id_labels() so unchanged frames (mouse
-// and camera still) reuse the labels instead of recomputing them.
+// Remembers the inputs of the last compute_id_labels() so unchanged frames reuse the
+// result. In SelectionOnly and Everywhere modes, mouse motion never invalidates the cache.
 class IdLabelCache
 {
   public:
-    // True if `request` differs from the last call's (and remembers it).
     bool changed(const IdLabelRequest& request);
 
   private:
     std::vector<float> m_numbers;
     std::vector<const void*> m_pointers;
     std::vector<uint8_t> m_blocks;
+    std::vector<SelectionItem> m_selection;
+    // Scratch buffers reused across frames so idle cache hits perform zero allocations.
+    std::vector<float> m_tmp_numbers;
+    std::vector<const void*> m_tmp_pointers;
+    std::vector<uint8_t> m_tmp_blocks;
 };
 
 } // namespace mesh_tools::viewer

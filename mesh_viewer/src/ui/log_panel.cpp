@@ -43,14 +43,18 @@ void LogPanel::draw(logging::RingBufferSink& sink)
 
     // --- Toolbar ---
     if (ImGui::SmallButton("Clear"))
+    {
         sink.clear();
+    }
     ImGui::SameLine();
     if (ImGui::SmallButton("Copy"))
     {
         std::string text;
         for (const auto& r : m_records)
+        {
             text += std::format("[{}] {} {} {}\n", logging::format_timestamp(r.time), logging::level_name(r.level),
                                 r.channel, r.message);
+        }
         ImGui::SetClipboardText(text.c_str());
     }
     static constexpr const char* names[] = {"Debug", "Info", "Warning", "Error"};
@@ -84,12 +88,16 @@ void LogPanel::draw(logging::RingBufferSink& sink)
         {
             const auto& r = m_records[size_t(i)];
             if (!m_show[int(r.level)])
+            {
                 continue;
+            }
             if (m_filter.IsActive())
             {
                 const std::string haystack = std::string(r.channel) + " " + r.message;
                 if (!m_filter.PassFilter(haystack.c_str()))
+                {
                     continue;
+                }
             }
             visible.push_back(i);
         }
@@ -111,16 +119,22 @@ void LogPanel::draw(logging::RingBufferSink& sink)
                 ImGui::TextDisabled("%.*s", int(r.channel.size()), r.channel.data());
                 ImGui::TableSetColumnIndex(3);
                 if (r.level >= logging::Level::Warning)
+                {
                     ImGui::TextColored(level_color(r.level), "%s", r.message.c_str());
+                }
                 else
+                {
                     ImGui::TextUnformatted(r.message.c_str());
+                }
                 widgets::item_tooltip(std::format("{}\n\n{}:{}  ({})", r.message, logging::short_file_name(r.location),
                                                   r.location.line(), r.location.function_name()));
             }
         }
 
         if (m_auto_scroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f)
+        {
             ImGui::SetScrollHereY(1.0f);
+        }
         ImGui::EndTable();
     }
     ImGui::End();

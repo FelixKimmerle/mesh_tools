@@ -13,10 +13,10 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <complex>
 #include <format>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -51,22 +51,61 @@ struct WriteOptions
 WriteOptions parse_write_options(const IOArgs& args)
 {
     WriteOptions o;
+    if (args.count("binary"))
+    {
+        o.format = std::get<bool>(args.at("binary")) ? "binary" : "ascii";
+    }
     if (args.count("format"))
+    {
         o.format = std::get<std::string>(args.at("format"));
+    }
+    if (args.count("compression"))
+    {
+        const auto& val = args.at("compression");
+        if (const auto* b = std::get_if<bool>(&val))
+        {
+            o.compress = *b;
+        }
+        else if (const auto* s = std::get_if<std::string>(&val))
+        {
+            if (s->empty() || *s == "none")
+            {
+                o.compress = false;
+            }
+            else if (*s == "zlib")
+            {
+                o.compress = true;
+            }
+            else
+            {
+                throw std::invalid_argument("Unsupported VTU compression '" + *s + "' (only 'zlib' is supported)");
+            }
+        }
+    }
     if (args.count("compress"))
+    {
         o.compress = std::get<bool>(args.at("compress"));
+    }
     if (o.format != "appended" && o.format != "binary" && o.format != "ascii")
+    {
         throw std::invalid_argument("Invalid VTU format: must be 'ascii', 'binary', or 'appended'");
+    }
     if (args.count("header_type"))
     {
         const std::string& ht = std::get<std::string>(args.at("header_type"));
         if (ht == "UInt64")
+        {
             o.header_bytes = 8;
+        }
         else if (ht != "UInt32")
+        {
             throw std::invalid_argument("Invalid VTU header_type: must be 'UInt32' or 'UInt64'");
+        }
     }
     if (args.count("use_pixel_voxel"))
+    {
         o.use_pixel_voxel = std::get<bool>(args.at("use_pixel_voxel"));
+    }
     return o;
 }
 
@@ -84,7 +123,9 @@ VtuCells flatten_cells(const DynamicMesh& mesh, bool use_pixel_voxel)
 {
     VtuCells cells;
     if (mesh.cell_blocks.empty())
+    {
         return cells;
+    }
     int64_t offset = 0;
     std::visit(
         [&](const auto& first_conn) {
@@ -135,21 +176,30 @@ class DataArrayWriter
     {
         const size_t flat_size = std::visit([](const auto& vec) { return vec.size(); }, data);
         if (comps == 0 || flat_size % comps != 0)
+        {
             throw std::runtime_error(std::format(
                 "DataArray '{}': data size {} is not divisible by NumberOfComponents {}.", name, flat_size, comps));
+        }
 
         auto arr = parent.append_child("DataArray");
         arr.append_attribute("Name") = name.c_str();
-        arr.append_attribute("NumberOfComponents") = std::to_string(comps).c_str();
+        if (comps > 1)
+        {
+            arr.append_attribute("NumberOfComponents") = std::to_string(comps).c_str();
+        }
         arr.append_attribute("format") = m_options.format.c_str();
         std::visit(
             [&](const auto& vec) {
                 using T = typename std::decay_t<decltype(vec)>::value_type;
                 arr.append_attribute("type") = vtu_type_str<T>();
                 if (m_options.ascii())
+                {
                     arr.append_child(pugi::node_pcdata).set_value(ascii_text(vec).c_str());
+                }
                 else
+                {
                     write_binary(arr, reinterpret_cast<const unsigned char*>(vec.data()), vec.size() * sizeof(T));
+                }
             },
             data);
     }
@@ -181,7 +231,9 @@ class DataArrayWriter
     void finish(pugi::xml_node vtk_file)
     {
         if (!m_options.appended())
+        {
             return;
+        }
         pugi::xml_node node = vtk_file.append_child("AppendedData");
         node.append_attribute("encoding") = "base64";
         node.append_child(pugi::node_pcdata).set_value(m_appended.c_str());
@@ -197,22 +249,38 @@ class DataArrayWriter
             m_appended += b64;
         }
         else
+        {
             arr.append_child(pugi::node_pcdata).set_value(("\n" + b64 + "\n").c_str());
+        }
     }
 
     template <typename T> static std::string ascii_text(const std::vector<T>& values)
     {
-        std::stringstream ss;
-        if constexpr (std::is_floating_point_v<T>)
-            ss.precision(std::numeric_limits<T>::max_digits10);
-        for (const auto& val : values)
+        if constexpr (!std::is_arithmetic_v<T>)
         {
-            if constexpr (std::is_same_v<T, uint8_t> || std::is_same_v<T, int8_t>)
-                ss << static_cast<int>(val) << " "; // numbers, not characters
-            else
-                ss << val << " ";
+            throw std::logic_error("Complex data must be split into real/imag before VTU serialization.");
         }
-        return ss.str();
+        else
+        {
+            std::string out;
+            out.reserve(values.size() * (std::is_floating_point_v<T> ? 16 : 6));
+            char buf[64];
+            for (const auto& val : values)
+            {
+                std::to_chars_result res{};
+                if constexpr (std::is_same_v<T, uint8_t> || std::is_same_v<T, int8_t>)
+                {
+                    res = std::to_chars(buf, buf + sizeof(buf), static_cast<int>(val));
+                }
+                else
+                {
+                    res = std::to_chars(buf, buf + sizeof(buf), val);
+                }
+                out.append(buf, res.ptr);
+                out.push_back(' ');
+            }
+            return out;
+        }
     }
 
     const WriteOptions& m_options;
@@ -224,10 +292,16 @@ std::vector<std::string> common_cell_fields(const DynamicMesh& mesh)
 {
     std::vector<std::string> names;
     if (mesh.cell_blocks.empty())
+    {
         return names;
+    }
     for (const auto& [name, field] : mesh.cell_blocks.front().cell_data)
+    {
         if (std::ranges::all_of(mesh.cell_blocks, [&name](const auto& b) { return b.cell_data.count(name) > 0; }))
+        {
             names.push_back(name);
+        }
+    }
     return names;
 }
 
@@ -237,7 +311,9 @@ Field merged_cell_field(const DynamicMesh& mesh, const std::string& name)
     std::vector<const DataVariant*> parts;
     parts.reserve(mesh.cell_blocks.size());
     for (const auto& block : mesh.cell_blocks)
+    {
         parts.push_back(&block.cell_data.at(name).data);
+    }
     return Field{name, mesh.cell_blocks.front().cell_data.at(name).num_components, concat_variants(parts)};
 }
 
@@ -256,12 +332,16 @@ void write_vtu(const DynamicMesh& mesh, const std::string& path, const IOArgs& a
     vtk_file.append_attribute("byte_order") = "LittleEndian";
     vtk_file.append_attribute("header_type") = options.header_bytes == 8 ? "UInt64" : "UInt32";
     if (options.compress && !options.ascii())
+    {
         vtk_file.append_attribute("compressor") = "vtkZLibDataCompressor";
+    }
 
     pugi::xml_node grid = vtk_file.append_child("UnstructuredGrid");
     pugi::xml_node field_data_node; // must precede <Piece>
     if (!mesh.field_data.empty())
+    {
         field_data_node = grid.append_child("FieldData");
+    }
     pugi::xml_node piece = grid.append_child("Piece");
 
     VtuCells cells = flatten_cells(mesh, options.use_pixel_voxel);
@@ -272,7 +352,9 @@ void write_vtu(const DynamicMesh& mesh, const std::string& path, const IOArgs& a
     // Arrays in file order (appended offsets follow it).
     DataArrayWriter writer(options);
     for (const auto& [name, field] : mesh.field_data)
+    {
         writer.write_field(field_data_node, name, field);
+    }
 
     writer.write(piece.append_child("Points"), "Points", mesh.points, 3);
 
@@ -285,7 +367,9 @@ void write_vtu(const DynamicMesh& mesh, const std::string& path, const IOArgs& a
     {
         pugi::xml_node point_data = piece.append_child("PointData");
         for (const auto& [name, field] : mesh.point_data)
+        {
             writer.write_field(point_data, name, field);
+        }
     }
 
     const std::vector<std::string> cell_fields = common_cell_fields(mesh);
@@ -293,12 +377,16 @@ void write_vtu(const DynamicMesh& mesh, const std::string& path, const IOArgs& a
     {
         pugi::xml_node cell_data = piece.append_child("CellData");
         for (const auto& name : cell_fields)
+        {
             writer.write_field(cell_data, name, merged_cell_field(mesh, name));
+        }
     }
 
     writer.finish(vtk_file);
     if (!doc.save_file(path.c_str(), "  "))
+    {
         throw std::runtime_error(std::format("Failed to write XML: {}", path));
+    }
 }
 
 } // namespace mesh_tools::io::vtu

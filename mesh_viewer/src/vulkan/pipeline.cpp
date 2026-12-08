@@ -50,9 +50,13 @@ Pipeline& Pipeline::operator=(Pipeline&& other) noexcept
 void Pipeline::destroy()
 {
     if (m_pipeline)
+    {
         vkDestroyPipeline(m_device, m_pipeline, nullptr);
+    }
     if (m_layout)
+    {
         vkDestroyPipelineLayout(m_device, m_layout, nullptr);
+    }
     m_pipeline = VK_NULL_HANDLE;
     m_layout = VK_NULL_HANDLE;
 }

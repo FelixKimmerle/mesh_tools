@@ -1,7 +1,6 @@
 #include "sinks.hpp"
 
 #include <cstdio>
-#include <ctime>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -49,11 +48,15 @@ bool stream_supports_color(std::FILE* stream)
 {
 #ifdef _WIN32
     if (!_isatty(_fileno(stream)))
+    {
         return false;
+    }
     HANDLE handle = GetStdHandle(stream == stderr ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
     DWORD mode = 0;
     if (handle == INVALID_HANDLE_VALUE || !GetConsoleMode(handle, &mode))
+    {
         return false;
+    }
     return SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
 #else
     return isatty(fileno(stream)) != 0;
@@ -94,16 +97,20 @@ void ConsoleSink::write(const Record& r)
                            level_color(r.level), level_name(r.level), ansi::reset, ansi::magenta, r.channel,
                            ansi::reset, r.message);
         if (r.level >= Level::Warning)
+        {
             line += std::format(" {}({}:{}){}", ansi::dim, short_file_name(r.location), r.location.line(), ansi::reset);
+        }
     }
     else
     {
         line = std::format("[{}] {:<7} {} {}", time_of_day(stamp), level_name(r.level), r.channel, r.message);
         if (r.level >= Level::Warning)
+        {
             line += std::format(" ({}:{})", short_file_name(r.location), r.location.line());
+        }
     }
     line += '\n';
-    std::fputs(line.c_str(), out);
+    std::fwrite(line.data(), 1, line.size(), out);
 }
 
 void ConsoleSink::flush()
@@ -120,7 +127,9 @@ FileSink::FileSink(const std::filesystem::path& path) : m_path(path)
 {
     std::error_code ec;
     if (path.has_parent_path())
+    {
         std::filesystem::create_directories(path.parent_path(), ec);
+    }
     m_file.open(path, std::ios::out | std::ios::app);
 }
 
@@ -128,17 +137,25 @@ std::filesystem::path FileSink::timestamped_path(const std::filesystem::path& di
 {
     std::string stamp = format_timestamp(std::chrono::system_clock::now()).substr(0, 19); // drop milliseconds
     for (char& c : stamp)
+    {
         if (c == ' ')
+        {
             c = '_';
+        }
         else if (c == ':')
+        {
             c = '-';
+        }
+    }
     return directory / std::format("{}_{}.log", prefix, stamp);
 }
 
 void FileSink::write(const Record& r)
 {
     if (!m_file)
+    {
         return;
+    }
     m_file << std::format("[{}] {:<7} {} {} ({}:{} {})\n", format_timestamp(r.time), level_name(r.level), r.channel,
                           r.message, short_file_name(r.location), r.location.line(), r.location.function_name());
 }
@@ -146,7 +163,9 @@ void FileSink::write(const Record& r)
 void FileSink::flush()
 {
     if (m_file)
+    {
         m_file.flush();
+    }
 }
 
 // =============================================================================
@@ -161,7 +180,9 @@ void RingBufferSink::write(const Record& record)
 {
     std::lock_guard lock(m_mutex);
     if (m_records.size() >= m_capacity)
+    {
         m_records.pop_front();
+    }
     m_records.push_back(record);
     ++m_revision;
 }

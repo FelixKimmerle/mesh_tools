@@ -23,7 +23,9 @@ inline Field gather_field(const Field& field, std::span<const uint64_t> indices)
             std::vector<T> dst;
             dst.reserve(indices.size() * nc);
             for (uint64_t i : indices)
+            {
                 dst.insert(dst.end(), src.begin() + i * nc, src.begin() + (i + 1) * nc);
+            }
             return dst;
         },
         field.data);

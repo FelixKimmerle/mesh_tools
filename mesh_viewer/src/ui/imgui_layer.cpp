@@ -57,7 +57,9 @@ ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swa
     }
 
     if (!ImGui_ImplSDL3_InitForVulkan(window.handle()))
+    {
         throw std::runtime_error("ImGui_ImplSDL3_InitForVulkan failed");
+    }
 
     ImGui_ImplVulkan_InitInfo info{};
     info.ApiVersion = VulkanContext::api_version;

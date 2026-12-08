@@ -32,7 +32,9 @@ void check(bool ok, const std::string& what)
 {
     std::println("[{}] {}", ok ? "PASS" : "FAIL", what);
     if (!ok)
+    {
         g_failures++;
+    }
 }
 
 template <typename T>
@@ -112,10 +114,16 @@ void write_text_file(const std::string& path, const std::string& content)
 bool vectors_equal(const std::vector<double>& a, const std::vector<double>& b)
 {
     if (a.size() != b.size())
+    {
         return false;
+    }
     for (size_t i = 0; i < a.size(); ++i)
+    {
         if (std::abs(a[i] - b[i]) > 1e-12)
+        {
             return false;
+        }
+    }
     return true;
 }
 
@@ -135,8 +143,10 @@ void test_datatype_roundtrip(const std::string& format, bool compress, const std
     // Every VTU type is read back with its exact C++ type.
     const DynamicMesh orig = data_mesh();
     for (const char* name : {"i8", "u8", "i16", "u16", "u32", "u64"})
+    {
         check(back.point_data.at(name).data == orig.point_data.at(name).data,
               std::string("point_data ") + name + " " + ctx);
+    }
 
     std::vector<int32_t> i32_exp, i64_exp_i32; // i64 comes back as Int64
     std::vector<int64_t> i64_exp;
@@ -155,7 +165,9 @@ void test_datatype_roundtrip(const std::string& format, bool compress, const std
     const auto& f32_got = get_data<float>(back.point_data, "f32");
     bool f32_ok = f32_got.size() == f32_exp.size();
     for (size_t i = 0; f32_ok && i < f32_exp.size(); ++i)
+    {
         f32_ok = f32_got[i] == f32_exp[i];
+    }
     check(f32_ok, "point_data f32 " + ctx);
     check(vectors_equal(get_data<double>(back.point_data, "f64"), f64_exp), "point_data f64 " + ctx);
 
@@ -179,8 +191,12 @@ void test_multicomponent_data()
     vel.num_components = 3;
     std::vector<double> vel_data;
     for (size_t p = 0; p < 8; ++p)
+    {
         for (size_t c = 0; c < 3; ++c)
+        {
             vel_data.push_back(static_cast<double>(p) + c * 1.5 - 1.0);
+        }
+    }
     vel.data = DataVariant{std::move(vel_data)};
     mesh.point_data["velocity"] = std::move(vel);
 
@@ -206,9 +222,15 @@ void test_multicomponent_data()
     bool vel_ok = true;
     const auto& vd = std::get<std::vector<double>>(vel_back.data);
     for (size_t p = 0; p < 8 && vel_ok; ++p)
+    {
         for (size_t c = 0; c < 3; ++c)
+        {
             if (std::abs(vd[p * 3 + c] - (static_cast<double>(p) + c * 1.5 - 1.0)) > 1e-12)
+            {
                 vel_ok = false;
+            }
+        }
+    }
     check(vel_ok, "vector field: values intact (component interleaving)");
 
     const Field& tag_back = back.cell_blocks[0].cell_data.at("tag2");
@@ -250,8 +272,12 @@ void test_complex_data()
     wave.num_components = 2;
     std::vector<std::complex<double>> wave_data;
     for (size_t p = 0; p < 8; ++p)
+    {
         for (size_t c = 0; c < 2; ++c)
+        {
             wave_data.emplace_back(static_cast<double>(p) + c + 0.5, -static_cast<double>(p + c) * 0.25);
+        }
+    }
     wave.data = DataVariant{std::move(wave_data)};
     mesh.point_data["wave"] = std::move(wave);
 
@@ -262,6 +288,13 @@ void test_complex_data()
     cplx.data = DataVariant{std::vector<std::complex<double>>{{42.0, -1.0}}};
     mesh.cell_blocks[0].cell_data["cplx"] = std::move(cplx);
 
+    // complex field_data
+    Field fdata;
+    fdata.name = "impedance";
+    fdata.num_components = 1;
+    fdata.data = DataVariant{std::vector<std::complex<double>>{{1.5, -2.25}, {3.0, 4.0}}};
+    mesh.field_data["impedance"] = std::move(fdata);
+
     const std::string path = test_output_path("test_data_complex.vtu");
     io::write(mesh, path, {{"format", "binary"}, {"compress", true}});
 
@@ -270,6 +303,9 @@ void test_complex_data()
     check(back.point_data.count("wave") == 0 && back.point_data.count("wave_real") == 1 &&
               back.point_data.count("wave_imag") == 1,
           "complex: written as wave_real + wave_imag");
+    check(back.field_data.count("impedance") == 0 && back.field_data.count("impedance_real") == 1 &&
+              back.field_data.count("impedance_imag") == 1,
+          "complex: field_data written as impedance_real + impedance_imag");
     check(back.point_data.at("wave_real").num_components == 2, "complex: num_components kept in split arrays");
     check(std::get<std::vector<double>>(back.point_data.at("wave_real").data).size() == 16,
           "complex: 8 points x 2 components = 16 real values");
@@ -277,24 +313,33 @@ void test_complex_data()
     // Explicit merge
     back.merge_complex();
     check(back.point_data.count("wave") == 1 && back.point_data.count("wave_real") == 0, "complex: merge_complex()");
+    check(back.field_data.count("impedance") == 1 && back.field_data.count("impedance_real") == 0,
+          "complex: merge_complex() merges field_data");
     const auto& wv = std::get<std::vector<std::complex<double>>>(back.point_data.at("wave").data);
     bool wave_ok = wv.size() == 16;
     for (size_t p = 0; wave_ok && p < 8; ++p)
+    {
         for (size_t c = 0; c < 2; ++c)
         {
             std::complex<double> expect(static_cast<double>(p) + c + 0.5, -static_cast<double>(p + c) * 0.25);
             size_t i = p * 2 + c;
             wave_ok = (wv[i] == expect);
         }
+    }
     check(wave_ok, "complex: merged point values intact");
 
     const auto& cv = std::get<std::vector<std::complex<double>>>(back.cell_blocks[0].cell_data.at("cplx").data);
     check(cv == std::vector<std::complex<double>>{{42.0, -1.0}}, "complex: merged cell values intact");
 
+    const auto& fv = std::get<std::vector<std::complex<double>>>(back.field_data.at("impedance").data);
+    check(fv == std::vector<std::complex<double>>{{1.5, -2.25}, {3.0, 4.0}}, "complex: merged field_data intact");
+
     // Reader flag
     DynamicMesh merged_read = io::read(path, {{"merge_complex", true}});
     check(merged_read.point_data.count("wave") == 1 && merged_read.point_data.count("wave_real") == 0,
           "complex: merge_complex=True reader flag");
+    check(merged_read.field_data.count("impedance") == 1 && merged_read.field_data.count("impedance_real") == 0,
+          "complex: merge_complex=True reader flag merges field_data");
     const auto& wv2 = std::get<std::vector<std::complex<double>>>(merged_read.point_data.at("wave").data);
     check(wv2 == wv, "complex: flag merge matches explicit merge");
 }
@@ -389,7 +434,9 @@ void test_decomposition()
     // 34 points, one per node of the cells below.
     std::string pts;
     for (int k = 0; k < 34; ++k)
+    {
         pts += std::to_string(k) + " " + std::to_string(k * 0.1) + " 0 ";
+    }
 
     // Cell layout: node ranges are
     //   POLY_VERTEX       0-2    -> 3 point cells
@@ -425,14 +472,22 @@ void test_decomposition()
 
     auto block_conn = [&](const std::string& name) -> const std::vector<int64_t>& {
         for (const auto& b : mesh.cell_blocks)
+        {
             if (b.name == name)
+            {
                 return std::get<std::vector<int64_t>>(b.connectivity);
+            }
+        }
         throw std::runtime_error("no block " + name);
     };
     auto block_data = [&](const std::string& block, const std::string& field) -> const std::vector<int32_t>& {
         for (const auto& b : mesh.cell_blocks)
+        {
             if (b.name == block)
+            {
                 return get_data<int32_t>(b.cell_data, field);
+            }
+        }
         throw std::runtime_error("no block " + block);
     };
 
@@ -487,7 +542,9 @@ void test_polygon_triangulated()
     DynamicMesh mesh = io::read(test_output_path("test_data_polygon.vtu"));
     check(mesh.cell_blocks.size() == 1, "polygon: triangles merged into one Triangle block");
     if (mesh.cell_blocks.size() != 1)
+    {
         return;
+    }
     const auto& block = mesh.cell_blocks[0];
     const auto& conn = std::get<std::vector<int64_t>>(block.connectivity);
     check(conn.size() == 3 * 6, "polygon: hexagon -> 4 triangles, plus 2 native triangles");
@@ -554,7 +611,9 @@ template <typename T> void append_bytes(std::string& out, T value, bool big_endi
     char bytes[sizeof(T)];
     std::memcpy(bytes, &value, sizeof(T));
     if (big_endian)
+    {
         std::reverse(bytes, bytes + sizeof(T));
+    }
     out.append(bytes, sizeof(T));
 }
 
@@ -570,7 +629,9 @@ void test_raw_appended_uint64()
         using T = typename decltype(values)::value_type;
         append_bytes<uint64_t>(raw, values.size() * sizeof(T));
         for (T v : values)
+        {
             append_bytes(raw, v);
+        }
     };
     add_array(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}); // points
     add_array(std::vector<int64_t>{0, 1, 2, 3});                        // connectivity
@@ -618,7 +679,9 @@ void test_big_endian()
         std::string bytes;
         append_bytes<uint32_t>(bytes, static_cast<uint32_t>(values.size() * sizeof(T)), true);
         for (T v : values)
+        {
             append_bytes(bytes, v, true);
+        }
         return base64_encode(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
     };
     const std::string xml = std::format(R"(<?xml version="1.0"?>
@@ -757,8 +820,10 @@ void test_test_meshes()
     auto cell_counts = [](const DynamicMesh& m) {
         std::vector<size_t> counts;
         for (const auto& b : m.cell_blocks)
+        {
             counts.push_back(std::visit([](const auto& v) { return v.size(); }, b.connectivity) /
                              b.element_type.num_linear_nodes);
+        }
         return counts;
     };
 
@@ -766,7 +831,9 @@ void test_test_meshes()
     for (const auto& entry : std::filesystem::recursive_directory_iterator(dir))
     {
         if (entry.path().extension() != ".vtu")
+        {
             continue;
+        }
         ++files;
         const std::string name = std::filesystem::relative(entry.path(), dir).generic_string();
         try
@@ -816,7 +883,9 @@ void add_field_range(Range& r, const Field& f)
         [&](const auto& values) {
             using T = typename std::decay_t<decltype(values)>::value_type;
             if constexpr (!std::is_arithmetic_v<T>)
+            {
                 return;
+            }
             else
             {
                 const size_t n = f.num_components;
@@ -829,7 +898,9 @@ void add_field_range(Range& r, const Field& f)
                     }
                     double sq = 0.0;
                     for (size_t c = 0; c < n; ++c)
+                    {
                         sq += double(values[t * n + c]) * double(values[t * n + c]);
+                    }
                     r.add(std::sqrt(sq));
                 }
             }
@@ -844,7 +915,9 @@ void test_data_ranges()
     for (const auto& entry : std::filesystem::recursive_directory_iterator(dir))
     {
         if (entry.path().extension() != ".vtu")
+        {
             continue;
+        }
         const std::string name = std::filesystem::relative(entry.path(), dir).generic_string();
 
         // Expected ranges from the XML attributes (union over pieces).
@@ -852,26 +925,38 @@ void test_data_ranges()
         std::ifstream in(entry.path(), std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         if (const size_t cut = text.find("<AppendedData"); cut != std::string::npos)
+        {
             text = text.substr(0, cut) + "</VTKFile>";
+        }
         pugi::xml_document doc;
         if (!doc.load_string(text.c_str()))
+        {
             continue;
+        }
         std::map<std::string, Range> expected; // "point:<name>" / "cell:<name>"
         for (auto piece : doc.select_nodes("//Piece"))
+        {
             for (const char* section : {"PointData", "CellData"})
+            {
                 for (auto arr : piece.node().child(section).children("DataArray"))
                 {
                     const std::string lo = arr.attribute("RangeMin").as_string();
                     const std::string hi = arr.attribute("RangeMax").as_string();
                     if (lo.empty() || hi.empty())
+                    {
                         continue;
+                    }
                     Range& r = expected[std::string(section[0] == 'P' ? "point:" : "cell:") +
                                         arr.attribute("Name").as_string()];
                     r.add(std::stod(lo));
                     r.add(std::stod(hi));
                 }
+            }
+        }
         if (expected.empty())
+        {
             continue;
+        }
 
         DynamicMesh m;
         try
@@ -890,17 +975,27 @@ void test_data_ranges()
             if (is_point)
             {
                 if (auto it = m.point_data.find(field); it != m.point_data.end())
+                {
                     add_field_range(got, it->second);
+                }
             }
             else
+            {
                 for (const auto& b : m.cell_blocks)
+                {
                     if (auto it = b.cell_data.find(field); it != b.cell_data.end())
+                    {
                         add_field_range(got, it->second);
+                    }
+                }
+            }
             const double tol = 1e-5 * std::max({1.0, std::abs(want.lo), std::abs(want.hi)});
             const bool ok = got.valid() && std::abs(got.lo - want.lo) <= tol && std::abs(got.hi - want.hi) <= tol;
             if (!ok)
+            {
                 std::println(std::cerr, "  {} {}: expected [{}, {}], got [{}, {}]", name, key, want.lo, want.hi, got.lo,
                              got.hi);
+            }
             check(ok, std::format("data range {} {}", name, key));
             ++checked;
         }
@@ -908,12 +1003,88 @@ void test_data_ranges()
     check(checked > 0, "data ranges: VTK range attributes found");
 }
 
+// ---------------------------------------------------------------------------
+// T14: multi-block (> 32 KiB) compressed VTU encodes payload as one base64
+//      stream (no mid-payload '=' padding characters)
+// ---------------------------------------------------------------------------
+void test_large_compressed_base64()
+{
+    const size_t n = 4000; // 4000 * 3 * 8 = 96000 bytes -> 3 zlib blocks
+    DynamicMesh mesh;
+    std::vector<double> pts(n * 3);
+    for (size_t i = 0; i < pts.size(); ++i)
+    {
+        pts[i] = std::sin(static_cast<double>(i) * 0.13);
+    }
+    mesh.points = std::move(pts);
+
+    DynamicMesh::CellBlock blk;
+    blk.name = "Tet_block";
+    blk.element_type = elements::Tet;
+    std::vector<int64_t> conn(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        conn[i] = static_cast<int64_t>(i);
+    }
+    blk.connectivity = std::move(conn);
+    mesh.cell_blocks.push_back(std::move(blk));
+
+    const std::string path = test_output_path("test_large_comp.vtu");
+    io::write(mesh, path, {{"format", "binary"}, {"compress", true}});
+
+    // Check XML Points DataArray: header (3 + 3 = 6 uint32 = 24 bytes -> 32 b64 chars, no '='),
+    // followed by one single base64 payload (at most trailing '=' at the very end).
+    pugi::xml_document doc;
+    check(doc.load_file(path.c_str()), "large compressed: XML parses");
+    std::string b64 = doc.select_node("//Points/DataArray").node().child_value();
+    std::erase_if(b64, [](unsigned char c) { return std::isspace(c); });
+    const size_t header_chars = 32; // 24 bytes -> 32 base64 chars
+    const std::string_view payload = std::string_view(b64).substr(header_chars);
+    const size_t first_pad = payload.find('=');
+    const bool no_mid_padding = (first_pad == std::string_view::npos) || (first_pad >= payload.size() - 2);
+    check(no_mid_padding && payload.size() % 4 == 0, "large compressed: payload is one contiguous base64 stream");
+
+    DynamicMesh back = io::read(path);
+    check(back.points == mesh.points, "large compressed: points round-trip");
+}
+
+// ---------------------------------------------------------------------------
+// T15: to_vtk_order() / from_vtk_order() and unknown format error message
+// ---------------------------------------------------------------------------
+void test_node_order_and_registry()
+{
+    using namespace elements;
+    for (ElementType el : {Point, Line, Triangle, Quad, Tet, Pyramid, Wedge, Hex})
+    {
+        auto perm = to_vtk_order(el);
+        bool ok = perm.size() == el.num_linear_nodes;
+        for (size_t k = 0; ok && k < perm.size(); ++k)
+        {
+            ok = perm[static_cast<size_t>(perm[k])] == static_cast<int>(k);
+        }
+        check(ok, "to_vtk_order involution: " + el.get_friendly_name());
+    }
+    check(needs_vtk_reorder(Quad) && needs_vtk_reorder(Pyramid) && needs_vtk_reorder(Hex) &&
+              !needs_vtk_reorder(Triangle) && !needs_vtk_reorder(Tet) && !needs_vtk_reorder(Wedge),
+          "needs_vtk_reorder flags");
+
+    bool clear_err = false;
+    try
+    {
+        (void)io::read("nonexistent.nope");
+    }
+    catch (const std::runtime_error& e)
+    {
+        const std::string msg = e.what();
+        clear_err = msg.find("nope") != std::string::npos && msg.find("No reader registered") != std::string::npos;
+    }
+    check(clear_err, "unregistered extension throws clear runtime_error");
+}
+
 } // namespace
 
 int run_vtu_tests()
 {
-    io::vtu::register_format();
-
     for (const std::string& format : {"ascii", "binary", "appended"})
     {
         test_datatype_roundtrip(format, false);
@@ -933,11 +1104,17 @@ int run_vtu_tests()
     test_skip_unsupported_cells();
     test_test_meshes();
     test_data_ranges();
+    test_large_compressed_base64();
+    test_node_order_and_registry();
 
     if (g_failures > 0)
+    {
         std::println("{} data I/O checks failed", g_failures);
+    }
     else
+    {
         std::println("All data I/O checks passed");
+    }
     return g_failures;
 }
 

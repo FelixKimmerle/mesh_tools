@@ -31,8 +31,12 @@ const std::vector<FilterType>& filter_types()
 const FilterType* find_filter_type(std::string_view name)
 {
     for (const auto& t : filter_types())
+    {
         if (name == t.name)
+        {
             return &t;
+        }
+    }
     return nullptr;
 }
 

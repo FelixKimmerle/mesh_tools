@@ -61,7 +61,9 @@ class Bvh
     template <typename PrimitiveTest> std::optional<Hit> closest_hit(Ray ray, PrimitiveTest&& test) const
     {
         if (m_nodes.empty())
+        {
             return std::nullopt;
+        }
         const Eigen::Vector3f inv_dir = ray.direction.cwiseInverse();
         std::optional<Hit> best;
 
@@ -72,7 +74,9 @@ class Bvh
         {
             const Node& node = m_nodes[stack[--size]];
             if (!intersect(node.box, ray, inv_dir))
+            {
                 continue;
+            }
             if (node.count > 0)
             {
                 for (uint32_t i = node.first; i < node.first + node.count; ++i)
@@ -97,9 +101,13 @@ class Bvh
                     stack[size++] = left_first ? left : right;
                 }
                 else if (tl)
+                {
                     stack[size++] = left;
+                }
                 else if (tr)
+                {
                     stack[size++] = right;
+                }
             }
         }
         return best;
@@ -110,7 +118,9 @@ class Bvh
     template <typename Visitor> bool query(const Aabb& box, Visitor&& visit) const
     {
         if (m_nodes.empty())
+        {
             return true;
+        }
         uint32_t stack[64];
         uint32_t size = 0;
         stack[size++] = 0;
@@ -118,12 +128,18 @@ class Bvh
         {
             const Node& node = m_nodes[stack[--size]];
             if (!overlaps(node.box, box))
+            {
                 continue;
+            }
             if (node.count > 0)
             {
                 for (uint32_t i = node.first; i < node.first + node.count; ++i)
+                {
                     if (!visit(m_primitives[i]))
+                    {
                         return false;
+                    }
+                }
             }
             else
             {

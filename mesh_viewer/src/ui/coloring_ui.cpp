@@ -22,10 +22,14 @@ void draw_association_marker(ImDrawList* dl, ImVec2 pos, float size, FieldAssoci
         association == FieldAssociation::Point ? IM_COL32(120, 200, 255, 255) : IM_COL32(255, 170, 80, 255);
     const ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
     if (association == FieldAssociation::Point)
+    {
         dl->AddCircleFilled(c, size * 0.3f, col);
+    }
     else
+    {
         dl->AddRectFilled(ImVec2(c.x - size * 0.28f, c.y - size * 0.28f),
                           ImVec2(c.x + size * 0.28f, c.y + size * 0.28f), col);
+    }
 }
 
 // Selectable with an association marker; returns true when clicked.
@@ -38,7 +42,9 @@ bool field_selectable(const char* label, FieldAssociation association, bool sele
     ImGui::PopID();
     draw_association_marker(ImGui::GetWindowDrawList(), ImVec2(pos.x, pos.y), h, association);
     if (selected)
+    {
         ImGui::SetItemDefaultFocus();
+    }
     return clicked;
 }
 
@@ -126,7 +132,9 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
     widgets::item_tooltip("Color by: solid color, block colors, point data (dot) or cell data (square)");
 
     if (!info)
+    {
         return changed;
+    }
 
     // --- Component ---
     if (info->components > 1)
@@ -136,11 +144,13 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
         if (ImGui::BeginCombo("##component", component_label(color.component, info->components).c_str()))
         {
             for (int c = magnitude_component; c < int(info->components); ++c)
+            {
                 if (ImGui::Selectable(component_label(c, info->components).c_str(), color.component == c))
                 {
                     obj.set_color_by(color.association, color.field, c);
                     changed = true;
                 }
+            }
             ImGui::EndCombo();
         }
     }
@@ -153,12 +163,14 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
         {
             for (ComplexPart p :
                  {ComplexPart::Magnitude, ComplexPart::Real, ComplexPart::Imaginary, ComplexPart::Phase})
+            {
                 if (ImGui::Selectable(to_string(p), color.complex_part == p))
                 {
                     color.complex_part = p;
                     color.range = data_range(*obj.mesh, color);
                     changed = true;
                 }
+            }
             ImGui::EndCombo();
         }
     }
@@ -179,7 +191,9 @@ void draw_coloring_section(SceneObject& obj)
     draw_color_by_combos(obj, field_w, comp_w);
 
     if (!color.active())
+    {
         return;
+    }
 
     // --- Color map (with gradient previews) ---
     const auto presets = color_map_presets();
@@ -195,7 +209,9 @@ void draw_coloring_section(SceneObject& obj)
             const float w = ImGui::GetContentRegionAvail().x;
             ImGui::PushID(int(i));
             if (ImGui::Selectable(presets[i].name.c_str(), i == color.color_map))
+            {
                 color.color_map = i;
+            }
             ImGui::PopID();
             draw_color_map_gradient(ImGui::GetWindowDrawList(), ImVec2(pos.x + w - grad_w, pos.y + 2.0f),
                                     ImVec2(pos.x + w, pos.y + h - 2.0f), presets[i], false);
@@ -228,7 +244,9 @@ void draw_coloring_section(SceneObject& obj)
     }
     ImGui::SameLine();
     if (ImGui::Button("Rescale"))
+    {
         color.range = data_range(*obj.mesh, color);
+    }
     widgets::item_tooltip("Rescale the range to the data range");
 
     ImGui::Checkbox("Show legend", &color.show_legend);
@@ -251,7 +269,9 @@ void draw_color_legends(const Scene& scene, ImVec2 view_min, ImVec2 view_max)
         const SceneObject& obj = *obj_ptr;
         const ColorBy& c = obj.color;
         if (!obj.visible || !c.active() || !c.show_legend)
+        {
             continue;
+        }
         const FieldInfo* info = obj.info.find_field(*c.association == FieldAssociation::Point, c.field);
         const ColorMap& map = presets[std::min(c.color_map, presets.size() - 1)];
         const double lo = c.range.valid() ? c.range.min : 0.0, hi = c.range.valid() ? c.range.max : 1.0;
@@ -274,7 +294,9 @@ void draw_color_legends(const Scene& scene, ImVec2 view_min, ImVec2 view_max)
         const ImVec2 box_max(right, bottom);
         const ImVec2 box_min(right - content_w - 2 * margin, bottom - bar_h - title_size.y - nan_h - 2.5f * margin);
         if (box_min.x < view_min.x || box_min.y < view_min.y)
+        {
             break; // no room for more legends
+        }
         dl->AddRectFilled(box_min, box_max, IM_COL32(0, 0, 0, 140), 4.0f * scale);
 
         const ImVec2 title_pos(box_min.x + margin, box_min.y + margin * 0.75f);

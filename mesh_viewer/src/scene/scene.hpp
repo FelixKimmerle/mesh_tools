@@ -49,6 +49,15 @@ class Scene
     // Returns the ids of objects added this call (e.g. to select / frame them).
     std::vector<ObjectId> update(const RenderSettings& settings);
 
+    // Switches a time-series object to 0-based `step`, replacing only its field data
+    // without rebuilding geometry/topology/BVH. Downstream filters re-run automatically.
+    bool set_time_step(ObjectId id, size_t step);
+    // Advances playing time-series objects by `dt` seconds. Returns true if any object is playing.
+    bool update_time_series(float dt);
+    // First scene object that has a multi-step time series (nullptr if none).
+    SceneObject* first_time_series_object();
+    const SceneObject* first_time_series_object() const;
+
     // Removes a mesh, glyph set or filter together with everything depending on it
     // (filters using it as input, their outputs, ...).
     void remove(ObjectId id);

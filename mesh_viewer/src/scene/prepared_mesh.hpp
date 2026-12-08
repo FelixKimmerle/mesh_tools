@@ -5,11 +5,13 @@
 #include "mesh_info.hpp"
 #include "render/mesh_geometry.hpp"
 #include "render/per_cell_geometry.hpp"
+#include "time_series.hpp"
 
 #include <Eigen/Dense>
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace mesh_tools::viewer
@@ -28,6 +30,9 @@ struct PreparedMesh
     // Per-cell geometry that can be reused as is (derived meshes with the same
     // topology); otherwise it is built in the background after adding.
     std::shared_ptr<const PerCellGeometry> cells;
+    // Non-null when loaded from a multi-step time-series file (e.g. Exodus II / PVD).
+    std::shared_ptr<io::TimeSeriesReader> time_series;
+    std::optional<TimeStep> initial_step;
 };
 
 // Summary, outer surface and BVH of a new mesh.

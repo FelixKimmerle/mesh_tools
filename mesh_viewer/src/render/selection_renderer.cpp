@@ -77,7 +77,9 @@ SelectionRenderer::~SelectionRenderer()
 {
     const VkDevice device = m_ctx.device();
     if (m_mask_framebuffer)
+    {
         vkDestroyFramebuffer(device, m_mask_framebuffer, nullptr);
+    }
     vkDestroyRenderPass(device, m_mask_pass, nullptr);
 }
 
@@ -128,10 +130,14 @@ void SelectionRenderer::create_mask_pass()
 void SelectionRenderer::resize(uint32_t width, uint32_t height)
 {
     if (width == 0 || height == 0 || (width == m_width && height == m_height))
+    {
         return;
+    }
     m_ctx.wait_idle(); // the descriptor set and mask may be in use by frames in flight
     if (m_mask_framebuffer)
+    {
         vkDestroyFramebuffer(m_ctx.device(), m_mask_framebuffer, nullptr);
+    }
     m_width = width;
     m_height = height;
 
@@ -155,7 +161,9 @@ void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& v
                                     std::span<const HighlightItem> items, float shrink) const
 {
     if (items.empty() || !m_mask_framebuffer)
+    {
         return;
+    }
 
     VkClearValue clear{};
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -172,7 +180,9 @@ void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& v
     vkCmdSetScissor(cb, 0, 1, &scissor);
 
     for (const auto& item : items)
+    {
         draw(cb, m_mask_pipeline, m_cell_mask_pipeline, item, make_push(view_proj * item.model, shrink));
+    }
     vkCmdEndRenderPass(cb);
 }
 
@@ -181,7 +191,9 @@ void SelectionRenderer::record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f
                                        const HighlightStyle& style) const
 {
     if (items.empty() || !m_mask_framebuffer)
+    {
         return;
+    }
 
     // 1. Translucent fill of the visible part.
     for (const auto& item : items)
@@ -194,7 +206,8 @@ void SelectionRenderer::record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f
     // 2. Screen-space outline from the mask (full-screen triangle).
     m_outline_pipeline.bind(cb);
     const VkDescriptorSet mask_set = m_mask_set.set();
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_outline_pipeline.layout(), 0, 1, &mask_set, 0, nullptr);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_outline_pipeline.layout(), 0, 1, &mask_set, 0,
+                            nullptr);
     DrawPushConstants pc{};
     pc.color = style.color;
     pc.params = {std::clamp(style.outline_width, 1.0f, 8.0f), 0.0f, 0.0f, 0.0f};
@@ -210,9 +223,13 @@ void SelectionRenderer::draw(VkCommandBuffer cb, const Pipeline& mesh_pipeline, 
         cell_pipeline.bind(cb);
         cell_pipeline.push_constants(cb, pc);
         if (item.block >= 0)
+        {
             item.cells->draw_block_surface(cb, cell_pipeline.layout(), 0, static_cast<uint32_t>(item.block));
+        }
         else
+        {
             item.cells->draw_surface(cb, cell_pipeline.layout(), 0, item.visible_blocks);
+        }
     }
     else if (item.mesh)
     {

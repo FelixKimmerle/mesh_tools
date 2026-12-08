@@ -26,7 +26,9 @@ std::vector<std::array<int, 3>> fan(int n)
 {
     std::vector<std::array<int, 3>> tris;
     for (int i = 1; i + 1 < n; ++i)
+    {
         tris.push_back({0, i, i + 1});
+    }
     return tris;
 }
 
@@ -36,9 +38,13 @@ std::vector<std::array<int, 3>> triangulate_polygon(std::span<const std::array<d
 {
     const int n = static_cast<int>(loop.size());
     if (n < 3)
+    {
         return {};
+    }
     if (n == 3)
+    {
         return {{0, 1, 2}};
+    }
 
     // Newell normal: robust plane normal for (slightly) non-planar loops.
     double nx = 0.0, ny = 0.0, nz = 0.0;
@@ -52,7 +58,9 @@ std::vector<std::array<int, 3>> triangulate_polygon(std::span<const std::array<d
     }
     const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (len == 0.0)
+    {
         return fan(n);
+    }
 
     // Project onto the plane by dropping the dominant normal axis; keep the
     // projected loop counter-clockwise so "convex corner" means cross > 0.
@@ -63,7 +71,9 @@ std::vector<std::array<int, 3>> triangulate_polygon(std::span<const std::array<d
     const double sign = (drop == 0 ? nx : drop == 1 ? ny : nz) > 0.0 ? 1.0 : -1.0;
     std::vector<Vec2> p(n);
     for (int i = 0; i < n; ++i)
+    {
         p[i] = {loop[i][u], sign * loop[i][v]};
+    }
 
     std::vector<int> remaining(n);
     std::iota(remaining.begin(), remaining.end(), 0);
@@ -80,12 +90,16 @@ std::vector<std::array<int, 3>> triangulate_polygon(std::span<const std::array<d
         {
             const int ia = remaining[(k + m - 1) % m], ib = remaining[k], ic = remaining[(k + 1) % m];
             if (cross(p[ia], p[ib], p[ic]) <= 0.0)
+            {
                 continue; // reflex (or collinear) corner: not an ear
+            }
             bool contains = false;
             for (int j : remaining)
             {
                 if (j == ia || j == ib || j == ic)
+                {
                     continue;
+                }
                 if (in_triangle(p[j], p[ia], p[ib], p[ic]))
                 {
                     contains = true;
@@ -93,21 +107,31 @@ std::vector<std::array<int, 3>> triangulate_polygon(std::span<const std::array<d
                 }
             }
             if (contains)
+            {
                 continue;
+            }
             tris.push_back({ia, ib, ic});
             remaining.erase(remaining.begin() + k);
             clipped = true;
             break;
         }
         if (!clipped)
+        {
             break; // self-intersecting or degenerate input: finish with a fan below
+        }
     }
 
     if (remaining.size() == 3)
+    {
         tris.push_back({remaining[0], remaining[1], remaining[2]});
+    }
     else
+    {
         for (size_t i = 1; i + 1 < remaining.size(); ++i)
+        {
             tris.push_back({remaining[0], remaining[i], remaining[i + 1]});
+        }
+    }
     return tris;
 }
 

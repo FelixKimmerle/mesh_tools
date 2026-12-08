@@ -19,9 +19,13 @@ void click_select(Selection& selection, const SelectionItem& item)
 {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.KeyShift || io.KeyCtrl)
+    {
         selection.toggle(item);
+    }
     else
+    {
         selection.set(item);
+    }
 }
 
 // Visibility toggle that fits in a narrow table column.
@@ -63,24 +67,34 @@ void TreeDrawer::remove_item(ObjectId id)
     const std::string label = extra > 0 ? std::format("Remove (and {} dependent item{})", extra, extra > 1 ? "s" : "")
                                         : std::string("Remove");
     if (ImGui::MenuItem(label.c_str()))
+    {
         m_actions.remove = id;
+    }
 }
 
 void TreeDrawer::data_context_menu(ObjectId id, DataKind kind, bool* visible)
 {
     if (!ImGui::BeginPopupContextItem("##data_ctx"))
+    {
         return;
+    }
     if (kind == DataKind::Mesh && ImGui::MenuItem("Focus"))
+    {
         m_actions.focus = id;
+    }
     if (visible && ImGui::MenuItem(*visible ? "Hide" : "Show"))
+    {
         *visible = !*visible;
+    }
     if (ImGui::BeginMenu("Add filter"))
     {
         for (const auto& type : filter_types())
         {
             const bool fits = !type.inputs.empty() && type.inputs[0] == kind;
             if (ImGui::MenuItem(type.name, nullptr, false, fits))
+            {
                 m_actions.add_filter = ScenePanelActions::AddFilter{type.name, id};
+            }
             widgets::item_tooltip(type.description);
         }
         ImGui::EndMenu();
@@ -93,8 +107,12 @@ void TreeDrawer::data_context_menu(ObjectId id, DataKind kind, bool* visible)
 void TreeDrawer::children_of(ObjectId data)
 {
     for (const auto& node : m_scene.filters())
+    {
         if (!node->inputs.empty() && node->inputs[0] == data)
+        {
             filter_row(*node);
+        }
+    }
 }
 
 void TreeDrawer::mesh_row(SceneObject& obj)
@@ -108,22 +126,36 @@ void TreeDrawer::mesh_row(SceneObject& obj)
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow |
                                ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_DefaultOpen;
     if (obj_selected)
+    {
         flags |= ImGuiTreeNodeFlags_Selected;
+    }
     const bool reveal_here = m_reveal && primary && primary->object == obj.id;
     const bool reveal_block = reveal_here && primary->kind != SelectionItem::Kind::Object;
     if (reveal_block)
+    {
         ImGui::SetNextItemOpen(true);
+    }
     if (!obj.visible)
+    {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
     const bool open = ImGui::TreeNodeEx("##mesh", flags, "%s", obj.name.c_str());
     if (!obj.visible)
+    {
         ImGui::PopStyleColor();
+    }
     if (reveal_here && !reveal_block)
+    {
         ImGui::SetScrollHereY();
+    }
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+    {
         click_select(m_selection, SelectionItem::make_object(obj.id));
+    }
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    {
         m_actions.focus = obj.id;
+    }
     widgets::item_tooltip(obj.producer ? std::format("mesh, output of {}", m_scene.name_of(obj.producer))
                                        : (obj.source.empty() ? obj.name : obj.source.string()));
     data_context_menu(obj.id, DataKind::Mesh, &obj.visible);
@@ -147,18 +179,28 @@ void TreeDrawer::mesh_row(SceneObject& obj)
             ImGuiTreeNodeFlags leaf =
                 ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
             if (m_selection.block_selected(obj.id, static_cast<uint32_t>(b)))
+            {
                 leaf |= ImGuiTreeNodeFlags_Selected; // also when one of its cells is selected
+            }
             const bool dim = !block.supported || !obj.visible || !obj.block_visible[b];
             if (dim)
+            {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            }
             ImGui::TreeNodeEx("##block", leaf, "%s",
                               block.name.empty() ? block.element_type.c_str() : block.name.c_str());
             if (dim)
+            {
                 ImGui::PopStyleColor();
+            }
             if (reveal_block && primary->block == b)
+            {
                 ImGui::SetScrollHereY();
+            }
             if (ImGui::IsItemClicked())
+            {
                 click_select(m_selection, SelectionItem::make_block(obj.id, static_cast<uint32_t>(b)));
+            }
             widgets::item_tooltip(std::format("{}: {} {} cells{}", block.name, block.num_cells, block.element_type,
                                               block.supported ? "" : " (not supported, not shown)"));
 
@@ -168,7 +210,9 @@ void TreeDrawer::mesh_row(SceneObject& obj)
             bool vis = obj.block_visible[b] != 0;
             ImGui::BeginDisabled(!block.supported);
             if (visibility_toggle("##blk_vis", vis))
+            {
                 obj.block_visible[b] = vis ? 1 : 0;
+            }
             ImGui::EndDisabled();
             ImGui::PopID();
         }
@@ -185,20 +229,32 @@ void TreeDrawer::glyph_row(GlyphObject& g)
     ImGui::TableSetColumnIndex(0);
     bool has_children = false;
     for (const auto& node : m_scene.filters())
+    {
         has_children |= !node->inputs.empty() && node->inputs[0] == g.id;
+    }
     ImGuiTreeNodeFlags flags =
         ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
     if (!has_children)
+    {
         flags |= ImGuiTreeNodeFlags_Leaf;
+    }
     if (m_selection.object_selected(g.id))
+    {
         flags |= ImGuiTreeNodeFlags_Selected;
+    }
     if (!g.visible)
+    {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
     const bool open = ImGui::TreeNodeEx("##glyphs", flags, "%s", g.name.c_str());
     if (!g.visible)
+    {
         ImGui::PopStyleColor();
+    }
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+    {
         click_select(m_selection, SelectionItem::make_object(g.id));
+    }
     widgets::item_tooltip(std::format("glyph set, output of {}", m_scene.name_of(g.producer)));
     data_context_menu(g.id, DataKind::Glyphs, &g.visible);
 
@@ -224,20 +280,30 @@ void TreeDrawer::filter_row(FilterNode& node)
     ImGuiTreeNodeFlags flags =
         ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
     if (m_selection.object_selected(node.id))
+    {
         flags |= ImGuiTreeNodeFlags_Selected;
+    }
 
     // Inputs spelled out, so it is always clear what a filter works on.
     std::string inputs;
     for (ObjectId in : node.inputs)
+    {
         inputs += (inputs.empty() ? "" : ", ") + (in ? m_scene.name_of(in) : std::string("(none)"));
+    }
     const bool failed = !node.error.empty();
     if (failed)
+    {
         ImGui::PushStyleColor(ImGuiCol_Text, error_text_color());
+    }
     const bool open = ImGui::TreeNodeEx("##filter", flags, "[f] %s", node.name.c_str());
     if (failed)
+    {
         ImGui::PopStyleColor();
+    }
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+    {
         click_select(m_selection, SelectionItem::make_object(node.id));
+    }
     widgets::item_tooltip(std::format("{} filter\ninput: {}{}", node.filter->type_name(), inputs,
                                       failed ? "\n\n" + node.error : std::string()));
     if (ImGui::BeginPopupContextItem("##filter_ctx"))
@@ -255,16 +321,22 @@ void TreeDrawer::filter_row(FilterNode& node)
         ImGui::TextDisabled(p.fraction >= 0.0f ? "%3.0f %%" : "...", 100.0f * p.fraction);
     }
     else if (failed)
+    {
         ImGui::TextColored(error_text_color(), "error");
+    }
 
     if (open)
     {
         for (ObjectId out : node.outputs)
         {
             if (SceneObject* o = m_scene.find(out))
+            {
                 mesh_row(*o);
+            }
             else if (GlyphObject* g = m_scene.find_glyphs(out))
+            {
                 glyph_row(*g);
+            }
         }
         ImGui::TreePop();
     }
@@ -280,7 +352,9 @@ ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std
     ImGui::Begin(panel_names::scene);
 
     for (const auto& job : scene.jobs())
+    {
         widgets::job_progress_bar(job.name, job.stage, job.fraction, -FLT_MIN);
+    }
 
     if (scene.objects().empty())
     {
@@ -307,11 +381,19 @@ ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std
         // Roots: loaded / generated data; derived data appears below the filter that made it.
         TreeDrawer tree(scene, selection, reveal, actions);
         for (const auto& obj : scene.objects())
+        {
             if (!obj->producer)
+            {
                 tree.mesh_row(*obj);
+            }
+        }
         for (const auto& g : scene.glyph_objects())
+        {
             if (!g->producer)
+            {
                 tree.glyph_row(*g);
+            }
+        }
         ImGui::EndTable();
     }
     ImGui::PopStyleColor();

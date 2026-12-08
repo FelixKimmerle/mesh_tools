@@ -28,7 +28,9 @@ void select_link(Scene& scene, Selection& selection, ObjectId id)
     ImGui::PushID(static_cast<int>(id));
     ImGui::PushStyleColor(ImGuiCol_Text, link_text_color());
     if (ImGui::Selectable(scene.name_of(id).c_str(), false))
+    {
         selection.set(SelectionItem::make_object(id));
+    }
     ImGui::PopStyleColor();
     widgets::item_tooltip("Select");
     ImGui::PopID();
@@ -37,10 +39,14 @@ void select_link(Scene& scene, Selection& selection, ObjectId id)
 std::string data_size(const Scene& scene, ObjectId id)
 {
     if (const SceneObject* o = scene.find(id))
+    {
         return std::format("{} points, {} cells", widgets::format_count(o->info.num_points),
                            widgets::format_count(o->info.num_cells));
+    }
     if (const GlyphObject* g = scene.find_glyphs(id); g && g->data)
+    {
         return std::format("{} glyphs", widgets::format_count(g->data->size()));
+    }
     return "-";
 }
 
@@ -49,7 +55,9 @@ bool begin_port_table(const char* id)
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings;
     if (!ImGui::BeginTable(id, 4, flags))
+    {
         return false;
+    }
     ImGui::TableSetupColumn("Port", ImGuiTableColumnFlags_WidthStretch, 0.15f);
     ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthStretch, 0.12f);
     ImGui::TableSetupColumn("Data", ImGuiTableColumnFlags_WidthStretch, 0.4f);
@@ -75,7 +83,9 @@ void draw_filter_properties(Scene& scene, Selection& selection, FilterNode& node
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##name", buffer, sizeof(buffer));
         if (ImGui::IsItemDeactivatedAfterEdit())
+        {
             scene.rename_filter(id, buffer);
+        }
         widgets::item_tooltip("Outputs are named <filter>/<port>");
 
         ImGui::TableNextRow();
@@ -94,7 +104,9 @@ void draw_filter_properties(Scene& scene, Selection& selection, FilterNode& node
             ImGui::PopStyleColor();
         }
         else
+        {
             ImGui::TextUnformatted("up to date");
+        }
         widgets::end_property_table();
     }
 
@@ -122,7 +134,9 @@ void draw_filter_properties(Scene& scene, Selection& selection, FilterNode& node
                     if (ImGui::Selectable(scene.name_of(candidate).c_str(), candidate == current,
                                           cycle ? ImGuiSelectableFlags_Disabled : 0) &&
                         candidate != current)
+                    {
                         scene.connect(id, i, candidate);
+                    }
                 }
                 ImGui::EndCombo();
             }
@@ -147,9 +161,13 @@ void draw_filter_properties(Scene& scene, Selection& selection, FilterNode& node
             ImGui::TextDisabled("%s", to_string(ports[i].kind));
             ImGui::TableSetColumnIndex(2);
             if (node.outputs[i])
+            {
                 select_link(scene, selection, node.outputs[i]);
+            }
             else
+            {
                 ImGui::TextDisabled("(not computed yet)");
+            }
             ImGui::TableSetColumnIndex(3);
             ImGui::TextDisabled("%s", data_size(scene, node.outputs[i]).c_str());
         }
@@ -161,7 +179,9 @@ void draw_filter_properties(Scene& scene, Selection& selection, FilterNode& node
         const std::vector<InputData> inputs = scene.filter_inputs(node);
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
         if (node.filter->draw_parameters(inputs))
+        {
             scene.touch(id); // re-runs from the next frame; downstream follows
+        }
         ImGui::PopItemWidth();
         ImGui::TextDisabled("Changes apply automatically.");
     }
@@ -189,13 +209,17 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
     }
 
     if (!ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen))
+    {
         return;
+    }
     GlyphStyle& s = g.style;
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
     ImGui::Checkbox("Visible", &g.visible);
     int length = s.length == GlyphStyle::Length::Magnitude ? 0 : 1;
     if (ImGui::Combo("Length", &length, "Proportional to |v|\0Uniform (direction only)\0"))
+    {
         s.length = length == 0 ? GlyphStyle::Length::Magnitude : GlyphStyle::Length::Uniform;
+    }
     ImGui::SliderFloat("Size", &s.size, 0.1f, 10.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("1: the longest glyph spans one glyph spacing (no overlap)");
     ImGui::SliderFloat("Thickness", &s.thickness, 0.1f, 5.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
@@ -204,7 +228,9 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
     ImGui::SeparatorText("Color");
     ImGui::Checkbox("Color by |v|", &s.color_by_magnitude);
     if (!s.color_by_magnitude)
+    {
         ImGui::ColorEdit3("Color", s.color.data(), ImGuiColorEditFlags_NoInputs);
+    }
     else
     {
         const auto presets = color_map_presets();
@@ -212,8 +238,12 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
         if (ImGui::BeginCombo("Color map", presets[s.color_map].name.c_str()))
         {
             for (size_t i = 0; i < presets.size(); ++i)
+            {
                 if (ImGui::Selectable(presets[i].name.c_str(), i == s.color_map))
+                {
                     s.color_map = i;
+                }
+            }
             ImGui::EndCombo();
         }
         const ImVec2 pos = ImGui::GetCursorScreenPos();

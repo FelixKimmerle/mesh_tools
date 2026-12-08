@@ -8,7 +8,6 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <format>
 
 namespace mesh_tools::viewer
@@ -19,7 +18,6 @@ namespace
 
 using filter_ui::field_combo;
 using filter_ui::find_info;
-using filter_ui::is_vector;
 
 // =============================================================================
 // Gradient: point scalar -> 3D vector (point or cell data), same mesh.
@@ -48,24 +46,32 @@ class GradientFilter : public Filter
     void init_parameters(std::span<const InputData> inputs) override
     {
         if (inputs.empty() || !inputs[0].info)
+        {
             return;
+        }
         const auto& fields = inputs[0].info->point_fields;
         if (find_info(fields, field))
+        {
             return;
+        }
         field = fields.empty() ? std::string() : fields.front().name; // scalars first, if any
         for (const auto& f : fields)
+        {
             if (f.components == 1 && !f.complex)
             {
                 field = f.name;
                 break;
             }
+        }
         component = 0;
     }
 
     bool draw_parameters(std::span<const InputData> inputs) override
     {
         if (inputs.empty() || !inputs[0].info)
+        {
             return false;
+        }
         bool changed = false;
         const auto& fields = inputs[0].info->point_fields;
         if (field_combo("Array", fields, field, [](const FieldInfo&) { return true; }))
@@ -79,11 +85,13 @@ class GradientFilter : public Filter
             if (ImGui::BeginCombo("Component", component_label(component, f->components).c_str()))
             {
                 for (int c = magnitude_component; c < static_cast<int>(f->components); ++c)
+                {
                     if (ImGui::Selectable(component_label(c, f->components).c_str(), c == component))
                     {
                         changed |= c != component;
                         component = c;
                     }
+                }
                 ImGui::EndCombo();
             }
         }
@@ -109,11 +117,17 @@ class GradientFilter : public Filter
     std::string check(std::span<const InputData> inputs) const override
     {
         if (inputs.empty() || !inputs[0].mesh)
+        {
             return "No input mesh.";
+        }
         if (field.empty())
+        {
             return "The input has no point data to differentiate.";
+        }
         if (!inputs[0].mesh->point_data.contains(field))
+        {
             return "Point data array '" + field + "' not found in the input.";
+        }
         return {};
     }
 

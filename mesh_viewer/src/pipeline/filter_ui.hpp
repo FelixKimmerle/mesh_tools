@@ -24,7 +24,9 @@ bool field_combo(const char* label, const std::vector<FieldInfo>& fields, std::s
         for (const auto& f : fields)
         {
             if (!accept(f))
+            {
                 continue;
+            }
             const std::string item = std::format("{}  [{}]", f.name, f.components);
             if (ImGui::Selectable(item.c_str(), f.name == selected))
             {

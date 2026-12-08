@@ -16,7 +16,9 @@ std::filesystem::path shader_path(const std::filesystem::path& name)
 {
     const auto next_to_exe = executable_dir() / name;
     if (std::filesystem::exists(next_to_exe))
+    {
         return next_to_exe;
+    }
     return name; // fall back to the working directory (old behaviour)
 }
 
@@ -24,7 +26,9 @@ std::filesystem::path resource_path(const std::filesystem::path& subpath)
 {
     const auto local = std::filesystem::path("res") / subpath;
     if (std::filesystem::exists(local))
+    {
         return local;
+    }
     return std::filesystem::path(PROJECT_ROOT_DIR) / "res" / subpath;
 }
 

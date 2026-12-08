@@ -64,7 +64,7 @@ struct DrawPushConstants
     std::array<float, 4> light_dir; // xyz: direction towards the light in model space, w: surface opacity
     std::array<float, 4> color;     // uniform color for edges / points / solid-colored surfaces
     std::array<float, 4> params;    // x: shrink factor (1 = none), y: point size (edges: fade-out length px),
-                                    // z: lighting on/off, w: surface color: >= 0 color map row, -1 block colors, -2 solid
+                                 // z: lighting on/off, w: surface color: >= 0 color map row, -1 block colors, -2 solid
     std::array<float, 4> depth; // x: projection(2,3) (z offset term), y: pull towards camera (fraction of distance),
                                 // zw: scalar range (surface): z = min, w = 1 / (max - min)
                                 //     nodes: z = node diameter in px at eye depth 1 (0: fixed size), w = fade size px

@@ -12,14 +12,18 @@ namespace mesh_tools::proc
 ElementType cone_of(const ElementType& base)
 {
     if (base.dim == 0)
+    {
         return elements::Line;
+    }
     return ElementType(base.topology_bits, base.dim + 1); // bit (dim - 1) stays 0: cone
 }
 
 ElementType prism_of(const ElementType& base)
 {
     if (base.dim == 0)
+    {
         return elements::Line;
+    }
     return ElementType(static_cast<uint8_t>(base.topology_bits | (1u << (base.dim - 1))), base.dim + 1);
 }
 
@@ -44,9 +48,13 @@ std::pair<ElementType, bool> base_of(const ElementType& type)
 std::vector<SubElement> compute_facets(const ElementType& type)
 {
     if (type.dim == 0)
+    {
         return {};
+    }
     if (type.dim == 1)
+    {
         return {make(elements::Point, {0}), make(elements::Point, {1})};
+    }
 
     const auto [base, prism] = base_of(type);
     const uint8_t n = base.num_linear_nodes;
@@ -54,13 +62,17 @@ std::vector<SubElement> compute_facets(const ElementType& type)
 
     SubElement bottom{base, n, {}};
     for (uint8_t i = 0; i < n; ++i)
+    {
         bottom.nodes[i] = i;
+    }
     result.push_back(bottom);
     if (prism)
     {
         SubElement top = bottom;
         for (uint8_t i = 0; i < n; ++i)
+        {
             top.nodes[i] = static_cast<uint8_t>(i + n);
+        }
         result.push_back(top);
     }
     for (const SubElement& f : facets(base))
@@ -70,12 +82,20 @@ std::vector<SubElement> compute_facets(const ElementType& type)
         side.num_nodes = side.type.num_linear_nodes;
         uint8_t k = 0;
         for (uint8_t i = 0; i < f.num_nodes; ++i)
+        {
             side.nodes[k++] = f.nodes[i];
+        }
         if (prism)
+        {
             for (uint8_t i = 0; i < f.num_nodes; ++i)
+            {
                 side.nodes[k++] = static_cast<uint8_t>(f.nodes[i] + n);
+            }
+        }
         else
+        {
             side.nodes[k++] = n; // apex
+        }
         result.push_back(side);
     }
     return result;
@@ -85,12 +105,16 @@ std::vector<SubElement> compute_facets(const ElementType& type)
 std::vector<SubElement> compute_sub_elements(const ElementType& type, uint8_t dim)
 {
     if (dim > type.dim)
+    {
         return {};
+    }
     if (dim == type.dim)
     {
         SubElement self{type, type.num_linear_nodes, {}};
         for (uint8_t i = 0; i < type.num_linear_nodes; ++i)
+        {
             self.nodes[i] = i;
+        }
         return {self};
     }
     std::vector<SubElement> level(facets(type).begin(), facets(type).end());
@@ -99,17 +123,25 @@ std::vector<SubElement> compute_sub_elements(const ElementType& type, uint8_t di
         std::vector<SubElement> next;
         std::set<uint32_t> seen; // node sets as bit masks (at most 8 element nodes)
         for (const SubElement& s : level)
+        {
             for (const SubElement& f : facets(s.type))
             {
                 SubElement mapped{f.type, f.num_nodes, {}};
                 for (uint8_t i = 0; i < f.num_nodes; ++i)
+                {
                     mapped.nodes[i] = s.nodes[f.nodes[i]]; // facet-local -> element-local
+                }
                 uint32_t key = 0;
                 for (uint8_t i = 0; i < mapped.num_nodes; ++i)
+                {
                     key |= 1u << mapped.nodes[i];
+                }
                 if (seen.insert(key).second)
+                {
                     next.push_back(mapped);
+                }
             }
+        }
         level = std::move(next);
     }
     return level;
@@ -136,12 +168,16 @@ uint16_t key_of(const ElementType& t)
 std::span<const SubElement> cached(const ElementType& type, uint8_t dim)
 {
     if (type.order != 1 || type.dim > 3)
+    {
         return {};
+    }
     Cache& c = cache();
     {
         std::lock_guard lock(c.mutex);
         if (auto it = c.tables.find({key_of(type), dim}); it != c.tables.end())
+        {
             return it->second;
+        }
     }
     // Computed outside the lock (it recurses into cached() for smaller types).
     std::vector<SubElement> table = dim == 0xff ? compute_facets(type) : compute_sub_elements(type, dim);
@@ -165,9 +201,13 @@ std::span<const SubElement> sub_elements(const ElementType& type, uint8_t dim)
 std::vector<uint8_t> polygon_loop(const SubElement& face)
 {
     if (face.type.dim != 2)
+    {
         throw std::invalid_argument("polygon_loop: not a 2D element");
+    }
     if (face.num_nodes == 4)
+    {
         return {face.nodes[0], face.nodes[1], face.nodes[3], face.nodes[2]};
+    }
     return {face.nodes.begin(), face.nodes.begin() + face.num_nodes};
 }
 
@@ -193,18 +233,28 @@ std::vector<FaceLoop> compute_face_loops(const ElementType& type)
     auto add = [&](const SubElement& face) {
         const std::vector<uint8_t> loop = polygon_loop(face);
         if (loop.size() > max_loop_nodes)
+        {
             throw std::invalid_argument("face_loops: face with more than 4 nodes");
+        }
         FaceLoop l;
         l.num_nodes = static_cast<uint8_t>(loop.size());
         std::copy(loop.begin(), loop.end(), l.nodes.begin());
         result.push_back(l);
     };
     if (type.dim == 3)
+    {
         for (const SubElement& f : facets(type))
+        {
             add(f);
+        }
+    }
     else if (type.dim == 2)
+    {
         for (const SubElement& f : sub_elements(type, 2)) // the element itself
+        {
             add(f);
+        }
+    }
     return result;
 }
 
@@ -213,19 +263,25 @@ std::vector<FaceLoop> compute_face_loops(const ElementType& type)
 std::span<const FaceLoop> face_loops(const ElementType& type)
 {
     if (type.order != 1 || type.dim > 3)
+    {
         return {};
+    }
     LoopCache& c = loop_cache();
     std::lock_guard lock(c.mutex); // facets() / sub_elements() use their own lock
     auto it = c.faces.find(key_of(type));
     if (it == c.faces.end())
+    {
         it = c.faces.emplace(key_of(type), compute_face_loops(type)).first;
+    }
     return it->second;
 }
 
 std::span<const std::array<uint8_t, 2>> edge_node_pairs(const ElementType& type)
 {
     if (type.order != 1 || type.dim > 3 || type.dim == 0)
+    {
         return {};
+    }
     LoopCache& c = loop_cache();
     std::lock_guard lock(c.mutex);
     auto it = c.edges.find(key_of(type));
@@ -233,7 +289,9 @@ std::span<const std::array<uint8_t, 2>> edge_node_pairs(const ElementType& type)
     {
         std::vector<std::array<uint8_t, 2>> pairs;
         for (const SubElement& e : sub_elements(type, 1))
+        {
             pairs.push_back({e.nodes[0], e.nodes[1]});
+        }
         it = c.edges.emplace(key_of(type), std::move(pairs)).first;
     }
     return it->second;

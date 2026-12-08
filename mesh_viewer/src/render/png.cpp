@@ -15,7 +15,9 @@ namespace
 void put_u32(std::vector<uint8_t>& out, uint32_t v)
 {
     for (int shift = 24; shift >= 0; shift -= 8)
+    {
         out.push_back(uint8_t(v >> shift));
+    }
 }
 
 // Length, type, data, CRC over type + data.
@@ -32,7 +34,9 @@ void put_chunk(std::vector<uint8_t>& out, std::string_view type, std::span<const
 bool write_png(const std::filesystem::path& path, uint32_t width, uint32_t height, std::span<const uint8_t> rgba)
 {
     if (rgba.size() < size_t(width) * height * 4)
+    {
         return false;
+    }
 
     // Raw scanlines with filter byte 0 (none), deflated.
     const size_t row = size_t(width) * 4;
@@ -46,7 +50,9 @@ bool write_png(const std::filesystem::path& path, uint32_t width, uint32_t heigh
     uLongf packed_size = compressBound(uLong(raw.size()));
     std::vector<uint8_t> packed(packed_size);
     if (compress2(packed.data(), &packed_size, raw.data(), uLong(raw.size()), 6) != Z_OK)
+    {
         return false;
+    }
     packed.resize(packed_size);
 
     std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};

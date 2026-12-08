@@ -37,11 +37,15 @@ ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
             .push_constant_size(sizeof(DrawPushConstants))
             .descriptor_set_layout(m_color_maps.set_layout());
         if (cells)
+        {
             b.shaders(shader_path("cell_surface.vert.spv"), shader_path("surface.frag.spv"))
                 .descriptor_set_layout(m_cell_layout.handle());
+        }
         else
+        {
             b.shaders(shader_path("surface.vert.spv"), shader_path("surface.frag.spv"))
                 .vertex_input(surface_vertex_layout_with_scalars());
+        }
         return b;
     };
     m_surface_pipeline = surface_builder(false).build(pass);
@@ -99,7 +103,9 @@ float ViewportRenderer::max_line_width() const
 void ViewportRenderer::resize(uint32_t width, uint32_t height)
 {
     if (m_target.resize(width, height))
+    {
         m_selection.resize(width, height);
+    }
 }
 
 void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
@@ -107,7 +113,9 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
                               const RenderSettings& settings) const
 {
     if (!m_target.valid())
+    {
         return;
+    }
 
     const Eigen::Matrix4f proj = camera.projection_matrix(m_target.aspect());
     const Eigen::Matrix4f view_proj = proj * camera.view_matrix();
@@ -117,7 +125,9 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     // The outline mask is a separate render pass, so it goes before the viewport pass.
     m_selection.record_mask(cb, view_proj, highlight, shrink);
     if (!highlight.empty())
+    {
         m_timer.mark(cb, "selection mask");
+    }
 
     m_target.begin(cb, settings.background);
     m_timer.mark(cb, "clear");
@@ -149,7 +159,9 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     const Pipeline* bound = nullptr;
     auto bind = [&](const Pipeline& p) {
         if (bound == &p)
+        {
             return;
+        }
         p.bind(cb);
         bound = &p;
     };
@@ -177,9 +189,13 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
             pc.light_dir[3] = opacity;
             p.push_constants(cb, pc);
             if (item.cells)
+            {
                 item.cells->draw_surface(cb, p.layout(), 1, item.visible_blocks);
+            }
             else if (item.mesh)
+            {
                 item.mesh->draw_surface(cb, item.visible_blocks);
+            }
         }
         pc.params[3] = float(DrawItem::solid_color);
         pc.depth[2] = pc.depth[3] = 0.0f;
@@ -205,9 +221,13 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
             set_object(item);
             p.push_constants(cb, pc);
             if (item.cells)
+            {
                 item.cells->draw_edges(cb, p.layout(), 0, item.visible_blocks);
+            }
             else if (item.mesh)
+            {
                 item.mesh->draw_edges(cb, item.visible_blocks);
+            }
         }
     };
 
@@ -235,9 +255,13 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
             bind(p);
             p.push_constants(cb, pc);
             if (item.cells)
+            {
                 item.cells->draw_nodes(cb, p.layout(), 0, item.visible_blocks);
+            }
             else if (item.mesh)
+            {
                 item.mesh->draw_nodes(cb, item.visible_blocks);
+            }
         }
     };
 

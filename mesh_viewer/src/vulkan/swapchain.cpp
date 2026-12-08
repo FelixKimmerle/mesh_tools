@@ -36,7 +36,9 @@ Swapchain::~Swapchain()
     vkDeviceWaitIdle(device);
     destroy_swapchain_resources();
     if (m_swapchain)
+    {
         vkDestroySwapchainKHR(device, m_swapchain, m_ctx.allocator());
+    }
     for (auto& f : m_frames)
     {
         vkDestroySemaphore(device, f.image_acquired, m_ctx.allocator());
@@ -55,7 +57,9 @@ void Swapchain::choose_surface_format()
     std::vector<VkSurfaceFormatKHR> formats(count);
     vkGetPhysicalDeviceSurfaceFormatsKHR(pd, m_surface, &count, formats.data());
     if (formats.empty())
+    {
         throw std::runtime_error("The window surface reports no formats.");
+    }
 
     // UNORM formats: ImGui colors are authored in sRGB space already.
     const VkFormat preferred[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8_UNORM,
@@ -79,11 +83,13 @@ void Swapchain::choose_surface_format()
     std::vector<VkPresentModeKHR> modes(count);
     vkGetPhysicalDeviceSurfacePresentModesKHR(pd, m_surface, &count, modes.data());
     for (VkPresentModeKHR want : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
+    {
         if (std::ranges::find(modes, want) != modes.end())
         {
             m_present_mode = want;
             break;
         }
+    }
 #endif
 }
 
@@ -157,14 +163,20 @@ void Swapchain::create_swapchain(uint32_t width, uint32_t height)
     VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_ctx.physical_device(), m_surface, &caps));
 
     if (caps.currentExtent.width != UINT32_MAX)
+    {
         m_extent = caps.currentExtent; // the surface dictates the size
+    }
     else
+    {
         m_extent = {std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width),
                     std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height)};
+    }
 
     uint32_t image_count = std::max(caps.minImageCount, m_min_image_count);
     if (caps.maxImageCount > 0)
+    {
         image_count = std::min(image_count, caps.maxImageCount);
+    }
 
     const VkSwapchainKHR old = m_swapchain;
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
@@ -176,7 +188,9 @@ void Swapchain::create_swapchain(uint32_t width, uint32_t height)
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+    {
         info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // screenshots (take_capture())
+    }
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
                             ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
@@ -185,11 +199,13 @@ void Swapchain::create_swapchain(uint32_t width, uint32_t height)
     for (VkCompositeAlphaFlagBitsKHR a :
          {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
           VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR})
+    {
         if (caps.supportedCompositeAlpha & a)
         {
             info.compositeAlpha = a;
             break;
         }
+    }
     info.presentMode = m_present_mode;
     info.clipped = VK_TRUE;
     info.oldSwapchain = old;
@@ -197,7 +213,9 @@ void Swapchain::create_swapchain(uint32_t width, uint32_t height)
 
     destroy_swapchain_resources();
     if (old)
+    {
         vkDestroySwapchainKHR(device, old, m_ctx.allocator());
+    }
 
     uint32_t count = 0;
     VK_CHECK(vkGetSwapchainImagesKHR(device, m_swapchain, &count, nullptr));
@@ -236,11 +254,17 @@ void Swapchain::destroy_swapchain_resources()
 {
     const VkDevice device = m_ctx.device();
     for (VkFramebuffer fb : m_framebuffers)
+    {
         vkDestroyFramebuffer(device, fb, m_ctx.allocator());
+    }
     for (VkImageView v : m_views)
+    {
         vkDestroyImageView(device, v, m_ctx.allocator());
+    }
     for (VkSemaphore s : m_render_finished)
+    {
         vkDestroySemaphore(device, s, m_ctx.allocator());
+    }
     m_framebuffers.clear();
     m_views.clear();
     m_render_finished.clear();
@@ -250,9 +274,13 @@ void Swapchain::destroy_swapchain_resources()
 bool Swapchain::update(int width, int height)
 {
     if (width <= 0 || height <= 0)
+    {
         return false;
+    }
     if (!m_needs_rebuild && m_extent.width == uint32_t(width) && m_extent.height == uint32_t(height))
+    {
         return false;
+    }
 
     m_ctx.wait_idle(); // no frame may still use the old images
     create_swapchain(uint32_t(width), uint32_t(height));
@@ -283,9 +311,13 @@ void Swapchain::render(ImDrawData* draw_data, const RecordFn& record_before)
         return; // nothing acquired, the fence stays signaled
     }
     if (acquired == VK_SUBOPTIMAL_KHR)
+    {
         m_needs_rebuild = true; // still a valid image: render and present it, rebuild afterwards
+    }
     else
+    {
         VK_CHECK(acquired);
+    }
     m_image_acquired = true;
 
     VK_CHECK(vkResetFences(device, 1, &f.in_flight));
@@ -296,7 +328,9 @@ void Swapchain::render(ImDrawData* draw_data, const RecordFn& record_before)
     VK_CHECK(vkBeginCommandBuffer(f.cb, &begin));
 
     if (record_before)
+    {
         record_before(f.cb);
+    }
 
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rp.renderPass = m_render_pass;
@@ -308,7 +342,9 @@ void Swapchain::render(ImDrawData* draw_data, const RecordFn& record_before)
     ImGui_ImplVulkan_RenderDrawData(draw_data, f.cb);
     vkCmdEndRenderPass(f.cb);
     if (m_capture_requested)
+    {
         record_capture(f.cb);
+    }
 
     VK_CHECK(vkEndCommandBuffer(f.cb));
 
@@ -327,7 +363,9 @@ void Swapchain::render(ImDrawData* draw_data, const RecordFn& record_before)
 void Swapchain::present()
 {
     if (!m_image_acquired)
+    {
         return;
+    }
     m_image_acquired = false;
 
     VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -338,9 +376,13 @@ void Swapchain::present()
     info.pImageIndices = &m_image_index;
     const VkResult err = vkQueuePresentKHR(m_ctx.queue(), &info);
     if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR)
+    {
         m_needs_rebuild = true;
+    }
     else
+    {
         VK_CHECK(err);
+    }
 
     m_frame = (m_frame + 1) % frames_in_flight;
 }
@@ -382,7 +424,9 @@ void Swapchain::record_capture(VkCommandBuffer cb)
 std::optional<Swapchain::Capture> Swapchain::take_capture()
 {
     if (!m_capture_recorded)
+    {
         return std::nullopt;
+    }
     m_capture_recorded = false;
     m_ctx.wait_idle();
     Capture capture{m_capture_extent.width, m_capture_extent.height, {}};
@@ -393,7 +437,9 @@ std::optional<Swapchain::Capture> Swapchain::take_capture()
     for (size_t i = 0; i < capture.rgba.size(); i += 4)
     {
         if (bgr)
+        {
             std::swap(capture.rgba[i], capture.rgba[i + 2]);
+        }
         capture.rgba[i + 3] = 255; // the window is opaque
     }
     return capture;

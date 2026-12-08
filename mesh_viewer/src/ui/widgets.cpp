@@ -10,7 +10,9 @@ bool begin_property_table(const char* id)
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings;
     if (!ImGui::BeginTable(id, 2, flags))
+    {
         return false;
+    }
     ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.4f);
     ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.6f);
     return true;
@@ -66,7 +68,9 @@ std::string format_count(size_t value)
     for (size_t i = 0; i < digits.size(); ++i)
     {
         if (i != 0 && (i - lead) % 3 == 0 && i >= lead)
+        {
             out += ' ';
+        }
         out += digits[i];
     }
     return out;

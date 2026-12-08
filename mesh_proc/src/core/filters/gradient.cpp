@@ -20,8 +20,10 @@ namespace
 std::vector<double> point_scalars(const Field& field, size_t num_points, int component)
 {
     if (component >= static_cast<int>(field.num_components))
+    {
         throw std::runtime_error("Gradient: component " + std::to_string(component) + " of '" + field.name +
                                  "' does not exist.");
+    }
     std::vector<double> out(num_points);
     parallel::for_each_index(num_points, [&](size_t i) { out[i] = field_value(field, i, component); });
     return out;
@@ -32,7 +34,9 @@ Eigen::Vector3d cell_gradient(const Mesh64& mesh, std::span<const int64_t> nodes
     const Eigen::Vector3d nan = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
     const Eigen::Index n = static_cast<Eigen::Index>(nodes.size());
     if (n < 2)
+    {
         return nan;
+    }
     Eigen::Vector3d center = Eigen::Vector3d::Zero();
     double f_mean = 0.0;
     for (int64_t node : nodes)
@@ -43,7 +47,30 @@ Eigen::Vector3d cell_gradient(const Mesh64& mesh, std::span<const int64_t> nodes
     center /= double(n);
     f_mean /= double(n);
     if (!std::isfinite(f_mean))
+    {
         return nan;
+    }
+
+    using MaxA = Eigen::Matrix<double, Eigen::Dynamic, 3, 0, 8, 3>;
+    using MaxB = Eigen::Matrix<double, Eigen::Dynamic, 1, 0, 8, 1>;
+    if (n <= 8)
+    {
+        MaxA a(n, 3);
+        MaxB b(n);
+        for (Eigen::Index k = 0; k < n; ++k)
+        {
+            a.row(k) = (point(mesh, nodes[k]) - center).transpose();
+            b(k) = f[nodes[k]] - f_mean;
+        }
+        const double scale = a.cwiseAbs().maxCoeff();
+        if (!(scale > 0.0))
+        {
+            return nan;
+        }
+        Eigen::CompleteOrthogonalDecomposition<MaxA> cod(a / scale);
+        cod.setThreshold(1e-8);
+        return cod.solve(b) / scale;
+    }
 
     Eigen::MatrixX3d a(n, 3);
     Eigen::VectorXd b(n);
@@ -55,7 +82,9 @@ Eigen::Vector3d cell_gradient(const Mesh64& mesh, std::span<const int64_t> nodes
     // Scale for a well conditioned rank decision on small / large cells.
     const double scale = a.cwiseAbs().maxCoeff();
     if (!(scale > 0.0))
+    {
         return nan;
+    }
     Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixX3d> cod(a / scale);
     cod.setThreshold(1e-8);
     return cod.solve(b) / scale;
@@ -67,7 +96,9 @@ std::string add_gradient(Mesh64& mesh, const GradientOptions& options, const Pro
 {
     const auto it = mesh.point_data.find(options.field);
     if (it == mesh.point_data.end())
+    {
         throw std::runtime_error("Gradient: point data array '" + options.field + "' not found.");
+    }
     const size_t np = num_points(mesh);
     const std::vector<double> f = point_scalars(it->second, np, options.component);
     const std::string name = options.output_name.empty() ? "grad(" + options.field + ")" : options.output_name;
@@ -83,14 +114,18 @@ std::string add_gradient(Mesh64& mesh, const GradientOptions& options, const Pro
         parallel::for_each_index(nc, [&](size_t c) {
             const Eigen::Vector3d g = cell_gradient(mesh, cell_nodes(block, c), f);
             for (int k = 0; k < 3; ++k)
+            {
                 cell_grads[b][3 * c + k] = g[k];
+            }
         });
     }
 
     if (options.output == FieldLocation::Cell)
     {
         for (size_t b = 0; b < mesh.cell_blocks.size(); ++b)
+        {
             mesh.cell_blocks[b].cell_data[name] = Field{name, 3, DataVariant{std::move(cell_grads[b])}};
+        }
     }
     else
     {
@@ -105,18 +140,26 @@ std::string add_gradient(Mesh64& mesh, const GradientOptions& options, const Pro
             {
                 const double* g = &cell_grads[b][3 * c];
                 if (!std::isfinite(g[0]) || !std::isfinite(g[1]) || !std::isfinite(g[2]))
+                {
                     continue;
+                }
                 for (int64_t node : cell_nodes(block, c))
                 {
                     for (int k = 0; k < 3; ++k)
+                    {
                         sum[3 * node + k] += g[k];
+                    }
                     ++count[node];
                 }
             }
         }
         for (size_t p = 0; p < np; ++p)
+        {
             for (int k = 0; k < 3; ++k)
+            {
                 sum[3 * p + k] = count[p] > 0 ? sum[3 * p + k] / count[p] : std::numeric_limits<double>::quiet_NaN();
+            }
+        }
         mesh.point_data[name] = Field{name, 3, DataVariant{std::move(sum)}};
     }
     report(progress, "Done", 1.0f);

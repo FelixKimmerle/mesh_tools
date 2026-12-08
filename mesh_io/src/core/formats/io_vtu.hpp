@@ -4,7 +4,8 @@
 #include <mesh_io.hpp>
 #include <string>
 
-namespace mesh_tools::io::vtu {
+namespace mesh_tools::io::vtu
+{
 
 // Explicitly guarantees the VTU format is linked and registered
 void register_format();

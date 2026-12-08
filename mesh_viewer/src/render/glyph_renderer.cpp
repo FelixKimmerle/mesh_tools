@@ -57,7 +57,9 @@ void build_arrow(int segments, std::vector<ArrowVertex>& vertices, std::vector<u
     vertices.push_back({{0.0f, 0.0f, 0.0f}, {0.0f, 2.0f}});
     const uint32_t tail = ring(0.0f, 1.0f, 2.0f);
     for (int i = 0; i < segments; ++i)
+    {
         indices.insert(indices.end(), {tail_center, tail + (i + 1) % segments, tail + uint32_t(i)});
+    }
     // Shaft.
     quads(ring(0.0f, 1.0f, 0.0f), ring(1.0f, 1.0f, 0.0f));
     // Back of the tip (annulus from the shaft to the tip radius).
@@ -66,7 +68,9 @@ void build_arrow(int segments, std::vector<ArrowVertex>& vertices, std::vector<u
     const uint32_t base = ring(1.0f, 2.0f, 1.0f);
     const uint32_t apex = ring(2.0f, 0.0f, 1.0f, 0.5f);
     for (int i = 0; i < segments; ++i)
+    {
         indices.insert(indices.end(), {base + uint32_t(i), base + (i + 1) % segments, apex + uint32_t(i)});
+    }
 }
 
 } // namespace
@@ -104,7 +108,9 @@ void GlyphRenderer::record(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
                            bool lighting, VkDescriptorSet color_maps, std::span<const GlyphDrawItem> items) const
 {
     if (items.empty())
+    {
         return;
+    }
     m_pipeline.bind(cb);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline.layout(), 0, 1, &color_maps, 0, nullptr);
     const VkBuffer vb = m_arrow_vertices.handle();
@@ -114,7 +120,9 @@ void GlyphRenderer::record(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
     for (const auto& item : items)
     {
         if (!item.glyphs || item.glyphs->count() == 0)
+        {
             continue;
+        }
         GlyphPushConstants gp{};
         const Eigen::Matrix4f mvp = view_proj * item.model;
         std::copy_n(mvp.data(), 16, gp.mvp.begin());

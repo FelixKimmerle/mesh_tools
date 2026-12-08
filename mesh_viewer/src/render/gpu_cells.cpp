@@ -41,7 +41,9 @@ uint32_t triangle_entry(const proc::FaceLoop& f, uint32_t face, uint32_t second)
 {
     uint32_t e = 0;
     for (uint32_t k = 0; k < 4; ++k)
+    {
         e |= (k < f.num_nodes ? uint32_t(f.nodes[k]) : no_node) << (4 * k);
+    }
     return e | (second << 16) | (face << 24);
 }
 
@@ -49,8 +51,10 @@ template <typename T> Buffer storage(const VulkanContext& ctx, const std::vector
 {
     const VkDeviceSize limit = ctx.properties().limits.maxStorageBufferRange;
     if (data.size() * sizeof(T) > limit)
+    {
         throw std::runtime_error(std::format("Exploded view: {} MB exceed the GPU's storage buffer limit of {} MB.",
                                              data.size() * sizeof(T) / 1000000, limit / 1000000));
+    }
     if (data.empty())
     {
         const T zero{};
@@ -99,10 +103,16 @@ GpuCells::GpuCells(const VulkanContext& ctx, const PerCellGeometry& g) : m_ctx(c
     {
         m_table_offsets.push_back(static_cast<uint32_t>(tables.size()));
         for (uint32_t f = 0; f < b.faces.size(); ++f)
+        {
             for (uint32_t t = 0; t + 2 < b.faces[f].num_nodes; ++t)
+            {
                 tables.push_back(triangle_entry(b.faces[f], f, t));
+            }
+        }
         for (const auto& e : b.edges)
+        {
             tables.push_back(uint32_t(e[0]) | uint32_t(e[1]) << 4);
+        }
     }
     m_tables = storage(ctx, tables);
     m_scalars = storage(ctx, std::vector<float>{});
@@ -152,8 +162,8 @@ void GpuCells::upload_blocks(ScalarMode mode)
 
 void GpuCells::write_descriptors()
 {
-    const std::array<const Buffer*, num_bindings> buffers = {&m_positions, &m_connectivity, &m_centers,
-                                                             &m_block_info, &m_tables,      &m_scalars};
+    const std::array<const Buffer*, num_bindings> buffers = {&m_positions,  &m_connectivity, &m_centers,
+                                                             &m_block_info, &m_tables,       &m_scalars};
     std::array<VkDescriptorBufferInfo, num_bindings> infos{};
     std::array<VkWriteDescriptorSet, num_bindings> writes{};
     for (uint32_t i = 0; i < num_bindings; ++i)
@@ -191,13 +201,17 @@ void GpuCells::draw(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, K
     {
         const PerCellBlock& block = m_blocks[b];
         if (!block.drawn || (only_block >= 0 && b != uint32_t(only_block)) || !block_shown(visible, b))
+        {
             continue;
+        }
         const uint32_t per_cell = kind == Kind::Surface ? 3 * block.triangles_per_cell
                                   : kind == Kind::Edges ? 2 * static_cast<uint32_t>(block.edges.size())
                                                         : block.nodes_per_cell;
         const uint64_t vertices = uint64_t(per_cell) * block.num_cells; // < 2^31 (PerCellGeometry checks)
         if (vertices > 0)
+        {
             vkCmdDraw(cb, static_cast<uint32_t>(vertices), 1, 0, b); // instance index = block
+        }
     }
 }
 

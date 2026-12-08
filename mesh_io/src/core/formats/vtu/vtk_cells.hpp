@@ -107,13 +107,19 @@ DecomposedCell decompose_vtk_cell(VTK_ElementType t, size_t n_in);
 template <typename NodeCoords> DecomposedCell decompose_polygon(size_t n_in, NodeCoords&& node_coords)
 {
     if (n_in < 3)
+    {
         throw std::runtime_error("VTK_POLYGON needs at least 3 points.");
+    }
     std::vector<std::array<double, 3>> loop(n_in);
     for (size_t k = 0; k < n_in; ++k)
+    {
         loop[k] = node_coords(k);
+    }
     DecomposedCell d{elements::Triangle, {}};
     for (const auto& t : triangulate_polygon(loop))
+    {
         d.children.push_back({t[0], t[1], t[2]});
+    }
     return d;
 }
 

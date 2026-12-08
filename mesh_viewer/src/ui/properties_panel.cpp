@@ -28,7 +28,9 @@ std::string range_text(const ValueRange& r)
 {
     std::string text = r.valid() ? std::format("[{:.6g}, {:.6g}]", r.min, r.max) : std::string("-");
     if (r.non_finite > 0)
+    {
         text += std::format("  +{} NaN/inf", r.non_finite);
+    }
     return text;
 }
 
@@ -44,7 +46,9 @@ void field_table(const char* id, const std::vector<FieldInfo>& fields)
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings;
     if (!ImGui::BeginTable(id, 3, flags))
+    {
         return;
+    }
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.32f);
     ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0.2f);
     ImGui::TableSetupColumn("Range", ImGuiTableColumnFlags_WidthStretch, 0.48f);
@@ -55,20 +59,32 @@ void field_table(const char* id, const std::vector<FieldInfo>& fields)
         ImGui::TableSetColumnIndex(0);
         bool open = false;
         if (f.components > 1)
+        {
             open = ImGui::TreeNodeEx(f.name.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
+        }
         else
+        {
             widgets::wrapped_text(f.name);
+        }
         ImGui::TableSetColumnIndex(1);
         if (f.components > 1)
+        {
             ImGui::Text("%s [%zu]", f.type.c_str(), f.components);
+        }
         else
+        {
             ImGui::TextUnformatted(f.type.c_str());
+        }
         ImGui::TableSetColumnIndex(2);
         widgets::wrapped_text(range_text(f.ranges.magnitude));
         if (f.components > 1)
+        {
             widgets::item_tooltip(f.complex ? "Range of the magnitude (of |z|)" : "Range of the magnitude");
+        }
         if (!open)
+        {
             continue;
+        }
         for (size_t c = 0; c < f.ranges.components.size(); ++c)
         {
             ImGui::TableNextRow();
@@ -94,7 +110,9 @@ void bounds_table(const proc::Aabb& box)
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings;
     if (!ImGui::BeginTable("##bounds", 4, flags))
+    {
         return;
+    }
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("W").x * 1.5f);
     ImGui::TableSetupColumn("Min");
     ImGui::TableSetupColumn("Max");
@@ -121,7 +139,9 @@ void block_table(const SceneObject& obj)
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings;
     if (!ImGui::BeginTable("##blocks", 3, flags))
+    {
         return;
+    }
     ImGui::TableSetupColumn("Block", ImGuiTableColumnFlags_WidthStretch, 0.45f);
     ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0.3f);
     ImGui::TableSetupColumn("Cells", ImGuiTableColumnFlags_WidthStretch, 0.25f);
@@ -133,9 +153,13 @@ void block_table(const SceneObject& obj)
         widgets::wrapped_text(b.name);
         ImGui::TableSetColumnIndex(1);
         if (b.supported)
+        {
             widgets::wrapped_text(b.element_type);
+        }
         else
+        {
             ImGui::TextDisabled("%s (n/a)", b.element_type.c_str());
+        }
         ImGui::TableSetColumnIndex(2);
         ImGui::TextUnformatted(format_count(b.num_cells).c_str());
     }
@@ -145,7 +169,9 @@ void block_table(const SceneObject& obj)
 void draw_object(SceneObject& obj)
 {
     if (ImGui::CollapsingHeader("Coloring", ImGuiTreeNodeFlags_DefaultOpen))
+    {
         draw_coloring_section(obj);
+    }
     if (ImGui::CollapsingHeader("General", ImGuiTreeNodeFlags_DefaultOpen) &&
         widgets::begin_property_table("##general"))
     {
@@ -155,25 +181,36 @@ void draw_object(SceneObject& obj)
         property_row("Cells", format_count(obj.info.num_cells));
         property_row("Cell blocks", std::to_string(obj.info.blocks.size()));
         if (obj.boundary)
+        {
             property_row("Surface",
                          std::format("{} triangles, {} edges", format_count(obj.boundary.gpu->triangle_count()),
                                      format_count(obj.boundary.gpu->edge_count())));
+        }
         if (obj.cells)
-            property_row("Exploded",
-                         std::format("{} triangles, {} edges (vertex pulling, {:.0f} MB on the GPU)",
-                                     format_count(obj.cells.cpu->triangle_count()),
-                                     format_count(obj.cells.cpu->edge_count()),
-                                     double(obj.cells.gpu->memory_size()) / 1e6));
+        {
+            property_row("Exploded", std::format("{} triangles, {} edges (vertex pulling, {:.0f} MB on the GPU)",
+                                                 format_count(obj.cells.cpu->triangle_count()),
+                                                 format_count(obj.cells.cpu->edge_count()),
+                                                 double(obj.cells.gpu->memory_size()) / 1e6));
+        }
         widgets::end_property_table();
     }
     if (ImGui::CollapsingHeader("Bounds", ImGuiTreeNodeFlags_DefaultOpen))
+    {
         bounds_table(obj.info.bounds);
+    }
     if (ImGui::CollapsingHeader("Cell blocks", ImGuiTreeNodeFlags_DefaultOpen))
+    {
         block_table(obj);
+    }
     if (ImGui::CollapsingHeader("Point data", ImGuiTreeNodeFlags_DefaultOpen))
+    {
         field_table("##point_data", obj.info.point_fields);
+    }
     if (ImGui::CollapsingHeader("Cell data", ImGuiTreeNodeFlags_DefaultOpen))
+    {
         field_table("##cell_data", obj.info.cell_fields);
+    }
     if (ImGui::CollapsingHeader("Field data"))
     {
         field_table("##field_data", obj.info.field_data);
@@ -201,7 +238,9 @@ void draw_block(const SceneObject& obj, size_t index)
         widgets::end_property_table();
     }
     if (ImGui::CollapsingHeader("Cell data", ImGuiTreeNodeFlags_DefaultOpen))
+    {
         field_table("##block_cell_data", b.cell_fields);
+    }
 }
 
 // Value(s) of tuple `index` of a field, e.g. "1.5" or "(0, 1, 2.5)".
@@ -211,21 +250,33 @@ std::string format_tuple(const Field& field, uint64_t index)
         [&](const auto& values) -> std::string {
             const size_t n = field.num_components;
             if (n == 0 || (index + 1) * n > values.size())
+            {
                 return "-";
+            }
             auto one = [](const auto& v) -> std::string {
                 using T = std::decay_t<decltype(v)>;
                 if constexpr (std::is_same_v<T, std::complex<double>>)
+                {
                     return std::format("{:.6g}{:+.6g}i", v.real(), v.imag());
+                }
                 else if constexpr (std::is_floating_point_v<T>)
+                {
                     return std::format("{:.6g}", v);
+                }
                 else
+                {
                     return std::format("{}", static_cast<int64_t>(v));
+                }
             };
             if (n == 1)
+            {
                 return one(values[index]);
+            }
             std::string out = "(";
             for (size_t c = 0; c < n; ++c)
+            {
                 out += (c ? ", " : "") + one(values[index * n + c]);
+            }
             return out + ")";
         },
         field.data);
@@ -236,7 +287,9 @@ void draw_cell(const SceneObject& obj, uint32_t block_index, uint64_t cell)
     const auto& mesh = *obj.mesh;
     const auto& block = mesh.cell_blocks[block_index];
     if (cell >= proc::num_cells(block))
+    {
         return;
+    }
     const auto nodes = proc::cell_nodes(block, cell);
 
     if (ImGui::CollapsingHeader("Cell", ImGuiTreeNodeFlags_DefaultOpen) && widgets::begin_property_table("##cell"))
@@ -280,14 +333,20 @@ void draw_cell(const SceneObject& obj, uint32_t block_index, uint64_t cell)
     if (ImGui::CollapsingHeader("Cell data", ImGuiTreeNodeFlags_DefaultOpen))
     {
         if (block.cell_data.empty())
+        {
             ImGui::TextDisabled("none");
+        }
         else if (widgets::begin_property_table("##cell_values"))
         {
             std::map<std::string, const Field*> sorted;
             for (const auto& [name, field] : block.cell_data)
+            {
                 sorted[name] = &field;
+            }
             for (const auto& [name, field] : sorted)
+            {
                 property_row(name, format_tuple(*field, cell));
+            }
             widgets::end_property_table();
         }
     }
@@ -300,7 +359,9 @@ void draw_selection_list(const Scene& scene, const Selection& selection)
                                   ImGuiTableFlags_ScrollY;
     const float rows = float(std::min<size_t>(selection.items.size(), 8) + 1);
     if (!ImGui::BeginTable("##selection", 3, flags, ImVec2(0.0f, rows * ImGui::GetFrameHeightWithSpacing())))
+    {
         return;
+    }
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Mesh", ImGuiTableColumnFlags_WidthStretch, 0.4f);
     ImGui::TableSetupColumn("Block", ImGuiTableColumnFlags_WidthStretch, 0.4f);
@@ -310,20 +371,30 @@ void draw_selection_list(const Scene& scene, const Selection& selection)
     {
         const SceneObject* obj = scene.find(item.object);
         if (!obj)
+        {
             continue;
+        }
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         ImGui::TextUnformatted(obj->name.c_str());
         ImGui::TableSetColumnIndex(1);
         if (item.kind != SelectionItem::Kind::Object && item.block < obj->info.blocks.size())
+        {
             ImGui::TextUnformatted(obj->info.blocks[item.block].name.c_str());
+        }
         else
+        {
             ImGui::TextDisabled("all");
+        }
         ImGui::TableSetColumnIndex(2);
         if (item.kind == SelectionItem::Kind::Cell)
+        {
             ImGui::Text("%llu", static_cast<unsigned long long>(item.cell));
+        }
         else
+        {
             ImGui::TextDisabled("all");
+        }
     }
     ImGui::EndTable();
 }
@@ -338,26 +409,40 @@ void draw_properties_panel(Scene& scene, Selection& selection)
     FilterNode* filter = item ? scene.find_filter(item->object) : nullptr;
     GlyphObject* glyphs = item ? scene.find_glyphs(item->object) : nullptr;
     if (filter)
+    {
         draw_filter_properties(scene, selection, *filter);
+    }
     else if (glyphs)
+    {
         draw_glyph_properties(scene, selection, *glyphs);
+    }
     else if (!obj)
+    {
         widgets::wrapped_text("Select a mesh in the Scene panel or click into the 3D view.");
+    }
     else
     {
         if (selection.items.size() > 1)
         {
             if (ImGui::CollapsingHeader(std::format("Selection ({} items)###selection", selection.items.size()).c_str(),
                                         ImGuiTreeNodeFlags_DefaultOpen))
+            {
                 draw_selection_list(scene, selection);
+            }
             ImGui::TextDisabled("Details of the last selected item:");
         }
         if (item->kind == SelectionItem::Kind::Object || item->block >= obj->info.blocks.size())
+        {
             draw_object(*obj);
+        }
         else if (item->kind == SelectionItem::Kind::Block)
+        {
             draw_block(*obj, item->block);
+        }
         else
+        {
             draw_cell(*obj, item->block, item->cell);
+        }
     }
     ImGui::End();
 }

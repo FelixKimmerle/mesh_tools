@@ -49,7 +49,9 @@ LocalTriangulation triangulate_face(const Mesh64& mesh, const Face& face)
 {
     std::array<Eigen::Vector3d, max_face_nodes> pts;
     for (uint8_t i = 0; i < face.num_nodes; ++i)
+    {
         pts[i] = point(mesh, face.nodes[i]);
+    }
     return triangulate_loop(std::span<const Eigen::Vector3d>(pts.data(), face.num_nodes));
 }
 
@@ -57,10 +59,14 @@ std::vector<std::array<uint32_t, 3>> triangulate_convex_polygon(size_t num_nodes
 {
     std::vector<std::array<uint32_t, 3>> result;
     if (num_nodes < 3)
+    {
         return result;
+    }
     result.reserve(num_nodes - 2);
     for (uint32_t i = 1; i + 1 < num_nodes; ++i)
+    {
         result.push_back({0, i, i + 1});
+    }
     return result;
 }
 
@@ -97,13 +103,17 @@ Mesh64 triangulate(const Mesh64& mesh)
             for (uint8_t t = 0; t < 2; ++t)
             {
                 for (uint8_t k = 0; k < 3; ++k)
+                {
                     tri_block.connectivity[6 * c + 3 * t + k] = loop[tris.triangles[t][k]];
+                }
                 source_cells[2 * c + t] = c;
             }
         });
 
         for (const auto& [name, field] : block.cell_data)
+        {
             tri_block.cell_data[name] = gather_field(field, source_cells);
+        }
 
         result.cell_blocks.push_back(std::move(tri_block));
     }

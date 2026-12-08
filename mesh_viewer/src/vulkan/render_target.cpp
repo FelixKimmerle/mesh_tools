@@ -20,7 +20,9 @@ RenderTarget::~RenderTarget()
 {
     destroy_attachments();
     if (m_render_pass)
+    {
         vkDestroyRenderPass(m_ctx.device(), m_render_pass, nullptr);
+    }
 }
 
 void RenderTarget::create_render_pass()
@@ -102,7 +104,9 @@ void RenderTarget::create_render_pass()
 bool RenderTarget::resize(uint32_t width, uint32_t height)
 {
     if (width == 0 || height == 0 || (width == m_width && height == m_height && valid()))
+    {
         return false;
+    }
 
     m_ctx.wait_idle();
     destroy_attachments();
@@ -117,13 +121,17 @@ bool RenderTarget::resize(uint32_t width, uint32_t height)
     m_depth = Image(m_ctx, {width, height, m_desc.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, m_samples,
                             VK_IMAGE_ASPECT_DEPTH_BIT});
     if (msaa)
+    {
         m_resolve = Image(m_ctx, {width, height, m_desc.color_format,
                                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                                   VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT});
+    }
 
     std::vector<VkImageView> views = {m_color.view(), m_depth.view()};
     if (msaa)
+    {
         views.push_back(m_resolve.view());
+    }
 
     VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fb.renderPass = m_render_pass;
@@ -142,9 +150,13 @@ bool RenderTarget::resize(uint32_t width, uint32_t height)
 void RenderTarget::destroy_attachments()
 {
     if (m_texture)
+    {
         ImGui_ImplVulkan_RemoveTexture(m_texture);
+    }
     if (m_framebuffer)
+    {
         vkDestroyFramebuffer(m_ctx.device(), m_framebuffer, nullptr);
+    }
     m_texture = VK_NULL_HANDLE;
     m_framebuffer = VK_NULL_HANDLE;
     m_color = {};

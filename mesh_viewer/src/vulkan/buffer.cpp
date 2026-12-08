@@ -62,9 +62,13 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept
 void Buffer::destroy()
 {
     if (m_buffer)
+    {
         vkDestroyBuffer(m_device, m_buffer, nullptr);
+    }
     if (m_memory)
+    {
         vkFreeMemory(m_device, m_memory, nullptr);
+    }
     m_buffer = VK_NULL_HANDLE;
     m_memory = VK_NULL_HANDLE;
     m_size = 0;
@@ -90,7 +94,9 @@ Buffer Buffer::create_device_local(const VulkanContext& ctx, const void* data, V
                                    VkBufferUsageFlags usage)
 {
     if (size == 0)
+    {
         return {};
+    }
 
     Buffer staging(ctx, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);

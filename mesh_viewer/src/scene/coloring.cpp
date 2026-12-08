@@ -16,7 +16,9 @@ std::vector<const Field*> find_fields(const proc::Mesh64& mesh, FieldAssociation
     if (association == FieldAssociation::Point)
     {
         if (auto it = mesh.point_data.find(name); it != mesh.point_data.end())
+        {
             fields.push_back(&it->second);
+        }
         return fields;
     }
     bool any = false;
@@ -27,7 +29,9 @@ std::vector<const Field*> find_fields(const proc::Mesh64& mesh, FieldAssociation
         any = any || it != block.cell_data.end();
     }
     if (!any)
+    {
         fields.clear();
+    }
     return fields;
 }
 
@@ -35,10 +39,16 @@ ValueRange data_range(const proc::Mesh64& mesh, const ColorBy& color)
 {
     ValueRange range;
     if (!color.active())
+    {
         return range;
+    }
     for (const Field* f : find_fields(mesh, *color.association, color.field))
+    {
         if (f)
+        {
             range.merge(field_range(*f, color.component, color.complex_part));
+        }
+    }
     return range;
 }
 
@@ -47,10 +57,14 @@ std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& 
     constexpr float nan = std::numeric_limits<float>::quiet_NaN();
     std::vector<float> scalars(geometry.surface_vertices.size(), nan);
     if (!color.active())
+    {
         return scalars;
+    }
     const auto fields = find_fields(mesh, *color.association, color.field);
     if (fields.empty())
+    {
         return scalars;
+    }
 
     if (*color.association == FieldAssociation::Point)
     {
@@ -67,7 +81,9 @@ std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& 
     parallel::for_each_index(per_face.size(), [&](size_t i) {
         const proc::CellRef c = geometry.face_cells[i];
         if (c.block < fields.size() && fields[c.block])
+        {
             per_face[i] = float(field_value(*fields[c.block], c.cell, color.component, color.complex_part));
+        }
     });
     parallel::for_each_index(std::min(scalars.size(), geometry.surface_vertex_face.size()),
                              [&](size_t v) { scalars[v] = per_face[geometry.surface_vertex_face[v]]; });
@@ -78,10 +94,14 @@ std::vector<float> mesh_scalars(const proc::Mesh64& mesh, const ColorBy& color)
 {
     constexpr float nan = std::numeric_limits<float>::quiet_NaN();
     if (!color.active())
+    {
         return {};
+    }
     const auto fields = find_fields(mesh, *color.association, color.field);
     if (fields.empty())
+    {
         return {};
+    }
     if (*color.association == FieldAssociation::Point)
     {
         std::vector<float> values(proc::num_points(mesh), nan);
@@ -92,16 +112,20 @@ std::vector<float> mesh_scalars(const proc::Mesh64& mesh, const ColorBy& color)
     }
     size_t cells = 0;
     for (const auto& block : mesh.cell_blocks)
+    {
         cells += proc::num_cells(block);
+    }
     std::vector<float> values(cells, nan);
     size_t first = 0;
     for (size_t b = 0; b < mesh.cell_blocks.size(); ++b)
     {
         const size_t n = proc::num_cells(mesh.cell_blocks[b]);
         if (b < fields.size() && fields[b])
+        {
             parallel::for_each_index(n, [&](size_t c) {
                 values[first + c] = float(field_value(*fields[b], c, color.component, color.complex_part));
             });
+        }
         first += n;
     }
     return values;
@@ -110,9 +134,17 @@ std::vector<float> mesh_scalars(const proc::Mesh64& mesh, const ColorBy& color)
 std::string component_label(int component, size_t num_components)
 {
     if (component < 0)
+    {
         return "Magnitude";
+    }
+    if (static_cast<size_t>(component) >= num_components)
+    {
+        return std::to_string(component);
+    }
     if (num_components <= 3)
+    {
         return std::string(1, "XYZ"[component]);
+    }
     if (num_components == 6) // symmetric tensor, VTK order
     {
         static const char* names[] = {"XX", "YY", "ZZ", "XY", "YZ", "XZ"};
@@ -130,9 +162,13 @@ std::string color_by_title(const ColorBy& color, size_t num_components, bool com
 {
     std::string details;
     if (complex)
+    {
         details = to_string(color.complex_part);
+    }
     if (num_components > 1)
+    {
         details += (details.empty() ? "" : ", ") + component_label(color.component, num_components);
+    }
     return details.empty() ? color.field : std::format("{} ({})", color.field, details);
 }
 

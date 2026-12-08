@@ -41,7 +41,9 @@ Face make_face(const Mesh64::CellBlock& block, CellRef cell, const LocalFace& lo
     face.num_nodes = local.num_nodes;
     face.cell = cell;
     for (uint8_t i = 0; i < local.num_nodes; ++i)
+    {
         face.nodes[i] = nodes[local.nodes[i]];
+    }
     return face;
 }
 
@@ -52,10 +54,14 @@ template <typename Fn> void for_each_cell(const Mesh64& mesh, Fn&& fn)
     {
         const auto& block = mesh.cell_blocks[b];
         if (!is_supported(block.element_type))
+        {
             continue;
+        }
         const size_t n = num_cells(block);
         for (uint64_t c = 0; c < n; ++c)
+        {
             fn(b, block, c);
+        }
     }
 }
 
@@ -69,8 +75,10 @@ void validate_connectivity(const Mesh64& mesh)
         const auto& block = mesh.cell_blocks[b];
         const size_t n = block.element_type.num_linear_nodes;
         if (n != 0 && block.connectivity.size() % n != 0)
+        {
             throw std::runtime_error(std::format("Cell block {} ('{}'): connectivity size {} is not a multiple of {}.",
                                                  b, block.name, block.connectivity.size(), n));
+        }
         parallel::for_chunks(
             block.connectivity.size(),
             [&](size_t begin, size_t end, size_t) {
@@ -78,8 +86,10 @@ void validate_connectivity(const Mesh64& mesh)
                 {
                     const int64_t id = block.connectivity[i];
                     if (id < 0 || id >= n_points)
+                    {
                         throw std::runtime_error(std::format("Cell block {} ('{}'): node id {} out of range [0, {}).",
                                                              b, block.name, id, n_points));
+                    }
                 }
             },
             1 << 16);
@@ -123,7 +133,9 @@ std::vector<Face> extract_boundary_faces(const Mesh64& mesh)
             {
                 const uint32_t first = buckets.offsets[node], last = buckets.offsets[node + 1];
                 if (first == last)
+                {
                     continue;
+                }
                 group.clear();
                 for (uint32_t k = first; k < last; ++k)
                 {
@@ -140,14 +152,22 @@ std::vector<Face> extract_boundary_faces(const Mesh64& mesh)
                     for (; b < group.size() && group[b].first == group[a].first; ++b)
                     {
                         if (dim_of(group[b].second) == 3)
+                        {
                             ++count_3d;
+                        }
                         else if (first_2d < 0)
+                        {
                             first_2d = group[b].second;
+                        }
                     }
                     if (first_2d >= 0)
+                    {
                         selected[first_2d] = 1; // surface cell wins over coincident volume faces
+                    }
                     else if (count_3d == 1)
+                    {
                         selected[group[a].second] = 1; // unshared volume face -> boundary
+                    }
                     a = b;
                 }
             }
@@ -180,14 +200,18 @@ std::vector<Edge> extract_unique_edges(const Mesh64& mesh, std::span<const Face>
     // All edge candidates: face edges (in face order), then 1D cells.
     std::vector<size_t> face_first(faces.size() + 1, 0);
     for (size_t f = 0; f < faces.size(); ++f)
+    {
         face_first[f + 1] = face_first[f] + faces[f].num_nodes;
+    }
     const EntityLayout lines(
         mesh, [](const Mesh64::CellBlock& block) { return block.element_type.dim == 1 ? size_t(1) : size_t(0); });
     std::vector<Edge> all(face_first.back() + lines.total);
     parallel::for_each_index(faces.size(), [&](size_t f) {
         const Face& face = faces[f];
         for (uint8_t i = 0; i < face.num_nodes; ++i)
+        {
             all[face_first[f] + i] = {{face.nodes[i], face.nodes[(i + 1) % face.num_nodes]}, face.cell};
+        }
     });
     parallel::for_each_index(lines.total, [&](size_t i) {
         const auto e = lines.decode(i);
@@ -214,8 +238,12 @@ std::vector<Edge> extract_unique_edges(const Mesh64& mesh, std::span<const Face>
                 }
                 std::sort(group.begin(), group.end());
                 for (size_t a = 0; a < group.size(); ++a)
+                {
                     if (a == 0 || group[a].first != group[a - 1].first)
+                    {
                         selected[group[a].second] = 1;
+                    }
+                }
             }
         },
         1024);
@@ -254,8 +282,12 @@ std::vector<Node> extract_unique_nodes(const Mesh64& mesh, std::span<const Face>
     };
 
     for (const auto& face : faces)
+    {
         for (int64_t n : face.loop())
+        {
             add(n, face.cell);
+        }
+    }
     for (const auto& edge : edges)
     {
         add(edge.nodes[0], edge.cell);
@@ -263,7 +295,9 @@ std::vector<Node> extract_unique_nodes(const Mesh64& mesh, std::span<const Face>
     }
     for_each_cell(mesh, [&](uint32_t b, const Mesh64::CellBlock& block, uint64_t c) {
         if (block.element_type.dim == 0)
+        {
             add(cell_nodes(block, c)[0], {b, c});
+        }
     });
     return result;
 }

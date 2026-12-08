@@ -1,10 +1,14 @@
 #include "log/log.hpp"
 #include "log/sinks.hpp"
+#include "parallel/parallel.hpp"
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 
 using namespace mesh_tools;
@@ -47,7 +51,9 @@ int main()
 
     // Capacity: only the newest records are kept.
     for (int i = 0; i < 5; ++i)
+    {
         logging::info("n {}", i);
+    }
     {
         const auto records = ring->snapshot();
         check(records.size() == 3, "ring buffer capacity");
@@ -83,14 +89,76 @@ int main()
     logging::Logger::instance().add_sink(big);
     std::vector<std::thread> threads;
     for (int t = 0; t < 4; ++t)
+    {
         threads.emplace_back([t] {
             for (int i = 0; i < 250; ++i)
+            {
                 logging::debug("thread {} message {}", t, i);
+            }
         });
+    }
     for (auto& t : threads)
+    {
         t.join();
+    }
     check(big->snapshot().size() == 1000, "thread-safe logging");
 
-    std::cout << (g_failures == 0 ? "All logging tests passed.\n" : "Logging tests FAILED.\n");
+    // RingBufferSink clear + null sink guard.
+    big->clear();
+    check(big->snapshot().empty(), "ring buffer clear");
+    logging::Logger::instance().add_sink(nullptr);
+    logging::info("ignored null sink");
+    check(big->snapshot().size() == 1, "null sink ignored safely");
+
+    // Parallel primitives: for_chunks, for_each_index, invoke, serial override, exception propagation.
+    {
+        check(parallel::for_chunks(0, [](size_t, size_t, size_t) {}) == 0, "for_chunks(0)");
+
+        std::vector<int> vals(20000, 0);
+        parallel::for_each_index(vals.size(), [&](size_t i) { vals[i] = static_cast<int>(i); }, 512);
+        bool seq_ok = true;
+        for (size_t i = 0; i < vals.size(); ++i)
+        {
+            if (vals[i] != static_cast<int>(i))
+            {
+                seq_ok = false;
+                break;
+            }
+        }
+        check(seq_ok, "for_each_index writes all indices");
+
+        std::atomic<int> a{0}, b{0}, c{0};
+        parallel::invoke([&] { a = 1; }, [&] { b = 2; }, [&] { c = 3; });
+        check(a == 1 && b == 2 && c == 3, "invoke runs all callables");
+
+        parallel::set_thread_count(1);
+        check(parallel::for_chunks(10000, [](size_t, size_t, size_t) {}, 128) == 1, "set_thread_count(1)");
+        a = 0;
+        b = 0;
+        parallel::invoke([&] { a = 10; }, [&] { b = 20; });
+        check(a == 10 && b == 20, "invoke respects set_thread_count(1)");
+        parallel::set_thread_count(0);
+
+        bool caught = false;
+        try
+        {
+            parallel::for_each_index(
+                10000,
+                [](size_t i) {
+                    if (i == 7777)
+                    {
+                        throw std::runtime_error("worker boom");
+                    }
+                },
+                512);
+        }
+        catch (const std::runtime_error&)
+        {
+            caught = true;
+        }
+        check(caught, "for_each_index rethrows worker exception");
+    }
+
+    std::cout << (g_failures == 0 ? "All mesh_common tests passed.\n" : "mesh_common tests FAILED.\n");
     return g_failures == 0 ? 0 : 1;
 }

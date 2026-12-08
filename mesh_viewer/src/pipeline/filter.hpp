@@ -135,7 +135,6 @@ struct FilterNode
     std::future<std::vector<OutputData>> job;
     std::shared_ptr<JobProgress> progress;
     std::string error; // of the last run, or why it cannot run
-    double last_run_ms = 0.0;
 
     bool running() const
     {

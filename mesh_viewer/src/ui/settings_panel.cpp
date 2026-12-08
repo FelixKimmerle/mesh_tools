@@ -28,47 +28,55 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     ImGui::Checkbox("Exploded view", &s.explode.enabled); // animated in ExplodeControl::update()
     widgets::item_tooltip("Shrink every cell towards its center to look inside the mesh (Ctrl+Space)");
     if (ImGui::SliderFloat("Gap", &s.explode.gap, 0.05f, 0.9f, "%.2f") && s.explode.enabled)
+    {
         s.explode.value = s.explode.gap; // follow the slider directly while dragging
+    }
 
     ImGui::SeparatorText("Id Labels");
     IdLabelSettings& l = s.labels;
     ImGui::Checkbox("Nodes##ids", &l.nodes);
-    widgets::item_tooltip("Node ids inside the node circles (N)");
+    widgets::item_tooltip("Node ids inside node circles (N)");
     ImGui::SameLine();
     ImGui::Checkbox("Edges##ids", &l.edges);
-    widgets::item_tooltip("Edge ids at the edge midpoints, between triangles pointing along the edge (E).\n"
-                          "Solid frame: edge of the file (1D element), dim frame: induced by a face / element.");
+    widgets::item_tooltip("Edge ids at edge midpoints (E)");
     ImGui::SameLine();
     ImGui::Checkbox("Faces##ids", &l.faces);
-    widgets::item_tooltip("Face ids at the face centers (G).\n"
-                          "Framed: face of the file (2D element); unframed: induced by volume elements.");
-    int scope = static_cast<int>(l.scope);
-    if (ImGui::Combo("Show", &scope, "Around the mouse\0Everywhere readable\0"))
-        l.scope = static_cast<IdLabelSettings::Scope>(scope);
-    widgets::item_tooltip("Around the mouse: labels only inside the lens (and pinned lenses: P pins one at\n"
-                          "the mouse, Shift+P removes them). Everywhere: every label that is readable.");
-    ImGui::BeginDisabled(l.scope != IdLabelSettings::Scope::Lens);
-    ImGui::SliderFloat("Lens radius", &l.radius, 40.0f, 800.0f, "%.0f px");
-    ImGui::EndDisabled();
-    ImGui::SliderFloat("Font size", &l.font_size, 6.0f, 40.0f, "%.0f px");
-    widgets::item_tooltip("Normal label size; smaller where the elements are too small for it");
-    ImGui::SliderFloat("Min font size", &l.min_font_size, 4.0f, 24.0f, "%.0f px");
-    widgets::item_tooltip("Labels that would be smaller (not readable) are not shown");
-    ImGui::SliderFloat("Magnification", &l.magnification, 1.0f, 4.0f, "%.1fx");
-    widgets::item_tooltip("Labels near the mouse and pinned lenses grow by up to this factor,\n"
-                          "so there also smaller elements get readable labels");
-    ImGui::BeginDisabled(l.scope != IdLabelSettings::Scope::Lens);
-    ImGui::SliderFloat("Size at border", &l.border_scale, 0.2f, 1.0f, "%.2fx");
-    ImGui::EndDisabled();
-    widgets::item_tooltip("Labels shrink towards the lens border down to this factor (also the readability\n"
-                          "limit there), so they get smaller before the cutoff instead of vanishing");
-    ImGui::Checkbox("Edge ids along the edge", &l.edge_aligned);
-    widgets::item_tooltip("On: box and text rotated along the edge. Off: aligned with the screen,\n"
-                          "the triangles point along the edge.");
-    ImGui::SliderInt("Max labels", &l.max_labels, 10, 5000);
-    ImGui::Checkbox("Hide occluded", &l.occlusion);
-    widgets::item_tooltip("Only label what is visible. Off for transparent surfaces.");
+    widgets::item_tooltip("Face ids at face centers (G)");
     ImGui::SameLine();
+    ImGui::Checkbox("Cells##ids", &l.elements);
+    widgets::item_tooltip("Element / cell ids at cell centroids (C)");
+
+    int scope = static_cast<int>(l.scope);
+    if (ImGui::Combo("Show", &scope, "Selection + Hover\0Selection only\0Everywhere (zoomed in)\0"))
+    {
+        l.scope = static_cast<IdLabelSettings::Scope>(scope);
+    }
+    widgets::item_tooltip("Selection + Hover: labels selected cells (whole 3D element) plus the single hovered\n"
+                          "face or element under the cursor.\n"
+                          "Selection only: labels selected cells only (0 ms on mouse move).\n"
+                          "Everywhere: camera-only zoomed-in labels across the view (0 ms on mouse move).");
+    if (l.scope == IdLabelSettings::Scope::SelectionAndHover)
+    {
+        int target = static_cast<int>(l.hover_target);
+        if (ImGui::Combo("Hover shows", &target, "Surface face only\0Whole element (3D)\0"))
+        {
+            l.hover_target = static_cast<IdLabelSettings::Target>(target);
+        }
+        widgets::item_tooltip("Surface face only: labels just the hit boundary face (e.g. 1 triangle).\n"
+                              "Whole element: labels the entire owning element (e.g. all 4 faces, 6 edges, 4 nodes\n"
+                              "of a tetrahedron), dimming interior faces to show depth.");
+    }
+    ImGui::SliderFloat("Font size", &l.font_size, 8.0f, 32.0f, "%.0f px");
+    widgets::item_tooltip("Fixed label font size");
+    ImGui::Checkbox("Edge ids along edge", &l.edge_aligned);
+    widgets::item_tooltip("On: box and text rotated along the edge with pointer tips.\n"
+                          "Off: clean upright pill at the edge midpoint.");
+    if (l.scope == IdLabelSettings::Scope::Everywhere)
+    {
+        ImGui::SliderInt("Max labels", &l.max_labels, 20, 2000);
+        ImGui::Checkbox("Hide occluded", &l.occlusion);
+        widgets::item_tooltip("Hide labels behind the mesh (off for transparent surfaces).");
+    }
     ImGui::Checkbox("Face id background", &l.face_background);
 
     ImGui::SeparatorText("Style");
@@ -80,7 +88,9 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
                           "stay readable when zoomed out. 0 draws every edge. Off while the surface is hidden.");
     ImGui::EndDisabled();
     if (max_width <= 1.0f)
+    {
         widgets::help_marker("This GPU / driver does not support wide lines (wideLines feature).");
+    }
     ImGui::BeginDisabled(!ctx.enabled_features().largePoints);
     ImGui::SliderFloat("Node size", &s.node_scale, 0.05f, 1.0f, "%.2f x edge");
     widgets::item_tooltip("Node diameter relative to the mean edge length: nodes scale with zooming\n"

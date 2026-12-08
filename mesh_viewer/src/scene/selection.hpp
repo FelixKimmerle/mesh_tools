@@ -43,7 +43,9 @@ struct SelectionItem
     std::optional<SelectionItem> parent() const
     {
         if (kind == Kind::Object)
+        {
             return std::nullopt;
+        }
         return make_object(object);
     }
     bool operator==(const SelectionItem&) const = default;
@@ -82,9 +84,13 @@ struct Selection
     {
         const auto it = std::find(items.begin(), items.end(), item);
         if (it != items.end())
+        {
             items.erase(it);
+        }
         else
+        {
             items.push_back(item);
+        }
     }
     // Drops everything belonging to an object (e.g. when it is removed).
     void remove_object(ObjectId id)
