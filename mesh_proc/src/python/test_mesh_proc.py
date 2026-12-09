@@ -101,3 +101,75 @@ def test_uv_sphere():
     assert type(s) is mesh_io.Mesh
     r = np.linalg.norm(s.points, axis=1)
     assert np.allclose(r, 1.0)
+
+
+# ---------------------------------------------------------------------- surface meshes
+
+
+@pytest.mark.parametrize("triangles", [True, False])
+def test_torus_surface_topology(triangles):
+    t = mesh_proc.generate.torus(2.0, 0.5, 24, 12, triangles=triangles)
+    st = mesh_proc.surface_topology(t)
+    assert st.dim == 3 and st.consistently_oriented and st.num_components == 1
+    comp = st.components()[0]
+    assert comp["closed"] and comp["genus"] == 1 and comp["euler"] == 0
+    assert st.edges.shape == (st.num_edges, 2) and np.all(st.edges[:, 0] < st.edges[:, 1])
+    assert len(st.boundary_edges) == 0 and len(st.nonmanifold_edges) == 0
+    # curl grad = 0
+    r0, c0, v0, s0 = st.edge_node_incidence()
+    r1, c1, v1, s1 = st.cell_edge_incidence()
+    D0 = np.zeros(s0)
+    np.add.at(D0, (r0, c0), v0)
+    D1 = np.zeros(s1)
+    np.add.at(D1, (r1, c1), v1)
+    assert np.abs(D1 @ D0).max() == 0
+    assert mesh_proc.enclosed_volume(t, 1) == pytest.approx(2 * np.pi**2 * 2.0 * 0.25, rel=0.06)  # coarse polygon
+
+
+def test_generators_and_operations():
+    s = mesh_proc.generate.icosphere(1.0, 3)
+    assert type(s) is mesh_io.Mesh and len(s.cells[0]) == 1280
+    assert np.allclose(np.linalg.norm(s.points, axis=1), 1.0)
+    assert mesh_proc.enclosed_volume(s, 1) == pytest.approx(4 / 3 * np.pi, rel=0.01)
+    assert mesh_proc.enclosed_volume(mesh_proc.flip_orientation(s), 1) == pytest.approx(mesh_proc.enclosed_volume(s, 1))
+    two = mesh_proc.merge(s, mesh_proc.transformed(s, 2.0, (5, 0, 0)))
+    assert mesh_proc.surface_topology(two).num_components == 2
+    assert mesh_proc.enclosed_volume(two, 1) == pytest.approx(9 * mesh_proc.enclosed_volume(s, 1))
+    r = mesh_proc.refine_uniform(mesh_proc.generate.box((0, 0, 0), (1, 2, 3), (1, 1, 1)))
+    assert sum(len(b) for b in r.cells) == 24 and mesh_proc.total_measure(r) == pytest.approx(22.0)
+    a = mesh_proc.generate.annulus(1.0, 0.5, 256, 128)
+    assert mesh_proc.surface_topology(a).dim == 2
+    assert mesh_proc.enclosed_volume(a, 1) == pytest.approx(0.75 * np.pi, rel=1e-3)
+    sw = mesh_proc.with_domains(s, 3, 4)
+    assert np.all(sw.cells[0].cell_data["dom_minus"] == 3)
+
+
+def test_surface_cohomology_of_two_tori():
+    m = mesh_proc.merge(mesh_proc.generate.torus(2.0, 0.5, 24, 12),
+                        mesh_proc.generate.torus(1.0, 0.3, 24, 12, center=(8, 0, 0)))
+    c = mesh_proc.surface_cohomology(m)
+    assert c["genus"] == 2 and len(c["generators"]) == 4
+    ne = mesh_proc.surface_topology(m).num_edges
+    chains = np.zeros((4, ne))
+    for i, g in enumerate(c["generators"]):
+        np.add.at(chains[i], g["edges"], g["orient"])
+    assert np.allclose(c["dual"] @ chains.T, np.eye(4))
+    assert np.allclose(c["current_fields"] @ c["inside_chains"].T, np.eye(2))
+    assert np.allclose(c["current_fields"] @ c["outside_chains"].T, 0)
+
+
+def test_linking_number():
+    u = np.linspace(0, 2 * np.pi, 64, endpoint=False)
+    a = np.c_[np.cos(u), np.sin(u), 0 * u]
+    b = np.c_[1 + np.cos(u), 0 * u, np.sin(u)]
+    assert abs(mesh_proc.linking_number(a, b)) == pytest.approx(1.0)
+    assert mesh_proc.linking_number(a, b + [5, 0, 0]) == pytest.approx(0.0, abs=1e-12)
+
+
+def test_real_at_phase():
+    m = mesh_proc.generate.icosphere(1.0, 1)
+    m.point_data["u"] = m.points[:, 0] + 1j * m.points[:, 1]
+    q = mesh_proc.real_at_phase(m, np.pi / 2)  # Re(u * i) = -Im(u)
+    assert q.point_data["u"].dtype == np.float64
+    assert np.allclose(q.point_data["u"], -m.points[:, 1])
+    assert m.point_data["u"].dtype == np.complex128  # the input is unchanged

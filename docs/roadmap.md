@@ -32,6 +32,9 @@ Needed by everything in phase 2 (tests need meshes whose answer is known), and
 for laptop benchmarks of a chosen size. Today there is only `generate_uv_sphere()`
 (a surface), no volume meshes and no torus.
 
+- Surface generators exist since the BEM import (`core/generators/surface_generators`:
+  icosphere, cubesphere, box, torus, circle, annulus, rectangle; closed, oriented,
+  with domain labels). Still missing:
 - Generators in mesh_proc (`core/generators/`), all **volume** meshes (tets, or
   hexes split into tets consistently), with a resolution parameter:
 
@@ -59,7 +62,9 @@ The groundwork for cohomology, see [topology_and_visualization.md](topology_and_
 - Upward adjacency (node -> edges, edge -> faces, node / edge -> elements) as CSR
   transposes; boundary / interior flags per dimension.
 - Oriented incidences with signs and the sparse matrices `D0, D1, D2`;
-  tests `D1·D0 = 0`, `D2·D1 = 0` on all generators and both hearts.
+  tests `D1·D0 = 0`, `D2·D1 = 0` on all generators and both hearts. For surface
+  meshes `D0` (edge-node) and `D1` (cell-edge) exist (`core/surface/surface_topology`,
+  with components, genus, boundary / non-manifold edges); `D2` for volumes is open.
 - Counts and checks: χ, components, Betti numbers by rank over Z/2, a manifold
   check listing non-manifold edges / nodes (the heart's 92 pinch edges).
 - Merge or cross-check the two element face tables (`element_topology` vs
@@ -92,7 +97,9 @@ The way to *see* topology, and the first teaching feature:
 On top of 2-4, checked on the generators of phase 1 (their Betti numbers are known):
 
 - Tree-cotree: a spanning tree of the 1-skeleton, a cotree on the dual graph;
-  the remaining edges give b1 homology loops.
+  the remaining edges give b1 homology loops. Done for closed **surfaces**
+  (`core/surface/cohomology`, from mesh_bem: generators, dual cochains, inside /
+  outside classification by linking numbers, current fields); volumes are open.
 - H¹ / cuts (relative cohomology H¹(M, ∂M), thick cuts): face sets as cut
   surfaces, edge cochains.
 - Shown as layers; pinch edges (non-manifold meshes) reported, not hidden.

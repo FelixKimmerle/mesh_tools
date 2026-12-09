@@ -1,248 +1,123 @@
 #include "topology.hpp"
 
-#include <algorithm>
-#include <map>
-#include <numeric>
+#include "proc_bridge.hpp"
+
+#include "core/surface/surface_topology.hpp"
 
 namespace mesh_tools::bem
 {
 
-static CSR invert(size_t n_targets, const std::vector<std::vector<int>>& lists)
+namespace
 {
-    CSR r;
-    r.offsets.assign(n_targets + 1, 0);
-    for (const auto& l : lists)
+
+struct ProcTopology
+{
+    proc::SurfaceTopology t;
+    std::vector<int> elem;    // solver cell -> mesh_proc cell
+    std::vector<int> cell_of; // mesh_proc cell -> solver cell
+};
+
+ProcTopology proc_topology(const Mesh& m)
+{
+    ProcTopology p;
+    p.t = proc::build_surface_topology(to_mesh64(m));
+    p.elem = cell_elements(m);
+    p.cell_of.assign(p.elem.size(), -1);
+    for (size_t c = 0; c < p.elem.size(); ++c)
     {
-        for (int t : l)
-        {
-            ++r.offsets[t + 1];
-        }
+        p.cell_of[p.elem[c]] = int(c);
     }
-    for (size_t i = 0; i < n_targets; ++i)
-    {
-        r.offsets[i + 1] += r.offsets[i];
-    }
-    r.items.resize(r.offsets.back());
-    std::vector<int> pos(r.offsets.begin(), r.offsets.end() - 1);
-    for (size_t s = 0; s < lists.size(); ++s)
-    {
-        for (int t : lists[s])
-        {
-            r.items[pos[t]++] = int(s);
-        }
-    }
-    return r;
+    return p;
 }
+
+CSR to_cells(const proc::Csr& r, const std::vector<int>& cell_of)
+{
+    CSR out;
+    out.offsets.assign(r.offsets.begin(), r.offsets.end());
+    out.items.reserve(r.items.size());
+    for (int64_t e : r.items)
+    {
+        out.items.push_back(cell_of[e]);
+    }
+    return out;
+}
+
+} // namespace
 
 Topology build_topology(const Mesh& m)
 {
+    // the loops of mesh_proc start at the same node and run the same way (quads: the bridge
+    // converts cyclic <-> prism order and back), so local edge k is the same edge
+    const ProcTopology p = proc_topology(m);
     Topology t;
-    const size_t nc = m.num_cells();
-    t.cell_edges.assign(nc, {-1, -1, -1, -1});
-    t.cell_edge_sign.assign(nc, {0, 0, 0, 0});
-    std::vector<std::vector<int>> cell_nodes(nc), cell_edge_lists(nc);
-    if (m.dim == 3)
+    for (const auto& e : p.t.edges)
     {
-        std::map<std::pair<int, int>, int> ids;
-        for (size_t c = 0; c < nc; ++c)
-        {
-            const int n = m.nverts(c);
-            for (int k = 0; k < n; ++k)
-            {
-                const int a = m.cells[c][k], b = m.cells[c][(k + 1) % n];
-                auto key = std::minmax(a, b);
-                auto [it, fresh] = ids.emplace(std::pair{key.first, key.second}, int(t.edges.size()));
-                if (fresh)
-                {
-                    t.edges.push_back({key.first, key.second});
-                }
-                t.cell_edges[c][k] = it->second;
-                t.cell_edge_sign[c][k] = a < b ? 1 : -1;
-                cell_edge_lists[c].push_back(it->second);
-            }
-        }
+        t.edges.push_back({int(e[0]), int(e[1])});
     }
-    else
+    t.cell_edges.resize(m.num_cells());
+    t.cell_edge_sign.resize(m.num_cells());
+    t.component.resize(m.num_cells());
+    for (size_t c = 0; c < m.num_cells(); ++c)
     {
-        // 2D: the facets of a segment are its nodes; "edge" k of a segment is node k with
-        // sign -1 for the start, +1 for the end (boundary of the oriented segment).
-        for (size_t i = 0; i < m.num_nodes(); ++i)
+        const int e = p.elem[c];
+        for (int k = 0; k < 4; ++k)
         {
-            t.edges.push_back({int(i), int(i)});
+            t.cell_edges[c][k] = int(p.t.cell_edges[e][k]);
+            t.cell_edge_sign[c][k] = p.t.cell_edge_sign[e][k];
         }
-        for (size_t c = 0; c < nc; ++c)
-        {
-            t.cell_edges[c][0] = m.cells[c][0];
-            t.cell_edges[c][1] = m.cells[c][1];
-            t.cell_edge_sign[c][0] = -1;
-            t.cell_edge_sign[c][1] = +1;
-            cell_edge_lists[c] = {m.cells[c][0], m.cells[c][1]};
-        }
+        t.component[c] = int(p.t.component[e]);
     }
-    for (size_t c = 0; c < nc; ++c)
-    {
-        for (int k = 0; k < m.nverts(c); ++k)
-        {
-            cell_nodes[c].push_back(m.cells[c][k]);
-        }
-    }
-    t.edge_cells = invert(t.edges.size(), cell_edge_lists);
-    t.node_cells = invert(m.num_nodes(), cell_nodes);
-
-    for (size_t e = 0; e < t.edges.size(); ++e)
-    {
-        const auto cs = t.edge_cells[e];
-        if (cs.size() == 1)
-        {
-            t.boundary_edges.push_back(int(e));
-        }
-        else if (cs.size() > 2)
-        {
-            t.nonmanifold_edges.push_back(int(e));
-        }
-        else if (cs.size() == 2)
-        {
-            auto sign_in = [&](int c) {
-                for (int k = 0; k < 4; ++k)
-                {
-                    if (t.cell_edges[c][k] == int(e))
-                    {
-                        return int(t.cell_edge_sign[c][k]);
-                    }
-                }
-                return 0;
-            };
-            if (sign_in(cs[0]) + sign_in(cs[1]) != 0)
-            {
-                t.consistently_oriented = false;
-            }
-        }
-    }
-
-    // components by BFS over shared edges
-    t.component.assign(nc, -1);
-    for (size_t s = 0; s < nc; ++s)
-    {
-        if (t.component[s] >= 0)
-        {
-            continue;
-        }
-        std::vector<int> stack{int(s)};
-        t.component[s] = t.num_components;
-        while (!stack.empty())
-        {
-            const int c = stack.back();
-            stack.pop_back();
-            for (int k = 0; k < m.nverts(c); ++k)
-            {
-                const int e = t.cell_edges[c][k];
-                if (e < 0)
-                {
-                    continue;
-                }
-                for (int d : t.edge_cells[e])
-                {
-                    if (t.component[d] < 0)
-                    {
-                        t.component[d] = t.num_components;
-                        stack.push_back(d);
-                    }
-                }
-            }
-        }
-        ++t.num_components;
-    }
+    t.edge_cells = to_cells(p.t.edge_cells, p.cell_of);
+    t.node_cells = to_cells(p.t.node_cells, p.cell_of);
+    t.num_components = p.t.num_components;
+    t.boundary_edges.assign(p.t.boundary_edges.begin(), p.t.boundary_edges.end());
+    t.nonmanifold_edges.assign(p.t.nonmanifold_edges.begin(), p.t.nonmanifold_edges.end());
+    t.consistently_oriented = p.t.consistently_oriented;
     return t;
 }
 
-std::vector<ComponentInfo> component_info(const Mesh& m, const Topology& t)
+std::vector<ComponentInfo> component_info(const Mesh& m, const Topology&)
 {
-    std::vector<ComponentInfo> info(t.num_components);
-    std::vector<int> node_comp(m.num_nodes(), -1), edge_comp(t.edges.size(), -1);
-    for (size_t c = 0; c < m.num_cells(); ++c)
+    std::vector<ComponentInfo> out;
+    for (const auto& i : proc::component_info(proc_topology(m).t))
     {
-        const int k = t.component[c];
-        ++info[k].cells;
-        for (int j = 0; j < m.nverts(c); ++j)
-        {
-            node_comp[m.cells[c][j]] = k;
-            if (t.cell_edges[c][j] >= 0)
-            {
-                edge_comp[t.cell_edges[c][j]] = k;
-            }
-        }
+        out.push_back({.cells = int(i.cells),
+                       .nodes = int(i.nodes),
+                       .edges = int(i.edges),
+                       .boundary_edges = int(i.boundary_edges),
+                       .euler = int(i.euler),
+                       .genus = int(i.genus),
+                       .closed = i.closed});
     }
-    for (int k : node_comp)
-    {
-        if (k >= 0)
-        {
-            ++info[k].nodes;
-        }
-    }
-    if (m.dim == 3)
-    {
-        for (size_t e = 0; e < t.edges.size(); ++e)
-        {
-            if (edge_comp[e] >= 0)
-            {
-                ++info[edge_comp[e]].edges;
-                if (t.edge_cells[e].size() == 1)
-                {
-                    ++info[edge_comp[e]].boundary_edges;
-                    info[edge_comp[e]].closed = false;
-                }
-            }
-        }
-    }
-    for (auto& i : info)
-    {
-        if (m.dim == 3)
-        {
-            i.euler = i.nodes - i.edges + i.cells;
-            i.genus = i.closed ? 1 - i.euler / 2 : 0;
-        }
-        else
-        {
-            i.euler = i.nodes - i.cells; // 0 for closed curves
-            i.closed = (i.euler == 0);
-        }
-    }
-    return info;
+    return out;
 }
 
-Incidence edge_node_incidence(const Mesh& m, const Topology& t)
+namespace
 {
-    Incidence d;
-    d.rows = int(t.edges.size());
-    d.cols = int(m.num_nodes());
-    if (m.dim != 3)
+Incidence to_bem(const proc::Incidence& d, const std::vector<int>* row_cells)
+{
+    Incidence out;
+    out.rows = int(d.rows);
+    out.cols = int(d.cols);
+    for (size_t k = 0; k < d.val.size(); ++k)
     {
-        return d;
+        out.row.push_back(row_cells ? (*row_cells)[d.row[k]] : int(d.row[k]));
+        out.col.push_back(int(d.col[k]));
+        out.val.push_back(d.val[k]);
     }
-    for (size_t e = 0; e < t.edges.size(); ++e)
-    {
-        d.row.push_back(int(e)), d.col.push_back(t.edges[e][0]), d.val.push_back(-1);
-        d.row.push_back(int(e)), d.col.push_back(t.edges[e][1]), d.val.push_back(+1);
-    }
-    return d;
+    return out;
+}
+} // namespace
+
+Incidence edge_node_incidence(const Mesh& m, const Topology&)
+{
+    return to_bem(proc::edge_node_incidence(proc_topology(m).t), nullptr);
 }
 
-Incidence cell_edge_incidence(const Mesh& m, const Topology& t)
+Incidence cell_edge_incidence(const Mesh& m, const Topology&)
 {
-    Incidence d;
-    d.rows = int(m.num_cells());
-    d.cols = int(t.edges.size());
-    for (size_t c = 0; c < m.num_cells(); ++c)
-    {
-        for (int k = 0; k < m.nverts(c); ++k)
-        {
-            if (t.cell_edges[c][k] >= 0)
-            {
-                d.row.push_back(int(c)), d.col.push_back(t.cell_edges[c][k]), d.val.push_back(t.cell_edge_sign[c][k]);
-            }
-        }
-    }
-    return d;
+    const ProcTopology p = proc_topology(m);
+    return to_bem(proc::cell_edge_incidence(p.t), &p.cell_of);
 }
 
 } // namespace mesh_tools::bem

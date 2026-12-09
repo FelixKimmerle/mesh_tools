@@ -728,7 +728,7 @@ std::string cmd_time_series(Opts& op)
     const std::string prefix = op.str("out", std::filesystem::path(input).replace_extension("").string() + "_t");
     const auto files = time_series(input, prefix, o);
     json::Writer w;
-    w.begin_object().field("collection", files.back()).field("steps", double(files.size() - 1));
+    w.begin_object().field("collection", files.back()).field("steps", double(o.steps_per_period * o.periods));
     return finish(w, op);
 }
 
@@ -819,7 +819,8 @@ commands:
                 --field-grid g.vtu --grid-origin x,y,z --grid-u ux,uy,uz --grid-v vx,vy,vz --grid-n 60
   time-series   --in result.vtu [--out prefix] [--steps 24] [--periods 1] [--frequency f]
                 every complex field u -> Re(u exp(i omega t)) at the time steps: prefix_NNNN.vtu
-                plus prefix.pvd (open the .pvd in ParaView to animate)
+                plus prefix.pvd, or one Exodus II file if the name ends in .exo (open either in
+                mesh_viewer or ParaView to animate)
 
 common options:
   --out file.vtu  --format binary|ascii|appended  --compress (zlib)

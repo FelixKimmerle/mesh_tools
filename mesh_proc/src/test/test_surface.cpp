@@ -1,0 +1,234 @@
+// Surface meshes: generators, operations, oriented topology and cohomology
+// (core/generators/surface_generators, core/surface/*), checked against known geometry and
+// topology.
+#include "tests.hpp"
+
+#include "core/generators/surface_generators.hpp"
+#include "core/surface/cohomology.hpp"
+#include "core/surface/surface_mesh.hpp"
+#include "core/surface/surface_topology.hpp"
+
+#include <cmath>
+#include <format>
+#include <iostream>
+#include <map>
+#include <numbers>
+#include <string>
+
+using namespace mesh_tools;
+using namespace mesh_tools::proc;
+
+namespace
+{
+
+int g_failures = 0;
+constexpr double pi = std::numbers::pi;
+
+void check(bool condition, const std::string& what)
+{
+    if (!condition)
+    {
+        ++g_failures;
+        std::cerr << "  [FAIL] " << what << "\n";
+    }
+}
+
+bool near(double a, double b, double rel)
+{
+    return std::abs(a - b) <= rel * (1.0 + std::abs(b));
+}
+
+void test_generators()
+{
+    std::cout << "surface generators\n";
+    // closed surfaces: Euler characteristic, genus, orientation, volume
+    struct Case
+    {
+        const char* name;
+        Mesh64 mesh;
+        int genus;
+        double volume, rel;
+    };
+    const Case cases[] = {
+        {"icosphere", gen::icosphere(2.0, 4), 0, 4.0 / 3 * pi * 8, 0.03},
+        {"cubesphere", gen::cubesphere(1.0, 8), 0, 4.0 / 3 * pi, 0.03},
+        {"cubesphere mixed", gen::cubesphere(1.0, 8, true), 0, 4.0 / 3 * pi, 0.03},
+        {"box quads", gen::box({0, 0, 0}, {1, 2, 3}, 2, 3, 4), 0, 6.0, 1e-12},
+        {"box triangles", gen::box({0, 0, 0}, {1, 2, 3}, 2, 3, 4, true), 0, 6.0, 1e-12},
+        {"torus triangles", gen::torus(2.0, 0.5, 48, 24), 1, 2 * pi * pi * 2.0 * 0.25, 0.02},
+        {"torus quads", gen::torus(2.0, 0.5, 48, 24, false), 1, 2 * pi * pi * 2.0 * 0.25, 0.02},
+    };
+    for (const auto& c : cases)
+    {
+        const SurfaceTopology t = build_surface_topology(c.mesh);
+        const auto info = component_info(t);
+        check(t.consistently_oriented, std::format("{}: consistently oriented", c.name));
+        check(info.size() == 1 && info[0].closed, std::format("{}: one closed component", c.name));
+        check(!info.empty() && info[0].genus == c.genus && info[0].euler == 2 - 2 * c.genus,
+              std::format("{}: genus {}", c.name, c.genus));
+        check(near(enclosed_volume(c.mesh, 1), c.volume, c.rel),
+              std::format("{}: volume {} vs {}", c.name, enclosed_volume(c.mesh, 1), c.volume));
+        check(near(enclosed_volume(c.mesh, 0), -enclosed_volume(c.mesh, 1), 1e-12),
+              std::format("{}: the outside sees the negative volume", c.name));
+    }
+    check(near(total_measure(gen::box({0, 0, 0}, {1, 2, 3}, 2, 3, 4)), 22.0, 1e-12), "box: surface area 22");
+    check(num_cells(gen::icosphere(1.0, 2).cell_blocks[0]) == 320, "icosphere level 2: 320 triangles");
+
+    // curves
+    const Mesh64 c = gen::circle(1.0, 256);
+    check(surface_dim(c) == 2, "circle: a curve");
+    check(near(enclosed_volume(c, 1), pi, 1e-3), "circle: area pi");
+    check(near(total_measure(c), 2 * pi, 1e-4), "circle: length 2 pi");
+    const Mesh64 a = gen::annulus(1.0, 0.5, 256, 128);
+    check(near(enclosed_volume(a, 1), pi * 0.75, 1e-3), "annulus: area of the ring");
+    check(near(enclosed_volume(a, 2), pi * 0.25, 1e-3), "annulus: area of the hole");
+    check(near(enclosed_volume(gen::rectangle({0, 0, 0}, {2, 1, 0}, 4, 2), 1), 2.0, 1e-12), "rectangle: area 2");
+    const auto at = build_surface_topology(a);
+    check(at.num_components == 2 && at.consistently_oriented && at.boundary_edges.empty(),
+          "annulus: two closed, oriented curves");
+}
+
+void test_operations()
+{
+    std::cout << "surface operations\n";
+    for (bool tri : {true, false})
+    {
+        const Mesh64 m = gen::torus(2.0, 0.5, 12, 6, tri);
+        const Mesh64 r = refine_uniform(m);
+        check(near(total_measure(r), total_measure(m), 1e-12) || !tri,
+              "refine_uniform keeps the area of flat triangles");
+        const auto rt = build_surface_topology(r);
+        check(rt.consistently_oriented && component_info(rt)[0].genus == 1, "refined torus: still genus 1");
+        const Mesh64 f = flip_orientation(m);
+        check(near(enclosed_volume(f, 1), enclosed_volume(m, 1), 1e-12),
+              "flip_orientation reverses the cells and swaps the domains: same regions");
+        const auto [dm, dp] = cell_domains(f, {0, 0});
+        check(dm == 0 && dp == 1, "flip_orientation: dom_minus / dom_plus swapped");
+        const Mesh64 two = merge(m, transformed(m, 1.0, {10, 0, 0}));
+        const auto tt = build_surface_topology(two);
+        check(tt.num_components == 2 && num_points(two) == 2 * num_points(m), "merge: disjoint union");
+        check(near(enclosed_volume(two, 1), 2 * enclosed_volume(m, 1), 1e-12), "merge: volumes add up");
+        check(near(enclosed_volume(transformed(m, 2.0, {1, 2, 3}), 1), 8 * enclosed_volume(m, 1), 1e-12),
+              "transformed: volume scales with the cube");
+    }
+    // point loops: unit square in the xy-plane, counter-clockwise
+    const Eigen::Vector3d sq[4] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    check(near(loop_measure(sq), 1.0, 1e-14) && (loop_normal(sq) - Eigen::Vector3d(0, 0, 1)).norm() < 1e-14 &&
+              near(loop_diameter(sq), std::sqrt(2.0), 1e-14),
+          "unit square: area 1, normal +z, diameter sqrt 2");
+}
+
+void test_incidence()
+{
+    std::cout << "surface incidences\n";
+    // curl grad = 0: cell_edge_incidence * edge_node_incidence = 0
+    for (bool tri : {true, false})
+    {
+        const SurfaceTopology t = build_surface_topology(gen::torus(2.0, 0.5, 8, 6, tri));
+        const Incidence d0 = edge_node_incidence(t), d1 = cell_edge_incidence(t);
+        std::map<std::pair<int64_t, int64_t>, double> D0;
+        for (size_t k = 0; k < d0.val.size(); ++k)
+        {
+            D0[{d0.row[k], d0.col[k]}] += d0.val[k];
+        }
+        std::map<std::pair<int64_t, int64_t>, double> prod;
+        for (size_t k = 0; k < d1.val.size(); ++k)
+        {
+            for (int64_t n = 0; n < d0.cols; ++n)
+            {
+                auto it = D0.find({d1.col[k], n});
+                if (it != D0.end())
+                {
+                    prod[{d1.row[k], n}] += d1.val[k] * it->second;
+                }
+            }
+        }
+        double worst = 0;
+        for (const auto& [key, v] : prod)
+        {
+            worst = std::max(worst, std::abs(v));
+        }
+        check(worst == 0.0, std::format("torus ({}): D1 D0 = 0", tri ? "triangles" : "quads"));
+        check(d1.rows == int64_t(t.num_cells()) && d0.rows == int64_t(t.edges.size()), "incidence sizes");
+    }
+}
+
+void test_cohomology()
+{
+    std::cout << "surface cohomology\n";
+    // two tori (genus 2 in total) and a sphere
+    const Mesh64 m = merge(merge(gen::torus(2.0, 0.5, 24, 12), gen::torus(1.0, 0.3, 24, 12, false, {8, 0, 0})),
+                           gen::icosphere(0.5, 2, {0, 8, 0}));
+    const SurfaceTopology t = build_surface_topology(m);
+    const SurfaceCohomology s = surface_cohomology(m, t);
+    check(s.genus == 2 && s.generators.size() == 4, "two tori: genus 2, 4 generators");
+    const size_t ne = t.edges.size();
+    for (size_t i = 0; i < s.dual.size(); ++i)
+    {
+        for (size_t j = 0; j < s.generators.size(); ++j)
+        {
+            check(near(period(s.dual[i], loop_chain(s.generators[j], ne)), i == j ? 1.0 : 0.0, 1e-10),
+                  "dual cochains: z_i(gamma_j) = delta_ij");
+        }
+    }
+    for (int a = 0; a < s.genus; ++a)
+    {
+        for (int b = 0; b < s.genus; ++b)
+        {
+            check(near(period(s.current_fields[a], s.inside_chains[b]), a == b ? 1.0 : 0.0, 1e-10),
+                  "current fields: period 1 on their own inside-bounding loop");
+            check(near(period(s.current_fields[a], s.outside_chains[b]), 0.0, 1e-10),
+                  "current fields: period 0 on outside-bounding loops");
+        }
+    }
+    double worst = 0;
+    for (size_t c = 0; c < t.num_cells(); ++c)
+    {
+        for (const auto& z : s.current_fields)
+        {
+            double circ = 0;
+            for (int k = 0; k < t.loops[c].num_nodes; ++k)
+            {
+                circ += t.cell_edge_sign[c][k] * z.value[t.cell_edges[c][k]];
+            }
+            worst = std::max(worst, std::abs(circ));
+        }
+    }
+    check(worst < 1e-10, "current fields are closed (no circulation around a cell)");
+
+    // a loop around the tube of the first torus links its axis circle once: the
+    // inside-bounding (meridian) loops link the core circle, the outside-bounding ones do not
+    std::vector<Eigen::Vector3d> hopf_a, hopf_b;
+    for (int i = 0; i < 64; ++i)
+    {
+        const double u = 2 * pi * i / 64;
+        hopf_a.emplace_back(std::cos(u), std::sin(u), 0);
+        hopf_b.emplace_back(1 + std::cos(u), 0, std::sin(u));
+    }
+    check(near(std::abs(linking_number(hopf_a, hopf_b)), 1.0, 1e-10), "Hopf link: linking number 1");
+    std::vector<Eigen::Vector3d> far = hopf_b;
+    for (auto& p : far)
+    {
+        p.x() += 5;
+    }
+    check(near(linking_number(hopf_a, far), 0.0, 1e-10), "separate circles: linking number 0");
+}
+
+} // namespace
+
+namespace mesh_tools::test
+{
+int run_surface_tests()
+{
+    g_failures = 0;
+    test_generators();
+    test_operations();
+    test_incidence();
+    test_cohomology();
+    if (g_failures == 0)
+    {
+        std::cout << "All surface tests passed.\n";
+    }
+    return g_failures;
+}
+} // namespace mesh_tools::test

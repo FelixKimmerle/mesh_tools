@@ -20,18 +20,19 @@ out = sys.argv[1] if len(sys.argv) > 1 else "pipeline_out"
 os.makedirs(out, exist_ok=True)
 
 # 1. The mesh: any mesh_io.Mesh with triangle / quad cells and the domain on each side as cell
-#    data (dom_minus / dom_plus, or a gmsh `region`). Here a generated torus, written and read
-#    back as a file would come from a mesher.
-ring = mesh_bem.torus(R=0.1, r=0.01, nu=48, nv=12).to_mesh_io()
+#    data (dom_minus / dom_plus, or a gmsh `region`). Here a torus from mesh_proc's generators,
+#    written and read back as a file would come from a mesher.
+ring = mesh_proc.generate.torus(R=0.1, r=0.01, nu=48, nv=12)
 mesh_io.write(os.path.join(out, "ring.vtu"), ring)
 ring = mesh_io.read(os.path.join(out, "ring.vtu"))
 
-# 2. Check it: bounds and element size (mesh_proc), topology as the solver sees it (mesh_bem).
+# 2. Check it with mesh_proc: bounds, element size, topology (the ring has a hole: genus 1, so
+#    the solver needs the cohomology of the surface, which mesh_proc computes too).
 lo, hi = mesh_proc.bounds(ring)
 print(f"ring: {ring.num_points} points, bounds {lo} .. {hi}, h = {mesh_proc.mean_edge_length(ring):.4f} m")
-info = mesh_bem.topology_info(ring)
-print(f"components {info['num_components']}, genus {info['components'][0]['genus']}, "
-      f"oriented {info['consistently_oriented']}")
+topo = mesh_proc.surface_topology(ring)
+print(f"components {topo.num_components}, genus {topo.components()[0]['genus']}, "
+      f"oriented {topo.consistently_oriented}, volume {mesh_proc.enclosed_volume(ring, 1):.3e} m^3")
 
 # 3. Solve: copper (sigma = 5.8e7 S/m), a 100 A coil of radius 8 cm 1 cm below the ring.
 sol = mesh_bem.solve_eddy3d(ring, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],

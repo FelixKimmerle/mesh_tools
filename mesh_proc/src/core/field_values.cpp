@@ -176,4 +176,28 @@ FieldRanges compute_ranges(const Field& field)
     return r;
 }
 
+Field real_at_phase(const Field& field, double phase)
+{
+    const auto* values = std::get_if<std::vector<std::complex<double>>>(&field.data);
+    if (!values)
+    {
+        return field;
+    }
+    const std::complex<double> rotation = std::polar(1.0, phase);
+    std::vector<double> real(values->size());
+    for (size_t i = 0; i < real.size(); ++i)
+    {
+        real[i] = ((*values)[i] * rotation).real();
+    }
+    return {field.name, field.num_components, std::move(real)};
+}
+
+void real_at_phase(std::unordered_map<std::string, Field>& fields, double phase)
+{
+    for (auto& [name, field] : fields)
+    {
+        field = real_at_phase(field, phase);
+    }
+}
+
 } // namespace mesh_tools::proc

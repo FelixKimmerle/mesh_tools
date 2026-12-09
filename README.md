@@ -18,7 +18,7 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 |-----------|------------|
 | [`mesh_common`](mesh_common) | Shared infrastructure: logging (channels, sinks for terminal / file / UI) and parallel execution helpers (`parallel::for_chunks`, `for_each_index`, `invoke` on `std::jthread`). |
 | [`mesh_io`](mesh_io/README.md) | Mesh data structures, file formats, and a nanobind Python module (`pip` / `uv` installable). Formats: **VTU** (`.vtu`, ascii / binary / appended, zlib, all numeric types, composite cell decomposition), **Legacy VTK** (`.vtk`), **Exodus II** (`.e` / `.exo` / `.ex2` / `.g` / `.gen`, single-step and multi-step time series), **Gmsh** (`.msh` v2.2 & v4.1, ascii & binary), **ParaView PVD** (`.pvd` time series), **STL** (`.stl`), and **Wavefront OBJ** (`.obj`). |
-| `mesh_proc` | Computational geometry, topology, and filters on top of `mesh_io` (with Eigen), parallel where it matters: outer surface / edge / node extraction, unique entity IDs (`MeshTopology`: original vs induced, adjacency), face triangulation, normals, cell centers / boxes, subsets, BVH + ray intersection, gradient filter, and spatially uniform glyph thinning. Math only — no graphics dependencies. |
+| `mesh_proc` | Computational geometry, topology, and filters on top of `mesh_io` (with Eigen), parallel where it matters: outer surface / edge / node extraction, unique entity IDs (`MeshTopology`: original vs induced, adjacency), face triangulation, normals, cell centers / boxes, subsets, BVH + ray intersection, gradient filter, spatially uniform glyph thinning, and surface meshes (generators, refinement and other operations, oriented topology and incidence matrices, homology / cohomology of closed surfaces, linking numbers). Math only — no graphics dependencies. |
 | [`mesh_bem`](mesh_bem/README.md) | Boundary element methods on surface meshes (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature), H-matrices with ACA and GMRES, solvers for scalar transmission problems and 2D / 3D eddy currents (conductors with holes through surface cohomology), field evaluation, CLI, Python module, MCP server, and an optional GPU offload (one source for HIP and CUDA). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). How it fits with the other libraries: [`docs/mesh_bem_integration.md`](docs/mesh_bem_integration.md). |
 | [`mesh_viewer`](mesh_viewer/README.md) | Interactive viewer: dockable panels (Scene, Properties, Settings, Log), streaming Exodus II & PVD time-series playback, processing pipeline (Gradient, Glyphs), exploded view (vertex pulling), CPU ray-tracing / GPU ID-buffer picking, coloring with legends, field-data plots (ImPlot), and Selection+Hover / Whole-Element ID labels. |
 
@@ -29,14 +29,14 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 | module | |
 |---|---|
 | `mesh_io` | read / write meshes and time series (meshio drop-in, below) |
-| `mesh_proc` | geometry, topology and filters: `extract_surface`, `extract_cells`, `triangulate`, `bounds`, `cell_centers`, `mean_edge_length`, `add_gradient`, `field_range`, `topology()` (ids and adjacency of nodes / edges / faces / elements as NumPy arrays), `generate.*` |
+| `mesh_proc` | geometry, topology and filters: `extract_surface`, `extract_cells`, `triangulate`, `bounds`, `cell_centers`, `mean_edge_length`, `add_gradient`, `field_range`, `topology()` (ids and adjacency of nodes / edges / faces / elements as NumPy arrays); surface meshes: `generate.*` (icosphere, cubesphere, box, torus, circle, annulus, rectangle, uv_sphere), `merge`, `refine_uniform`, `flip_orientation`, `transformed`, `enclosed_volume`, `surface_topology()` (oriented edges, components, genus, incidence matrices for scipy), `surface_cohomology()` (homology loops, cohomology fields), `linking_number` |
 | `mesh_bem` | boundary element solvers; takes `mesh_io.Mesh` objects, gives results back as `mesh_io.Mesh` objects |
 
 ```python
 import mesh_io, mesh_proc, mesh_bem
 
 ring = mesh_io.read("ring.vtu")                      # triangles, dom_minus / dom_plus as cell data
-print(mesh_proc.bounds(ring), mesh_bem.topology_info(ring)["components"])
+print(mesh_proc.bounds(ring), mesh_proc.surface_topology(ring).components())   # genus, closed, ...
 sol = mesh_bem.solve_eddy3d(ring, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
                             coils=[(0, 0, -0.01, 0, 0, 1, 0.08, 100.0)])
 mesh_io.write("ring_result.vtu", sol.to_mesh())      # surface + solution (mesh_bem.load_eddy3d reads it back)

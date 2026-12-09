@@ -29,6 +29,7 @@ import numpy as np  # noqa: E402
 import pyvista as pv  # noqa: E402
 
 import mesh_bem  # noqa: E402
+import mesh_proc  # noqa: E402
 
 pv.OFF_SCREEN = True
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "plots")
@@ -37,7 +38,8 @@ os.makedirs(out, exist_ok=True)
 # ------------------------------------------------------------------ 2D: proximity effect
 a, d, f, sigma = 2e-3, 5e-3, 10e3, 5.8e7          # wire radius, centre distance, 10 kHz, copper
 delta = 1 / np.sqrt(np.pi * f * 4e-7 * np.pi * sigma)
-mesh2 = mesh_bem.merge(mesh_bem.circle(a, 160, (-d / 2, 0), 1, 0), mesh_bem.circle(a, 160, (d / 2, 0), 2, 0))
+mesh2 = mesh_proc.merge(mesh_proc.generate.circle(a, 160, (-d / 2, 0, 0), 1, 0),
+                        mesh_proc.generate.circle(a, 160, (d / 2, 0, 0), 2, 0))
 t = time.time()
 s2 = mesh_bem.solve_eddy2d(mesh2, f, [dict(domain=1, sigma=sigma, current=1.0), dict(domain=2, sigma=sigma, current=-1.0)])
 print(f"2D solve {time.time() - t:.2f}s, skin depth {delta * 1e3:.2f} mm, a/delta = {a / delta:.1f}")
@@ -90,7 +92,7 @@ p.screenshot(f"{out}/eddy2d_proximity.png")
 R, r, f3 = 0.05, 0.01, 1000.0
 coil = (0, 0, 0.02, 0, 0, 1, 0.05, 1.0)
 t = time.time()
-s3 = mesh_bem.solve_eddy3d(mesh_bem.torus(R, r, 48, 16), f3, [dict(domain=1, sigma=sigma)], coils=[coil])
+s3 = mesh_bem.solve_eddy3d(mesh_proc.generate.torus(R, r, 48, 16), f3, [dict(domain=1, sigma=sigma)], coils=[coil])
 print(f"3D solve {time.time() - t:.2f}s, genus {s3['genus']}, ring current {s3['handle_currents']}, losses {s3['conductors']}")
 s3.save(f"{out}/ring.vtu")
 ring = pv.read(f"{out}/ring.vtu")

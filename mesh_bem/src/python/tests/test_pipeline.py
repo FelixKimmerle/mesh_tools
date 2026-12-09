@@ -22,10 +22,11 @@ def plane_xz(half, n):
 
 
 def test_mesh_round_trip_through_mesh_io(tmp_path):
-    sphere = mesh_bem.icosphere(0.05, 2)
-    io = sphere.to_mesh_io()
+    io = mesh_proc.generate.icosphere(0.05, 2)
     assert type(io) is mesh_io.Mesh
     assert set(io.cells[0].cell_data.keys()) == {"dom_minus", "dom_plus"}
+    sphere = mesh_bem.Mesh(io)
+    assert type(sphere.to_mesh_io()) is mesh_io.Mesh
     path = str(tmp_path / "sphere.vtu")
     mesh_io.write(path, io)
     back = mesh_bem.from_mesh_io(mesh_io.read(path))
@@ -40,13 +41,15 @@ def test_region_field_and_implicit_conversion():
     s = mesh_proc.generate.uv_sphere(24, 12)
     s.points = 0.05 * s.points
     s.cells[0].cell_data["region"] = np.ones(len(s.cells[0]), dtype=np.int32)
-    info = mesh_bem.topology_info(s)
-    assert info["num_components"] == 1 and info["components"][0]["genus"] == 0
-    assert info["consistently_oriented"]
+    t = mesh_proc.surface_topology(s)
+    assert t.num_components == 1 and t.components()[0]["genus"] == 0
+    assert t.consistently_oriented
+    sol = mesh_bem.solve_eddy3d(s, frequency=1000, conductors=[dict(domain=1, sigma=1e6)], uniform_H=(0, 0, 1))
+    assert sol["conductors"][0]["loss_W"] > 0
 
 
 def test_eddy3d_pipeline(tmp_path):
-    ring = mesh_bem.torus(0.1, 0.01, 24, 8).to_mesh_io()
+    ring = mesh_proc.generate.torus(0.1, 0.01, 24, 8)
     path = str(tmp_path / "ring.vtu")
     mesh_io.write(path, ring)
     ring = mesh_io.read(path)
@@ -90,7 +93,7 @@ def test_eddy3d_pipeline(tmp_path):
 
 
 def test_eddy2d_evaluate_on_grid():
-    wire = mesh_bem.circle(0.01, 64).to_mesh_io()
+    wire = mesh_proc.generate.circle(0.01, 64)
     sol = mesh_bem.solve_eddy2d(wire, frequency=1000, conductors=[dict(domain=1, sigma=5.8e7, current=1.0)])
     assert type(sol.to_mesh()) is mesh_io.Mesh
     xs = np.linspace(-0.02, 0.02, 9)

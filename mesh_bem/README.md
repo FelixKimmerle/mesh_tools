@@ -42,7 +42,8 @@ one translation unit per kernel family) so builds stay fast and incremental.
     **surface impedance condition** (no conductor operators; model error 6 % at a/δ = 3, 0.1 % at
     a/δ = 10 against the full model; 3x faster on a 1280-triangle sphere).
 - **Topology** of surface meshes: components, Euler characteristic, genus, homology generators,
-  inside/outside classification of loops, cohomology fields — written to move into mesh_proc (see the integration plan).
+  inside/outside classification of loops, cohomology fields — from mesh_proc, like the mesh
+  generators and operations (`mesh/proc_bridge` converts the solver mesh).
 - **I/O**: VTU through mesh_tools' `mesh_io`; results are the mesh plus named (complex) fields.
 - **Interfaces**: command line tool (`mesh_bem`), JSON configs, Python module (nanobind), MCP server.
 - **Profiling**: nested timers and memory (RSS, peak, matrix sizes) with `--profile`.
@@ -123,7 +124,8 @@ $B run config.json                                       # the same options as a
 $B evaluate --result ring_result.vtu --probe 0,0,0.05 --receiver 0,0,0.02,0,0,1,0.04 \
             --field-grid plane.vtu --grid-origin -0.1,0,-0.1 --grid-u 0.2,0,0 --grid-v 0,0,0.2
 # complex amplitudes -> 24 time steps of one period (open plane_t.pvd in ParaView)
-$B time-series --in plane.vtu --steps 24 --out plane_t
+$B time-series --in plane.vtu --steps 24 --out plane_t       # plane_t.pvd + plane_t_NNNN.vtu
+$B time-series --in plane.vtu --steps 24 --out plane_t.exo   # or one Exodus II file
 ```
 
 Solver options: `--hmatrix` (H-matrix + GMRES), `--preconditioner ilu|lu|none` (near-field
@@ -149,9 +151,9 @@ any mesh with the fields at its points). The whole pipeline (mesh_io, mesh_proc,
 [`examples/python/pipeline.py`](examples/python/pipeline.py).
 
 ```python
-import mesh_bem, mesh_io, numpy as np
+import mesh_bem, mesh_io, mesh_proc, numpy as np
 
-mesh = mesh_bem.icosphere(0.05, 3)
+mesh = mesh_proc.generate.icosphere(0.05, 3)      # any mesh_io.Mesh
 V = mesh_bem.assemble("single_layer", mesh, "P0", "P0")          # dense NumPy matrix
 H = mesh_bem.HMatrix("V", mesh, eps=1e-6); print(H.compression)
 
@@ -200,8 +202,9 @@ mesh_bem_build.hpp  nobcpp build module: add_mesh_bem()
 src/mesh_bem/   the library (#include <mesh_bem/...>, namespace mesh_tools::bem)
   core/         vectors, types, profiling
   quadrature/   Gauss, graded rules, Sauter–Schwab
-  mesh/         boundary mesh, generators, topology (edges, components, genus)
-  topology/     homology / cohomology (tree–cotree, linking numbers)
+  mesh/         the solver mesh, its bridge to mesh_proc, and adapters for mesh_proc's
+                generators, operations and topology
+  topology/     cohomology (mesh_proc's, on solver meshes)
   geometry/     reference cells -> physical cells (templates)
   space/        P0, P1, RWG
   kernel/       fundamental solutions, complex Bessel K0/K1

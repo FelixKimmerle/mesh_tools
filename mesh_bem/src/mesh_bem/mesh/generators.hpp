@@ -1,5 +1,6 @@
 #pragma once
-// Meshes with known geometry and topology for tests, examples and benchmarks.
+// Meshes with known geometry and topology for tests, examples and benchmarks: mesh_proc's
+// generators (mesh_proc/src/core/generators/surface_generators.hpp) as solver meshes.
 // All closed meshes have outward normals: dom_minus is the enclosed domain.
 #include "mesh.hpp"
 

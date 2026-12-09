@@ -6,10 +6,11 @@ import numpy as np
 import pytest
 
 import mesh_bem  # noqa: E402  (PYTHONPATH=build/nob/<profile>/python)
+import mesh_proc  # noqa: E402
 
 
 def test_mesh_roundtrip(tmp_path):
-    m = mesh_bem.icosphere(1.0, 2)
+    m = mesh_bem.Mesh(mesh_proc.generate.icosphere(1.0, 2))
     assert m.nodes.shape == (m.num_nodes, 3)
     m2 = mesh_bem.Mesh(m.nodes, m.cells[:, :3].copy(), m.dom_minus, m.dom_plus)
     assert m2.num_cells == m.num_cells
@@ -22,14 +23,14 @@ def test_mesh_roundtrip(tmp_path):
 
 def test_single_layer_sphere():
     # unit sphere, constant density: V 1 = 1 on the surface, so 1^T V 1 = int 1 = 4 pi
-    m = mesh_bem.icosphere(1.0, 3)
+    m = mesh_proc.generate.icosphere(1.0, 3)
     V = mesh_bem.assemble("V", m, "P0", "P0")
     one = np.ones(V.shape[1])
     assert abs((one @ V.real @ one) / (4 * np.pi) - 1.0) < 0.01
 
 
 def test_hmatrix_matvec():
-    m = mesh_bem.icosphere(1.0, 3)
+    m = mesh_proc.generate.icosphere(1.0, 3)
     V = mesh_bem.assemble("V", m)
     H = mesh_bem.HMatrix("V", m, eps=1e-7)
     x = np.random.default_rng(0).standard_normal(V.shape[1]) + 0j
@@ -43,23 +44,23 @@ def test_eddy2d_round_wire():
     mu0 = 4e-7 * np.pi
     gamma = np.sqrt(1j * w * mu0 * sigma)
     Zi = gamma * iv(0, gamma * a) / (2 * np.pi * a * sigma * iv(1, gamma * a))
-    r = mesh_bem.solve_eddy2d(mesh_bem.circle(a, 128), f, [dict(domain=1, sigma=sigma, current=1.0)])
+    r = mesh_bem.solve_eddy2d(mesh_proc.generate.circle(a, 128), f, [dict(domain=1, sigma=sigma, current=1.0)])
     Z = r["conductors"][0]["impedance_per_m"]
     assert abs(Z.real - Zi.real) / Zi.real < 1e-3
 
 
 def test_eddy3d_sphere_and_topology():
-    m = mesh_bem.icosphere(0.05, 2)
+    m = mesh_proc.generate.icosphere(0.05, 2)
     r = mesh_bem.solve_eddy3d(m, 2000.0, [dict(domain=1, sigma=1e6)], uniform_H=(0, 0, 1))
     assert r["conductors"][0]["loss_W"] > 0
-    t = mesh_bem.torus(1.0, 0.3, 24, 8)
-    assert mesh_bem.topology_info(t)["components"][0]["genus"] == 1
-    c = mesh_bem.surface_cohomology(t)
+    t = mesh_proc.generate.torus(1.0, 0.3, 24, 8)
+    assert mesh_proc.surface_topology(t).components()[0]["genus"] == 1
+    c = mesh_proc.surface_cohomology(t)
     assert c["genus"] == 1 and len(c["current_fields"]) == 1
 
 
 def test_eddy3d_free_space_evaluation(tmp_path):
-    m = mesh_bem.icosphere(0.05, 2)
+    m = mesh_proc.generate.icosphere(0.05, 2)
     sol = mesh_bem.solve_eddy3d(m, 2000.0, [dict(domain=1, sigma=1e6)], coils=[(0, 0, 0.1, 0, 0, 1, 0.075, 1.0)])
     pts = np.array([[0.0, 0.0, 0.15], [0.01, 0.0, 0.0]])
     f = sol.fields(pts)

@@ -70,7 +70,7 @@ struct Mesh
 
 using MeshPtr = std::shared_ptr<const Mesh>;
 
-// Small geometric helpers
+// Small geometric helpers (the geometry of mesh_proc's surface_mesh.hpp on the cell's points)
 Vec3 cell_center(const Mesh& m, size_t c);
 double cell_diameter(const Mesh& m, size_t c);
 double cell_measure(const Mesh& m, size_t c); // length or area (quads: Gauss 3x3)
@@ -79,12 +79,12 @@ double total_measure(const Mesh& m);
 // signed volume enclosed by the cells with dom_minus == d (3D) / area (2D)
 double enclosed_volume(const Mesh& m, int domain);
 
-// Mesh editing (pure functions returning a new mesh)
+// Mesh editing (pure functions returning a new mesh; mesh_proc's surface operations, see
+// mesh_proc/src/core/surface/surface_mesh.hpp; cells come back grouped by type)
 Mesh flip_orientation(const Mesh& m);     // reverses every cell, swaps domains
 Mesh merge(const Mesh& a, const Mesh& b); // disjoint union (no node merging)
 Mesh transformed(const Mesh& m, double scale, Vec3 shift);
 Mesh with_domains(const Mesh& m, int dminus, int dplus);
 Mesh refine_uniform(const Mesh& m); // red refinement (tri: 4, quad: 4, seg: 2)
-Mesh triangulated(const Mesh& m);   // quads split along the 0-2 diagonal
 
 } // namespace mesh_tools::bem

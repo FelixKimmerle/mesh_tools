@@ -2,50 +2,25 @@
 
 #include <mesh_bem/core/types.hpp>
 
-#include <formats/io_vtu.hpp>
+#include "core/field_values.hpp"
+
 #include <mesh.hpp>
 #include <mesh_io.hpp>
+#include <time_series.hpp>
 
-#include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <mutex>
+#include <format>
 
 namespace mesh_tools::bem
 {
 
-namespace
-{
-using IoMesh = mesh_tools::Mesh<mesh_tools::Dynamic, mesh_tools::Dynamic>;
-
-// complex fields -> real values at phase omega t; real fields are kept
-void realise(std::unordered_map<std::string, mesh_tools::Field>& fields, double phase)
-{
-    const cplx rotation = std::exp(cplx(0, phase));
-    for (auto& [name, field] : fields)
-    {
-        if (const auto* values = std::get_if<std::vector<std::complex<double>>>(&field.data))
-        {
-            std::vector<double> real(values->size());
-            for (size_t i = 0; i < real.size(); ++i)
-            {
-                real[i] = ((*values)[i] * rotation).real();
-            }
-            field.data = std::move(real);
-        }
-    }
-}
-} // namespace
-
-std::vector<std::string> time_series(const std::string& input, const std::string& output_prefix,
+std::vector<std::string> time_series(const std::string& input, const std::string& output,
                                      const TimeSeriesOptions& options)
 {
-    static std::once_flag registered;
-    std::call_once(registered, [] { mesh_tools::io::vtu::register_format(); });
     MESH_BEM_CHECK(options.steps_per_period > 0 && options.periods > 0, "time_series: steps and periods must be > 0");
+    using IoMesh = mesh_tools::Mesh<mesh_tools::Dynamic, mesh_tools::Dynamic>;
     IoMesh source = mesh_tools::io::read(input);
     source.merge_complex();
-    mesh_tools::merge_complex_fields(source.field_data);
 
     double frequency = options.frequency;
     if (frequency <= 0)
@@ -66,44 +41,53 @@ std::vector<std::string> time_series(const std::string& input, const std::string
         it = it->first.rfind("mesh_bem_", 0) == 0 ? source.field_data.erase(it) : std::next(it);
     }
 
+    // `output` with an Exodus II extension: one file; otherwise a ParaView collection
+    // output.pvd + output_NNNN.vtu
+    namespace fs = std::filesystem;
+    const std::string ext = fs::path(output).extension().string();
+    const bool exodus = ext == ".exo" || ext == ".e" || ext == ".ex2";
+    const std::string path = exodus ? output : output + ".pvd";
+    mesh_tools::io::IOArgs args;
+    if (!exodus)
+    {
+        args["format"] = options.format;
+    }
+    auto writer = mesh_tools::io::open_time_series_writer(path, args);
+    IoMesh geometry = source;
+    geometry.point_data.clear();
+    geometry.field_data.clear();
+    for (auto& b : geometry.cell_blocks)
+    {
+        b.cell_data.clear();
+    }
+    writer->write_mesh(geometry);
+
     const double omega = 2 * pi * frequency;
     const int steps = options.steps_per_period * options.periods;
     std::vector<std::string> written;
-    std::vector<double> times;
-    mesh_tools::io::IOArgs args;
-    args["format"] = options.format;
-    args["compress"] = false;
     for (int k = 0; k < steps; ++k)
     {
-        const double t = double(k) / (options.steps_per_period * frequency);
-        IoMesh step = source;
-        realise(step.point_data, omega * t);
-        for (auto& block : step.cell_blocks)
+        mesh_tools::TimeStep step;
+        step.time = double(k) / (options.steps_per_period * frequency);
+        const double phase = omega * step.time;
+        step.point_data = source.point_data;
+        proc::real_at_phase(step.point_data, phase);
+        for (const auto& b : source.cell_blocks)
         {
-            realise(block.cell_data, omega * t);
+            step.cell_data.push_back(b.cell_data);
+            proc::real_at_phase(step.cell_data.back(), phase);
         }
-        realise(step.field_data, omega * t);
-        char name[64];
-        std::snprintf(name, sizeof name, "_%04d.vtu", k);
-        const std::string path = output_prefix + name;
-        mesh_tools::io::write(step, path, args);
-        written.push_back(path);
-        times.push_back(t);
+        step.field_data = source.field_data;
+        proc::real_at_phase(step.field_data, phase);
+        writer->write_step(step);
+        if (!exodus)
+        {
+            const fs::path p(path);
+            written.push_back((p.parent_path() / std::format("{}_{:04d}.vtu", p.stem().string(), k)).string());
+        }
     }
-    const std::string pvd = output_prefix + ".pvd";
-    std::ofstream out(pvd);
-    out << "<?xml version=\"1.0\"?>\n<VTKFile type=\"Collection\" version=\"0.1\">\n  <Collection>\n";
-    for (size_t k = 0; k < written.size(); ++k)
-    {
-        // file names relative to the .pvd
-        const std::string file = std::filesystem::path(written[k]).filename().string();
-        char line[512];
-        std::snprintf(line, sizeof line, "    <DataSet timestep=\"%.12g\" part=\"0\" file=\"%s\"/>\n", times[k],
-                      file.c_str());
-        out << line;
-    }
-    out << "  </Collection>\n</VTKFile>\n";
-    written.push_back(pvd);
+    writer->close();
+    written.push_back(path);
     return written;
 }
 

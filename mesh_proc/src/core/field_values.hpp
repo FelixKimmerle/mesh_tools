@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <limits>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace mesh_tools::proc
@@ -60,5 +62,12 @@ struct FieldRanges
     void merge(const FieldRanges& other);
 };
 FieldRanges compute_ranges(const Field& field);
+
+// Time-harmonic fields: a complex field holds amplitudes u_hat of u(t) = Re(u_hat exp(i omega t)).
+// The physical value at the phase omega t, as float64 with the same components; real fields
+// are returned unchanged.
+Field real_at_phase(const Field& field, double phase);
+// The same for every field of a map, in place.
+void real_at_phase(std::unordered_map<std::string, Field>& fields, double phase);
 
 } // namespace mesh_tools::proc

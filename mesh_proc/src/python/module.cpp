@@ -10,9 +10,13 @@
 #include "core/cell_geometry.hpp"
 #include "core/field_values.hpp"
 #include "core/filters/gradient.hpp"
+#include "core/generators/surface_generators.hpp"
 #include "core/geometry.hpp"
 #include "core/subset.hpp"
 #include "core/surface.hpp"
+#include "core/surface/cohomology.hpp"
+#include "core/surface/surface_mesh.hpp"
+#include "core/surface/surface_topology.hpp"
 #include "core/topology/mesh_topology.hpp"
 #include "core/triangulation.hpp"
 
@@ -20,6 +24,7 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/array.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
@@ -115,6 +120,58 @@ struct Topology
 {
     std::shared_ptr<const proc::MeshTopology> t;
 };
+
+Eigen::Vector3d vec(const std::array<double, 3>& a)
+{
+    return {a[0], a[1], a[2]};
+}
+
+Array<int64_t> csr_items(const proc::Csr& c)
+{
+    return to_numpy(c.items, {c.items.size()});
+}
+Array<int64_t> csr_offsets(const proc::Csr& c)
+{
+    return to_numpy(c.offsets, {c.offsets.size()});
+}
+
+// (row, col, val, shape): scipy.sparse.coo_matrix((val, (row, col)), shape=shape)
+nb::tuple incidence_to_py(const proc::Incidence& d)
+{
+    return nb::make_tuple(to_numpy(d.row, {d.row.size()}), to_numpy(d.col, {d.col.size()}),
+                          to_numpy(d.val, {d.val.size()}), nb::make_tuple(d.rows, d.cols));
+}
+
+Array<double> cochains_to_numpy(const std::vector<proc::Cochain>& z, size_t ne)
+{
+    std::vector<double> v;
+    v.reserve(z.size() * ne);
+    for (const auto& c : z)
+    {
+        v.insert(v.end(), c.value.begin(), c.value.end());
+    }
+    return to_numpy(std::move(v), {z.size(), ne});
+}
+
+Array<int64_t> int_matrix(const std::vector<std::vector<int>>& m, size_t cols)
+{
+    std::vector<int64_t> v;
+    for (const auto& row : m)
+    {
+        v.insert(v.end(), row.begin(), row.end());
+    }
+    return to_numpy(std::move(v), {m.size(), cols});
+}
+
+std::vector<Eigen::Vector3d> points_from(nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> a)
+{
+    std::vector<Eigen::Vector3d> out;
+    for (size_t i = 0; i < a.shape(0); ++i)
+    {
+        out.emplace_back(a(i, 0), a(i, 1), a(i, 2));
+    }
+    return out;
+}
 
 } // namespace
 
@@ -240,6 +297,209 @@ NB_MODULE(mesh_proc, m)
         "(min, max, non_finite) of one component (-1: the magnitude) of a point or cell data array; complex "
         "values are reduced with `part` ('magnitude', 'real', 'imag', 'phase') first.");
 
+    // ------------------------------------------------------------------ surface meshes
+    // line meshes (curves) or triangle / quad meshes (surfaces), domains as cell data
+    // dom_minus / dom_plus (the normal points out of dom_minus); see surface_mesh.hpp
+    m.def(
+        "flip_orientation", [](const DynamicMesh& mesh) { return proc::flip_orientation(to64(mesh)).to_dynamic(); },
+        "mesh"_a, "Every cell reversed, dom_minus / dom_plus swapped.");
+    m.def(
+        "merge", [](const DynamicMesh& a, const DynamicMesh& b) { return proc::merge(to64(a), to64(b)).to_dynamic(); },
+        "a"_a, "b"_a, "Disjoint union of two surface meshes (no points merged).");
+    m.def(
+        "transformed",
+        [](const DynamicMesh& mesh, double scale, std::array<double, 3> shift) {
+            return proc::transformed(to64(mesh), scale, vec(shift)).to_dynamic();
+        },
+        "mesh"_a, "scale"_a = 1.0, "shift"_a = std::array<double, 3>{0, 0, 0}, "x -> scale x + shift.");
+    m.def(
+        "with_domains",
+        [](const DynamicMesh& mesh, int32_t dm, int32_t dp) {
+            return proc::with_domains(to64(mesh), dm, dp).to_dynamic();
+        },
+        "mesh"_a, "dom_minus"_a, "dom_plus"_a, "The same cells with the given domains everywhere.");
+    m.def(
+        "refine_uniform", [](const DynamicMesh& mesh) { return proc::refine_uniform(to64(mesh)).to_dynamic(); },
+        "mesh"_a, "Red refinement: lines into 2, triangles and quads into 4 (shared edge midpoints).");
+    m.def(
+        "enclosed_volume",
+        [](const DynamicMesh& mesh, int32_t domain) { return proc::enclosed_volume(to64(mesh), domain); }, "mesh"_a,
+        "domain"_a,
+        "Signed volume (surfaces) or area (curves) of the region `domain`; positive when the normals point out "
+        "of it.");
+    m.def(
+        "total_measure", [](const DynamicMesh& mesh) { return proc::total_measure(to64(mesh)); }, "mesh"_a,
+        "Total length (curves) or area (surfaces).");
+
+    nb::class_<proc::SurfaceTopology>(
+        m, "SurfaceTopology",
+        "Oriented topology of a surface mesh: facets (edges of surfaces, oriented low -> high node id, with "
+        "the ids of Topology; nodes of curves), cell / facet signs, components, boundary and non-manifold "
+        "facets. Cells are numbered over all blocks. Arrays are int64, -1 means none.")
+        .def_ro("dim", &proc::SurfaceTopology::dim, "3: surface, 2: curves")
+        .def_ro("num_nodes", &proc::SurfaceTopology::num_nodes)
+        .def_prop_ro("num_cells", &proc::SurfaceTopology::num_cells)
+        .def_prop_ro("num_edges", [](const proc::SurfaceTopology& t) { return t.edges.size(); })
+        .def_ro("num_components", &proc::SurfaceTopology::num_components)
+        .def_ro("consistently_oriented", &proc::SurfaceTopology::consistently_oriented)
+        .def_prop_ro(
+            "edges",
+            [](const proc::SurfaceTopology& t) {
+                std::vector<int64_t> v;
+                for (const auto& e : t.edges)
+                {
+                    v.insert(v.end(), {e[0], e[1]});
+                }
+                return to_numpy(std::move(v), {t.edges.size(), 2});
+            },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "cell_edges",
+            [](const proc::SurfaceTopology& t) {
+                std::vector<int64_t> v;
+                for (const auto& e : t.cell_edges)
+                {
+                    v.insert(v.end(), e.begin(), e.end());
+                }
+                return to_numpy(std::move(v), {t.cell_edges.size(), 4});
+            },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "cell_edge_sign",
+            [](const proc::SurfaceTopology& t) {
+                std::vector<int8_t> v;
+                for (const auto& e : t.cell_edge_sign)
+                {
+                    v.insert(v.end(), e.begin(), e.end());
+                }
+                return to_numpy(std::move(v), {t.cell_edge_sign.size(), 4});
+            },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "cells",
+            [](const proc::SurfaceTopology& t) {
+                std::vector<int64_t> v;
+                for (const auto& c : t.cells)
+                {
+                    v.insert(v.end(), {int64_t(c.block), int64_t(c.cell)});
+                }
+                return to_numpy(std::move(v), {t.cells.size(), 2});
+            },
+            "(cells, 2): (block, cell) of every cell", nb::rv_policy::move)
+        .def_prop_ro(
+            "component", [](const proc::SurfaceTopology& t) { return to_numpy(t.component, {t.component.size()}); },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "boundary_edges",
+            [](const proc::SurfaceTopology& t) { return to_numpy(t.boundary_edges, {t.boundary_edges.size()}); },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "nonmanifold_edges",
+            [](const proc::SurfaceTopology& t) { return to_numpy(t.nonmanifold_edges, {t.nonmanifold_edges.size()}); },
+            nb::rv_policy::move)
+        .def(
+            "edge_cells",
+            [](const proc::SurfaceTopology& t) {
+                return std::make_pair(csr_offsets(t.edge_cells), csr_items(t.edge_cells));
+            },
+            "(offsets, cells) per facet")
+        .def(
+            "node_cells",
+            [](const proc::SurfaceTopology& t) {
+                return std::make_pair(csr_offsets(t.node_cells), csr_items(t.node_cells));
+            },
+            "(offsets, cells) per node")
+        .def(
+            "components",
+            [](const proc::SurfaceTopology& t) {
+                nb::list out;
+                for (const auto& c : proc::component_info(t))
+                {
+                    nb::dict d;
+                    d["cells"] = c.cells;
+                    d["nodes"] = c.nodes;
+                    d["edges"] = c.edges;
+                    d["boundary_edges"] = c.boundary_edges;
+                    d["euler"] = c.euler;
+                    d["genus"] = c.genus;
+                    d["closed"] = c.closed;
+                    out.append(d);
+                }
+                return out;
+            },
+            "per component: cells, nodes, edges, boundary_edges, euler (V - E + F), genus, closed")
+        .def(
+            "edge_node_incidence",
+            [](const proc::SurfaceTopology& t) { return incidence_to_py(proc::edge_node_incidence(t)); },
+            "(row, col, val, shape) of the edge-node incidence (the gradient): "
+            "scipy.sparse.coo_matrix((val, (row, col)), shape=shape)")
+        .def(
+            "cell_edge_incidence",
+            [](const proc::SurfaceTopology& t) { return incidence_to_py(proc::cell_edge_incidence(t)); },
+            "(row, col, val, shape) of the cell-facet incidence (the curl / boundary)");
+
+    m.def(
+        "surface_topology", [](const DynamicMesh& mesh) { return proc::build_surface_topology(to64(mesh)); }, "mesh"_a,
+        "The oriented SurfaceTopology of a line or triangle / quad mesh.");
+    m.def(
+        "surface_cohomology",
+        [](const DynamicMesh& mesh) {
+            const Mesh64 m64 = to64(mesh);
+            const auto t = proc::build_surface_topology(m64);
+            const auto s = proc::surface_cohomology(m64, t);
+            const size_t ne = t.edges.size(), n2 = s.generators.size();
+            nb::dict d;
+            d["genus"] = s.genus;
+            nb::list gens;
+            for (const auto& l : s.generators)
+            {
+                nb::dict g;
+                g["edges"] = to_numpy(l.edges, {l.edges.size()});
+                g["orient"] = to_numpy(std::vector<int64_t>(l.orient.begin(), l.orient.end()), {l.orient.size()});
+                g["nodes"] = to_numpy(l.nodes, {l.nodes.size()});
+                gens.append(g);
+            }
+            d["generators"] = gens;
+            d["dual"] = cochains_to_numpy(s.dual, ne);
+            d["linking"] = int_matrix(s.linking, n2);
+            d["inside_bounding"] = int_matrix(s.inside_bounding, n2);
+            d["outside_bounding"] = int_matrix(s.outside_bounding, n2);
+            d["inside_chains"] = cochains_to_numpy(s.inside_chains, ne);
+            d["outside_chains"] = cochains_to_numpy(s.outside_chains, ne);
+            d["current_fields"] = cochains_to_numpy(s.current_fields, ne);
+            return d;
+        },
+        "mesh"_a,
+        "Homology and cohomology of a closed, oriented surface (all components closed, normals out of the "
+        "solids): genus; 2g generator loops (edges, orient, nodes; tree-cotree); dual cochains (2g, edges) "
+        "with dual[i](generator j) = delta_ij; the linking matrix of pushed-off generators; the integer "
+        "combinations of generators bounding inside (meridians) and outside (longitudes) and their chains "
+        "(g, edges); current_fields (g, edges): closed cochains with period 1 on their inside-bounding loop "
+        "and 0 on the outside-bounding ones. Edge ids are those of surface_topology(mesh).");
+    m.def(
+        "linking_number",
+        [](nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> a,
+           nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> b) {
+            return proc::linking_number(points_from(a), points_from(b));
+        },
+        "a"_a, "b"_a, "Exact linking number of two closed polygons (n, 3) and (m, 3).");
+
+    m.def(
+        "real_at_phase",
+        [](const DynamicMesh& mesh, double phase) {
+            DynamicMesh out = mesh;
+            proc::real_at_phase(out.point_data, phase);
+            proc::real_at_phase(out.field_data, phase);
+            for (auto& b : out.cell_blocks)
+            {
+                proc::real_at_phase(b.cell_data, phase);
+            }
+            return out;
+        },
+        "mesh"_a, "phase"_a,
+        "A copy where every complex (time-harmonic) array u_hat is replaced by its physical value "
+        "Re(u_hat exp(i phase)) at the phase omega t (float64); real arrays are kept.");
+
     // ------------------------------------------------------------------ topology
     nb::class_<Topology>(m, "Topology",
                          "Ids and adjacency of all entities: nodes, edges, faces (unique, original or induced) "
@@ -341,6 +601,58 @@ NB_MODULE(mesh_proc, m)
 
     // ------------------------------------------------------------------ generators
     nb::module_ gen = m.def_submodule("generate", "Meshes with known geometry and topology");
+    using V3 = std::array<double, 3>;
+    const V3 origin{0, 0, 0};
+    gen.def(
+        "icosphere",
+        [](double radius, int level, V3 center, int inside, int outside) {
+            return proc::gen::icosphere(radius, level, vec(center), inside, outside).to_dynamic();
+        },
+        "radius"_a, "level"_a, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
+        "Icosahedron refined `level` times onto the sphere (20 * 4^level triangles), outward normals, "
+        "dom_minus = inside, dom_plus = outside.");
+    gen.def(
+        "cubesphere",
+        [](double radius, int n, bool mixed, V3 center, int inside, int outside) {
+            return proc::gen::cubesphere(radius, n, mixed, vec(center), inside, outside).to_dynamic();
+        },
+        "radius"_a, "n"_a, "mixed"_a = false, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
+        "Cube with n x n quads per face projected onto the sphere; `mixed` splits every second quad.");
+    gen.def(
+        "box",
+        [](V3 lo, V3 hi, std::array<int, 3> n, bool triangles, int inside, int outside) {
+            return proc::gen::box(vec(lo), vec(hi), n[0], n[1], n[2], triangles, inside, outside).to_dynamic();
+        },
+        "lo"_a, "hi"_a, "n"_a, "triangles"_a = false, "inside"_a = 1, "outside"_a = 0,
+        "Surface of the box [lo, hi] with n = (nx, ny, nz) quads (or triangles).");
+    gen.def(
+        "torus",
+        [](double R, double r, int nu, int nv, bool triangles, V3 center, int inside, int outside) {
+            return proc::gen::torus(R, r, nu, nv, triangles, vec(center), inside, outside).to_dynamic();
+        },
+        "R"_a, "r"_a, "nu"_a, "nv"_a, "triangles"_a = true, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
+        "Torus around the z axis (major radius R, minor radius r), nu x nv quads or triangle pairs; genus 1.");
+    gen.def(
+        "circle",
+        [](double radius, int n, V3 center, int inside, int outside) {
+            return proc::gen::circle(radius, n, vec(center), inside, outside).to_dynamic();
+        },
+        "radius"_a, "n"_a, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
+        "Counter-clockwise circle of n line cells in the xy-plane.");
+    gen.def(
+        "annulus",
+        [](double ro, double ri, int no, int ni, V3 center, int inside, int outside, int hole) {
+            return proc::gen::annulus(ro, ri, no, ni, vec(center), inside, outside, hole).to_dynamic();
+        },
+        "r_outer"_a, "r_inner"_a, "n_outer"_a, "n_inner"_a, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
+        "hole"_a = 2, "Annulus: outer circle (inside | outside) and inner circle (inside | hole).");
+    gen.def(
+        "rectangle",
+        [](V3 lo, V3 hi, int nx, int ny, int inside, int outside) {
+            return proc::gen::rectangle(vec(lo), vec(hi), nx, ny, inside, outside).to_dynamic();
+        },
+        "lo"_a, "hi"_a, "nx"_a, "ny"_a, "inside"_a = 1, "outside"_a = 0,
+        "Counter-clockwise rectangle [lo, hi] in the xy-plane, nx / ny segments per side.");
     gen.def(
         "uv_sphere",
         [](uint64_t longitude, uint64_t latitude) { return generate_uv_sphere(longitude, latitude).to_dynamic(); },

@@ -193,7 +193,7 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
     // that instantiate it. Eigen is included only by src/mesh_bem/linalg/*.cpp.
     out.core = s.static_lib("mesh_bem_core", "src/mesh_bem");
     out.core->include_dir("src", /*public=*/true);
-    out.core->link(io.core).link(proc.eigen);
+    out.core->link(proc.core).link(io.core).link(proc.eigen);
     style(out.core);
     if (blas == "openblas")
     {

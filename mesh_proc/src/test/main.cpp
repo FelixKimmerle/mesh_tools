@@ -28,6 +28,10 @@ int main()
     {
         return 1;
     }
+    if (mesh_tools::test::run_surface_tests() != 0)
+    {
+        return 1;
+    }
 
     int sub = 10;
     std::chrono::high_resolution_clock::time_point start = std::chrono::high_resolution_clock::now();

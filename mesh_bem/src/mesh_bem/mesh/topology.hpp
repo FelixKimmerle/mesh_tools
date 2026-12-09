@@ -2,8 +2,8 @@
 // Combinatorial topology of a boundary mesh: unique edges (3D) with orientations,
 // cell / node adjacency, connected components, Euler characteristic and genus.
 //
-// This is deliberately written against mesh_tools::bem::Mesh only (plain arrays), so it can move
-// into mesh_proc (as the surface part of its D0/D1/D2 incidence work) without changes.
+// Computed by mesh_proc (mesh_proc/src/core/surface/surface_topology.hpp, with the edge ids of
+// its MeshTopology) and laid out here per solver cell: the arrays the spaces and solvers index.
 #include "mesh.hpp"
 
 #include <span>

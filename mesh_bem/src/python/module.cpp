@@ -20,10 +20,8 @@
 #include <mesh_bem/io/time_series.hpp>
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
-#include <mesh_bem/mesh/generators.hpp>
 #include <mesh_bem/solver/eddy2d.hpp>
 #include <mesh_bem/solver/eddy3d.hpp>
-#include <mesh_bem/topology/cohomology.hpp>
 
 #include <mesh.hpp>
 
@@ -501,104 +499,9 @@ NB_MODULE(_core, m)
         },
         nb::arg("path"), nb::arg("mesh"), nb::arg("point_data") = nb::dict(), nb::arg("cell_data") = nb::dict(),
         nb::arg("format") = "binary", nb::arg("compress") = false);
-    m.def(
-        "icosphere",
-        [](double r, int level, std::tuple<double, double, double> c, int in, int out) {
-            return gen::icosphere(r, level, vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)), in, out);
-        },
-        nb::arg("radius"), nb::arg("level"), nb::arg("center") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("inside") = 1,
-        nb::arg("outside") = 0);
-    m.def(
-        "cubesphere",
-        [](double r, int n, bool mixed, std::tuple<double, double, double> c, int in, int out) {
-            return gen::cubesphere(r, n, mixed, vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)), in, out);
-        },
-        nb::arg("radius"), nb::arg("n"), nb::arg("mixed") = false, nb::arg("center") = std::make_tuple(0.0, 0.0, 0.0),
-        nb::arg("inside") = 1, nb::arg("outside") = 0);
-    m.def(
-        "torus",
-        [](double R, double r, int nu, int nv, bool triangles, std::tuple<double, double, double> c, int in, int out) {
-            return gen::torus(R, r, nu, nv, triangles, vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)), in, out);
-        },
-        nb::arg("R"), nb::arg("r"), nb::arg("nu"), nb::arg("nv"), nb::arg("triangles") = true,
-        nb::arg("center") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("inside") = 1, nb::arg("outside") = 0);
-    m.def(
-        "box",
-        [](std::tuple<double, double, double> lo, std::tuple<double, double, double> hi, int n, bool tri, int in,
-           int out) {
-            return gen::box(vec3(std::get<0>(lo), std::get<1>(lo), std::get<2>(lo)),
-                            vec3(std::get<0>(hi), std::get<1>(hi), std::get<2>(hi)), n, n, n, tri, in, out);
-        },
-        nb::arg("lo"), nb::arg("hi"), nb::arg("n"), nb::arg("triangles") = false, nb::arg("inside") = 1,
-        nb::arg("outside") = 0);
-    m.def(
-        "circle",
-        [](double r, int n, std::tuple<double, double> c, int in, int out) {
-            return gen::circle(r, n, vec3(std::get<0>(c), std::get<1>(c), 0), in, out);
-        },
-        nb::arg("radius"), nb::arg("n"), nb::arg("center") = std::make_tuple(0.0, 0.0), nb::arg("inside") = 1,
-        nb::arg("outside") = 0);
-    m.def(
-        "annulus",
-        [](double ro, double ri, int no, int ni, std::tuple<double, double> c, int in, int out, int hole) {
-            return gen::annulus(ro, ri, no, ni, vec3(std::get<0>(c), std::get<1>(c), 0), in, out, hole);
-        },
-        nb::arg("r_outer"), nb::arg("r_inner"), nb::arg("n_outer"), nb::arg("n_inner"),
-        nb::arg("center") = std::make_tuple(0.0, 0.0), nb::arg("inside") = 1, nb::arg("outside") = 0,
-        nb::arg("hole") = 2);
-    m.def("merge", &merge);
-    m.def("refine", &refine_uniform);
-    m.def("flip_orientation", &flip_orientation);
-    m.def("transformed", [](const Mesh& mesh, double scale, std::tuple<double, double, double> s) {
-        return transformed(mesh, scale, vec3(std::get<0>(s), std::get<1>(s), std::get<2>(s)));
-    });
+    // generators, mesh operations, topology and cohomology: see the mesh_proc module
+    // (mesh_proc.generate.*, merge, refine_uniform, surface_topology, surface_cohomology, ...)
 
-    m.def("topology_info", [](const Mesh& mesh) {
-        const auto t = build_topology(mesh);
-        nb::dict d;
-        d["consistently_oriented"] = t.consistently_oriented;
-        d["boundary_edges"] = t.boundary_edges.size();
-        d["num_components"] = t.num_components;
-        nb::list comps;
-        for (const auto& c : component_info(mesh, t))
-        {
-            nb::dict cd;
-            cd["cells"] = c.cells;
-            cd["closed"] = c.closed;
-            cd["euler"] = c.euler;
-            cd["genus"] = c.genus;
-            comps.append(cd);
-        }
-        d["components"] = comps;
-        return d;
-    });
-    m.def(
-        "surface_cohomology",
-        [](const Mesh& mesh) {
-            const auto t = build_topology(mesh);
-            const auto s = surface_cohomology(mesh, t);
-            nb::dict d;
-            d["genus"] = s.genus;
-            d["linking"] = s.linking;
-            d["inside_bounding"] = s.inside_bounding;
-            d["outside_bounding"] = s.outside_bounding;
-            std::vector<int> edges;
-            for (const auto& e : t.edges)
-            {
-                edges.insert(edges.end(), {e[0], e[1]});
-            }
-            d["edges"] = to_numpy(edges, {t.edges.size(), 2});
-            nb::list fields;
-            for (const auto& z : s.current_fields)
-            {
-                fields.append(to_numpy(z.value, {z.value.size()}));
-            }
-            d["current_fields"] = fields;
-            return d;
-        },
-        "homology loops classified by linking numbers and the cohomology fields of the handles");
-
-    // --------------------------------------------------------------- operators
     m.def(
         "assemble",
         [](const std::string& op, const Mesh& mesh, const std::string& test, const std::string& trial,
@@ -823,7 +726,8 @@ NB_MODULE(_core, m)
             return time_series(input, prefix, o);
         },
         nb::arg("input"), nb::arg("prefix"), nb::arg("steps") = 24, nb::arg("periods") = 1, nb::arg("frequency") = 0.0,
-        "complex fields -> time steps Re(u exp(i omega t)): prefix_NNNN.vtu + prefix.pvd; returns the files");
+        "complex fields -> time steps Re(u exp(i omega t)): prefix_NNNN.vtu + prefix.pvd, or one Exodus II "
+        "file if `prefix` ends in .exo; returns the files");
     m.def("profile_report", &profile::report);
     m.def("profile_reset", &profile::reset);
     m.def("memory_mb", [] { return std::make_tuple(profile::current_rss_mb(), profile::peak_rss_mb()); });
