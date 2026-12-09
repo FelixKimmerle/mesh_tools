@@ -91,6 +91,10 @@ The way to *see* topology, and the first teaching feature:
   pyramids, wedges, hexes), `cells_dict` / meshio's `cell_data` layout.
 - `mesh_view.show(mesh, layers=[...])`, first version: write the files, launch
   mesh_viewer (no shared process).
+- **Type stubs (`.pyi`) and IDE docs:** auto-generate `.pyi` stubs (e.g. via nanobind's
+  `stubgen`) or equivalent metadata for `mesh_io`, `mesh_proc`, and `mesh_bem` (plus
+  `py.typed`) so editors/IDEs get syntax completion, type checking, and inline function
+  documentation.
 
 ## 5. Cohomology paths (L)
 
