@@ -146,6 +146,12 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     The empty views (~1 in 20 batch screenshots, the mesh still coming into view)
     are fixed: `--screenshot` now waits for 150 ms of settled frames and for the
     face id table.
+- **Focus on the selection (keyboard shortcut, e.g. `F`).** Moves the camera to the
+  selected element (cell, face, edge or node), frames it, and makes it the rotation origin
+  (`Camera::target`), so orbiting turns around it. Today only whole objects can be framed
+  (Scene panel, `Application::focus_object` -> `Camera::frame`); the selection's center /
+  radius come from the picking. With several elements selected: their bounding sphere.
+  Later also reachable from the Python viewer API (`focus=` in goal 3 of the next goals).
 - **Time series player: flicker at the loop.** When playback wraps from the last to the
   first frame the view flickers briefly (not critical). Check what happens on the wrap
   (first step not yet uploaded / cached, a frame drawn with stale or empty data, the color
