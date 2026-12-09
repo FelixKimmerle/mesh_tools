@@ -26,5 +26,7 @@ double linking_number(const std::vector<Vec3>& a, const std::vector<Vec3>& b);
 // node positions of a loop pushed along the area weighted vertex normals by `offset`
 // (relative to the local mean edge length)
 std::vector<Vec3> pushed_loop(const Mesh& m, const Topology& t, const EdgeLoop& l, double offset);
+// the same for several loops, converting the mesh to mesh_proc once
+std::vector<std::vector<Vec3>> pushed_loops(const Mesh& m, const std::vector<EdgeLoop>& loops, double offset);
 
 } // namespace mesh_tools::bem

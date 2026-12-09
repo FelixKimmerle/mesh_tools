@@ -31,6 +31,23 @@ double linking_number(const std::vector<Vec3>& a, const std::vector<Vec3>& b)
     return proc::linking_number(to_eigen(a), to_eigen(b));
 }
 
+std::vector<std::vector<Vec3>> pushed_loops(const Mesh& m, const std::vector<EdgeLoop>& loops, double offset)
+{
+    const auto m64 = to_mesh64(m);
+    const auto t = proc::build_surface_topology(m64);
+    std::vector<std::vector<Vec3>> out;
+    for (const auto& l : loops)
+    {
+        std::vector<Vec3> poly;
+        for (const auto& p : proc::pushed_loop(m64, t, l, offset))
+        {
+            poly.push_back(vec3(p.x(), p.y(), p.z()));
+        }
+        out.push_back(std::move(poly));
+    }
+    return out;
+}
+
 std::vector<Vec3> pushed_loop(const Mesh& m, const Topology&, const EdgeLoop& l, double offset)
 {
     const auto m64 = to_mesh64(m);

@@ -600,6 +600,7 @@ void assemble_handles(System& S)
     // Faraday along each outside-bounding loop (pushed into the air):
     //   -sum_loop o_e e_e - R_curl.e + i w mu0 (R_sl.g + oint A_s) = 0,  g = -h
     const auto& gg = quad::graded_gauss(5, 6, 0.2);
+    const auto pushed = pushed_loops(m, S.coh.generators, cfg.loop_offset); // one mesh conversion
     for (int c = 0; c < G; ++c)
     {
         const int row = ne + nv + c;
@@ -612,7 +613,7 @@ void assemble_handles(System& S)
             {
                 continue;
             }
-            const auto poly = pushed_loop(m, *S.topo, S.coh.generators[j], cfg.loop_offset);
+            const auto& poly = pushed[j];
             for (size_t k = 0; k < poly.size(); ++k)
             {
                 const Vec3 a = poly[k], b = poly[(k + 1) % poly.size()];
