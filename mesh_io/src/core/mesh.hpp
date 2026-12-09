@@ -159,6 +159,20 @@ template <typename T_INDEX = Dynamic, typename T_COORDS = Dynamic> class Mesh
         return std::get<std::vector<T>>(cell_blocks.at(block_index).cell_data.at(name).data);
     }
 
+    // The geometry alone: points and cell blocks (name, type, connectivity), no point / cell /
+    // field data (e.g. the fixed part of a time series).
+    Mesh without_data() const
+    {
+        Mesh res;
+        res.points = points;
+        res.cell_blocks.reserve(cell_blocks.size());
+        for (const auto& block : cell_blocks)
+        {
+            res.cell_blocks.push_back({block.name, block.element_type, block.connectivity, {}});
+        }
+        return res;
+    }
+
     template <typename U_INDEX, typename U_COORDS> Mesh<U_INDEX, U_COORDS> cast() const
     {
         Mesh<U_INDEX, U_COORDS> res;

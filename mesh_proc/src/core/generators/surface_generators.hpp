@@ -35,6 +35,11 @@ Mesh64 box(const Eigen::Vector3d& lo, const Eigen::Vector3d& hi, int nx, int ny,
 Mesh64 torus(double R, double r, int nu, int nv, bool triangles = true,
              const Eigen::Vector3d& center = Eigen::Vector3d::Zero(), int inside = 1, int outside = 0);
 
+// Latitude / longitude sphere: `longitude` x `latitude` subdivisions, triangles (fans at the
+// poles), as used for quick test geometry in the viewer.
+Mesh64 uv_sphere(int longitude, int latitude, double radius = 1.0,
+                 const Eigen::Vector3d& center = Eigen::Vector3d::Zero(), int inside = 1, int outside = 0);
+
 // Curves in the xy-plane -------------------------------------------------------------------
 
 // Circle with n segments.

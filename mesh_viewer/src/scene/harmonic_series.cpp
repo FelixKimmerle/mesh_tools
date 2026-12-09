@@ -9,17 +9,7 @@ namespace mesh_tools::viewer
 HarmonicSeriesReader::HarmonicSeriesReader(std::shared_ptr<const proc::Mesh64> source, int steps, double frequency)
     : m_source(std::move(source)), m_frequency(frequency > 0 ? frequency : 1.0)
 {
-    proc::Mesh64 geometry;
-    geometry.points = m_source->points;
-    for (const auto& b : m_source->cell_blocks)
-    {
-        proc::Mesh64::CellBlock nb;
-        nb.name = b.name;
-        nb.element_type = b.element_type;
-        nb.connectivity = b.connectivity;
-        geometry.cell_blocks.push_back(std::move(nb));
-    }
-    m_geometry = geometry.to_dynamic();
+    m_geometry = m_source->without_data().to_dynamic();
     for (int k = 0; k < steps; ++k)
     {
         m_times.push_back(double(k) / (steps * m_frequency));

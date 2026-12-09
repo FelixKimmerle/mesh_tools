@@ -301,17 +301,7 @@ bool Scene::set_time_step(ObjectId id, size_t step)
 
     // Create a fresh immutable Mesh64 copying only geometry/connectivity (skipping old
     // field maps) so any running background jobs holding the previous shared_ptr stay race-free.
-    auto next_mesh = std::make_shared<proc::Mesh64>();
-    next_mesh->points = obj->mesh->points;
-    next_mesh->cell_blocks.reserve(obj->mesh->cell_blocks.size());
-    for (const auto& blk : obj->mesh->cell_blocks)
-    {
-        proc::Mesh64::CellBlock nb;
-        nb.name = blk.name;
-        nb.element_type = blk.element_type;
-        nb.connectivity = blk.connectivity;
-        next_mesh->cell_blocks.push_back(std::move(nb));
-    }
+    auto next_mesh = std::make_shared<proc::Mesh64>(obj->mesh->without_data());
     apply_time_step(*next_mesh, *data);
     obj->mesh = std::move(next_mesh);
     update_mesh_fields_info(obj->info, *obj->mesh);

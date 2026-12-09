@@ -59,6 +59,7 @@ void test_generators()
         {"box triangles", gen::box({0, 0, 0}, {1, 2, 3}, 2, 3, 4, true), 0, 6.0, 1e-12},
         {"torus triangles", gen::torus(2.0, 0.5, 48, 24), 1, 2 * pi * pi * 2.0 * 0.25, 0.02},
         {"torus quads", gen::torus(2.0, 0.5, 48, 24, false), 1, 2 * pi * pi * 2.0 * 0.25, 0.02},
+        {"uv sphere", gen::uv_sphere(64, 32, 2.0), 0, 4.0 / 3 * pi * 8, 0.01},
     };
     for (const auto& c : cases)
     {

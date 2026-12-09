@@ -374,6 +374,7 @@ def _iter_sdist_files(root: Path) -> list[Path]:
         "mesh_common/src/core",
         "mesh_io/src/core",
         "mesh_io/src/python",
+        "mesh_io/src/python_shared",
         "mesh_proc/src/core",
         "mesh_proc/src/python",
         "mesh_bem/src/mesh_bem",

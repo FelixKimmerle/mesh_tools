@@ -2,7 +2,7 @@
 
 #include <cfloat>
 
-#include "core/geometry.hpp"
+#include "core/generators/surface_generators.hpp"
 #include "platform/paths.hpp"
 #include "render/png.hpp"
 #include "ui/dock_layout.hpp"
@@ -626,7 +626,7 @@ void Application::focus_object(ObjectId id)
 void Application::add_uv_sphere()
 {
     // Generated with mesh_proc; goes through the same pipeline as imported files.
-    proc::Mesh64 sphere = generate_uv_sphere(48, 24).cast<int64_t, double>();
+    proc::Mesh64 sphere = proc::gen::uv_sphere(48, 24);
     m_scene->add_mesh("UV sphere", std::move(sphere));
     update_scene_bounds();
     m_camera.fit(false);

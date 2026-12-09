@@ -1,8 +1,7 @@
-#include "core/geometry.hpp"
+#include "core/generators/surface_generators.hpp"
+#include "core/surface/surface_mesh.hpp"
 #include "formats/io_vtu.hpp"
 #include "tests.hpp"
-#include <Eigen/Geometry>
-#include <chrono>
 #include <filesystem>
 
 // Scratch files written by the tests go to <repository>/tmp/mesh_proc_test (ignored by
@@ -33,19 +32,9 @@ int main()
         return 1;
     }
 
-    int sub = 10;
-    std::chrono::high_resolution_clock::time_point start = std::chrono::high_resolution_clock::now();
-    // mesh_tools::Mesh<uint64_t, double> sphere = generate_uv_sphere(sub, sub / 2 + 2);
-    mesh_tools::Mesh<uint64_t, double> sphere = generate_uv_sphere(sub * 2, sub);
-    std::chrono::high_resolution_clock::time_point end = std::chrono::high_resolution_clock::now();
-    std::chrono::duration<double> elapsed = end - start;
-    std::cout << "Time taken to generate sphere: " << elapsed.count() << "seconds" << std::endl;
-
-    transform(sphere, Eigen::Affine3d(Eigen::Translation3d(10, 0, 0)).matrix());
+    // a generated mesh written as VTU, to look at in the viewer
+    const auto sphere = mesh_tools::proc::transformed(mesh_tools::proc::gen::uv_sphere(20, 10), 1.0, {10, 0, 0});
     mesh_tools::io::vtu::write_vtu(sphere.to_dynamic(), test_output_path("sphere.vtu").string());
-    // scale(sphere);
-    // translate(sphere);
-    // rotate(sphere);
 
     return 0;
 }

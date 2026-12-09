@@ -20,6 +20,7 @@ struct PythonInfo
     std::string ext_suffix;                // e.g. ".cpython-314-x86_64-linux-gnu.so"
     std::string libs_dir;                  // Windows: directory of python3XX.lib
     std::string lib_name;                  // Windows: python3XX
+    std::filesystem::path shared_include;  // mesh_io/src/python_shared (nb_numpy.hpp, ...)
 };
 
 // Python modules go into their own directory next to the executables, so PYTHONPATH can point
@@ -73,6 +74,10 @@ inline std::shared_ptr<nob::Target> add_python_module(nob::Scope s, const Python
         }
     }
     module->link(py.nanobind);
+    if (!py.shared_include.empty())
+    {
+        module->include_dir(py.shared_include, /*public=*/false);
+    }
     return module;
 }
 
@@ -360,8 +365,11 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
                 nanobind->flags.compile_flags = {"/bigobj"};
             }
 
-            out.py = {
-                .nanobind = nanobind, .ext_suffix = py_ext_suffix, .libs_dir = py_libs_dir, .lib_name = py_lib_name};
+            out.py = {.nanobind = nanobind,
+                      .ext_suffix = py_ext_suffix,
+                      .libs_dir = py_libs_dir,
+                      .lib_name = py_lib_name,
+                      .shared_include = std::filesystem::absolute(s.path("src/python_shared"))};
             out.python = add_python_module(s, out.py, "mesh_io", "mesh_io", "src/python");
             out.python->link(out.core);
         }

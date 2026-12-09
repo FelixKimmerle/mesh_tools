@@ -210,6 +210,41 @@ Mesh64 torus(double R, double r, int nu, int nv, bool triangles, const Eigen::Ve
     return outward(b.build(), inside, outside);
 }
 
+Mesh64 uv_sphere(int longitude, int latitude, double radius, const Eigen::Vector3d& center, int inside, int outside)
+{
+    Builder b{.inside = inside, .outside = outside};
+    const int nu = std::max(longitude, 3), nv = std::max(latitude, 2);
+    for (int i = 1; i < nv; ++i) // rings between the poles
+    {
+        const double theta = pi * i / nv;
+        for (int j = 0; j < nu; ++j)
+        {
+            const double phi = 2 * pi * j / nu;
+            b.points.push_back(center + radius * Eigen::Vector3d(std::sin(theta) * std::cos(phi),
+                                                                 std::sin(theta) * std::sin(phi), std::cos(theta)));
+        }
+    }
+    const int64_t north = int64_t(b.points.size());
+    b.points.push_back(center + Eigen::Vector3d(0, 0, radius));
+    const int64_t south = int64_t(b.points.size());
+    b.points.push_back(center + Eigen::Vector3d(0, 0, -radius));
+    auto id = [&](int ring, int j) { return int64_t(ring * nu + (j + nu) % nu); };
+    for (int i = 0; i + 1 < nv - 1; ++i)
+    {
+        for (int j = 0; j < nu; ++j)
+        {
+            b.add({id(i, j), id(i + 1, j), id(i, j + 1)});
+            b.add({id(i, j + 1), id(i + 1, j), id(i + 1, j + 1)});
+        }
+    }
+    for (int j = 0; j < nu; ++j)
+    {
+        b.add({id(0, j), id(0, j + 1), north});
+        b.add({id(nv - 2, j), south, id(nv - 2, j + 1)});
+    }
+    return outward(b.build(), inside, outside);
+}
+
 Mesh64 circle(double radius, int n, const Eigen::Vector3d& center, int inside, int outside)
 {
     Builder b{.inside = inside, .outside = outside};

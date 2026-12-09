@@ -24,6 +24,7 @@
 #include <mesh_bem/solver/eddy3d.hpp>
 
 #include <mesh.hpp>
+#include <nb_numpy.hpp>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -41,12 +42,7 @@ using namespace mesh_tools::bem;
 namespace
 {
 
-template <class T> nb::ndarray<nb::numpy, T> to_numpy(std::vector<T> v, std::vector<size_t> shape)
-{
-    auto* data = new std::vector<T>(std::move(v));
-    nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<T>*>(p); });
-    return nb::ndarray<nb::numpy, T>(data->data(), shape.size(), shape.data(), owner);
-}
+using mesh_tools::python::to_numpy;
 
 template <class T> nb::ndarray<nb::numpy, T> matrix_to_numpy(const Matrix<T>& M)
 {

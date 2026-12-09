@@ -63,21 +63,6 @@ std::vector<double> as_real(const Field& f)
         f.data);
 }
 
-Mesh64 geometry_of(const Mesh64& mesh)
-{
-    Mesh64 g;
-    g.points = mesh.points;
-    for (const auto& b : mesh.cell_blocks)
-    {
-        Mesh64::CellBlock nb;
-        nb.name = b.name;
-        nb.element_type = b.element_type;
-        nb.connectivity = b.connectivity;
-        g.cell_blocks.push_back(std::move(nb));
-    }
-    return g;
-}
-
 } // namespace
 
 TimeStep harmonic_time_step(const Mesh64& mesh, double time, double frequency)
@@ -105,7 +90,7 @@ TimeSeries64 harmonic_time_series(const Mesh64& mesh, int steps_per_period, int 
     }
     const double f = frequency > 0 ? frequency : 1.0;
     TimeSeries64 series;
-    series.mesh = geometry_of(mesh);
+    series.mesh = mesh.without_data();
     for (int n = 0; n < steps_per_period * periods; ++n)
     {
         series.steps.push_back(harmonic_time_step(mesh, double(n) / (steps_per_period * f), f));
@@ -234,7 +219,7 @@ Mesh64 harmonics_of(const TimeSeries64& series, size_t num_harmonics)
     {
         throw std::invalid_argument("harmonics_of: the series has no steps");
     }
-    Mesh64 out = geometry_of(series.mesh);
+    Mesh64 out = series.mesh.without_data();
     std::vector<const std::unordered_map<std::string, Field>*> point, field;
     for (const auto& s : series.steps)
     {

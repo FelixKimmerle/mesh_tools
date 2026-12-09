@@ -11,7 +11,6 @@
 #include "core/field_values.hpp"
 #include "core/filters/gradient.hpp"
 #include "core/generators/surface_generators.hpp"
-#include "core/geometry.hpp"
 #include "core/harmonic.hpp"
 #include "core/subset.hpp"
 #include "core/surface.hpp"
@@ -22,6 +21,7 @@
 #include "core/triangulation.hpp"
 
 #include <mesh.hpp>
+#include <nb_numpy.hpp>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -44,15 +44,8 @@ using proc::Mesh64;
 namespace
 {
 
-template <class T> using Array = nb::ndarray<nb::numpy, T>;
-
-// A NumPy array that owns `values` (shape given, row-major).
-template <class T> Array<T> to_numpy(std::vector<T> values, std::vector<size_t> shape)
-{
-    auto* data = new std::vector<T>(std::move(values));
-    nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<T>*>(p); });
-    return Array<T>(data->data(), shape.size(), shape.data(), owner);
-}
+using mesh_tools::python::Array;
+using mesh_tools::python::to_numpy;
 
 Mesh64 to64(const DynamicMesh& mesh)
 {
@@ -724,6 +717,9 @@ NB_MODULE(mesh_proc, m)
         "Counter-clockwise rectangle [lo, hi] in the xy-plane, nx / ny segments per side.");
     gen.def(
         "uv_sphere",
-        [](uint64_t longitude, uint64_t latitude) { return generate_uv_sphere(longitude, latitude).to_dynamic(); },
-        "longitude"_a, "latitude"_a, "Unit UV sphere surface (triangles), `longitude` x `latitude` subdivisions.");
+        [](int longitude, int latitude, double radius, V3 center, int inside, int outside) {
+            return proc::gen::uv_sphere(longitude, latitude, radius, vec(center), inside, outside).to_dynamic();
+        },
+        "longitude"_a, "latitude"_a, "radius"_a = 1.0, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
+        "Latitude / longitude sphere (triangles), `longitude` x `latitude` subdivisions, outward normals.");
 }
