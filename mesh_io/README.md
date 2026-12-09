@@ -6,7 +6,7 @@
 
 ### Python (`pip` and `uv`)
 
-`mesh_io` ships with a pure-stdlib PEP 517 / PEP 660 build backend (`mesh_io/packaging/backend.py`) powered by `nobcpp` (requires a C++23 compiler, CMake, and NetCDF development headers for Exodus II):
+`mesh_io` ships with a pure-stdlib PEP 517 / PEP 660 build backend (`mesh_io/packaging/backend.py`) powered by `nobcpp` (requires only a C++23 compiler, Git, and CMake — `zlib`, `HDF5`, `netCDF-c`, `SEACAS Exodus II`, and `nanobind` are fetched and linked statically):
 
 ```bash
 # Install with pip or uv (from the repository root)

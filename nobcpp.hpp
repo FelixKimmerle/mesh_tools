@@ -7701,6 +7701,23 @@ inline bool Dependencies::build_cmake_dep(CMakeDep& d, std::mutex& m, int jobs)
             size_t eq = v.find('=');
             cm << "set(" << v.substr(0, eq) << " \"" << (eq == std::string::npos ? "" : v.substr(eq + 1)) << "\")\n";
         }
+        for (const CMakeDep* dep : d.depends)
+        {
+            std::string dep_pkg = dep->options.package;
+            if (dep_pkg.empty() && !dep->options.targets.empty())
+            {
+                dep_pkg = dep->options.targets[0].substr(0, dep->options.targets[0].find("::"));
+            }
+            if (!dep_pkg.empty())
+            {
+                cm << "find_package(" << dep_pkg << " QUIET";
+                if (!dep->options.components.empty())
+                {
+                    cm << " COMPONENTS " << join(dep->options.components, " ");
+                }
+                cm << ")\n";
+            }
+        }
         cm << "find_package(" << package << " REQUIRED";
         if (!o.components.empty())
         {

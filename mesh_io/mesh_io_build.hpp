@@ -5,6 +5,7 @@
 //   auto io = mesh_tools_build::add_mesh_io(b.scope("path/to/mesh_io"), common);
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -15,6 +16,8 @@ struct MeshIoTargets
 {
     std::shared_ptr<nob::Target> core;
     std::shared_ptr<nob::Target> zlib;
+    std::shared_ptr<nob::Target> hdf5;
+    std::shared_ptr<nob::Target> netcdf;
     std::shared_ptr<nob::Target> exodus;
     std::shared_ptr<nob::Target> test;
     std::shared_ptr<nob::Target> python;
@@ -24,129 +27,288 @@ struct MeshIoOptions
 {
     bool with_tests = true;
     bool with_python = true;
-    bool with_exodus = true;
+    std::string python_prefix{};
+    std::vector<std::string> cmake_options{};
 };
 
 inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> common, MeshIoOptions opts = {})
 {
     nob::Build& b = s.build();
     const bool gcc_like = !b.toolchain().msvc_like();
+    const bool target_win = nob::target_windows || !gcc_like;
 
     MeshIoTargets out;
 
     // zlib 1.3.1 installs no CMake package, CMake's FindZLIB finds it in the install dir.
+    std::vector<std::string> zlib_opts = opts.cmake_options;
     out.zlib = b.cmake(b.fetch("zlib", {.git = "https://github.com/madler/zlib", .ref = "v1.3.1"}),
                        {.targets = {"ZLIB::ZLIB"},
+                        .options = std::move(zlib_opts),
                         .package = "ZLIB",
                         .probe_variables = {"ZLIB_USE_STATIC_LIBS=ON"},
                         .build_type = "Release"});
 
-    out.core = s.static_lib("mesh_io_core", "src/core");
-    out.core->link(out.zlib).link(common);
+    auto write_cmake_hook = [&](const char* name, const std::string& content) -> std::string {
+        const std::filesystem::path p = std::filesystem::absolute(b.build_dir) / "_deps" / name;
+        std::filesystem::create_directories(p.parent_path());
+        std::string existing;
+        if (std::ifstream in(p, std::ios::binary); in)
+        {
+            existing.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        if (existing != content)
+        {
+            std::ofstream out(p, std::ios::binary);
+            out << content;
+        }
+        return p.generic_string();
+    };
 
-    if (opts.with_exodus)
+    // HDF5 1.14.6's CMakeFilters.cmake exports $<LINK_ONLY:ZLIB::ZLIB> without find_dependency(ZLIB),
+    // which breaks downstream try_compile calls (e.g. netcdf-c). Pre-configuring H5_ZLIB_HEADER and
+    // LINK_LIBS with the concrete static library path avoids that target-export issue everywhere.
+    const std::string hdf5_zlib_cmake =
+        write_cmake_hook("hdf5_zlib.cmake", "set(ZLIB_USE_STATIC_LIBS ON)\n"
+                                            "find_package(ZLIB REQUIRED)\n"
+                                            "set(H5_ZLIB_HEADER \"zlib.h\")\n"
+                                            "set(H5_ZLIB_INCLUDE_DIRS \"${ZLIB_INCLUDE_DIRS}\")\n"
+                                            "set(LINK_LIBS \"${ZLIB_LIBRARIES}\")\n");
+
+    // HDF5 + netCDF-c + Sandia SEACAS Exodus II: built statically from source so Exodus II
+    // (including NetCDF-4 zlib compression) works identically on Linux, Windows, and macOS
+    // with zero external system libraries.
+    std::vector<std::string> hdf5_opts = {"BUILD_SHARED_LIBS=OFF",
+                                          "ONLY_SHARED_LIBS=OFF",
+                                          "BUILD_TESTING=OFF",
+                                          "HDF5_BUILD_EXAMPLES=OFF",
+                                          "HDF5_BUILD_TOOLS=OFF",
+                                          "HDF5_BUILD_UTILS=OFF",
+                                          "HDF5_BUILD_CPP_LIB=OFF",
+                                          "HDF5_BUILD_FORTRAN=OFF",
+                                          "HDF5_BUILD_JAVA=OFF",
+                                          "HDF5_BUILD_HL_LIB=ON",
+                                          "HDF5_ENABLE_Z_LIB_SUPPORT=ON",
+                                          "HDF5_ENABLE_SZIP_SUPPORT=OFF",
+                                          "HDF5_ENABLE_THREADSAFE=OFF",
+                                          "HDF5_NO_PACKAGES=ON",
+                                          "ZLIB_USE_STATIC_LIBS=ON",
+                                          "CMAKE_PROJECT_HDF5_INCLUDE=" + hdf5_zlib_cmake};
+    hdf5_opts.insert(hdf5_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+    out.hdf5 = b.cmake(b.fetch("hdf5", {.git = "https://github.com/HDFGroup/hdf5", .ref = "hdf5_1.14.6"}),
+                       {.targets = {"hdf5-static", "hdf5_hl-static"},
+                        .options = std::move(hdf5_opts),
+                        .package = "HDF5",
+                        .components = {"C", "HL"},
+                        .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
+                        .build_type = "Release",
+                        .depends = {out.zlib}});
+
+    // netcdf-c bundles a legacy FindZLIB.cmake that ignores ZLIB_USE_STATIC_LIBS and picks zlib.lib
+    // (DLL import lib) over zlibstatic.lib on Windows; pre-seed ZLIB_LIBRARY to the static archive.
+    const std::string netcdf_zlib_cmake =
+        write_cmake_hook("netcdf_zlib.cmake", "find_library(ZLIB_LIBRARY NAMES zlibstatic libz.a z PATHS "
+                                              "${CMAKE_PREFIX_PATH} PATH_SUFFIXES lib NO_DEFAULT_PATH)\n");
+
+    std::vector<std::string> nc_opts = {"BUILD_SHARED_LIBS=OFF",
+                                        "NETCDF_BUILD_UTILITIES=OFF",
+                                        "NETCDF_ENABLE_TESTS=OFF",
+                                        "NETCDF_ENABLE_EXAMPLES=OFF",
+                                        "NETCDF_ENABLE_DAP=OFF",
+                                        "NETCDF_ENABLE_BYTERANGE=OFF",
+                                        "NETCDF_ENABLE_NCZARR=OFF",
+                                        "NETCDF_ENABLE_PLUGINS=OFF",
+                                        "NETCDF_ENABLE_HDF5=ON",
+                                        "NETCDF_ENABLE_FILTER_TESTING=OFF",
+                                        "NETCDF_ENABLE_FILTER_SZIP=OFF",
+                                        "NETCDF_ENABLE_FILTER_BZ2=OFF",
+                                        "NETCDF_ENABLE_FILTER_BLOSC=OFF",
+                                        "NETCDF_ENABLE_FILTER_ZSTD=OFF",
+                                        "NETCDF_ENABLE_LIBXML2=OFF",
+                                        "HDF5_USE_STATIC_LIBRARIES=ON",
+                                        "CMAKE_PROJECT_netCDF_INCLUDE=" + netcdf_zlib_cmake};
+    if (b.toolchain().family == nob::Family::ClangCl && nob::target_windows)
     {
-        // Exodus II (Sandia SEACAS): C library built on top of system NetCDF.
-        out.exodus = b.cmake(b.fetch("seacas", {.git = "https://github.com/sandialabs/seacas", .ref = "v2026-08-11"}),
-                             {.targets = {"SEACASExodus::all_libs"},
-                              .options = {"Seacas_ENABLE_SEACASExodus=ON", "Seacas_ENABLE_SEACASExodus_for=OFF",
-                                          "Seacas_ENABLE_SEACASExoIIv2for32=OFF", "Seacas_ENABLE_Fortran=OFF",
-                                          "Seacas_SKIP_FORTRANCINTERFACE_VERIFY_TEST=ON", "Seacas_ENABLE_TESTS=OFF",
-                                          "SEACASExodus_ENABLE_SHARED=OFF", "TPL_ENABLE_Netcdf=ON",
-                                          "TPL_ENABLE_MPI=OFF", "TPL_ENABLE_X11=OFF", "TPL_ENABLE_Matio=OFF",
-                                          "TPL_ENABLE_CGNS=OFF", "TPL_ENABLE_HDF5=OFF", "TPL_ENABLE_Pnetcdf=OFF"},
-                              .package = "SEACASExodus",
-                              .build_type = "Release"});
-        out.core->link(out.exodus);
+        nc_opts.push_back("CMAKE_C_FLAGS_INIT=-Wno-error=incompatible-pointer-types");
     }
+    nc_opts.insert(nc_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+    out.netcdf = b.cmake(b.fetch("netcdf-c", {.git = "https://github.com/Unidata/netcdf-c", .ref = "v4.9.3"}),
+                         {.targets = {"netCDF::netcdf"},
+                          .options = std::move(nc_opts),
+                          .package = "netCDF",
+                          .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
+                          .build_type = "Release",
+                          .depends = {out.zlib, out.hdf5}});
+
+    // netcdf-c 4.9.3's netCDFConfig.cmake references hdf5::hdf5_hl without calling find_dependency(HDF5).
+    const std::string seacas_hdf5_cmake =
+        write_cmake_hook("seacas_hdf5.cmake", "set(HDF5_USE_STATIC_LIBRARIES ON)\n"
+                                              "find_package(HDF5 COMPONENTS C HL REQUIRED)\n");
+
+    std::vector<std::string> exo_opts = {"Seacas_ENABLE_SEACASExodus=ON",
+                                         "Seacas_ENABLE_SEACASExodus_for=OFF",
+                                         "Seacas_ENABLE_SEACASExoIIv2for32=OFF",
+                                         "Seacas_ENABLE_Fortran=OFF",
+                                         "Seacas_SKIP_FORTRANCINTERFACE_VERIFY_TEST=ON",
+                                         "Seacas_ENABLE_TESTS=OFF",
+                                         "SEACASExodus_ENABLE_SHARED=OFF",
+                                         "Netcdf_FORCE_MODERN=ON",
+                                         "HDF5_USE_STATIC_LIBRARIES=ON",
+                                         "ZLIB_USE_STATIC_LIBS=ON",
+                                         "CMAKE_PROJECT_Seacas_INCLUDE=" + seacas_hdf5_cmake,
+                                         "TPL_ENABLE_Netcdf=ON",
+                                         "TPL_ENABLE_MPI=OFF",
+                                         "TPL_ENABLE_X11=OFF",
+                                         "TPL_ENABLE_Matio=OFF",
+                                         "TPL_ENABLE_CGNS=OFF",
+                                         "TPL_ENABLE_HDF5=OFF",
+                                         "TPL_ENABLE_Pnetcdf=OFF"};
+    exo_opts.insert(exo_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+    out.exodus = b.cmake(b.fetch("seacas", {.git = "https://github.com/sandialabs/seacas", .ref = "v2026-08-11"}),
+                         {.targets = {"SEACASExodus::all_libs"},
+                          .options = std::move(exo_opts),
+                          .package = "SEACASExodus",
+                          .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
+                          .build_type = "Release",
+                          .depends = {out.zlib, out.hdf5, out.netcdf}});
+
+    out.core = s.static_lib("mesh_io_core", "src/core");
+    out.core->link(out.zlib).link(out.exodus).link(out.netcdf).link(out.hdf5).link(common);
 
     const bool build_tests = b.flag("tests", opts.with_tests, "build mesh_io C++ tests");
     if (build_tests && std::filesystem::is_directory(s.path("src/test")))
     {
         out.test = s.executable("mesh_io_test", "src/test");
+        if (target_win && !nob::target_windows)
+        {
+            out.test->output_name = "mesh_io_test.exe";
+        }
         out.test->link(out.core);
     }
 
     // Python extension module (nanobind).
-    // Pass --python=/path/to/python to target a specific interpreter / venv, or --no-python to skip.
+    // Pass --python=/path/to/python to target a specific interpreter / venv, or --no-python-module to skip.
     const bool build_python = b.flag("python-module", opts.with_python, "build the mesh_io Python extension");
     const std::string py_exe =
         b.option("python", nob::target_windows ? "python" : "python3", "Python executable for the mesh_io extension");
     if (build_python)
     {
-        auto python = nob::run_capture({py_exe, "-c",
-                                        "import sys, sysconfig, pathlib\n"
-                                        "print(sysconfig.get_paths()['include'])\n"
-                                        "print(sysconfig.get_config_var('EXT_SUFFIX') or '.so')\n"
-                                        "print(str(pathlib.Path(sys.base_prefix) / 'libs'))\n"
-                                        "print(f'python{sys.version_info.major}{sys.version_info.minor}')\n"});
-        if (python.exit_code == 0)
-        {
-            auto lines = nob::split(python.output, '\n');
-            for (auto& line : lines)
-            {
-                while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
-                {
-                    line.pop_back();
-                }
-            }
-            if (lines.size() >= 2 && !lines[0].empty())
-            {
-                auto nanobind_src = b.fetch(
-                    "nanobind", {.git = "https://github.com/wjakob/nanobind", .ref = "v2.5.0", .submodules = true});
-                auto nanobind = b.static_lib("nanobind");
-                // Same files as nanobind's CMake build (nb_combined.cpp is outdated).
-                nanobind->add_sources(*nanobind_src / "src", {.recursive = false, .exclude = {"nb_combined.cpp"}});
-                nanobind->system_include_dir(*nanobind_src / "include")
-                    .system_include_dir(*nanobind_src / "ext/robin_map/include")
-                    .system_include_dir(lines.at(0));
-                nanobind->flags.opt = nob::Opt::Os; // like nanobind's own build, it's big
-                nanobind->flags.warnings = nob::Warnings::Off;
-                if (gcc_like)
-                {
-                    nanobind->flags.compile_flags = {"-fvisibility=hidden", "-fno-strict-aliasing"};
-                }
-                else
-                {
-                    nanobind->flags.compile_flags = {"/bigobj"};
-                }
+        std::string py_include;
+        std::string py_ext_suffix;
+        std::string py_libs_dir;
+        std::string py_lib_name;
 
-                auto module = s.shared_lib("mesh_io", "src/python");
-                module->output_name = "mesh_io" + lines.at(1);
-                if (gcc_like)
+        if (!opts.python_prefix.empty())
+        {
+            const std::filesystem::path root = std::filesystem::absolute(opts.python_prefix);
+            const std::filesystem::path inc = root / "include";
+            const std::filesystem::path libs = root / "libs";
+            if (std::filesystem::is_directory(inc) && std::filesystem::is_directory(libs))
+            {
+                std::error_code ec;
+                for (const auto& entry : std::filesystem::directory_iterator(libs, ec))
                 {
-                    module->flags.compile_flags = {"-fvisibility=hidden"};
-                    if (nob::target_apple)
+                    const std::string stem = entry.path().stem().string();
+                    if (entry.path().extension() == ".lib" && stem.starts_with("python3") && stem.size() > 7 &&
+                        stem.size() > py_lib_name.size())
                     {
-                        module->flags.link_flags = {"-undefined", "dynamic_lookup"};
+                        py_lib_name = stem;
                     }
-                    else if (nob::target_windows)
+                }
+                if (!py_lib_name.empty())
+                {
+                    py_include = inc.string();
+                    py_libs_dir = libs.string();
+                    py_ext_suffix = ".cp" + py_lib_name.substr(6) + "-win_amd64.pyd";
+                }
+            }
+        }
+        else
+        {
+            auto python = nob::run_capture({py_exe, "-c",
+                                            "import sys, sysconfig, pathlib\n"
+                                            "print(sysconfig.get_paths()['include'])\n"
+                                            "print(sysconfig.get_config_var('EXT_SUFFIX') or '.so')\n"
+                                            "print(str(pathlib.Path(sys.base_prefix) / 'libs'))\n"
+                                            "print(f'python{sys.version_info.major}{sys.version_info.minor}')\n"});
+            if (python.exit_code == 0)
+            {
+                auto lines = nob::split(python.output, '\n');
+                for (auto& line : lines)
+                {
+                    while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
                     {
-                        if (lines.size() >= 4 && !lines[2].empty() && !lines[3].empty())
-                        {
-                            module->flags.link_flags = {"-L" + lines[2]};
-                            module->link_lib(lines[3]);
-                        }
+                        line.pop_back();
                     }
-                    else
+                }
+                if (lines.size() >= 2 && !lines[0].empty())
+                {
+                    py_include = lines[0];
+                    py_ext_suffix = lines[1];
+                    if (lines.size() >= 4)
                     {
-                        // Keep statically linked zlib / exodus symbols hidden from the Python
-                        // process so they cannot collide with system zlib-ng or VTK's exodus.
-                        module->flags.link_flags = {"-Wl,--exclude-libs,ALL"};
+                        py_libs_dir = lines[2];
+                        py_lib_name = lines[3];
+                    }
+                }
+            }
+        }
+
+        if (!py_include.empty())
+        {
+            auto nanobind_src =
+                b.fetch("nanobind", {.git = "https://github.com/wjakob/nanobind", .ref = "v2.5.0", .submodules = true});
+            auto nanobind = b.static_lib("nanobind");
+            // Same files as nanobind's CMake build (nb_combined.cpp is outdated).
+            nanobind->add_sources(*nanobind_src / "src", {.recursive = false, .exclude = {"nb_combined.cpp"}});
+            nanobind->system_include_dir(*nanobind_src / "include")
+                .system_include_dir(*nanobind_src / "ext/robin_map/include")
+                .system_include_dir(py_include);
+            nanobind->flags.opt = nob::Opt::Os; // like nanobind's own build, it's big
+            nanobind->flags.warnings = nob::Warnings::Off;
+            if (gcc_like)
+            {
+                nanobind->flags.compile_flags = {"-fvisibility=hidden", "-fno-strict-aliasing"};
+            }
+            else
+            {
+                nanobind->flags.compile_flags = {"/bigobj"};
+            }
+
+            auto module = s.shared_lib("mesh_io", "src/python");
+            module->output_name = "mesh_io" + py_ext_suffix;
+            if (gcc_like)
+            {
+                module->flags.compile_flags = {"-fvisibility=hidden"};
+                if (nob::target_apple)
+                {
+                    module->flags.link_flags = {"-undefined", "dynamic_lookup"};
+                }
+                else if (target_win)
+                {
+                    if (!py_libs_dir.empty() && !py_lib_name.empty())
+                    {
+                        module->flags.link_flags = {"-L" + py_libs_dir};
+                        module->link_lib(py_lib_name);
                     }
                 }
                 else
                 {
-                    module->flags.compile_flags = {"/bigobj"};
-                    if (lines.size() >= 4 && !lines[2].empty() && !lines[3].empty())
-                    {
-                        module->flags.link_flags = {"/LIBPATH:" + lines[2]};
-                        module->link_lib(lines[3]);
-                    }
+                    // Keep statically linked zlib / exodus symbols hidden from the Python
+                    // process so they cannot collide with system zlib-ng or VTK's exodus.
+                    module->flags.link_flags = {"-Wl,--exclude-libs,ALL"};
                 }
-                module->link(nanobind).link(out.core);
-                out.python = module;
             }
+            else
+            {
+                module->flags.compile_flags = {"/bigobj"};
+                if (!py_libs_dir.empty() && !py_lib_name.empty())
+                {
+                    module->flags.link_flags = {"/LIBPATH:" + py_libs_dir};
+                    module->link_lib(py_lib_name);
+                }
+            }
+            module->link(nanobind).link(out.core);
+            out.python = module;
         }
     }
 
