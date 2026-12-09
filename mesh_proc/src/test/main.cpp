@@ -3,6 +3,7 @@
 #include "formats/io_vtu.hpp"
 #include "tests.hpp"
 #include <filesystem>
+#include <iostream>
 
 // Scratch files written by the tests go to <repository>/tmp/mesh_proc_test (ignored by
 // git), never into res/.
@@ -15,6 +16,7 @@ std::filesystem::path test_output_path(const std::filesystem::path& name)
 
 int main()
 {
+    std::cout << std::unitbuf; // progress stays visible if a test crashes
     if (mesh_tools::test::run_topology_tests() != 0)
     {
         return 1;

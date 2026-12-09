@@ -190,9 +190,10 @@ Mesh64 assemble(std::vector<double> points, const std::vector<OutCell>& cells, s
             }
             dm.push_back(c.dom_minus);
             dp.push_back(c.dom_plus);
-            const auto& src_block = sources[c.source_mesh]->cell_blocks[c.source.block];
+            // cells without a source (surface_mesh_from_loops) carry no data: `sources` may be empty
             for (size_t k = 0; k < fields.size(); ++k)
             {
+                const auto& src_block = sources[c.source_mesh]->cell_blocks[c.source.block];
                 const Field& sf = src_block.cell_data.at(fields[k].name);
                 append_tuple(fields[k].data, sf.data, c.source.cell, sf.num_components);
             }
