@@ -85,8 +85,8 @@ To embed `mesh_io` into another `nobcpp` project without `mesh_proc` or `mesh_vi
 ## Using the viewer
 
 ```sh
-mesh_viewer res/heart_coarse.vtu       # or File > Open (Ctrl+O)
-mesh_viewer sim.exo --color wave       # opens a time series with the timeline bar
+mesh_viewer res/heart_coarse.vtu               # or File > Open (Ctrl+O)
+mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time series
 ```
 
 | Input | Action |
@@ -110,17 +110,17 @@ All controls, CLI options (`--screenshot`, `--filter`, `--color`, `--step`, `--s
 
 - A **C++23 compiler** (GCC 14+, Clang 18+, or MSVC 2022)
 - `git` and `cmake` (used for fetched third-party libraries)
-- **NetCDF C development headers** for Exodus II (e.g. `libnetcdf-dev` on Debian/Ubuntu, `netcdf` on Arch/Homebrew)
 - **Python 3.10+ development headers** (only for the `mesh_io` Python module)
 - **Vulkan SDK** (headers, loader, and `glslc`; only for `mesh_viewer`)
 
-All other dependencies (zlib, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built automatically from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
+All other dependencies (zlib, HDF5, netCDF-c, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built statically from source from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
 
-### With `nobcpp` (recommended)
+### With `nobcpp`
 
 [nobcpp](https://github.com/FelixKimmerle/nobcpp) is a single-header C++ build tool: the build graph lives in [`nobcpp.cpp`](nobcpp.cpp) and rebuilds itself automatically whenever it changes.
 
 ```sh
+# Linux / macOS
 c++ -std=c++20 -o nobcpp nobcpp.cpp    # once; afterwards ./nobcpp keeps itself up to date
 ./nobcpp                               # debug build of all targets
 ./nobcpp release                       # release build of all targets
@@ -130,7 +130,14 @@ c++ -std=c++20 -o nobcpp nobcpp.cpp    # once; afterwards ./nobcpp keeps itself 
 ./nobcpp help                          # all commands and options
 ```
 
-Outputs are placed in `build/nob/<profile>/` (executables, Python extension `mesh_io.cpython-*.so`, and compiled SPIR-V shaders), and `compile_commands.json` is written to the repository root on every build.
+On **Windows** (from a Developer Command Prompt / PowerShell with `clang-cl` or `cl`, `cmake`, `git`, and `%VULKAN_SDK%` for `mesh_viewer`):
+
+```bat
+clang-cl /std:c++20 /EHsc nobcpp.cpp /Fenobcpp.exe
+.\nobcpp.exe release
+```
+
+Outputs are placed in `build/nob/<profile>/` (executables, Python extension `mesh_io.cpython-*.so` / `mesh_io.cp*-win_amd64.pyd`, and compiled SPIR-V shaders), and `compile_commands.json` is written to the repository root on every build.
 
 To build **`mesh_io` standalone** (without `mesh_proc`, `mesh_viewer`, or Vulkan):
 
@@ -141,15 +148,25 @@ c++ -std=c++20 -o nobcpp nobcpp.cpp
 ./nobcpp release run mesh_io_test
 ```
 
-### With CMake
+### Cross-compiling for Windows from Linux (`clang-cl` + `xwin` + `wine`)
+
+On Linux you can cross-compile native Windows x86_64 `.exe` binaries and the Windows Python `.pyd` extension directly from `nobcpp.cpp` using `clang-cl`, `lld-link`, and an [xwin](https://github.com/Jake-Shadle/xwin) MSVC/Windows SDK sysroot:
 
 ```sh
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-./build/mesh_viewer/mesh_viewer res/heart_coarse.vtu
+# Once: fetch MSVC CRT + Windows SDK into ~/.cache/xwin
+xwin --accept-license --arch x86_64 splat --use-winsysroot-style --output ~/.cache/xwin
+
+# Cross-compile into build/nob/release-win/ (pass --xwin=/path if stored elsewhere;
+# if a Windows CPython root exists at build/nob/_xwin/python or --win-python=/path,
+# mesh_io.cp3XX-win_amd64.pyd is also built automatically)
+./nobcpp release --win build mesh_common_test mesh_io_test mesh_proc_test mesh_io mesh_viewer
+
+# Run C++ tests, Python extension tests, or the Vulkan viewer under Wine
+wine build/nob/release-win/mesh_io_test.exe
+wine build/nob/release-win/mesh_viewer.exe res/heart_wave.exo --color wave --filter Glyphs
 ```
 
-On Windows, the presets in [`CMakePresets.json`](CMakePresets.json) can be used (`cmake --preset windows-default`).
+(`zlib`, `HDF5`, `netCDF-c`, `SEACAS` (full Exodus II + NetCDF-4 compression), `SDL3`, `ImGui`, `ImPlot`, `nanobind`, `mesh_common`, `mesh_io`, `mesh_proc`, and `mesh_viewer` all cross-compile statically with `/MT`, leaving only `vulkan-1.dll` / `python3XX.dll` and built-in Windows OS DLLs as runtime imports.)
 
 ## Tests
 
