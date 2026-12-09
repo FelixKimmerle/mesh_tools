@@ -1,0 +1,315 @@
+#include "operators.hpp"
+
+#include <mesh_bem/assembly/basis.hpp>
+#include <mesh_bem/quadrature/rules.hpp>
+
+#include <cmath>
+
+namespace mesh_tools::bem
+{
+
+namespace
+{
+void check_same_mesh(const Space& a, const Space& b, const char* what)
+{
+    MESH_BEM_CHECK(a.mesh == b.mesh, std::string(what) + ": the spaces live on different meshes");
+}
+
+// P1 dof of each mesh node (-1: none)
+std::vector<int> p1_of_node(const Space& p1)
+{
+    MESH_BEM_CHECK(p1.kind == SpaceKind::P1, "expected a P1 space");
+    std::vector<int> out(p1.mesh->num_nodes(), -1);
+    for (int i = 0; i < p1.ndofs; ++i)
+    {
+        out[p1.parent_id[i]] = i;
+    }
+    return out;
+}
+
+// Calls `f(cell, point geometry, weight)` for the quadrature points of every cell of `s`
+// (triangles: degree 6, quads: 4 x 4 Gauss); `f` sees the slot too.
+template <class F> void for_quadrature_points(const Space& s, F&& f)
+{
+    const Mesh& m = *s.mesh;
+    const auto& tri = quad::triangle(6);
+    const auto& sq = quad::square(4);
+    for (size_t slot = 0; slot < s.cells.size(); ++slot)
+    {
+        const int c = s.cells[slot];
+        if (m.types[c] == CellType::Tri3)
+        {
+            const auto g = cell_geo<Tri3>(m, c);
+            for (size_t q = 0; q < tri.size(); ++q)
+            {
+                f(int(slot), tri.x[q], g.eval(tri.x[q]), tri.w[q], CellType::Tri3);
+            }
+        }
+        else
+        {
+            MESH_BEM_CHECK(m.types[c] == CellType::Quad4, "surface cells must be triangles or quads");
+            const auto g = cell_geo<Quad4>(m, c);
+            for (size_t q = 0; q < sq.size(); ++q)
+            {
+                f(int(slot), sq.x[q], g.eval(sq.x[q]), sq.w[q], CellType::Quad4);
+            }
+        }
+    }
+}
+} // namespace
+
+EvaluatorPtr<cplx> galerkin_operator(OperatorKind op, SpacePtr test, SpacePtr trial, cplx k, const QuadOptions& quad)
+{
+    OperatorSpec spec;
+    spec.op = op;
+    spec.k = k;
+    spec.kernel = (k == cplx(0) && op != OperatorKind::MaxwellEFIE && op != OperatorKind::MaxwellMFIE)
+                      ? KernelKind::Laplace
+                      : KernelKind::Helmholtz;
+    spec.quad = quad;
+    return make_complex_operator(spec, std::move(test), std::move(trial));
+}
+
+Matrix<cplx> assemble_dense(OperatorKind op, SpacePtr test, SpacePtr trial, cplx k, const QuadOptions& quad)
+{
+    return galerkin_operator(op, std::move(test), std::move(trial), k, quad)->dense();
+}
+
+std::shared_ptr<HMatrix<cplx>> assemble_hmatrix(OperatorKind op, SpacePtr test, SpacePtr trial, cplx k,
+                                                const HMatrixOptions& h, const QuadOptions& quad)
+{
+    return std::make_shared<HMatrix<cplx>>(galerkin_operator(op, std::move(test), std::move(trial), k, quad), h);
+}
+
+Triplets mass(const Space& test, const Space& trial, bool twisted)
+{
+    check_same_mesh(test, trial, "mass");
+    return mass_matrix(test, trial, twisted);
+}
+
+Triplets gradient_matrix(const Space& p1, const Space& rwg)
+{
+    check_same_mesh(p1, rwg, "gradient_matrix");
+    MESH_BEM_CHECK(rwg.kind == SpaceKind::RWG, "gradient_matrix: second space must be RWG");
+    const auto node = p1_of_node(p1);
+    Triplets t;
+    t.rows = rwg.ndofs;
+    t.cols = p1.ndofs;
+    for (int i = 0; i < rwg.ndofs; ++i)
+    {
+        const auto& ed = rwg.topo->edges[rwg.parent_id[i]];
+        MESH_BEM_CHECK(node[ed[0]] >= 0 && node[ed[1]] >= 0, "gradient_matrix: edge node without a P1 dof");
+        t.r.push_back(i), t.c.push_back(node[ed[1]]), t.v.push_back(1.0);
+        t.r.push_back(i), t.c.push_back(node[ed[0]]), t.v.push_back(-1.0);
+    }
+    return t;
+}
+
+Triplets divergence_matrix(const Space& rwg, const Space& p0)
+{
+    check_same_mesh(rwg, p0, "divergence_matrix");
+    MESH_BEM_CHECK(rwg.kind == SpaceKind::RWG && p0.kind == SpaceKind::P0, "divergence_matrix: expects RWG and P0");
+    const Mesh& m = *rwg.mesh;
+    Triplets t;
+    t.rows = p0.ndofs;
+    t.cols = rwg.ndofs;
+    for (size_t s = 0; s < rwg.cells.size(); ++s)
+    {
+        const int cell = rwg.cells[s];
+        const int slot0 = p0.slot_of_cell[cell];
+        MESH_BEM_CHECK(slot0 >= 0, "divergence_matrix: RWG cell outside the P0 space");
+        const double area = cell_measure(m, cell);
+        for (int j = 0; j < rwg.nlocal(int(s)); ++j)
+        {
+            if (rwg.dofs[s][j] >= 0)
+            {
+                t.r.push_back(p0.dofs[slot0][0]), t.c.push_back(rwg.dofs[s][j]);
+                t.v.push_back(rwg.signs[s][j] / area);
+            }
+        }
+    }
+    return t;
+}
+
+// curl_G phi_i = n x grad_G phi_i = (p_{i+2} - p_{i+1}) / (2 |T|) on a flat triangle
+std::array<Triplets, 3> surface_curl_matrices(const Space& p1, const Space& p0)
+{
+    check_same_mesh(p1, p0, "surface_curl_matrices");
+    const auto node = p1_of_node(p1);
+    const Mesh& m = *p0.mesh;
+    std::array<Triplets, 3> C;
+    for (auto& t : C)
+    {
+        t.rows = p0.ndofs;
+        t.cols = p1.ndofs;
+    }
+    for (size_t slot = 0; slot < p0.cells.size(); ++slot)
+    {
+        const int cell = p0.cells[slot];
+        MESH_BEM_CHECK(m.types[cell] == CellType::Tri3, "surface_curl_matrices: triangles only");
+        const auto& v = m.cells[cell];
+        const Vec3 p[3] = {m.nodes[v[0]], m.nodes[v[1]], m.nodes[v[2]]};
+        const double twice_area = norm(cross(p[1] - p[0], p[2] - p[0]));
+        for (int i = 0; i < 3; ++i)
+        {
+            const Vec3 opposite_edge = p[(i + 2) % 3] - p[(i + 1) % 3];
+            for (int d = 0; d < 3; ++d)
+            {
+                C[d].r.push_back(p0.dofs[slot][0]);
+                C[d].c.push_back(node[v[i]]);
+                C[d].v.push_back(opposite_edge[d] / twice_area);
+            }
+        }
+    }
+    return C;
+}
+
+std::vector<double> basis_integrals(const Space& s)
+{
+    MESH_BEM_CHECK(!s.is_vector(), "basis_integrals: scalar spaces only");
+    std::vector<double> out(s.ndofs, 0.0);
+    for_quadrature_points(s, [&](int slot, const Vec2& xi, const PointGeo& p, double w, CellType type) {
+        const LocalBasis lb = local_basis(s, slot);
+        BasisAt b;
+        if (type == CellType::Tri3)
+        {
+            eval_basis<Tri3>(lb, xi, p, b);
+        }
+        else
+        {
+            eval_basis<Quad4>(lb, xi, p, b);
+        }
+        for (int j = 0; j < lb.n; ++j)
+        {
+            if (lb.dof[j] >= 0)
+            {
+                out[lb.dof[j]] += w * p.J * b.val[j];
+            }
+        }
+    });
+    return out;
+}
+
+BatchFieldFn batch(FieldFn f)
+{
+    return [f = std::move(f)](std::span<const Vec3> x, std::span<CVec3> values) {
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            values[i] = f(x[i]);
+        }
+    };
+}
+
+std::vector<cplx> edge_circulations(const Space& rwg, const BatchFieldFn& F, int order)
+{
+    MESH_BEM_CHECK(rwg.kind == SpaceKind::RWG, "edge_circulations: RWG space expected");
+    const Mesh& m = *rwg.mesh;
+    const auto& g1 = quad::gauss_legendre(order);
+    const size_t nq = g1.size();
+    std::vector<Vec3> x(size_t(rwg.ndofs) * nq);
+    for (int i = 0; i < rwg.ndofs; ++i)
+    {
+        const auto& ed = rwg.topo->edges[rwg.parent_id[i]];
+        const Vec3 a = m.nodes[ed[0]], b = m.nodes[ed[1]];
+        for (size_t k = 0; k < nq; ++k)
+        {
+            x[i * nq + k] = a + g1.x[k] * (b - a);
+        }
+    }
+    std::vector<CVec3> v(x.size());
+    F(x, v);
+    std::vector<cplx> out(rwg.ndofs, 0.0);
+    for (int i = 0; i < rwg.ndofs; ++i)
+    {
+        const auto& ed = rwg.topo->edges[rwg.parent_id[i]];
+        const Vec3 t = m.nodes[ed[1]] - m.nodes[ed[0]];
+        for (size_t k = 0; k < nq; ++k)
+        {
+            const CVec3& H = v[i * nq + k];
+            out[i] += g1.w[k] * (H[0] * t[0] + H[1] * t[1] + H[2] * t[2]);
+        }
+    }
+    return out;
+}
+
+namespace
+{
+// all quadrature points of a space, evaluated in one batch; then `use` per point
+template <class Use> void with_field_at_quadrature_points(const Space& s, const BatchFieldFn& F, Use&& use)
+{
+    std::vector<Vec3> x;
+    for_quadrature_points(s, [&](int, const Vec2&, const PointGeo& p, double, CellType) { x.push_back(p.x); });
+    std::vector<CVec3> v(x.size());
+    F(x, v);
+    size_t k = 0;
+    for_quadrature_points(s, [&](int slot, const Vec2& xi, const PointGeo& p, double w, CellType type) {
+        use(slot, xi, p, w, type, v[k++]);
+    });
+}
+} // namespace
+
+std::vector<cplx> normal_components(const Space& p0, const BatchFieldFn& F)
+{
+    MESH_BEM_CHECK(p0.kind == SpaceKind::P0, "normal_components: P0 space expected");
+    std::vector<cplx> flux(p0.ndofs, 0.0);
+    std::vector<double> area(p0.ndofs, 0.0);
+    with_field_at_quadrature_points(p0, F, [&](int slot, const Vec2&, const PointGeo& p, double w, CellType, const CVec3& H) {
+        const int d = p0.dofs[slot][0];
+        flux[d] += w * p.J * (H[0] * p.n[0] + H[1] * p.n[1] + H[2] * p.n[2]);
+        area[d] += w * p.J;
+    });
+    for (int i = 0; i < p0.ndofs; ++i)
+    {
+        flux[i] /= area[i];
+    }
+    return flux;
+}
+
+std::vector<cplx> tangential_load(const Space& rwg, const BatchFieldFn& F)
+{
+    MESH_BEM_CHECK(rwg.kind == SpaceKind::RWG, "tangential_load: RWG space expected");
+    std::vector<cplx> out(rwg.ndofs, 0.0);
+    with_field_at_quadrature_points(rwg, F, [&](int slot, const Vec2& xi, const PointGeo& p, double w, CellType type,
+                                                const CVec3& H) {
+        const LocalBasis lb = local_basis(rwg, slot);
+        BasisAt b;
+        if (type == CellType::Tri3)
+        {
+            eval_basis<Tri3>(lb, xi, p, b);
+        }
+        else
+        {
+            eval_basis<Quad4>(lb, xi, p, b);
+        }
+        for (int j = 0; j < lb.n; ++j)
+        {
+            if (lb.dof[j] >= 0)
+            {
+                out[lb.dof[j]] += w * p.J * (H[0] * b.vec[j][0] + H[1] * b.vec[j][1] + H[2] * b.vec[j][2]);
+            }
+        }
+    });
+    return out;
+}
+
+std::vector<std::vector<double>> handle_fields(const Space& rwg, SurfaceCohomology* coh_out)
+{
+    MESH_BEM_CHECK(rwg.kind == SpaceKind::RWG, "handle_fields: RWG space expected");
+    MESH_BEM_CHECK(rwg.topo->boundary_edges.empty(), "handle_fields: the surface must be closed");
+    SurfaceCohomology coh = surface_cohomology(*rwg.mesh, *rwg.topo);
+    std::vector<std::vector<double>> Z(coh.genus, std::vector<double>(rwg.ndofs));
+    for (int a = 0; a < coh.genus; ++a)
+    {
+        for (int i = 0; i < rwg.ndofs; ++i)
+        {
+            Z[a][i] = coh.current_fields[a].value[rwg.parent_id[i]];
+        }
+    }
+    if (coh_out)
+    {
+        *coh_out = std::move(coh);
+    }
+    return Z;
+}
+
+} // namespace mesh_tools::bem

@@ -169,6 +169,17 @@ print(mesh_bem.run("eddy2d", mesh="tube.vtu", frequency=50, conductor=["domain=1
 print(mesh_bem.profile_report())
 ```
 
+Operator-level API (your own formulation from the library's pieces; C++:
+`src/mesh_bem/api/operators.hpp`, Eigen views in `api/eigen.hpp`):
+
+```python
+surf = mesh_bem.Surface(mesh); P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()
+E = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k)          # dense NumPy
+Vh = mesh_bem.assemble_hmatrix("V", P0, P0).as_linear_operator()
+T, D = mesh_bem.gradient_matrix(P1, RWG), mesh_bem.divergence_matrix(RWG, P0)  # scipy.sparse
+hs = mesh_bem.edge_circulations(RWG, lambda x: H(x)); Z = mesh_bem.handle_fields(RWG)["fields"]
+```
+
 ### MCP server
 
 `python3 -m mesh_bem.mcp_server` (stdio) exposes `mesh_info`, `generate_mesh`, `solve_eddy2d`,
@@ -189,6 +200,7 @@ into the current directory).
 | 6 | proximity effect, bus bars | power electronics | 2D eddy currents, current density maps |
 | 7 | induction heating of a sphere | induction heating, NDT | 3D eddy currents, coil source |
 | 8 | Thomson jumping ring | shorted turns, Lenz's law | 3D eddy currents with cohomology |
+| 9 | operator API | capacitance, de Rham sequence | matrices out (Eigen), own formulation |
 
 `mesh_bem/examples/python/plot_eddy_currents.py` solves a 2D proximity-effect problem (two wires, ±1 A,
 10 kHz) and a copper ring under a coil (3D, with cohomology) from Python and renders current

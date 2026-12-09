@@ -385,14 +385,40 @@ print(mesh_proc.surface_topology(from_gmsh).consistently_oriented)
 Check the orientation (`consistently_oriented`, the viewer's *Tint back faces*) before solving:
 it is the most common input error. On the command line the same is `--region-field gmsh:physical`.
 
-### Operators and H-matrices directly
+### Operators and H-matrices directly: write your own formulation
+
+The solvers are built from pieces you can use yourself: Galerkin matrices of the boundary
+integral operators (dense NumPy, or H-matrices as SciPy `LinearOperator`s), the sparse matrices
+that couple the spaces (SciPy), the data of a field on the surface, and the cohomology of
+surfaces with handles. Custom boundary element formulations can be built as block systems of these operators.
 
 ```python
-s = mesh_proc.generate.icosphere(1.0, 3)
-V = mesh_bem.assemble("V", s, "P0", "P0")                 # dense single layer, NumPy
-H = mesh_bem.HMatrix("V", s, eps=1e-6)                    # compressed
-print(V.shape, H.compression)
+import numpy as np, mesh_bem, mesh_proc
+surf = mesh_bem.Surface(mesh_proc.generate.icosphere(0.05, 3))   # any surface mesh
+P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()    # spaces (P0 / RWG also on a subset: cells=[...])
+
+V  = mesh_bem.assemble("V", P0, P0)               # Laplace single layer (k = 0), complex NumPy
+K  = mesh_bem.assemble("K", P0, P1)               # double layer, test P0 x trial P1
+k  = mesh_bem.wavenumber_from_k2(-1j * 2*np.pi*2000 * 4e-7*np.pi * 1e6)   # conductor: k^2 = -i w mu sigma
+E  = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k)                     # Maxwell single layer
+Vh = mesh_bem.assemble_hmatrix("V", P0, P0, eps=1e-6).as_linear_operator()  # compressed
+
+T  = mesh_bem.gradient_matrix(P1, RWG)            # scipy.sparse: grad P1 -> edge circulations
+D  = mesh_bem.divergence_matrix(RWG, P0)          # div RWG -> P0  (D @ T == 0)
+M  = mesh_bem.mass(RWG, RWG, twisted=True)        # <f_i, f_j x n>
+m  = mesh_bem.basis_integrals(P1)                 # <phi_i, 1>, for mean-value constraints
+
+H  = lambda x: np.tile([0, 0, 1.0], (len(x), 1))  # a field: (n, 3) points -> (n, 3) values
+hs = mesh_bem.edge_circulations(RWG, H)           # tangential data per edge
+qs = mesh_bem.normal_components(P0, H)            # H . n per cell
+c  = mesh_bem.handle_fields(surf.RWG())           # genus, handle fields Z_a, classified loops
 ```
+
+Operator names, kernels and how they map to the notation of the papers:
+`mesh_bem/src/mesh_bem/api/operators.hpp`. `mesh_bem/src/python/tests/test_operators.py`
+rebuilds the library's own E-psi eddy current solver from these pieces in about 20 lines and
+checks that it gives the same solution; C++: example 9 (`mesh_bem_example_09_operator_api`,
+results as Eigen matrices through `mesh_bem/api/eigen.hpp`).
 
 ### GPU
 

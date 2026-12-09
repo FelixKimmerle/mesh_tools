@@ -39,6 +39,8 @@
 namespace nb = nanobind;
 using namespace mesh_tools::bem;
 
+void bind_operators(nb::module_& m); // operators.cpp: the operator-level API
+
 namespace
 {
 
@@ -552,6 +554,9 @@ NB_MODULE(_core, m)
             return to_numpy(y, {y.size()});
         });
 
+    // ------------------------------------------- operator-level API (operators.cpp)
+    bind_operators(m);
+
     // --------------------------------------------------------------- solvers
     nb::class_<Eddy2DSolution>(m, "Eddy2DSolution", "a solved 2D eddy current problem")
         .def("__getitem__",
@@ -611,6 +616,22 @@ NB_MODULE(_core, m)
                  return nb::object(summary[key.c_str()]);
              })
         .def_prop_ro("summary", &summary3d)
+        .def_prop_ro(
+            "coefficients",
+            [](const Eddy3DSolution& s) {
+                const auto& r = s.result;
+                nb::dict d;
+                d["e"] = to_numpy(r.e, {r.e.size()});
+                d["psi"] = to_numpy(r.psi, {r.psi.size()});
+                d["q"] = to_numpy(r.q, {r.q.size()});
+                d["h"] = to_numpy(r.h, {r.h.size()});
+                d["hs"] = to_numpy(r.hs, {r.hs.size()});
+                d["loop_currents"] = to_numpy(r.loop_currents, {r.loop_currents.size()});
+                return d;
+            },
+            nb::rv_policy::move,
+            "the discrete solution: e (n x E, RWG per conductor, concatenated), psi (P1), q = dn psi "
+            "(P0), h / hs (tangential H / source H as edge circulations)")
         .def(
             "fields",
             [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {

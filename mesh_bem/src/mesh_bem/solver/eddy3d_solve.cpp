@@ -13,6 +13,7 @@
 //   6. derived_quantities  dn psi, tangential H, losses;  output_fields  fields for the VTU
 #include "eddy3d.hpp"
 
+#include <mesh_bem/api/operators.hpp>
 #include <mesh_bem/assembly/basis.hpp>
 #include <mesh_bem/assembly/potential.hpp>
 #include <mesh_bem/core/profile.hpp>
@@ -45,12 +46,6 @@ OpPtr<cplx> assemble_op(EvaluatorPtr<cplx> e, const SolverOptions& opt)
     return dense_operator<cplx>(std::make_shared<Matrix<cplx>>(e->dense()));
 }
 
-OpPtr<cplx> sparse_op(int m, int n, const std::vector<int>& r, const std::vector<int>& c, const std::vector<cplx>& v)
-{
-    return sparse_operator<cplx>(
-        std::make_shared<SparseMatrix<cplx>>(SparseMatrix<cplx>::from_triplets(m, n, r, c, v)));
-}
-
 OpPtr<cplx> sparse_op(const Triplets& t, bool transpose = false)
 {
     std::vector<cplx> v(t.v.begin(), t.v.end());
@@ -58,41 +53,16 @@ OpPtr<cplx> sparse_op(const Triplets& t, bool transpose = false)
     return sparse_operator<cplx>(A, transpose);
 }
 
-// Surface curls of the P1 hat functions on a flat triangle with corners p_0, p_1, p_2:
-//     curl_G phi_i = n x grad_G phi_i = (p_{i+2} - p_{i+1}) / (2 |T|)
-// (constant on the cell; the sum over i vanishes, as the curl of a constant must).
-// C_d (cells x nodes) holds the component d, weighted with nothing: V0 integrates
-// indicator functions, so <curl phi_i, V curl phi_j> = sum_d (C_d^T V0 C_d)_ij.
-OpPtr<cplx> laplace_hypersingular_from_single_layer(const Mesh& m, const Space& p0, const std::vector<int>& p1_of_node,
-                                                    OpPtr<cplx> V0)
+// W = sum_d C_d^T V0 C_d with C_d the components of the cell-constant surface curls of the
+// P1 hat functions (surface_curl_matrices): V0 integrates indicator functions, so
+// <curl phi_i, V curl phi_j> = sum_d (C_d^T V0 C_d)_ij.
+OpPtr<cplx> laplace_hypersingular_from_single_layer(const Space& p1, const Space& p0, OpPtr<cplx> V0)
 {
-    const int num_nodes_p1 = *std::max_element(p1_of_node.begin(), p1_of_node.end()) + 1;
-    std::vector<std::shared_ptr<SparseMatrix<cplx>>> curl(3);
-    for (int d = 0; d < 3; ++d)
-    {
-        std::vector<int> rows, cols;
-        std::vector<cplx> values;
-        for (int slot = 0; slot < int(p0.cells.size()); ++slot)
-        {
-            const auto& v = m.cells[p0.cells[slot]];
-            const Vec3 p[3] = {m.nodes[v[0]], m.nodes[v[1]], m.nodes[v[2]]};
-            const double twice_area = norm(cross(p[1] - p[0], p[2] - p[0]));
-            for (int i = 0; i < 3; ++i)
-            {
-                const Vec3 opposite_edge = p[(i + 2) % 3] - p[(i + 1) % 3];
-                rows.push_back(p0.dofs[slot][0]);
-                cols.push_back(p1_of_node[v[i]]);
-                values.push_back(opposite_edge[d] / twice_area);
-            }
-        }
-        curl[d] = std::make_shared<SparseMatrix<cplx>>(
-            SparseMatrix<cplx>::from_triplets(p0.ndofs, num_nodes_p1, rows, cols, values));
-    }
+    const auto C = surface_curl_matrices(p1, p0);
     std::vector<std::pair<cplx, OpPtr<cplx>>> terms;
     for (int d = 0; d < 3; ++d)
     {
-        const OpPtr<cplx> C = sparse_operator<cplx>(curl[d]), CT = sparse_operator<cplx>(curl[d], /*transpose=*/true);
-        terms.push_back({1.0, product<cplx>(CT, product<cplx>(V0, C))});
+        terms.push_back({1.0, product<cplx>(sparse_op(C[d], /*transpose=*/true), product<cplx>(V0, sparse_op(C[d])))});
     }
     return sum<cplx>(terms);
 }
@@ -219,56 +189,15 @@ void setup_surfaces(System& S, const Mesh& in)
 // 2. source data: edge circulations h_s (per RWG dof) and normal component q_s (P0)
 void source_data(System& S)
 {
-    const auto& cfg = S.cfg;
     const auto& r = S.r;
-    const Mesh& m = S.mesh();
-    const auto& g1 = quad::gauss_legendre(4);
+    const BatchFieldFn H = batch(S.cfg.source);
     S.hs.assign(S.ne, 0.0);
     for (size_t c = 0; c < S.ncond; ++c)
     {
-        for (int i = 0; i < r.rwg[c]->ndofs; ++i)
-        {
-            const auto& ed = S.topo->edges[r.rwg[c]->parent_id[i]];
-            const Vec3 a = m.nodes[ed[0]], b = m.nodes[ed[1]];
-            cplx s = 0;
-            for (size_t k = 0; k < g1.size(); ++k)
-            {
-                const CVec3 H = cfg.source(a + g1.x[k] * (b - a));
-                s += g1.w[k] * (H[0] * (b[0] - a[0]) + H[1] * (b[1] - a[1]) + H[2] * (b[2] - a[2]));
-            }
-            S.hs[r.rwg_offset[c] + i] = s;
-        }
+        const auto h = edge_circulations(*r.rwg[c], H);
+        std::copy(h.begin(), h.end(), S.hs.begin() + r.rwg_offset[c]);
     }
-    S.qs.assign(S.nc, 0.0);
-    const auto& tri = quad::triangle(6);
-    const auto& sq = quad::square(4);
-    for (size_t c = 0; c < m.num_cells(); ++c)
-    {
-        cplx s = 0;
-        double area = 0;
-        auto add = [&](const PointGeo& p, double wq) {
-            const CVec3 H = cfg.source(p.x);
-            s += wq * p.J * (H[0] * p.n[0] + H[1] * p.n[1] + H[2] * p.n[2]);
-            area += wq * p.J;
-        };
-        if (m.types[c] == CellType::Tri3)
-        {
-            const auto g = cell_geo<Tri3>(m, c);
-            for (size_t k = 0; k < tri.size(); ++k)
-            {
-                add(g.eval(tri.x[k]), tri.w[k]);
-            }
-        }
-        else
-        {
-            const auto g = cell_geo<Quad4>(m, c);
-            for (size_t k = 0; k < sq.size(); ++k)
-            {
-                add(g.eval(sq.x[k]), sq.w[k]);
-            }
-        }
-        S.qs[c] = s / area; // cell mean (P0 coefficient of the L2 projection)
-    }
+    S.qs = normal_components(*r.p0, H); // cell means (P0 coefficients of the L2 projection)
 }
 
 // 3. topology: handles of the conductors (cohomology of the surfaces) and their current
@@ -379,7 +308,7 @@ void assemble_laplace(System& S)
     {
         ls.op = OperatorKind::SingleLayer;
         auto V0 = assemble_op(make_complex_operator(ls, r.p0, r.p0), cfg.solver);
-        W = laplace_hypersingular_from_single_layer(m, *r.p0, S.p1_of_node, V0);
+        W = laplace_hypersingular_from_single_layer(*r.p1, *r.p0, V0);
     }
     else
     {
@@ -433,7 +362,6 @@ void assemble_conductor(System& S, size_t c)
 {
     const auto& cfg = S.cfg;
     auto& r = S.r;
-    const Mesh& m = S.mesh();
     const double w = S.w;
     const auto& cd = cfg.conductors[c];
     const double mu = mu0 * cd.mu_r;
@@ -441,15 +369,7 @@ void assemble_conductor(System& S, size_t c)
     const auto& R = r.rwg[c];
     const int n = R->ndofs, off = r.rwg_offset[c];
     // D0: P1 -> RWG edges (n0 < n1): +1 at n1, -1 at n0
-    std::vector<int> dr, dc;
-    std::vector<cplx> dv;
-    for (int i = 0; i < n; ++i)
-    {
-        const auto& ed = S.topo->edges[R->parent_id[i]];
-        dr.push_back(i), dc.push_back(S.p1_of_node[ed[1]]), dv.push_back(1.0);
-        dr.push_back(i), dc.push_back(S.p1_of_node[ed[0]]), dv.push_back(-1.0);
-    }
-    auto D0 = sparse_op(n, S.nv, dr, dc, dv);
+    auto D0 = sparse_op(gradient_matrix(*r.p1, *R));
     auto Tw = sparse_op(mass_matrix(*R, *R, /*twisted=*/true));
     std::vector<cplx> hsc(S.hs.begin() + off, S.hs.begin() + off + n), tmp(n);
     if (cd.impedance_bc)
@@ -509,21 +429,7 @@ void assemble_conductor(System& S, size_t c)
         }
     }
     // Dv: RWG -> P0, surface divergence (sign / area per cell)
-    std::vector<int> vr, vc;
-    std::vector<cplx> vv;
-    for (size_t s = 0; s < R->cells.size(); ++s)
-    {
-        const int cell = R->cells[s];
-        const double area = cell_measure(m, cell);
-        for (int j = 0; j < R->nlocal(int(s)); ++j)
-        {
-            if (R->dofs[s][j] >= 0)
-            {
-                vr.push_back(cell), vc.push_back(R->dofs[s][j]), vv.push_back(R->signs[s][j] / area);
-            }
-        }
-    }
-    auto Dv = sparse_op(S.nc, n, vr, vc, vv);
+    auto Dv = sparse_op(divergence_matrix(*R, *r.p0));
     S.blocks[S.ncond][c] = sum<cplx>({{cplx(0, 1.0 / (w * mu0)), product<cplx>(S.B, Dv)}});
     if (cfg.solver.verbose)
     {

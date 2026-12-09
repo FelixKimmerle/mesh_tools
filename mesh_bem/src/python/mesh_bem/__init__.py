@@ -37,3 +37,51 @@ def run(command, **options):
         else:
             opts[key] = [str(v)]
     return json.loads(core.run_command(command, opts))
+
+
+# --------------------------------------------------------------------------------------------
+# Operator-level API: build a formulation from the pieces (see mesh_bem/api/operators.hpp).
+#
+#     surf = mesh_bem.Surface(mesh)
+#     P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()
+#     V = mesh_bem.assemble("V", P0, P0)                        # dense NumPy
+#     Vh = mesh_bem.assemble_hmatrix("V", P0, P0).as_linear_operator()   # scipy LinearOperator
+#     D = mesh_bem.divergence_matrix(RWG, P0)                   # scipy.sparse (csr)
+# --------------------------------------------------------------------------------------------
+
+def _to_scipy(t):
+    import scipy.sparse as sp
+    data, rows, cols, shape = t
+    return sp.coo_matrix((data, (rows, cols)), shape=shape).tocsr()
+
+
+def mass(test, trial, twisted=False):
+    """<phi_i, psi_j> as scipy.sparse (test x trial); RWG x RWG `twisted`: <phi_i, psi_j x n>."""
+    return _to_scipy(core._mass(test, trial, twisted))
+
+
+def gradient_matrix(p1, rwg):
+    """Surface gradient P1 -> edge circulations (RWG dofs x P1 dofs): psi(n1) - psi(n0)."""
+    return _to_scipy(core._gradient_matrix(p1, rwg))
+
+
+def divergence_matrix(rwg, p0):
+    """Surface divergence RWG -> P0 (P0 dofs x RWG dofs)."""
+    return _to_scipy(core._divergence_matrix(rwg, p0))
+
+
+def surface_curl_matrices(p1, p0):
+    """(C_0, C_1, C_2): components of the surface curls of the P1 functions per cell (triangles);
+    the Laplace hypersingular operator is sum_d C_d.T @ V_P0 @ C_d."""
+    return tuple(_to_scipy(t) for t in core._surface_curl_matrices(p1, p0))
+
+
+def _hmatrix_as_linear_operator(self):
+    """This H-matrix as a scipy.sparse.linalg.LinearOperator (matvec only)."""
+    import numpy as np
+    from scipy.sparse.linalg import LinearOperator
+    return LinearOperator(self.shape, matvec=lambda x: self.matvec(np.ascontiguousarray(x, dtype=complex).ravel()),
+                          dtype=complex)
+
+
+core.HMatrix.as_linear_operator = _hmatrix_as_linear_operator
