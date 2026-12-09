@@ -13,8 +13,9 @@
 #include "mesh_common/mesh_common_build.hpp"
 #include "mesh_io/mesh_io_build.hpp"
 #include "mesh_proc/mesh_proc_build.hpp"
-// after mesh_io / mesh_proc: uses their target structs
+// after mesh_io / mesh_proc: use their target structs
 #include "mesh_bem/mesh_bem_build.hpp"
+#include "mesh_viewer/mesh_viewer_build.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -238,7 +239,8 @@ int main(int argc, char** argv)
 {
     nob::rebuild_self(__FILE__, argc, argv,
                       {"nobcpp.hpp", "mesh_common/mesh_common_build.hpp", "mesh_io/mesh_io_build.hpp",
-                       "mesh_proc/mesh_proc_build.hpp", "mesh_bem/mesh_bem_build.hpp"});
+                       "mesh_proc/mesh_proc_build.hpp", "mesh_bem/mesh_bem_build.hpp",
+                       "mesh_viewer/mesh_viewer_build.hpp"});
 
     nob::Build b(argc, argv);
     b.build_dir = "build/nob";
@@ -288,106 +290,18 @@ int main(int argc, char** argv)
                                                      .with_python = !cross_win || has_win_py,
                                                      .python_prefix = has_win_py ? win_py_dir : std::string{},
                                                      .cmake_options = extra_cmake_opts});
-    auto io = io_targets.core;
-    auto zlib = io_targets.zlib;
 
     // ---------------------------------------------------------------- mesh_proc
     auto proc_targets = mesh_tools_build::add_mesh_proc(b.scope("mesh_proc"), io_targets);
-    auto proc = proc_targets.core;
 
     // ---------------------------------------------------------------- mesh_bem
     mesh_tools_build::add_mesh_bem(b.scope("mesh_bem"), io_targets, proc_targets);
 
     // ---------------------------------------------------------------- mesh_viewer
-    // SDL3 and ImGui are always optimized, also in debug builds.
-    std::vector<std::string> sdl_opts = {"SDL_SHARED=OFF", "SDL_STATIC=ON", "SDL_AUDIO=OFF", "SDL_PIPEWIRE=OFF",
-                                         "SDL_TEST_LIBRARY=OFF"};
-    sdl_opts.insert(sdl_opts.end(), extra_cmake_opts.begin(), extra_cmake_opts.end());
-    auto sdl = b.cmake(b.fetch("SDL3", {.git = "https://github.com/libsdl-org/SDL", .ref = "release-3.2.0"}),
-                       {.targets = {"SDL3::SDL3-static"}, .options = std::move(sdl_opts), .build_type = "Release"});
-
-    std::shared_ptr<nob::Target> vulkan;
-    std::string glslc_exe = "glslc";
-    if (cross_win)
-    {
-        vulkan = b.header_lib("vulkan", win_env.vulkan_include, /*system=*/true);
-        if (std::filesystem::exists(win_env.vulkan_lib))
-        {
-            vulkan->add_object(win_env.vulkan_lib);
-        }
-    }
-    else if (nob::target_windows)
-    {
-        const char* sdk_env = std::getenv("VULKAN_SDK");
-        if (sdk_env && *sdk_env)
-        {
-            const std::filesystem::path sdk(sdk_env);
-            vulkan = b.header_lib("vulkan", sdk / "Include", /*system=*/true);
-            vulkan->add_object(sdk / "Lib" / "vulkan-1.lib");
-            if (std::filesystem::exists(sdk / "Bin" / "glslc.exe"))
-            {
-                glslc_exe = (sdk / "Bin" / "glslc.exe").string();
-            }
-        }
-        else
-        {
-            vulkan = b.header_lib("vulkan");
-        }
-    }
-    else
-    {
-        vulkan = b.pkg_config("vulkan");
-    }
-
-    auto imgui_src = b.fetch("imgui", {.git = "https://github.com/ocornut/imgui", .ref = "docking"});
-    auto filedialog_src =
-        b.fetch("imguifiledialog", {.git = "https://github.com/aiekick/ImGuiFileDialog", .ref = "v0.6.8"});
-    auto implot_src = b.fetch("implot", {.git = "https://github.com/epezent/implot", .ref = "master"});
-    auto imgui = b.static_lib("imgui");
-    for (const char* f : {"imgui.cpp", "imgui_demo.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp",
-                          "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_vulkan.cpp"})
-    {
-        imgui->add_source(*imgui_src / f);
-    }
-    for (const char* f : {"implot.cpp", "implot_items.cpp"})
-    {
-        imgui->add_source(*implot_src / f);
-    }
-    imgui->add_source(*filedialog_src / "ImGuiFileDialog.cpp")
-        .system_include_dir(imgui_src->dir())
-        .system_include_dir(*imgui_src / "backends")
-        .system_include_dir(filedialog_src->dir())
-        .system_include_dir(implot_src->dir())
-        .define("USE_STD_FILESYSTEM", /*public=*/true)
-        // ImPlot instantiates every plot function for 10 numeric types by default, which makes
-        // implot_items.cpp take ~2 min at -O3 (the whole clean build waits for it); the viewer
-        // plots doubles only.
-        .define("IMPLOT_CUSTOM_NUMERIC_TYPES=(float)(double)", /*public=*/true)
-        .define("NDEBUG");
-    imgui->flags.opt = nob::Opt::O3;
-    imgui->flags.warnings = nob::Warnings::Off;
-    imgui->link(sdl).link(vulkan);
-
-    // shaders are compiled straight into the output directory, next to the executable
-    auto shaders = b.custom("shaders");
-    // files included by shaders (#include "cells.glsl"): every shader depends on them
-    const auto shader_includes = nob::find_files("mesh_viewer/src", {".glsl"});
-    for (const auto& shader : nob::find_files("mesh_viewer/src", {".vert", ".frag", ".comp"}))
-    {
-        auto spv = b.output_dir() / (shader.filename().string() + ".spv");
-        std::vector<std::filesystem::path> inputs{shader};
-        inputs.insert(inputs.end(), shader_includes.begin(), shader_includes.end());
-        shaders->add_command({glslc_exe, shader.string(), "-o", spv.string()}, inputs, {spv});
-    }
-
-    auto viewer = b.executable("mesh_viewer", "mesh_viewer/src");
-    if (cross_win)
-    {
-        viewer->output_name = "mesh_viewer.exe";
-    }
-    // png.cpp (screenshots) uses zlib directly: link it explicitly instead of relying on
-    // it leaking through mesh_io_core.
-    viewer->link(common).link(proc).link(zlib).link(imgui).link(shaders);
+    mesh_tools_build::add_mesh_viewer(b.scope("mesh_viewer"), common, io_targets, proc_targets,
+                                      {.cmake_options = extra_cmake_opts,
+                                       .vulkan_include = cross_win ? win_env.vulkan_include : fs::path{},
+                                       .vulkan_lib = cross_win ? win_env.vulkan_lib : fs::path{}});
 
     return b.run();
 }

@@ -1,5 +1,8 @@
-// Sparse linear algebra through Eigen: products of sparse matrices and the near-field
-// preconditioners (incomplete LU with threshold, sparse LU).
+#pragma once
+// Sparse linear algebra through Eigen (template definitions): products of sparse matrices and
+// the near-field preconditioners (incomplete LU with threshold, sparse LU). Included only by
+// sparse_eigen_real.cpp / sparse_eigen_complex.cpp, one explicit instantiation per scalar type
+// (Eigen's SparseLU / IncompleteLUT are heavy to compile: two units build in parallel).
 #include <mesh_bem/core/profile.hpp>
 #include <mesh_bem/linalg/linear_operator.hpp>
 
@@ -167,10 +170,5 @@ template <class T> OpPtr<T> near_field_preconditioner(const LinearOperator<T>& A
     MESH_BEM_CHECK(ilu->info() == Eigen::Success, "near-field ILU failed");
     return solver_operator<T>(ilu, A.rows);
 }
-
-template SparseEntries<double> sparse_product<double>(const SparseEntries<double>&, const SparseEntries<double>&);
-template SparseEntries<cplx> sparse_product<cplx>(const SparseEntries<cplx>&, const SparseEntries<cplx>&);
-template OpPtr<double> near_field_preconditioner<double>(const LinearOperator<double>&, const std::string&, double);
-template OpPtr<cplx> near_field_preconditioner<cplx>(const LinearOperator<cplx>&, const std::string&, double);
 
 } // namespace mesh_tools::bem

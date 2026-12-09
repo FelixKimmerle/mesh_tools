@@ -68,7 +68,10 @@ template <class T> void qr(const Matrix<T>& A, Matrix<T>& Q, Matrix<T>& R)
 
 template <class T> void svd(const Matrix<T>& A, Matrix<T>& U, std::vector<double>& s, Matrix<T>& V)
 {
-    Eigen::BDCSVD<EMat<T>, Eigen::ComputeThinU | Eigen::ComputeThinV> sv(emap(A));
+    // JacobiSVD: used for the small k x k cores of the H-matrix recompression (k = ACA rank),
+    // where it is as fast as BDCSVD (which hands blocks below 16 to Jacobi anyway) and compiles
+    // in ~8 s instead of ~30 s per scalar type.
+    Eigen::JacobiSVD<EMat<T>, Eigen::ComputeThinU | Eigen::ComputeThinV> sv(emap(A));
     const int k = int(sv.singularValues().size());
     U = Matrix<T>(A.rows, k);
     V = Matrix<T>(A.cols, k);
