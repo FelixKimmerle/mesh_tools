@@ -74,7 +74,7 @@ dependencies are fetched. From the repository root:
 ```sh
 ./nobcpp release                                   # everything, including mesh_bem
 ./nobcpp release run mesh_bem_test                 # C++ validation tests (about 1 min on 32 threads)
-PYTHONPATH=build/nob/release python3 -m pytest mesh_bem/src/python   # Python tests (numpy, pytest)
+PYTHONPATH=build/nob/release/python python3 -m pytest mesh_bem/src/python/tests   # Python tests (numpy, pytest)
 ```
 
 Build options (`./nobcpp help`):
@@ -140,9 +140,16 @@ Look at results with mesh_tools' `mesh_viewer` (or ParaView): `mesh_viewer ring_
 
 ### Python
 
+`pip install .` from the repository root, or `PYTHONPATH=build/nob/release/python` after
+`./nobcpp release`. Every function taking a mesh also takes a `mesh_io.Mesh` (domains from the cell
+data `dom_minus` / `dom_plus`, or `region`; `mesh_bem.from_mesh_io(mesh, dom_minus=..., ...)` for
+other names), and results come back as `mesh_io.Mesh` objects: `sol.to_mesh()` (the surface with
+the solution, `mesh_bem.load_eddy3d(mesh)` takes it back) and `sol.evaluate_on(mesh)` (a copy of
+any mesh with the fields at its points). The whole pipeline (mesh_io, mesh_proc, mesh_bem, viewer):
+[`examples/python/pipeline.py`](examples/python/pipeline.py).
+
 ```python
-import sys; sys.path.insert(0, "mesh_bem/src/python")   # the package; it finds build/nob/release
-import mesh_bem, numpy as np
+import mesh_bem, mesh_io, numpy as np
 
 mesh = mesh_bem.icosphere(0.05, 3)
 V = mesh_bem.assemble("single_layer", mesh, "P0", "P0")          # dense NumPy matrix
@@ -163,7 +170,7 @@ print(mesh_bem.profile_report())
 ### MCP server
 
 `python3 -m mesh_bem.mcp_server` (stdio) exposes `mesh_info`, `generate_mesh`, `solve_eddy2d`,
-`solve_eddy3d`, `evaluate_eddy3d`, `solve_transmission` and `usage`. Run it with `PYTHONPATH=mesh_bem/src/python` from the repository root. Files are read and written relative to the working directory (`MESH_BEM_MCP_ROOT`).
+`solve_eddy3d`, `evaluate_eddy3d`, `solve_transmission` and `usage`. Run it with `mesh_tools` installed, or with `PYTHONPATH=build/nob/release/python`. Files are read and written relative to the working directory (`MESH_BEM_MCP_ROOT`).
 
 ### Examples
 

@@ -1,41 +1,21 @@
-"""mesh_bem: boundary element template library, Python interface.
+"""mesh_bem: boundary element methods in mesh_tools, Python interface.
 
-The compiled core is the extension module ``mesh_bem_core`` (built by ``./nobcpp release``
-into ``build/nob/release``). This package finds it, re-exports it and adds a few helpers.
+The compiled core is the extension module ``mesh_bem._core``; this package re-exports it and
+adds a few helpers. Meshes can be mesh_io.Mesh objects everywhere, results come back as
+mesh_io.Mesh objects (``to_mesh()``, ``evaluate_on()``):
 
-    import mesh_bem
-    mesh = mesh_bem.icosphere(0.05, 3)
-    res = mesh_bem.solve_eddy3d(mesh, frequency=2000, conductors=[dict(domain=1, sigma=1e6)],
-                             uniform_H=(0, 0, 1))
-    print(res["conductors"][0]["loss_W"])
+    import mesh_io, mesh_bem
+    mesh = mesh_io.read("ring.vtu")           # dom_minus / dom_plus (or region) as cell data
+    sol = mesh_bem.solve_eddy3d(mesh, frequency=50, conductors=[dict(domain=1, sigma=3.5e7)],
+                                uniform_H=(0, 0, 1))
+    print(sol["conductors"][0]["loss_W"])
+    mesh_io.write("ring_result.vtu", sol.to_mesh())
 """
 
-import glob
 import json
-import os
-import sys
 
-_here = os.path.dirname(os.path.abspath(__file__))
-_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(_here))))  # mesh_tools/
-
-
-def _find_core():
-    env = os.environ.get("MESH_BEM_CORE_DIR")
-    candidates = ([env] if env else []) + [
-        os.path.join(_root, "build", "nob", p) for p in ("release", "relwithdebinfo", "debug")
-    ]
-    for d in candidates:
-        if d and glob.glob(os.path.join(d, "mesh_bem_core*.so")) or glob.glob(os.path.join(d, "mesh_bem_core*.pyd")):
-            return d
-    return None
-
-
-_core_dir = _find_core()
-if _core_dir and _core_dir not in sys.path:
-    sys.path.insert(0, _core_dir)
-
-from mesh_bem_core import *  # noqa: E402,F401,F403
-import mesh_bem_core as core  # noqa: E402
+from ._core import *  # noqa: F401,F403
+from . import _core as core  # noqa: F401
 
 
 def run(command, **options):
@@ -43,7 +23,7 @@ def run(command, **options):
 
     Options are given as keyword arguments with '_' for '-', lists for repeated options:
         mesh_bem.run("eddy2d", mesh="tube.vtu", frequency=50,
-                  conductor=["domain=1,sigma=5.8e7,current=1"], out="tube_out.vtu")
+                     conductor=["domain=1,sigma=5.8e7,current=1"], out="tube_out.vtu")
     """
     opts = {}
     for k, v in options.items():

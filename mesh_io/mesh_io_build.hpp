@@ -22,8 +22,16 @@ struct PythonInfo
     std::string lib_name;                  // Windows: python3XX
 };
 
+// Python modules go into their own directory next to the executables, so PYTHONPATH can point
+// at it without a module ever colliding with an executable of the same name.
+inline std::filesystem::path python_output_dir(nob::Build& b)
+{
+    return b.output_dir() / "python";
+}
+
 // A nanobind extension module: target `target_name`, sources from `src_dir`, imported as
-// `module_name`. Link the libraries it binds yourself.
+// `module_name` (a dotted path like "pkg/_core" puts it into a package directory) from
+// python_output_dir(). Link the libraries it binds yourself.
 inline std::shared_ptr<nob::Target> add_python_module(nob::Scope s, const PythonInfo& py,
                                                       const std::string& target_name, const std::string& module_name,
                                                       const std::filesystem::path& src_dir)
@@ -32,7 +40,7 @@ inline std::shared_ptr<nob::Target> add_python_module(nob::Scope s, const Python
     const bool gcc_like = !b.toolchain().msvc_like();
     const bool target_win = nob::target_windows || !gcc_like;
     auto module = s.shared_lib(target_name, src_dir);
-    module->output_name = module_name + py.ext_suffix;
+    module->output_name = "python/" + module_name + py.ext_suffix;
     if (gcc_like)
     {
         module->flags.compile_flags = {"-fvisibility=hidden"};

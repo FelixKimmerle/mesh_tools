@@ -6,14 +6,14 @@
 
 ### Python (`pip` and `uv`)
 
-`mesh_io` ships with a pure-stdlib PEP 517 / PEP 660 build backend (`mesh_io/packaging/backend.py`) powered by `nobcpp` (requires only a C++23 compiler, Git, and CMake — `zlib`, `HDF5`, `netCDF-c`, `SEACAS Exodus II`, and `nanobind` are fetched and linked statically):
+mesh_tools ships with a pure-stdlib PEP 517 / PEP 660 build backend (`packaging/backend.py`) powered by `nobcpp` (requires only a C++23 compiler, Git, CMake and OpenMP — `zlib`, `HDF5`, `netCDF-c`, `SEACAS Exodus II`, Eigen and `nanobind` are fetched and linked statically). It builds the wheel `mesh-tools` with `mesh_io`, `mesh_proc` and `mesh_bem` (see the [top-level README](../README.md#python)):
 
 ```bash
 # Install with pip or uv (from the repository root)
 pip install .
 uv pip install .
 
-# Editable development install (rebuilds with ./nobcpp release build mesh_io take effect immediately)
+# Editable development install (points at build/nob/release/python: rebuilds with ./nobcpp release take effect immediately)
 pip install -e .
 uv pip install -e .
 
@@ -22,7 +22,7 @@ uv build
 pip wheel . -w dist/
 ```
 
-The generated source distribution (`mesh_io-*.tar.gz`) includes only `mesh_io`, `mesh_common`, `nobcpp.hpp`, and `nobcpp.lock` (no `mesh_proc`, `mesh_viewer`, or sample assets).
+The generated source distribution (`mesh_tools-*.tar.gz`) includes the sources of `mesh_common`, `mesh_io`, `mesh_proc` and `mesh_bem`, `nobcpp.hpp`, and `nobcpp.lock` (no `mesh_viewer`, tests or sample assets).
 
 ### Standalone C++ (`nobcpp`)
 
@@ -101,8 +101,8 @@ with mesh_io.TimeSeriesReader("sim.exo") as reader:
 
 Tests (run directly or with `pytest`):
 - C++: `./nobcpp release run mesh_io_test`
-- Python API: `PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_mesh_io.py`
-- Cross-compatibility against `nschloe/meshio` and VTK: `PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_meshio_compat.py`
+- Python API: `PYTHONPATH=build/nob/release/python python3 mesh_io/src/python/test_mesh_io.py`
+- Cross-compatibility against `nschloe/meshio` and VTK: `PYTHONPATH=build/nob/release/python python3 mesh_io/src/python/test_meshio_compat.py`
 
 ## C++ Usage
 

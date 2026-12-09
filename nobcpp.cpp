@@ -292,7 +292,7 @@ int main(int argc, char** argv)
     auto zlib = io_targets.zlib;
 
     // ---------------------------------------------------------------- mesh_proc
-    auto proc_targets = mesh_tools_build::add_mesh_proc(b.scope("mesh_proc"), io);
+    auto proc_targets = mesh_tools_build::add_mesh_proc(b.scope("mesh_proc"), io_targets);
     auto proc = proc_targets.core;
 
     // ---------------------------------------------------------------- mesh_bem

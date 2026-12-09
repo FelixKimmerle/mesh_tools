@@ -1202,6 +1202,11 @@ namespace mesh_tools::bem
 void save_eddy3d(const std::string& path, const Eddy3DResult& r, const Eddy3DConfig& cfg,
                  const MeshWriteOptions& options)
 {
+    write_mesh(path, *r.surface, eddy3d_state(r, cfg), options);
+}
+
+Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg)
+{
     MESH_BEM_CHECK(!cfg.source_spec.empty() || !cfg.source,
                 "save_eddy3d: the source must be given as Eddy3DConfig::source_spec to be stored");
     Fields fields = r.fields;
@@ -1247,15 +1252,20 @@ void save_eddy3d(const std::string& path, const Eddy3DResult& r, const Eddy3DCon
     {
         fields.push_back(Field::global("mesh_bem_loop_currents", r.loop_currents));
     }
-    write_mesh(path, *r.surface, fields, options);
+    return fields;
 }
 
 std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(const std::string& path)
 {
     auto [mesh, fields] = read_mesh_and_fields(path);
+    return load_eddy3d(std::move(mesh), fields, "'" + path + "'");
+}
+
+std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& fields, const std::string& what)
+{
     auto global = [&](const std::string& name) -> const Field& {
         const Field* f = find_field(fields, "mesh_bem_" + name, Field::Location::Global);
-        MESH_BEM_CHECK(f, "load_eddy3d: '" + path + "' has no mesh_bem_" + name + " (not written by save_eddy3d?)");
+        MESH_BEM_CHECK(f, "load_eddy3d: " + what + " has no mesh_bem_" + name + " (not written by save_eddy3d?)");
         return *f;
     };
     Eddy3DConfig cfg;

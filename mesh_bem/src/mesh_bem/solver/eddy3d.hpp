@@ -120,6 +120,11 @@ CoilSignal eddy3d_coil(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std
 void save_eddy3d(const std::string& path, const Eddy3DResult& r, const Eddy3DConfig& cfg,
                  const MeshWriteOptions& options = {});
 std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(const std::string& path);
+// The same in memory: the output fields plus the state save_eddy3d stores (VTU field data),
+// and a result from such a mesh + fields (`what` names it in error messages).
+Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg);
+std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& fields,
+                                                  const std::string& what = "the mesh");
 
 // a circle as a closed polygon with n corners (counter-clockwise about axis)
 std::vector<Vec3> circle_polygon(Vec3 center, Vec3 axis, double radius, int n);

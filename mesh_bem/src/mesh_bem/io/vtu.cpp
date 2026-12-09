@@ -288,7 +288,11 @@ Field field_from(const mesh_tools::Field& mf, Field::Location location)
 
 std::pair<Mesh, Fields> read_mesh_and_fields(const std::string& path, const MeshReadOptions& opt)
 {
-    IoMesh im = mesh_tools::io::read(path);
+    return from_mesh_io_with_fields(mesh_tools::io::read(path), opt);
+}
+
+std::pair<Mesh, Fields> from_mesh_io_with_fields(IoMesh im, const MeshReadOptions& opt)
+{
     im.merge_complex();
     Mesh m = from_mesh_io(im, opt);
     Fields fields;

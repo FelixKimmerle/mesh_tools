@@ -256,12 +256,27 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
         }
     }
 
-    // Python: extension module mesh_bem_core, imported by the package in src/python/mesh_bem/.
-    // Built with mesh_io's nanobind, so both modules share one type registry.
+    // Python: the package mesh_bem (src/python/mesh_bem/*.py, copied) with the extension module
+    // mesh_bem._core, both into python_output_dir() next to mesh_io and mesh_proc, so
+    // PYTHONPATH=build/nob/<profile>/python imports all of them. Built with mesh_io's nanobind, so
+    // mesh_io.Mesh is shared between the modules.
     if (opts.with_python && io.py.nanobind)
     {
-        out.python = add_python_module(s, io.py, "mesh_bem_python", "mesh_bem_core", "src/python");
+        out.python = add_python_module(s, io.py, "mesh_bem_python", "mesh_bem/_core", "src/python");
         out.python->link(out.core);
+        std::vector<fs::path> py_files;
+        for (const auto& e : fs::directory_iterator(s.path("src/python/mesh_bem")))
+        {
+            if (e.is_regular_file() && e.path().extension() == ".py")
+            {
+                py_files.push_back(e.path().filename());
+            }
+        }
+        std::sort(py_files.begin(), py_files.end());
+        for (const auto& f : py_files)
+        {
+            out.python->add_copy(fs::path("src/python/mesh_bem") / f, python_output_dir(b) / "mesh_bem" / f);
+        }
     }
     return out;
 }

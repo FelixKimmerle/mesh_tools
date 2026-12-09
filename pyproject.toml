@@ -1,13 +1,13 @@
 [build-system]
 requires = ["tomli>=2.0; python_version < '3.11'"]
 build-backend = "backend"
-backend-path = ["mesh_io/packaging"]
+backend-path = ["packaging"]
 
 [project]
-name = "mesh-io"
+name = "mesh-tools"
 version = "0.1.0"
-description = "Fast C++ finite-element mesh I/O library with a drop-in Python API for meshio (VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ)"
-readme = "mesh_io/README.md"
+description = "Unstructured meshes in C++ and Python: mesh_io (meshio drop-in: VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ), mesh_proc (geometry, topology, filters) and mesh_bem (boundary element solvers, optional GPU offload)"
+readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
     "numpy>=1.22",
@@ -24,6 +24,10 @@ keywords = [
     "stl",
     "obj",
     "meshio",
+    "topology",
+    "bem",
+    "boundary-element",
+    "eddy-currents",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",

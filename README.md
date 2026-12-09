@@ -22,14 +22,36 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 | [`mesh_bem`](mesh_bem/README.md) | Boundary element methods on surface meshes (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature), H-matrices with ACA and GMRES, solvers for scalar transmission problems and 2D / 3D eddy currents (conductors with holes through surface cohomology), field evaluation, CLI, Python module, MCP server, and an optional GPU offload (one source for HIP and CUDA). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). How it fits with the other libraries: [`docs/mesh_bem_integration.md`](docs/mesh_bem_integration.md). |
 | [`mesh_viewer`](mesh_viewer/README.md) | Interactive viewer: dockable panels (Scene, Properties, Settings, Log), streaming Exodus II & PVD time-series playback, processing pipeline (Gradient, Glyphs), exploded view (vertex pulling), CPU ray-tracing / GPU ID-buffer picking, coloring with legends, field-data plots (ImPlot), and Selection+Hover / Whole-Element ID labels. |
 
-## Using `mesh_io` from Python
+## Python
 
-Install directly with `pip` or `uv` (builds via `nobcpp` using the included PEP 517/660 backend):
+`pip install .` (or `uv pip install .`) builds one wheel, `mesh-tools`, with three modules that share one mesh type, `mesh_io.Mesh`:
+
+| module | |
+|---|---|
+| `mesh_io` | read / write meshes and time series (meshio drop-in, below) |
+| `mesh_proc` | geometry, topology and filters: `extract_surface`, `extract_cells`, `triangulate`, `bounds`, `cell_centers`, `mean_edge_length`, `add_gradient`, `field_range`, `topology()` (ids and adjacency of nodes / edges / faces / elements as NumPy arrays), `generate.*` |
+| `mesh_bem` | boundary element solvers; takes `mesh_io.Mesh` objects, gives results back as `mesh_io.Mesh` objects |
+
+```python
+import mesh_io, mesh_proc, mesh_bem
+
+ring = mesh_io.read("ring.vtu")                      # triangles, dom_minus / dom_plus as cell data
+print(mesh_proc.bounds(ring), mesh_bem.topology_info(ring)["components"])
+sol = mesh_bem.solve_eddy3d(ring, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
+                            coils=[(0, 0, -0.01, 0, 0, 1, 0.08, 100.0)])
+mesh_io.write("ring_result.vtu", sol.to_mesh())      # surface + solution (mesh_bem.load_eddy3d reads it back)
+mesh_io.write("plane.vtu", sol.evaluate_on(mesh_io.read("plane.vtu")))   # H, B, A, E, J at its points
+```
 
 ```sh
 pip install .            # or: uv pip install .
-pip install -e .         # editable development install
+pip install -e .         # editable: points at build/nob/release/python
+pip install . --config-settings=gpu=off      # mesh_bem without GPU offload (auto: HIP / CUDA if found)
 ```
+
+Without installing, after `./nobcpp release`: `PYTHONPATH=build/nob/release/python`. A complete example is [`mesh_bem/examples/python/pipeline.py`](mesh_bem/examples/python/pipeline.py).
+
+### `mesh_io`
 
 `mesh_io` is a drop-in replacement for `nschloe/meshio` for the most common unstructured-mesh workflows, returning zero-copy NumPy views where possible:
 
@@ -139,7 +161,7 @@ clang-cl /std:c++20 /EHsc nobcpp.cpp /Fenobcpp.exe
 .\nobcpp.exe release
 ```
 
-Outputs are placed in `build/nob/<profile>/` (executables, Python extension `mesh_io.cpython-*.so` / `mesh_io.cp*-win_amd64.pyd`, and compiled SPIR-V shaders), and `compile_commands.json` is written to the repository root on every build.
+Outputs are placed in `build/nob/<profile>/` (executables, compiled SPIR-V shaders, and in `python/` the Python modules `mesh_io`, `mesh_proc` and `mesh_bem`, e.g. `mesh_io.cpython-*.so` / `mesh_io.cp*-win_amd64.pyd`), and `compile_commands.json` is written to the repository root on every build.
 
 To build **`mesh_io` standalone** (without `mesh_proc`, `mesh_viewer`, or Vulkan):
 
@@ -186,11 +208,11 @@ C++ test suites (`mesh_common_test`, `mesh_io_test`, `mesh_proc_test`, `mesh_bem
 Python tests (`mesh_io` API + cross-validation against `nschloe/meshio` and VTK when installed) run either directly or via `pytest`:
 
 ```sh
-PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_mesh_io.py
-PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_meshio_compat.py
+PYTHONPATH=build/nob/release/python python3 mesh_io/src/python/test_mesh_io.py
+PYTHONPATH=build/nob/release/python python3 mesh_io/src/python/test_meshio_compat.py
 # or, with mesh_io installed in a virtualenv:
 pytest mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py
-PYTHONPATH=build/nob/release python3 -m pytest mesh_bem/src/python
+PYTHONPATH=build/nob/release/python python3 -m pytest mesh_proc/src/python mesh_bem/src/python/tests
 ```
 
 Scratch test outputs are written to `tmp/` in the repository (gitignored).

@@ -1,7 +1,7 @@
 """Tests of the mesh_io Python module.
 
 Run directly or with pytest:
-    PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_mesh_io.py
+    PYTHONPATH=build/nob/release/python python3 mesh_io/src/python/test_mesh_io.py
     pytest mesh_io/src/python/test_mesh_io.py
 
 Scratch files go to <repository>/tmp/.

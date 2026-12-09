@@ -1,5 +1,12 @@
-// Python bindings of mesh_bem (nanobind). Arrays go in and out as NumPy arrays (copies:
-// meshes are small compared to the matrices, and copies keep ownership simple).
+// Python bindings of mesh_bem (nanobind), the extension module mesh_bem._core. Arrays go in and
+// out as NumPy arrays (copies: meshes are small compared to the matrices, and copies keep
+// ownership simple).
+//
+// Meshes: every function taking a mesh_bem.Mesh also takes a mesh_io.Mesh (converted with
+// from_mesh_io: domains from the cell data dom_minus / dom_plus or region). Solutions give their
+// results back as mesh_io.Mesh objects (to_mesh, evaluate_on), so they can be written with
+// mesh_io, processed with mesh_proc and opened in mesh_viewer. mesh_io.Mesh is bound by the
+// mesh_io module (imported on load) and shared through nanobind.
 //
 //   import mesh_bem
 //   mesh = mesh_bem.icosphere(1.0, 3)
@@ -17,6 +24,8 @@
 #include <mesh_bem/solver/eddy2d.hpp>
 #include <mesh_bem/solver/eddy3d.hpp>
 #include <mesh_bem/topology/cohomology.hpp>
+
+#include <mesh.hpp>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -186,6 +195,58 @@ std::vector<Vec3> points_from(nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb:
     return out;
 }
 
+// A copy of `target` with sampled fields added as point data.
+mesh_tools::DynamicMesh with_point_data(const mesh_tools::DynamicMesh& target,
+                                        std::vector<std::pair<std::string, std::vector<cplx>>> complex_fields,
+                                        std::vector<int> domain)
+{
+    mesh_tools::DynamicMesh out = target;
+    for (auto& [name, values] : complex_fields)
+    {
+        const size_t n = std::visit([](const auto& v) { return v.size() / 3; }, target.points);
+        const size_t nc = n == 0 ? 1 : values.size() / n;
+        out.point_data[name] = mesh_tools::Field{name, nc, std::move(values)};
+    }
+    out.point_data["domain"] = mesh_tools::Field{"domain", 1, std::vector<int32_t>(domain.begin(), domain.end())};
+    return out;
+}
+
+std::vector<Vec3> mesh_points(const mesh_tools::DynamicMesh& m)
+{
+    std::vector<Vec3> pts;
+    std::visit(
+        [&](const auto& v) {
+            for (size_t i = 0; i + 2 < v.size(); i += 3)
+            {
+                pts.push_back(vec3(double(v[i]), double(v[i + 1]), double(v[i + 2])));
+            }
+        },
+        m.points);
+    return pts;
+}
+
+std::vector<cplx> flatten(const std::vector<CVec3>& v)
+{
+    std::vector<cplx> flat;
+    flat.reserve(3 * v.size());
+    for (const auto& x : v)
+    {
+        flat.insert(flat.end(), {x[0], x[1], x[2]});
+    }
+    return flat;
+}
+
+Mesh mesh_from_io(const mesh_tools::DynamicMesh& m, const std::string& dom_minus, const std::string& dom_plus,
+                  const std::string& region, int dim)
+{
+    MeshReadOptions o;
+    o.dom_minus = dom_minus;
+    o.dom_plus = dom_plus;
+    o.region = region;
+    o.dim = dim;
+    return from_mesh_io(m, o);
+}
+
 nb::ndarray<nb::numpy, cplx> vectors_to_numpy(const std::vector<CVec3>& v)
 {
     std::vector<cplx> flat;
@@ -321,9 +382,12 @@ OperatorSpec spec_from(const std::string& op, std::complex<double> k, int singul
 
 } // namespace
 
-NB_MODULE(mesh_bem_core, m)
+NB_MODULE(_core, m)
 {
-    m.doc() = "mesh_bem: boundary element template library (core bindings)";
+    // registers mesh_io.Mesh, which functions here take and return
+    nb::module_::import_("mesh_io");
+
+    m.doc() = "mesh_bem: boundary element methods in mesh_tools (core bindings)";
 
     nb::enum_<CellType>(m, "CellType")
         .value("Seg2", CellType::Seg2)
@@ -340,6 +404,24 @@ NB_MODULE(mesh_bem_core, m)
                int dim) { new (self) Mesh(mesh_from_arrays(nodes, cells, dom_minus, dom_plus, dim)); },
             nb::arg("nodes"), nb::arg("cells"), nb::arg("dom_minus"), nb::arg("dom_plus"), nb::arg("dim") = 3,
             "cells: (n, 2|3|4) node indices (-1 pads triangles in a 4 column array)")
+        .def(
+            "__init__",
+            [](Mesh* self, const mesh_tools::DynamicMesh& mesh) {
+                new (self) Mesh(mesh_from_io(mesh, "dom_minus", "dom_plus", "region", 0));
+            },
+            nb::arg("mesh"),
+            "from a mesh_io.Mesh (domains from the cell data dom_minus / dom_plus or region); also done "
+            "implicitly wherever a mesh_bem.Mesh is expected, see from_mesh_io for other field names")
+        .def(
+            "to_mesh_io",
+            [](const Mesh& mesh, const nb::dict& point_data, const nb::dict& cell_data) {
+                Fields f = fields_from_dict(point_data, Field::Location::Node);
+                const Fields c = fields_from_dict(cell_data, Field::Location::Cell);
+                f.insert(f.end(), c.begin(), c.end());
+                return to_mesh_io(mesh, f);
+            },
+            nb::arg("point_data") = nb::dict(), nb::arg("cell_data") = nb::dict(),
+            "as a mesh_io.Mesh (cells grouped by type, dom_minus / dom_plus as cell data)")
         .def_ro("dim", &Mesh::dim)
         .def_prop_ro("num_nodes", &Mesh::num_nodes)
         .def_prop_ro("num_cells", &Mesh::num_cells)
@@ -388,7 +470,14 @@ NB_MODULE(mesh_bem_core, m)
                    " cells=" + std::to_string(mesh.num_cells()) + ">";
         });
 
+    nb::implicitly_convertible<mesh_tools::DynamicMesh, Mesh>();
+
     // --------------------------------------------------------------- mesh functions
+    m.def("from_mesh_io", &mesh_from_io, nb::arg("mesh"), nb::arg("dom_minus") = "dom_minus",
+          nb::arg("dom_plus") = "dom_plus", nb::arg("region") = "region", nb::arg("dim") = 0,
+          "a mesh_bem.Mesh from a mesh_io.Mesh: line cells (2D, z = 0) or triangles / quads (3D); the integer "
+          "cell data `dom_minus` / `dom_plus` give the domain on each side (or `region` as dom_minus with "
+          "dom_plus = 0); dim 0: 2 if all cells are lines in the z = 0 plane, else 3");
     m.def(
         "read_mesh",
         [](const std::string& path, const std::string& dom_minus, const std::string& dom_plus,
@@ -596,7 +685,25 @@ NB_MODULE(mesh_bem_core, m)
                 d["emf_per_m"] = c.emf;
                 return d;
             },
-            nb::arg("go"), nb::arg("back"), "flux / EMF per metre of a conductor pair along z");
+            nb::arg("go"), nb::arg("back"), "flux / EMF per metre of a conductor pair along z")
+        .def(
+            "to_mesh", [](const Eddy2DSolution& s) { return to_mesh_io(*s.mesh, s.result.fields); },
+            "the boundary mesh with the result fields (complex arrays) as a mesh_io.Mesh")
+        .def(
+            "evaluate_on",
+            [](const Eddy2DSolution& s, const mesh_tools::DynamicMesh& target) {
+                const FieldSample2D f = sample_eddy2d(s.result, s.mesh, s.cfg, mesh_points(target));
+                std::vector<cplx> B;
+                B.reserve(3 * f.Bx.size());
+                for (size_t i = 0; i < f.Bx.size(); ++i)
+                {
+                    B.insert(B.end(), {f.Bx[i], f.By[i], cplx(0)});
+                }
+                return with_point_data(target, {{"A", f.A}, {"J", f.J}, {"B", std::move(B)}}, f.domain);
+            },
+            nb::arg("mesh"),
+            "a copy of the mesh_io.Mesh `mesh` (any cells, e.g. a grid in the z = 0 plane) with A, J and B "
+            "(complex, B with 3 components) and the domain of every point as point data");
 
     nb::class_<Eddy3DSolution>(m, "Eddy3DSolution", "a solved 3D eddy current problem")
         .def("__getitem__",
@@ -652,7 +759,28 @@ NB_MODULE(mesh_bem_core, m)
             nb::arg("center"), nb::arg("axis"), nb::arg("radius"), nb::arg("corners") = 128)
         .def(
             "save", [](const Eddy3DSolution& s, const std::string& path) { save_eddy3d(path, s.result, s.cfg); },
-            nb::arg("path"), "self-contained VTU (fields + solution), see load_eddy3d");
+            nb::arg("path"), "self-contained VTU (fields + solution), see load_eddy3d")
+        .def(
+            "to_mesh",
+            [](const Eddy3DSolution& s) { return to_mesh_io(*s.result.surface, eddy3d_state(s.result, s.cfg)); },
+            "the conductor surfaces with the result fields and the solver state as a mesh_io.Mesh: what save() "
+            "writes; load_eddy3d() takes it back")
+        .def(
+            "evaluate_on",
+            [](const Eddy3DSolution& s, const mesh_tools::DynamicMesh& target) {
+                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, mesh_points(target));
+                return with_point_data(target,
+                                       {{"H", flatten(f.H)},
+                                        {"B", flatten(f.B)},
+                                        {"A", flatten(f.A)},
+                                        {"E", flatten(f.E)},
+                                        {"J", flatten(f.J)}},
+                                       f.domain);
+            },
+            nb::arg("mesh"),
+            "a copy of the mesh_io.Mesh `mesh` (any cells: a plane, a volume mesh of the air, ...) with H, B, A "
+            "(air), E, J (conductors) as complex (n, 3) point data and the domain of every point; points must be "
+            "off the surfaces");
 
     m.def("solve_eddy2d", &eddy2d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
           nb::arg("uniform_B") = std::make_tuple(0.0, 0.0),
@@ -668,6 +796,14 @@ NB_MODULE(mesh_bem_core, m)
             return Eddy3DSolution{std::move(cfg), std::move(r)};
         },
         nb::arg("path"), "a result written by Eddy3DSolution.save / `mesh_bem eddy3d`");
+    m.def(
+        "load_eddy3d",
+        [](const mesh_tools::DynamicMesh& mesh) {
+            auto [surface, fields] = from_mesh_io_with_fields(mesh);
+            auto [r, cfg] = load_eddy3d(std::move(surface), fields);
+            return Eddy3DSolution{std::move(cfg), std::move(r)};
+        },
+        nb::arg("mesh"), "a result as a mesh_io.Mesh (Eddy3DSolution.to_mesh, or read from a saved file)");
 
     m.def(
         "run_command",

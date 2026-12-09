@@ -1,4 +1,11 @@
-"""Minimal PEP 517 / PEP 660 build backend for mesh_io backed by nobcpp.
+"""Minimal PEP 517 / PEP 660 build backend for mesh_tools' Python modules (mesh_io, mesh_proc,
+mesh_bem) backed by nobcpp (packaging/nobcpp.cpp).
+
+Settings (pip --config-settings / uv --config-setting, or environment variables):
+    build-dir   MESH_TOOLS_BUILD_DIR   default build/nob
+    profile     MESH_TOOLS_PROFILE     default release
+    gpu         MESH_TOOLS_GPU         mesh_bem GPU offload: auto (default), hip, cuda, off
+
 
 Uses only the Python standard library (plus tomli on Python < 3.11) so `pip` and
 `uv` can build wheels, sdists, and editable installs directly via nobcpp without
@@ -134,7 +141,7 @@ def _resolve_build_dir(root: Path, config_settings: dict | None) -> Path:
     cfg = _config_str(config_settings, "build-dir")
     if cfg:
         return Path(cfg).resolve()
-    env_dir = os.environ.get("MESH_IO_BUILD_DIR")
+    env_dir = os.environ.get("MESH_TOOLS_BUILD_DIR")
     if env_dir:
         return Path(env_dir).resolve()
     return (root / "build" / "nob").resolve()
@@ -144,20 +151,29 @@ def _resolve_profile(config_settings: dict | None) -> str:
     cfg = _config_str(config_settings, "profile")
     if cfg:
         return cfg
-    return os.environ.get("MESH_IO_PROFILE", "release")
+    return os.environ.get("MESH_TOOLS_PROFILE", "release")
+
+
+def _resolve_gpu(config_settings: dict | None) -> str | None:
+    return _config_str(config_settings, "gpu") or os.environ.get("MESH_TOOLS_GPU") or None
+
+
+TOP_LEVEL = ("mesh_io", "mesh_proc", "mesh_bem")
 
 
 def _ensure_nobcpp_binary(root: Path, build_dir: Path) -> Path:
     build_dir.mkdir(parents=True, exist_ok=True)
-    exe_name = "nobcpp_mesh_io.exe" if sys.platform == "win32" else "nobcpp_mesh_io"
+    exe_name = "nobcpp_python.exe" if sys.platform == "win32" else "nobcpp_python"
     nobcpp_bin = build_dir / exe_name
 
-    src = (root / "mesh_io" / "nobcpp.cpp").resolve()
+    src = (root / "packaging" / "nobcpp.cpp").resolve()
     deps = [
         src,
         (root / "nobcpp.hpp").resolve(),
         (root / "mesh_common" / "mesh_common_build.hpp").resolve(),
         (root / "mesh_io" / "mesh_io_build.hpp").resolve(),
+        (root / "mesh_proc" / "mesh_proc_build.hpp").resolve(),
+        (root / "mesh_bem" / "mesh_bem_build.hpp").resolve(),
     ]
 
     needs_build = not nobcpp_bin.exists()
@@ -177,7 +193,7 @@ def _ensure_nobcpp_binary(root: Path, build_dir: Path) -> Path:
                 "/DNOBCPP_NO_SELF_REBUILD",
                 str(src),
                 f"/Fe:{nobcpp_bin}",
-                f"/Fo:{build_dir / 'nobcpp_mesh_io.obj'}",
+                f"/Fo:{build_dir / 'nobcpp_python.obj'}",
             ]
         else:
             cmd = [
@@ -194,31 +210,33 @@ def _ensure_nobcpp_binary(root: Path, build_dir: Path) -> Path:
     return nobcpp_bin
 
 
-def _build_extension(root: Path, config_settings: dict | None) -> tuple[Path, Path]:
-    """Build the mesh_io Python extension with nobcpp and return (ext_path, out_dir)."""
+def _build_extension(root: Path, config_settings: dict | None) -> Path:
+    """Build the Python modules with nobcpp and return the directory holding them."""
     build_dir = _resolve_build_dir(root, config_settings)
     profile = _resolve_profile(config_settings)
     nobcpp_bin = _ensure_nobcpp_binary(root, build_dir)
-
-    cmd = [
-        str(nobcpp_bin),
-        profile,
-        "--build-dir",
-        str(build_dir),
-        "--no-tests",
-        "--python",
-        sys.executable,
-        "build",
-        "mesh_io",
-    ]
+    cmd = [str(nobcpp_bin), profile, "--build-dir", str(build_dir), "--python", sys.executable]
+    gpu = _resolve_gpu(config_settings)
+    if gpu:
+        cmd.append(f"--gpu={gpu}")
+    cmd += ["build", "mesh_io", "mesh_proc_python", "mesh_bem_python"]
     subprocess.run(cmd, cwd=str(root), check=True)
 
+    out_dir = Path((build_dir / "python_dir.txt").read_text(encoding="utf-8").strip())
     ext_suffix = sysconfig.get_config_var("EXT_SUFFIX") or (".pyd" if sys.platform == "win32" else ".so")
-    out_dir = build_dir / profile
-    ext_path = out_dir / f"mesh_io{ext_suffix}"
-    if not ext_path.is_file():
-        raise FileNotFoundError(f"Expected built extension at {ext_path}, but it was not produced.")
-    return ext_path, out_dir
+    for rel in (f"mesh_io{ext_suffix}", f"mesh_proc{ext_suffix}", f"mesh_bem/_core{ext_suffix}"):
+        if not (out_dir / rel).is_file():
+            raise FileNotFoundError(f"Expected built extension at {out_dir / rel}, but it was not produced.")
+    return out_dir
+
+
+def _payload(out_dir: Path) -> list[tuple[str, Path]]:
+    """The files of the wheel: everything below the Python output directory."""
+    files = []
+    for p in sorted(out_dir.rglob("*")):
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}:
+            files.append((p.relative_to(out_dir).as_posix(), p))
+    return files
 
 
 def _record_entry(arcname: str, data: bytes) -> str:
@@ -244,7 +262,7 @@ def _write_wheel_file(
 
     metadata_bytes = _format_metadata(root, pyproject).encode("utf-8")
     wheel_bytes = _format_wheel_file(tag).encode("utf-8")
-    top_level_bytes = b"mesh_io\n"
+    top_level_bytes = ("\n".join(TOP_LEVEL) + "\n").encode("utf-8")
 
     records: list[str] = []
     with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -305,7 +323,7 @@ def prepare_metadata_for_build_wheel(metadata_directory: str, config_settings: d
     out.mkdir(parents=True, exist_ok=True)
     (out / "METADATA").write_text(_format_metadata(root, pyproject), encoding="utf-8")
     (out / "WHEEL").write_text(_format_wheel_file(tag), encoding="utf-8")
-    (out / "top_level.txt").write_text("mesh_io\n", encoding="utf-8")
+    (out / "top_level.txt").write_text("\n".join(TOP_LEVEL) + "\n", encoding="utf-8")
     return dist_info
 
 
@@ -320,8 +338,8 @@ def build_wheel(
 ) -> str:
     root = Path.cwd().resolve()
     pyproject = _load_pyproject(root)
-    ext_path, _ = _build_extension(root, config_settings)
-    return _write_wheel_file(wheel_directory, root, pyproject, [(ext_path.name, ext_path)])
+    out_dir = _build_extension(root, config_settings)
+    return _write_wheel_file(wheel_directory, root, pyproject, _payload(out_dir))
 
 
 def build_editable(
@@ -331,9 +349,9 @@ def build_editable(
 ) -> str:
     root = Path.cwd().resolve()
     pyproject = _load_pyproject(root)
-    _, out_dir = _build_extension(root, config_settings)
+    out_dir = _build_extension(root, config_settings)
     pth_bytes = (str(out_dir.resolve()) + "\n").encode("utf-8")
-    return _write_wheel_file(wheel_directory, root, pyproject, [("mesh_io.pth", pth_bytes)])
+    return _write_wheel_file(wheel_directory, root, pyproject, [("mesh_tools.pth", pth_bytes)])
 
 
 def _iter_sdist_files(root: Path) -> list[Path]:
@@ -345,12 +363,23 @@ def _iter_sdist_files(root: Path) -> list[Path]:
         "mesh_io/mesh_io_build.hpp",
         "mesh_io/nobcpp.cpp",
         "mesh_io/README.md",
-        "mesh_io/packaging/backend.py",
+        "README.md",
+        "packaging/backend.py",
+        "packaging/nobcpp.cpp",
+        "mesh_proc/mesh_proc_build.hpp",
+        "mesh_bem/mesh_bem_build.hpp",
+        "mesh_bem/README.md",
     ]
     include_dirs = [
         "mesh_common/src/core",
         "mesh_io/src/core",
         "mesh_io/src/python",
+        "mesh_proc/src/core",
+        "mesh_proc/src/python",
+        "mesh_bem/src/mesh_bem",
+        "mesh_bem/src/gpu",
+        "mesh_bem/src/cli",
+        "mesh_bem/src/python",
     ]
     skip_suffixes = {".pyc", ".pyo", ".so", ".pyd", ".dll", ".o", ".obj", ".a"}
 

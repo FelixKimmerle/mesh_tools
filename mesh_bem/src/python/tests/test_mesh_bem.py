@@ -5,8 +5,7 @@ import sys
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mesh_bem  # noqa: E402
+import mesh_bem  # noqa: E402  (PYTHONPATH=build/nob/<profile>/python)
 
 
 def test_mesh_roundtrip(tmp_path):

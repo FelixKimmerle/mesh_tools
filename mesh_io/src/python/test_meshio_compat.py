@@ -1,6 +1,6 @@
 """Drop-in compatibility tests for mesh_io against nschloe/meshio and VTK.
 
-    PYTHONPATH=build/nob/debug python3 mesh_io/src/python/test_meshio_compat.py
+    PYTHONPATH=build/nob/debug/python python3 mesh_io/src/python/test_meshio_compat.py
 
 Cross-tests against `meshio` (nschloe/meshio) and `vtkmodules.vtkIOXML` when
 available in the active Python environment. Exits with the number of failures.
