@@ -393,3 +393,35 @@ TEST(eddy3d_ring_impedance_bc_inductive_limit)
                 I_model.real(), I_model.imag(), r.assembly_seconds + r.solve_seconds);
     CHECK(std::abs(Is - I_model) < 0.06 * std::abs(I_model));
 }
+
+// Two separate conductors: psi has one free constant per surface, each must be fixed (a single
+// stabilisation for all surfaces left the system singular, and the solution noisy). Two equal
+// spheres placed symmetrically in a uniform field lose the same power, as each would alone
+// up to their (weak) interaction.
+TEST(eddy3d_two_separate_conductors)
+{
+    Eddy3DConfig cfg;
+    cfg.frequency = 2000;
+    cfg.conductors = {{.domain = 1, .sigma = 1e6}, {.domain = 2, .sigma = 1e6}};
+    cfg.source_spec.uniform_H = CVec3{{0.0, 0.0, 1.0}};
+    const Mesh a = gen::icosphere(0.05, 2, vec3(-0.2, 0, 0), 1, 0), b = gen::icosphere(0.05, 2, vec3(0.2, 0, 0), 2, 0);
+    Mesh both = a;
+    for (size_t c = 0; c < b.num_cells(); ++c)
+    {
+        auto cell = b.cells[c];
+        for (auto& n : cell)
+        {
+            n += n >= 0 ? int(a.num_nodes()) : 0; // unused slots stay -1
+        }
+        both.add_cell(b.types[c], cell, b.dom_minus[c], b.dom_plus[c]);
+    }
+    both.nodes.insert(both.nodes.end(), b.nodes.begin(), b.nodes.end());
+    const auto r = solve_eddy3d(both, cfg);
+    Eddy3DConfig one = cfg;
+    one.conductors = {{.domain = 1, .sigma = 1e6}};
+    const auto r1 = solve_eddy3d(a, one);
+    const double p0 = r.conductors[0].power, p1 = r.conductors[1].power, ps = r1.conductors[0].power;
+    std::printf("    losses %.8e / %.8e W, alone %.8e W\n", p0, p1, ps);
+    CHECK(std::abs(p0 - p1) < 1e-8 * p0);
+    CHECK(std::abs(p0 - ps) < 1e-2 * ps);
+}

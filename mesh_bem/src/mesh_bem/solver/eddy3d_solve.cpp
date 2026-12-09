@@ -134,6 +134,14 @@ struct System
 
     std::vector<std::vector<OpPtr<cplx>>> blocks; // (ncond + 1)^2 operator blocks
     OpPtr<cplx> B;                                // (1/2 M01 + K)^T : P0 -> P1
+    // the right-hand side as a linear function of the source data (rhs_for): conductor rows
+    // rhs_e = factor * op(h_s), handle rows from h_s and the source flux along the loops
+    std::vector<OpPtr<cplx>> rhs_e_op;
+    std::vector<cplx> rhs_e_factor;
+    std::vector<std::vector<cplx>> faraday_hs;                // per handle row: coefficients of h_s
+    std::vector<std::vector<Vec3>> faraday_pts, faraday_dls; // per handle row: line quadrature
+    std::vector<int> driven_handle;                          // handle rows with a prescribed current
+    std::vector<cplx> driven_current;
     std::vector<cplx> rhs;
     Matrix<cplx> Icols, Irows; // dense couplings of the handle currents: N x G and G x N
 
@@ -187,17 +195,17 @@ void setup_surfaces(System& S, const Mesh& in)
 }
 
 // 2. source data: edge circulations h_s (per RWG dof) and normal component q_s (P0)
-void source_data(System& S)
+void source_data(const System& S, const FieldFn& field, std::vector<cplx>& hs, std::vector<cplx>& qs)
 {
     const auto& r = S.r;
-    const BatchFieldFn H = batch(S.cfg.source);
-    S.hs.assign(S.ne, 0.0);
+    const BatchFieldFn H = batch(field);
+    hs.assign(S.ne, 0.0);
     for (size_t c = 0; c < S.ncond; ++c)
     {
         const auto h = edge_circulations(*r.rwg[c], H);
-        std::copy(h.begin(), h.end(), S.hs.begin() + r.rwg_offset[c]);
+        std::copy(h.begin(), h.end(), hs.begin() + r.rwg_offset[c]);
     }
-    S.qs = normal_components(*r.p0, H); // cell means (P0 coefficients of the L2 projection)
+    qs = normal_components(*r.p0, H); // cell means (P0 coefficients of the L2 projection)
 }
 
 // 3. topology: handles of the conductors (cohomology of the surfaces) and their current
@@ -210,8 +218,6 @@ void handle_fields(System& S)
     }
     S.G = S.coh.genus;
     S.r.genus = S.G;
-    MESH_BEM_CHECK(S.G == 0 || bool(S.cfg.source_potential),
-                   "conductors with holes need Eddy3DConfig::source_potential (vector potential of the source)");
     S.Z.assign(S.G, std::vector<cplx>(S.ne, 0.0));
     for (int a = 0; a < S.G; ++a)
     {
@@ -225,14 +231,17 @@ void handle_fields(System& S)
     }
     S.N = S.ne + S.nv + S.G;
     S.r.unknowns = S.N;
+    S.rhs_e_op.assign(S.ncond, nullptr);
+    S.rhs_e_factor.assign(S.ncond, 0.0);
     S.blocks.assign(S.ncond + 1, std::vector<OpPtr<cplx>>(S.ncond + 1));
-    S.rhs.assign(S.N, 0.0);
     S.Icols = Matrix<cplx>(S.N, S.G);
     S.Irows = Matrix<cplx>(S.G, S.N);
 }
 
-// W + alpha m m^T: removes the constant null space of psi (the rows of W sum to zero)
-OpPtr<cplx> stabilised(OpPtr<cplx> W, const std::vector<cplx>& mvec)
+// W + alpha sum_c m_c m_c^T: removes the constant null space of psi, one constant per connected
+// surface c (the rows of W sum to zero on each); m_c: the integrals of the P1 functions on c.
+// One term for all surfaces together would leave the differences of the constants free.
+OpPtr<cplx> stabilised(OpPtr<cplx> W, const std::vector<cplx>& mvec, const std::vector<int>& comp, int ncomp)
 {
     const int nv = int(mvec.size());
     // weight of the stabilisation: the size of the diagonal of W
@@ -263,26 +272,26 @@ OpPtr<cplx> stabilised(OpPtr<cplx> W, const std::vector<cplx>& mvec)
         }
         return e;
     };
-    stab->dense = [mvec, alpha, nv] {
+    stab->dense = [mvec, comp, alpha, nv] {
         Matrix<cplx> M(nv, nv);
         for (int j = 0; j < nv; ++j)
         {
             for (int i = 0; i < nv; ++i)
             {
-                M(i, j) = alpha * mvec[i] * mvec[j];
+                M(i, j) = comp[i] == comp[j] ? alpha * mvec[i] * mvec[j] : cplx(0.0);
             }
         }
         return M;
     };
-    stab->apply = [mvec, alpha, nv](const cplx* x, cplx* y) {
-        cplx s = 0;
+    stab->apply = [mvec, comp, alpha, nv, ncomp](const cplx* x, cplx* y) {
+        std::vector<cplx> s(ncomp, 0.0);
         for (int i = 0; i < nv; ++i)
         {
-            s += mvec[i] * x[i];
+            s[comp[i]] += mvec[i] * x[i];
         }
         for (int i = 0; i < nv; ++i)
         {
-            y[i] = alpha * mvec[i] * s;
+            y[i] = alpha * mvec[i] * s[comp[i]];
         }
     };
     return sum<cplx>({{1.0, W}, {1.0, stab}});
@@ -344,17 +353,13 @@ void assemble_laplace(System& S)
         S.B = dense_operator<cplx>(std::make_shared<Matrix<cplx>>(transpose(to_dense(*KM))));
     }
     std::vector<cplx> mvec(S.nv, 0.0); // integrals of the P1 hat functions
+    std::vector<int> comp(S.nv, 0);     // connected surface of each P1 dof
     for (size_t t = 0; t < M01.v.size(); ++t)
     {
         mvec[M01.c[t]] += M01.v[t];
+        comp[M01.c[t]] = S.topo->component[r.p0->cells[M01.r[t]]];
     }
-    S.blocks[S.ncond][S.ncond] = stabilised(W, mvec);
-    std::vector<cplx> tmp(S.nv);
-    S.B->apply(S.qs.data(), tmp.data());
-    for (int i = 0; i < S.nv; ++i)
-    {
-        S.rhs[S.ne + i] = -tmp[i];
-    }
+    S.blocks[S.ncond][S.ncond] = stabilised(W, mvec, comp, S.topo->num_components);
 }
 
 // 4b. conductor c: its row and column of the block system
@@ -371,7 +376,7 @@ void assemble_conductor(System& S, size_t c)
     // D0: P1 -> RWG edges (n0 < n1): +1 at n1, -1 at n0
     auto D0 = sparse_op(gradient_matrix(*r.p1, *R));
     auto Tw = sparse_op(mass_matrix(*R, *R, /*twisted=*/true));
-    std::vector<cplx> hsc(S.hs.begin() + off, S.hs.begin() + off + n), tmp(n);
+    std::vector<cplx> tmp(n);
     if (cd.impedance_bc)
     {
         // Surface impedance (Leontovich) condition E_t = Z_s n x H, Z_s = sqrt(i w mu / sigma):
@@ -382,11 +387,8 @@ void assemble_conductor(System& S, size_t c)
         const cplx Zs = std::sqrt(cplx(0, w * mu / cd.sigma));
         S.blocks[c][c] = sparse_op(mass_matrix(*R, *R));
         S.blocks[c][S.ncond] = sum<cplx>({{Zs, product<cplx>(Tw, D0)}});
-        Tw->apply(hsc.data(), tmp.data());
-        for (int i = 0; i < n; ++i)
-        {
-            S.rhs[off + i] = Zs * tmp[i];
-        }
+        S.rhs_e_op[c] = Tw;
+        S.rhs_e_factor[c] = Zs;
         for (int a = 0; a < S.G; ++a)
         {
             std::vector<cplx> za(S.Z[a].begin() + off, S.Z[a].begin() + off + n);
@@ -412,11 +414,8 @@ void assemble_conductor(System& S, size_t c)
         const cplx iwmu = cplx(0, w * mu);
         S.blocks[c][c] = E;
         S.blocks[c][S.ncond] = sum<cplx>({{-iwmu, product<cplx>(Ac, D0)}});
-        Ac->apply(hsc.data(), tmp.data());
-        for (int i = 0; i < n; ++i)
-        {
-            S.rhs[off + i] = -iwmu * tmp[i];
-        }
+        S.rhs_e_op[c] = Ac;
+        S.rhs_e_factor[c] = -iwmu;
         // handle currents: j contains i w mu I_a Z_a
         for (int a = 0; a < S.G; ++a)
         {
@@ -449,6 +448,9 @@ void assemble_handles(System& S)
     const auto& r = S.r;
     const Mesh& m = S.mesh();
     const int ne = S.ne, nv = S.nv, G = S.G;
+    S.faraday_hs.assign(G, std::vector<cplx>(ne, 0.0));
+    S.faraday_pts.assign(G, {});
+    S.faraday_dls.assign(G, {});
     // all RWG dofs of all conductors in one space (for the Laplace vector potentials)
     std::vector<int> all_cells;
     for (const auto& cl : S.cells_of)
@@ -509,9 +511,7 @@ void assemble_handles(System& S)
     const auto pushed = pushed_loops(m, S.coh.generators, cfg.loop_offset); // one mesh conversion
     for (int c = 0; c < G; ++c)
     {
-        const int row = ne + nv + c;
         std::vector<Vec3> pts, dls;
-        cplx flux_s = 0;
         for (size_t j = 0; j < S.coh.generators.size(); ++j)
         {
             const int coeff = S.coh.outside_bounding[c][j];
@@ -534,8 +534,6 @@ void assemble_handles(System& S)
                         const Vec3 dl = (0.5 * gg.w[q] * coeff) * (b - a);
                         pts.push_back(x);
                         dls.push_back(dl);
-                        const CVec3 As = cfg.source_potential(x);
-                        flux_s += As[0] * dl[0] + As[1] * dl[1] + As[2] * dl[2];
                     }
                 }
             }
@@ -556,10 +554,130 @@ void assemble_handles(System& S)
             {
                 S.Irows(c, ne + nv + a) -= iwmu0 * F.sl[k] * S.Z[a][pos[k]];
             }
-            S.rhs[row] += iwmu0 * F.sl[k] * S.hs[pos[k]];
+            S.faraday_hs[c][pos[k]] += iwmu0 * F.sl[k];
         }
-        S.rhs[row] -= iwmu0 * flux_s;
+        S.faraday_pts[c] = std::move(pts);
+        S.faraday_dls[c] = std::move(dls);
     }
+}
+
+// 4e. orientation of the handle currents and driven rings. loop_axes[a]: the unit vector
+//     about which a positive I_a circulates counter-clockwise (from the outside-bounding loop,
+//     which runs along the ring). A conductor with `driven` gets its handle current prescribed
+//     instead of Faraday's law: the row becomes  I_a = s current, s = sign(loop_axis . axis).
+void handle_orientation_and_drive(System& S)
+{
+    auto& r = S.r;
+    const Mesh& m = S.mesh();
+    r.loop_axes.assign(S.G, Vec3{});
+    r.loop_conductor.assign(S.G, -1);
+    std::vector<int> conductor_of_edge(S.topo->edges.size(), -1);
+    for (size_t c = 0; c < S.ncond; ++c)
+    {
+        for (int i = 0; i < r.rwg[c]->ndofs; ++i)
+        {
+            conductor_of_edge[r.rwg[c]->parent_id[i]] = int(c);
+        }
+    }
+    for (int a = 0; a < S.G; ++a)
+    {
+        Vec3 area{};
+        const auto& ch = S.coh.outside_chains[a].value;
+        for (size_t e = 0; e < ch.size(); ++e)
+        {
+            if (ch[e] != 0)
+            {
+                const auto& ed = S.topo->edges[e];
+                area += (0.5 * ch[e]) * cross(m.nodes[ed[0]], m.nodes[ed[1]]);
+                r.loop_conductor[a] = conductor_of_edge[e];
+            }
+        }
+        // a positive I_a flows along the outside-bounding loop (checked against the circuit
+        // model of a ring: test eddy3d_loop_current_orientation)
+        r.loop_axes[a] = normalized(area);
+    }
+    for (size_t c = 0; c < S.ncond; ++c)
+    {
+        const auto& cd = S.cfg.conductors[c];
+        if (!cd.driven)
+        {
+            continue;
+        }
+        std::vector<int> handles;
+        for (int a = 0; a < S.G; ++a)
+        {
+            if (r.loop_conductor[a] == int(c))
+            {
+                handles.push_back(a);
+            }
+        }
+        MESH_BEM_CHECK(handles.size() == 1, "a driven conductor must have exactly one hole (genus 1), domain " +
+                                                std::to_string(cd.domain) + " has " + std::to_string(handles.size()));
+        const int a = handles[0];
+        const double sgn = dot(r.loop_axes[a], cd.axis) >= 0 ? 1.0 : -1.0;
+        for (int i = 0; i < S.N; ++i)
+        {
+            S.Irows(a, i) = 0.0;
+        }
+        S.Irows(a, S.ne + S.nv + a) = 1.0;
+        S.driven_handle.push_back(a);
+        S.driven_current.push_back(sgn * cd.current);
+    }
+}
+
+// the right-hand side for source data h_s (edge circulations), q_s (normal components) and the
+// source vector potential A (needed for handles); `drive`: include the prescribed handle currents
+std::vector<cplx> rhs_for(const System& S, const std::vector<cplx>& hs, const std::vector<cplx>& qs,
+                          const FieldFn& A, bool drive)
+{
+    std::vector<cplx> rhs(S.N, 0.0);
+    for (size_t c = 0; c < S.ncond; ++c)
+    {
+        const int n = S.r.rwg[c]->ndofs, off = S.r.rwg_offset[c];
+        S.rhs_e_op[c]->apply(hs.data() + off, rhs.data() + off);
+        for (int i = 0; i < n; ++i)
+        {
+            rhs[off + i] *= S.rhs_e_factor[c];
+        }
+    }
+    std::vector<cplx> tmp(S.nv);
+    S.B->apply(qs.data(), tmp.data());
+    for (int i = 0; i < S.nv; ++i)
+    {
+        rhs[S.ne + i] = -tmp[i];
+    }
+    const cplx iwmu0 = cplx(0, S.w * mu0);
+    for (int a = 0; a < S.G; ++a)
+    {
+        if (std::find(S.driven_handle.begin(), S.driven_handle.end(), a) != S.driven_handle.end())
+        {
+            continue; // set below
+        }
+        cplx v = 0;
+        for (int k = 0; k < S.ne; ++k)
+        {
+            v += S.faraday_hs[a][k] * hs[k];
+        }
+        if (!S.faraday_pts[a].empty())
+        {
+            MESH_BEM_CHECK(bool(A), "conductors with holes need the vector potential of the source "
+                                    "(Eddy3DConfig::source_potential or source_spec)");
+            cplx flux = 0;
+            for (size_t q = 0; q < S.faraday_pts[a].size(); ++q)
+            {
+                const CVec3 As = A(S.faraday_pts[a][q]);
+                const Vec3& dl = S.faraday_dls[a][q];
+                flux += As[0] * dl[0] + As[1] * dl[1] + As[2] * dl[2];
+            }
+            v -= iwmu0 * flux;
+        }
+        rhs[S.ne + S.nv + a] = v;
+    }
+    for (size_t d = 0; d < S.driven_handle.size(); ++d)
+    {
+        rhs[S.ne + S.nv + S.driven_handle[d]] = drive ? S.driven_current[d] : 0.0;
+    }
+    return rhs;
 }
 
 // 4d. the block system plus the handle current rows / columns as one operator
@@ -644,7 +762,7 @@ OpPtr<cplx> full_operator(const System& S)
 //     with the sparse mass matrix M_c, so e is eliminated exactly (Schur complement):
 //       e_c = M_c^{-1} (b_c - A_c,psi psi - A_c,I I)
 //     and the dense system keeps only psi and the handle currents.
-std::vector<cplx> solve_impedance_schur(const System& S)
+std::vector<cplx> solve_impedance_schur(const System& S, const std::vector<cplx>& rhs)
 {
     profile::Scope solve_scope("SIBC: eliminate e + LU");
     const auto& r = S.r;
@@ -663,7 +781,7 @@ std::vector<cplx> solve_impedance_schur(const System& S)
         std::vector<cplx> b(n), sol(n);
         for (int i = 0; i < n; ++i)
         {
-            b[i] = S.rhs[off + i];
+            b[i] = rhs[off + i];
         }
         solve_mass->apply(b.data(), sol.data());
         std::copy(sol.begin(), sol.end(), e0.begin() + off);
@@ -703,7 +821,7 @@ std::vector<cplx> solve_impedance_schur(const System& S)
         {
             reduced(i, j) = coupled(i, j) + (j < nv ? A_psi_psi(i, j) : S.Icols(ne + i, j - nv));
         }
-        reduced_rhs[i] = S.rhs[ne + i] - coupled0[i];
+        reduced_rhs[i] = rhs[ne + i] - coupled0[i];
     }
     // handle rows: Irows_e e + Irows_psi psi + Irows_I I = rhs_I
     for (int a = 0; a < G; ++a)
@@ -722,7 +840,7 @@ std::vector<cplx> solve_impedance_schur(const System& S)
             }
             reduced(nv + a, j) = v;
         }
-        reduced_rhs[nv + a] = S.rhs[ne + nv + a] - constant;
+        reduced_rhs[nv + a] = rhs[ne + nv + a] - constant;
     }
     const auto lu = lu_factor(std::move(reduced));
     const std::vector<cplx> y = lu.solve(std::span<const cplx>(reduced_rhs));
@@ -740,43 +858,57 @@ std::vector<cplx> solve_impedance_schur(const System& S)
     return x;
 }
 
-// 5. solve: Schur complement (dense, impedance conductors only), dense LU, or GMRES with the
-//    near-field preconditioner (H-matrices)
-std::vector<cplx> solve(System& S, const LinearOperator<cplx>& A)
+// 5. solve, for one or several right-hand sides: Schur complement (dense, impedance conductors
+//    only), dense LU (factored once), or GMRES with the near-field preconditioner (H-matrices)
+std::vector<std::vector<cplx>> solve(System& S, const LinearOperator<cplx>& A, const std::vector<std::vector<cplx>>& rhs)
 {
     const auto& cfg = S.cfg;
+    std::vector<std::vector<cplx>> x;
     const bool all_impedance = std::all_of(cfg.conductors.begin(), cfg.conductors.end(),
                                            [](const Conductor3D& cd) { return cd.impedance_bc; });
     if (!cfg.solver.hmatrix && all_impedance)
     {
-        return solve_impedance_schur(S);
+        for (const auto& b : rhs)
+        {
+            x.push_back(solve_impedance_schur(S, b));
+        }
+        return x;
     }
     if (!cfg.solver.hmatrix)
     {
         profile::Scope solve_scope("densify + LU");
         const auto lu = lu_factor(to_dense(A));
-        return lu.solve(std::span<const cplx>(S.rhs));
+        for (const auto& b : rhs)
+        {
+            x.push_back(lu.solve(std::span<const cplx>(b)));
+        }
+        return x;
     }
     profile::Scope solve_scope("GMRES");
-    std::vector<cplx> x;
     const OpPtr<cplx> preconditioner =
         near_field_preconditioner(A, cfg.solver.preconditioner, cfg.solver.preconditioner_drop);
-    const auto g = gmres(A, S.rhs, x, cfg.solver.gopt, preconditioner.get());
-    S.r.iterations = g.iterations;
-    if (cfg.solver.verbose)
+    for (const auto& b : rhs)
     {
-        std::printf("  gmres: %d iterations, residual %.2e\n", g.iterations, g.residual);
+        std::vector<cplx> xi;
+        const auto g = gmres(A, b, xi, cfg.solver.gopt, preconditioner.get());
+        S.r.iterations = std::max(S.r.iterations, g.iterations);
+        if (cfg.solver.verbose)
+        {
+            std::printf("  gmres: %d iterations, residual %.2e\n", g.iterations, g.residual);
+        }
+        x.push_back(std::move(xi));
     }
     return x;
 }
 
 // 6a. derived quantities: dn psi (P0), tangential H as edge circulations, losses per conductor
-void derived_quantities(System& S)
+// q = dn psi and the tangential H (edge circulations) of a solution (e, psi, loop_currents)
+// for the source data hs, qs
+void fill_traces(const System& S, Eddy3DResult& r, const std::vector<cplx>& hs, const std::vector<cplx>& qs)
 {
-    auto& r = S.r;
     const Mesh& m = S.mesh();
-    r.q = S.qs;
-    r.hs = S.hs;
+    r.q = qs;
+    r.hs = hs;
     r.h.assign(S.ne, 0.0);
     for (size_t c = 0; c < S.ncond; ++c)
     {
@@ -797,12 +929,23 @@ void derived_quantities(System& S)
         for (int i = 0; i < R->ndofs; ++i)
         {
             const auto& ed = S.topo->edges[R->parent_id[i]];
-            r.h[off + i] = S.hs[off + i] - (r.psi[S.p1_of_node[ed[1]]] - r.psi[S.p1_of_node[ed[0]]]);
+            r.h[off + i] = hs[off + i] - (r.psi[S.p1_of_node[ed[1]]] - r.psi[S.p1_of_node[ed[0]]]);
             for (int a = 0; a < S.G; ++a)
             {
                 r.h[off + i] += r.loop_currents[a] * S.Z[a][off + i];
             }
         }
+    }
+}
+
+void derived_quantities(System& S)
+{
+    auto& r = S.r;
+    fill_traces(S, r, S.hs, S.qs);
+    for (size_t c = 0; c < S.ncond; ++c)
+    {
+        const auto& R = r.rwg[c];
+        const int off = r.rwg_offset[c];
         // losses P = -1/2 Re int e . conj(H_t) = -1/2 Re e^T T conj(g), g = n x H = -h (RWG)
         const auto Tw = mass_matrix(*R, *R, true);
         cplx s = 0;
@@ -872,6 +1015,37 @@ void output_fields(System& S)
 
 } // namespace
 
+namespace
+{
+// line integral of mu0 A along a closed polygon (4 Gauss points per segment)
+cplx polygon_flux(const FieldFn& A, const std::vector<Vec3>& pts)
+{
+    if (!A)
+    {
+        return 0.0;
+    }
+    const auto& g = quad::gauss_legendre(4);
+    cplx f = 0;
+    for (size_t i = 0; i < pts.size(); ++i)
+    {
+        const Vec3 a = pts[i], b = pts[(i + 1) % pts.size()];
+        for (size_t q = 0; q < g.size(); ++q)
+        {
+            const CVec3 As = A(a + g.x[q] * (b - a));
+            f += g.w[q] * mu0 * (As[0] * (b[0] - a[0]) + As[1] * (b[1] - a[1]) + As[2] * (b[2] - a[2]));
+        }
+    }
+    return f;
+}
+
+// the source split for superposition: the prescribed part, and one unit-current source per
+// voltage-driven wire
+struct SourcePart
+{
+    FieldFn H, A;
+};
+} // namespace
+
 Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
 {
     MESH_BEM_CHECK(in.dim == 3, "solve_eddy3d needs a 3D surface mesh");
@@ -883,14 +1057,45 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
         return solve_eddy3d(in, with_source);
     }
     profile::Scope scope("eddy3d");
-    MESH_BEM_CHECK(bool(cfg.source), "solve_eddy3d needs a source field");
+    const bool any_driven =
+        std::any_of(cfg.conductors.begin(), cfg.conductors.end(), [](const Conductor3D& c) { return c.driven; });
+    MESH_BEM_CHECK(bool(cfg.source) || any_driven, "solve_eddy3d needs a source field or a driven conductor");
     Eddy3DResult r;
     r.omega = 2 * pi * cfg.frequency;
     System S{.cfg = cfg, .r = r};
     S.w = r.omega;
 
+    // sources: with voltage-driven wires the source is taken from source_spec, split into the
+    // prescribed part and one unit current per voltage-driven wire
+    const auto& wires = cfg.source_spec.wires;
+    std::vector<size_t> vdriven;
+    for (size_t i = 0; i < wires.size(); ++i)
+    {
+        if (wires[i].voltage_driven)
+        {
+            vdriven.push_back(i);
+        }
+    }
+    SourceSpec external = cfg.source_spec; // uniform field and circular coils
+    external.wires.clear();
+    std::vector<SourcePart> parts;
+    if (vdriven.empty())
+    {
+        parts.push_back({cfg.source, cfg.source_potential});
+    }
+    else
+    {
+        SourceSpec fixed = cfg.source_spec;
+        std::erase_if(fixed.wires, [](const WireSpec& w) { return w.voltage_driven; });
+        parts.push_back({fixed.field(), fixed.potential()});
+        for (size_t v : vdriven)
+        {
+            parts.push_back({polygon_coil_field(wires[v].points, 1.0), polygon_coil_potential(wires[v].points, 1.0)});
+        }
+    }
+    const FieldFn zero_field = [](const Vec3&) { return CVec3{}; };
+
     setup_surfaces(S, in);
-    source_data(S);
     handle_fields(S);
     assemble_laplace(S);
     for (size_t c = 0; c < S.ncond; ++c)
@@ -898,19 +1103,122 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
         assemble_conductor(S, c);
     }
     assemble_handles(S);
+    handle_orientation_and_drive(S);
     const OpPtr<cplx> A = full_operator(S);
+    std::vector<std::vector<cplx>> hs(parts.size()), qs(parts.size()), rhs;
+    for (size_t k = 0; k < parts.size(); ++k)
+    {
+        source_data(S, parts[k].H ? parts[k].H : zero_field, hs[k], qs[k]);
+        rhs.push_back(rhs_for(S, hs[k], qs[k], parts[k].A, /*drive=*/k == 0));
+    }
     r.assembly_seconds = seconds_since(S.t0);
 
     const auto t1 = clock::now();
-    const std::vector<cplx> x = solve(S, *A);
+    const auto xs = solve(S, *A, rhs);
     r.solve_seconds = seconds_since(t1);
-    r.e.assign(x.begin(), x.begin() + S.ne);
-    r.psi.assign(x.begin() + S.ne, x.begin() + S.ne + S.nv);
-    r.loop_currents.assign(x.begin() + S.ne + S.nv, x.end());
+    auto unpack = [&](const std::vector<cplx>& x, Eddy3DResult& out) {
+        out.e.assign(x.begin(), x.begin() + S.ne);
+        out.psi.assign(x.begin() + S.ne, x.begin() + S.ne + S.nv);
+        out.loop_currents.assign(x.begin() + S.ne + S.nv, x.end());
+    };
 
+    // wires: inductances, the reaction flux through each wire, the circuit equations of the
+    // voltage-driven ones:  V_v = R_v I_v + i w (F_v0 + sum_w F_vw I_w)
+    const auto L = wire_inductance(wires);
+    const FieldFn A_external = external.potential();
+    Eddy3DConfig no_source = cfg; // reaction part of the receiver coil flux
+    no_source.source_potential = nullptr;
+    auto reaction_flux = [&](const Eddy3DResult& res, size_t v) {
+        return eddy3d_coil(res, no_source, wires[v].points).flux_reaction;
+    };
+    std::vector<cplx> current(wires.size());
+    for (size_t i = 0; i < wires.size(); ++i)
+    {
+        current[i] = wires[i].current;
+    }
+    std::vector<cplx> x = xs[0];
+    std::vector<cplx> hs_total = hs[0], qs_total = qs[0];
+    if (!vdriven.empty())
+    {
+        const size_t nvd = vdriven.size();
+        std::vector<Eddy3DResult> comp(parts.size(), r);
+        for (size_t k = 0; k < parts.size(); ++k)
+        {
+            unpack(xs[k], comp[k]);
+            fill_traces(S, comp[k], hs[k], qs[k]);
+        }
+        Matrix<cplx> Z(static_cast<int>(nvd), static_cast<int>(nvd));
+        std::vector<cplx> b(nvd);
+        for (size_t i = 0; i < nvd; ++i)
+        {
+            const size_t v = vdriven[i];
+            cplx F0 = polygon_flux(A_external, wires[v].points) + reaction_flux(comp[0], v);
+            for (size_t w = 0; w < wires.size(); ++w)
+            {
+                if (!wires[w].voltage_driven)
+                {
+                    F0 += L[v][w] * wires[w].current;
+                }
+            }
+            b[i] = wires[v].voltage - cplx(0, S.w) * F0;
+            for (size_t j = 0; j < nvd; ++j)
+            {
+                const cplx F = L[v][vdriven[j]] + reaction_flux(comp[j + 1], v);
+                Z(int(i), int(j)) = cplx(0, S.w) * F + (i == j ? wires[v].resistance : 0.0);
+            }
+        }
+        const auto I = lu_factor(std::move(Z)).solve(std::span<const cplx>(b));
+        for (size_t j = 0; j < nvd; ++j)
+        {
+            current[vdriven[j]] = I[j];
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                x[i] += I[j] * xs[j + 1][i];
+            }
+            for (size_t i = 0; i < hs_total.size(); ++i)
+            {
+                hs_total[i] += I[j] * hs[j + 1][i];
+            }
+            for (size_t i = 0; i < qs_total.size(); ++i)
+            {
+                qs_total[i] += I[j] * qs[j + 1][i];
+            }
+        }
+    }
+    unpack(x, r);
+    S.hs = std::move(hs_total);
+    S.qs = std::move(qs_total);
     derived_quantities(S);
     output_fields(S);
+    // terminal quantities of all wires (prescribed current or voltage)
+    for (size_t v = 0; v < wires.size(); ++v)
+    {
+        WireResult3D wr;
+        wr.name = wires[v].name;
+        wr.current = current[v];
+        wr.flux = polygon_flux(A_external, wires[v].points) + reaction_flux(r, v);
+        for (size_t w = 0; w < wires.size(); ++w)
+        {
+            wr.flux += L[v][w] * current[w];
+        }
+        wr.voltage = wires[v].resistance * current[v] + cplx(0, S.w) * wr.flux;
+        r.wires.push_back(wr);
+    }
     return r;
+}
+
+Eddy3DConfig with_solved_wire_currents(Eddy3DConfig cfg, const Eddy3DResult& r)
+{
+    for (size_t i = 0; i < cfg.source_spec.wires.size() && i < r.wires.size(); ++i)
+    {
+        cfg.source_spec.wires[i].current = r.wires[i].current;
+    }
+    if (!cfg.source_spec.empty())
+    {
+        cfg.source = cfg.source_spec.field();
+        cfg.source_potential = cfg.source_spec.potential();
+    }
+    return cfg;
 }
 
 } // namespace mesh_tools::bem

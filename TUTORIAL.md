@@ -362,7 +362,44 @@ again = mesh_bem.load_eddy3d(mesh_io.read("tmp/tutorial/ring_result.vtu"))  # no
 Then: `mesh_viewer tmp/tutorial/plane.vtu tmp/tutorial/ring_result.vtu --color B`, and *Animate
 one period*.
 
-### A mesh from gmsh
+### Excitation: coils, wire loops, driven rings
+
+The 3D solver is driven by a source field H_s whose currents flow outside the conductors, plus
+optionally rings with a prescribed current:
+
+- `uniform_H=(Hx, Hy, Hz)`: a uniform field.
+- `coils=[(cx, cy, cz, ax, ay, az, radius, current)]`: thin circular loops (exact field).
+- `wires=[dict(points=(n, 3), current=I | voltage=V, radius, resistance, name)]`: closed wire
+  loops of any shape, e.g. from a line mesh (gmsh curve) with `mesh_bem.wire_loops(line_mesh)`.
+  Field and vector potential by Biot–Savart (exact for straight segments). With `voltage` the
+  current is solved for from V = R I + iω Φ (Φ: the total flux through the loop, its own
+  inductance with the wire `radius` included); `sol["wires"]` reports current, voltage, flux and
+  impedance of every wire.
+- a conductor with `current=I, axis=(…)`: a driven ring (one hole), I counter-clockwise about axis.
+
+`sol.fields(points, part=...)` and `sol.evaluate_on(mesh, part=...)` return the `"total"` field
+(default), the `"reaction"` of the conductors, or the `"source"` field alone (as in free
+space); E and J are always total.
+
+```python
+import numpy as np, mesh_bem, mesh_io, mesh_proc
+g = mesh_proc.generate
+mesh = mesh_proc.merge(mesh_proc.merge(g.icosphere(0.02, 2, [-0.03, 0, 0], inside=1),
+                                       g.icosphere(0.02, 2, [0.03, 0, 0], inside=2)),
+                       g.torus(0.08, 0.008, 32, 8, inside=3))
+t = 2 * np.pi * np.arange(64) / 64                       # a coil as a line mesh (e.g. from gmsh)
+pts = np.column_stack([0.06 * np.cos(t), 0.06 * np.sin(t), np.full(64, 0.02)])
+coil = mesh_io.Mesh(pts, [("line", np.column_stack([np.arange(64), (np.arange(64) + 1) % 64]))])
+loop = mesh_bem.wire_loops(coil)[0]
+sol = mesh_bem.solve_eddy3d(mesh, 1000.0,
+                            [dict(domain=1, sigma=5.8e7), dict(domain=2, sigma=1e6), dict(domain=3, sigma=5.8e7)],
+                            wires=[dict(points=loop, voltage=0.5, radius=1e-3, resistance=0.05, name="coil")])
+print(sol["wires"][0]["current"], sol["wires"][0]["impedance"])
+print([c["loss_W"] for c in sol["conductors"]], sol["handle_currents"], sol["handle_axes"])
+H = sol.fields(np.array([[0.0, 0.0, 0.05]]), part="reaction")["H"]   # the conductors' field only
+```
+
+
 
 Mesh the conductor surfaces in gmsh and put each conductor's surface into a physical group whose
 tag is the domain id (1, 2, ...; the air is 0). Make the surface normals point out of the

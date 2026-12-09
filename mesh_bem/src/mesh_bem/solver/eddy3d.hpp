@@ -17,6 +17,11 @@
 // edges) and D0 the node-to-edge incidence (the discrete surface gradient, whose
 // rotated version is exactly the surface curl of P1 in the RWG basis).
 //
+// Excitation: the source field H_s (uniform field, circular coils, closed wire loops by
+// Biot–Savart; sources/field_sources.hpp), with wires driven by current or by voltage (circuit
+// equation V = R I + i omega flux, solved by superposition: one solve per voltage-driven wire
+// at unit current), and driven rings (a prescribed handle current instead of Faraday's law).
+//
 // Topology: conductors must have air on the outside. Conductors with handles (rings)
 // make the air multiply connected: the tangential air field then has a cohomology part
 //   h = h_s - D0 psi + sum_a I_a Z_a
@@ -42,6 +47,11 @@ struct Conductor3D
     // skin depths much smaller than the size and the curvature radii of the conductor
     // (error ~ delta / R). Much cheaper: no Helmholtz operators for this conductor.
     bool impedance_bc = false;
+    // A driven ring (genus 1): its net current is prescribed instead of following from
+    // Faraday's law; `current` circulates counter-clockwise about `axis`.
+    bool driven = false;
+    cplx current = 0.0;
+    Vec3 axis{{0.0, 0.0, 1.0}};
 };
 
 struct Eddy3DConfig
@@ -65,6 +75,14 @@ struct ConductorResult3D
     double power = 0; // time averaged losses [W]
 };
 
+struct WireResult3D
+{
+    std::string name;
+    cplx current = 0; // [A]
+    cplx flux = 0;    // total flux through the loop [Wb] (own field, other sources, reaction)
+    cplx voltage = 0; // terminal voltage R I + i omega flux [V]
+};
+
 struct Eddy3DResult
 {
     MeshPtr surface; // conductor boundaries, normals pointing into the air
@@ -79,6 +97,9 @@ struct Eddy3DResult
     std::vector<ConductorResult3D> conductors;
     int genus = 0;
     std::vector<cplx> loop_currents; // net current around each handle (one per genus)
+    std::vector<Vec3> loop_axes;     // a positive loop current circulates counter-clockwise about it
+    std::vector<int> loop_conductor; // index (into cfg.conductors) of the conductor of each handle
+    std::vector<WireResult3D> wires; // terminal quantities of the wire sources (source_spec.wires)
     Fields fields;
     double omega = 0;
     int unknowns = 0, iterations = 0;
@@ -86,6 +107,8 @@ struct Eddy3DResult
 };
 
 Eddy3DResult solve_eddy3d(const Mesh& mesh, const Eddy3DConfig& cfg);
+// cfg with the wire currents of a solution (voltage-driven wires), for evaluating its fields
+Eddy3DConfig with_solved_wire_currents(Eddy3DConfig cfg, const Eddy3DResult& r);
 
 // reaction potential psi at points in the air (simply connected air only)
 std::vector<cplx> eddy3d_air_potential(const Eddy3DResult& r, const std::vector<Vec3>& points);
@@ -102,7 +125,18 @@ struct FieldSample3D
     std::vector<int> domain; // air domain or conductor domain of each point
     std::vector<CVec3> H, B, A, E, J;
 };
-FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& points);
+// Which part of H, B, A: the total field, the reaction of the conductors (total minus the
+// source), or the source alone (H_s, mu0 H_s, mu0 A_s, as in free space). E and J are always
+// the total fields (the source has no E in this model); A stays zero inside conductors.
+enum class FieldPart
+{
+    Total,
+    Reaction,
+    Source
+};
+FieldPart field_part_from_string(const std::string& s); // "total", "reaction", "source"
+FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& points,
+                            FieldPart part = FieldPart::Total);
 
 // A receiver coil: a closed polygon in the air. flux = oint A . dl (source and reaction
 // part), emf = -i omega flux (the voltage induced in an open-circuit coil, exp(i omega t)).

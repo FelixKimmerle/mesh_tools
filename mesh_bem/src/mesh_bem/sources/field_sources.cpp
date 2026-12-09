@@ -1,5 +1,7 @@
 #include "field_sources.hpp"
 
+#include <mesh_bem/quadrature/rules.hpp>
+
 namespace mesh_tools::bem
 {
 
@@ -126,12 +128,95 @@ FieldFn polygon_coil_field(std::vector<Vec3> pts, cplx I)
     };
 }
 
+namespace
+{
+// vector potential (divided by mu0, per unit current) of the straight segment a -> b at x
+Vec3 segment_potential(const Vec3& a, const Vec3& b, const Vec3& x)
+{
+    const Vec3 t = b - a;
+    const double L = norm(t);
+    const double s = norm(x - a) + norm(x - b);
+    if (L <= 0 || s - L <= 1e-14 * L)
+    {
+        return Vec3{}; // on the segment: singular (thin wire), left out
+    }
+    return (std::log((s + L) / (s - L)) / (4 * pi * L)) * t;
+}
+} // namespace
+
+FieldFn polygon_coil_potential(std::vector<Vec3> pts, cplx I)
+{
+    return [pts = std::move(pts), I](const Vec3& x) {
+        Vec3 a{};
+        for (size_t k = 0; k < pts.size(); ++k)
+        {
+            a += segment_potential(pts[k], pts[(k + 1) % pts.size()], x);
+        }
+        return CVec3{{I * a[0], I * a[1], I * a[2]}};
+    };
+}
+
+std::vector<std::vector<double>> wire_inductance(const std::vector<WireSpec>& wires)
+{
+    const size_t n = wires.size();
+    std::vector<std::vector<double>> L(n, std::vector<double>(n, 0.0));
+    // points on each half segment graded towards its end (the potential of a neighbouring
+    // segment has a log singularity at the shared corner)
+    const auto& gg = quad::graded_gauss(6, 6, 0.2);
+    for (size_t v = 0; v < n; ++v)
+    {
+        const auto& pv = wires[v].points;
+        MESH_BEM_CHECK(pv.size() >= 3, "a wire loop needs at least 3 points");
+        for (size_t w = 0; w < n; ++w)
+        {
+            const auto& pw = wires[w].points;
+            double s = 0;
+            for (size_t i = 0; i < pv.size(); ++i)
+            {
+                const Vec3 a = pv[i], b = pv[(i + 1) % pv.size()];
+                for (size_t j = 0; j < pw.size(); ++j)
+                {
+                    const Vec3 c = pw[j], d = pw[(j + 1) % pw.size()];
+                    if (v == w && i == j)
+                    {
+                        const double l = norm(b - a);
+                        s += l / (2 * pi) * (std::log(2 * l / wires[v].radius) - 0.75); // / mu0
+                        continue;
+                    }
+                    for (int half = 0; half < 2; ++half)
+                    {
+                        for (size_t q = 0; q < gg.size(); ++q)
+                        {
+                            const double t = half ? 1.0 - 0.5 * gg.x[q] : 0.5 * gg.x[q];
+                            s += 0.5 * gg.w[q] * dot(segment_potential(c, d, a + t * (b - a)), b - a);
+                        }
+                    }
+                }
+            }
+            L[v][w] = mu0 * s;
+        }
+    }
+    // symmetrise (the quadrature errors of L_vw and L_wv differ slightly)
+    for (size_t v = 0; v < n; ++v)
+    {
+        for (size_t w = 0; w < v; ++w)
+        {
+            L[v][w] = L[w][v] = 0.5 * (L[v][w] + L[w][v]);
+        }
+    }
+    return L;
+}
+
 FieldFn SourceSpec::field() const
 {
     std::vector<FieldFn> parts{uniform_field(uniform_H)};
     for (const auto& c : coils)
     {
         parts.push_back(loop_coil_field(c.center, c.axis, c.radius, c.current));
+    }
+    for (const auto& w : wires)
+    {
+        parts.push_back(polygon_coil_field(w.points, w.current));
     }
     return sum_fields(std::move(parts));
 }
@@ -142,6 +227,10 @@ FieldFn SourceSpec::potential() const
     for (const auto& c : coils)
     {
         parts.push_back(loop_coil_potential(c.center, c.axis, c.radius, c.current));
+    }
+    for (const auto& w : wires)
+    {
+        parts.push_back(polygon_coil_potential(w.points, w.current));
     }
     return sum_fields(std::move(parts));
 }

@@ -37,6 +37,7 @@
 #include <nanobind/stl/vector.h>
 
 namespace nb = nanobind;
+using namespace nb::literals;
 using namespace mesh_tools::bem;
 
 void bind_operators(nb::module_& m); // operators.cpp: the operator-level API
@@ -283,12 +284,35 @@ nb::dict summary3d(const Eddy3DSolution& s)
     {
         nb::dict d;
         d["domain"] = c.domain;
+        d["name"] = c.name;
         d["loss_W"] = c.power;
         conds.append(d);
     }
     out["conductors"] = conds;
     out["genus"] = s.result.genus;
     out["handle_currents"] = s.result.loop_currents;
+    nb::list axes, hdom;
+    for (size_t a = 0; a < s.result.loop_axes.size(); ++a)
+    {
+        const Vec3& x = s.result.loop_axes[a];
+        axes.append(nb::make_tuple(x[0], x[1], x[2]));
+        const int c = a < s.result.loop_conductor.size() ? s.result.loop_conductor[a] : -1;
+        hdom.append(c >= 0 ? s.cfg.conductors[c].domain : -1);
+    }
+    out["handle_axes"] = axes;       // a positive handle current circulates counter-clockwise about it
+    out["handle_domains"] = hdom;    // the conductor of each handle
+    nb::list wl;
+    for (const auto& w : s.result.wires)
+    {
+        nb::dict d;
+        d["name"] = w.name;
+        d["current"] = w.current;
+        d["voltage"] = w.voltage;
+        d["flux"] = w.flux;
+        d["impedance"] = w.current != 0.0 ? w.voltage / w.current : cplx(0.0);
+        wl.append(d);
+    }
+    out["wires"] = wl;
     out["unknowns"] = s.result.unknowns;
     out["surface"] = *s.result.surface;
     out["point_data"] = fields_to_dict(s.result.fields, Field::Location::Node);
@@ -331,9 +355,43 @@ Eddy2DSolution eddy2d(const Mesh& mesh, double frequency, const std::vector<nb::
     return sol;
 }
 
+Vec3 vec3_from(const nb::handle& h)
+{
+    const auto v = nb::cast<std::vector<double>>(h);
+    MESH_BEM_CHECK(v.size() == 3, "expected 3 components");
+    return vec3(v[0], v[1], v[2]);
+}
+
+WireSpec wire_from(const nb::dict& d)
+{
+    WireSpec w;
+    MESH_BEM_CHECK(d.contains("points"), "wire: needs 'points' ((n, 3) corners of the closed loop)");
+    for (const auto& p : nb::cast<std::vector<std::vector<double>>>(nb::module_::import_("numpy").attr("asarray")(
+             d["points"], "dtype"_a = "float64").attr("tolist")()))
+    {
+        MESH_BEM_CHECK(p.size() == 3, "wire: points must have shape (n, 3)");
+        w.points.push_back(vec3(p[0], p[1], p[2]));
+    }
+    if (d.contains("voltage"))
+    {
+        w.voltage_driven = true;
+        w.voltage = nb::cast<cplx>(d["voltage"]);
+        MESH_BEM_CHECK(!d.contains("current"), "wire: give current or voltage, not both");
+    }
+    else
+    {
+        MESH_BEM_CHECK(d.contains("current"), "wire: give current or voltage");
+        w.current = nb::cast<cplx>(d["current"]);
+    }
+    w.radius = d.contains("radius") ? nb::cast<double>(d["radius"]) : w.radius;
+    w.resistance = d.contains("resistance") ? nb::cast<double>(d["resistance"]) : 0.0;
+    w.name = d.contains("name") ? nb::cast<std::string>(d["name"]) : std::string();
+    return w;
+}
+
 Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::dict>& conductors,
                       std::tuple<double, double, double> uniform_H, const std::vector<std::vector<double>>& coils,
-                      const nb::dict& solver)
+                      const std::vector<nb::dict>& wires, const nb::dict& solver)
 {
     Eddy3DSolution sol;
     Eddy3DConfig& cfg = sol.cfg;
@@ -345,6 +403,13 @@ Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::
         cd.sigma = c.contains("sigma") ? nb::cast<double>(c["sigma"]) : cd.sigma;
         cd.mu_r = c.contains("mu_r") ? nb::cast<double>(c["mu_r"]) : 1.0;
         cd.impedance_bc = c.contains("impedance_bc") && nb::cast<bool>(c["impedance_bc"]);
+        cd.name = c.contains("name") ? nb::cast<std::string>(c["name"]) : std::string();
+        if (c.contains("current"))
+        {
+            cd.driven = true;
+            cd.current = nb::cast<cplx>(c["current"]);
+            cd.axis = c.contains("axis") ? vec3_from(c["axis"]) : cd.axis;
+        }
         cfg.conductors.push_back(cd);
     }
     cfg.source_spec.uniform_H = CVec3{{std::get<0>(uniform_H), std::get<1>(uniform_H), std::get<2>(uniform_H)}};
@@ -353,11 +418,22 @@ Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::
         MESH_BEM_CHECK(c.size() >= 8, "coil: (cx, cy, cz, ax, ay, az, radius, current)");
         cfg.source_spec.coils.push_back({vec3(c[0], c[1], c[2]), vec3(c[3], c[4], c[5]), c[6], c[7]});
     }
-    MESH_BEM_CHECK(!cfg.source_spec.empty(), "eddy3d: give uniform_H or coils");
-    cfg.source = cfg.source_spec.field();
-    cfg.source_potential = cfg.source_spec.potential();
+    for (const auto& w : wires)
+    {
+        cfg.source_spec.wires.push_back(wire_from(w));
+    }
+    const bool driven =
+        std::any_of(cfg.conductors.begin(), cfg.conductors.end(), [](const Conductor3D& c) { return c.driven; });
+    MESH_BEM_CHECK(!cfg.source_spec.empty() || driven,
+                   "eddy3d: give uniform_H, coils, wires or a conductor with a prescribed current");
+    if (!cfg.source_spec.empty())
+    {
+        cfg.source = cfg.source_spec.field();
+        cfg.source_potential = cfg.source_spec.potential();
+    }
     cfg.solver = solver_options_from(solver);
     sol.result = solve_eddy3d(mesh, cfg);
+    cfg = with_solved_wire_currents(cfg, sol.result); // field evaluation with the solved currents
     return sol;
 }
 
@@ -634,9 +710,10 @@ NB_MODULE(_core, m)
             "(P0), h / hs (tangential H / source H as edge circulations)")
         .def(
             "fields",
-            [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+            [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts,
+               const std::string& part) {
                 const auto points = points_from(pts);
-                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, points);
+                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, points, field_part_from_string(part));
                 nb::dict d;
                 d["domain"] = to_numpy(f.domain, {points.size()});
                 d["H"] = vectors_to_numpy(f.H);
@@ -646,7 +723,10 @@ NB_MODULE(_core, m)
                 d["J"] = vectors_to_numpy(f.J);
                 return d;
             },
-            nb::arg("points"), "fields at points (n, 3) off the surfaces: H, B, A (air); E, J, H, B (conductors)")
+            nb::arg("points"), nb::arg("part") = "total",
+            "fields at points (n, 3) off the surfaces: H, B, A (air); E, J, H, B (conductors). part: 'total', "
+            "'reaction' (of the conductors) or 'source' (free-space field of the excitation) for H, B, A; E and J "
+            "are always total")
         .def(
             "coil",
             [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> loop,
@@ -687,8 +767,8 @@ NB_MODULE(_core, m)
             "writes; load_eddy3d() takes it back")
         .def(
             "evaluate_on",
-            [](const Eddy3DSolution& s, const mesh_tools::DynamicMesh& target) {
-                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, mesh_points(target));
+            [](const Eddy3DSolution& s, const mesh_tools::DynamicMesh& target, const std::string& part) {
+                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, mesh_points(target), field_part_from_string(part));
                 return with_point_data(target,
                                        {{"H", flatten(f.H)},
                                         {"B", flatten(f.B)},
@@ -697,7 +777,7 @@ NB_MODULE(_core, m)
                                         {"J", flatten(f.J)}},
                                        f.domain);
             },
-            nb::arg("mesh"),
+            nb::arg("mesh"), nb::arg("part") = "total",
             "a copy of the mesh_io.Mesh `mesh` (any cells: a plane, a volume mesh of the air, ...) with H, B, A "
             "(air), E, J (conductors) as complex (n, 3) point data and the domain of every point; points must be "
             "off the surfaces");
@@ -708,7 +788,12 @@ NB_MODULE(_core, m)
           "2D eddy currents. conductors: [dict(domain, sigma, mu_r, current | voltage)]");
     m.def("solve_eddy3d", &eddy3d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
           nb::arg("uniform_H") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("coils") = std::vector<std::vector<double>>{},
-          nb::arg("solver") = nb::dict(), "3D eddy currents. coils: [(cx, cy, cz, ax, ay, az, radius, current)]");
+          nb::arg("wires") = std::vector<nb::dict>{}, nb::arg("solver") = nb::dict(),
+          "3D eddy currents. conductors: [dict(domain, sigma, mu_r, impedance_bc, name, current, axis)] (current: a "
+          "driven ring, counter-clockwise about axis). coils: [(cx, cy, cz, ax, ay, az, radius, current)] thin "
+          "circular loops. wires: [dict(points=(n, 3), current | voltage, radius, resistance, name)] closed "
+          "polygonal wire loops (mesh_bem.wire_loops(line_mesh) turns a line mesh into point arrays); a voltage "
+          "sets the terminal voltage V = R I + i w flux and the current is solved for.");
     m.def(
         "load_eddy3d",
         [](const std::string& path) {

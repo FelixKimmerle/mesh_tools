@@ -118,8 +118,28 @@ void air_fields(const Eddy3DResult& r, const std::vector<Vec3>& pts, std::vector
 }
 } // namespace
 
-FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& points)
+FieldPart field_part_from_string(const std::string& s)
 {
+    if (s == "total")
+    {
+        return FieldPart::Total;
+    }
+    if (s == "reaction")
+    {
+        return FieldPart::Reaction;
+    }
+    if (s == "source")
+    {
+        return FieldPart::Source;
+    }
+    throw Error("unknown field part '" + s + "' (total, reaction, source)");
+}
+
+FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& points,
+                            FieldPart part)
+{
+    const double with_source = part == FieldPart::Reaction ? 0.0 : 1.0;
+    const double with_reaction = part == FieldPart::Source ? 0.0 : 1.0;
     profile::Scope scope("eddy3d field evaluation");
     const Mesh& m = *r.surface;
     const double w = r.omega;
@@ -164,13 +184,13 @@ FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, cons
         air_fields(r, pts, Hr, Ar);
         for (size_t k = 0; k < pts.size(); ++k)
         {
-            const CVec3 Hs = cfg.source(pts[k]);
+            const CVec3 Hs = cfg.source ? cfg.source(pts[k]) : CVec3{};
             const CVec3 As = cfg.source_potential ? cfg.source_potential(pts[k]) : CVec3{};
             for (int d = 0; d < 3; ++d)
             {
-                out.H[idx[k]][d] = Hs[d] + Hr[k][d];
+                out.H[idx[k]][d] = with_source * Hs[d] + with_reaction * Hr[k][d];
                 out.B[idx[k]][d] = mu0 * out.H[idx[k]][d];
-                out.A[idx[k]][d] = mu0 * As[d] + Ar[k][d];
+                out.A[idx[k]][d] = with_source * mu0 * As[d] + with_reaction * Ar[k][d];
             }
         }
     }
@@ -246,6 +266,18 @@ FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, cons
                 out.J[idx[q]][d] = cd.sigma * E;
                 out.H[idx[q]][d] = cplx(0, 1.0 / (w * mu)) * curlE;
                 out.B[idx[q]][d] = mu * out.H[idx[q]][d];
+            }
+            if (part != FieldPart::Total)
+            {
+                // total = source (free space) + reaction
+                const CVec3 Hs = cfg.source ? cfg.source(pts[q]) : CVec3{};
+                for (int d = 0; d < 3; ++d)
+                {
+                    const cplx Hd = part == FieldPart::Source ? Hs[d] : out.H[idx[q]][d] - Hs[d];
+                    const cplx Bd = part == FieldPart::Source ? mu0 * Hs[d] : out.B[idx[q]][d] - mu0 * Hs[d];
+                    out.H[idx[q]][d] = Hd;
+                    out.B[idx[q]][d] = Bd;
+                }
             }
         }
     }
@@ -325,8 +357,9 @@ void save_eddy3d(const std::string& path, const Eddy3DResult& r, const Eddy3DCon
     write_mesh(path, *r.surface, eddy3d_state(r, cfg), options);
 }
 
-Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg)
+Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg_in)
 {
+    const Eddy3DConfig cfg = with_solved_wire_currents(cfg_in, r); // voltage-driven wires: their current
     MESH_BEM_CHECK(!cfg.source_spec.empty() || !cfg.source,
                    "save_eddy3d: the source must be given as Eddy3DConfig::source_spec to be stored");
     Fields fields = r.fields;
@@ -342,6 +375,13 @@ Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg)
         conductors.insert(conductors.end(), {double(c.domain), c.sigma, c.mu_r});
     }
     global("conductors", conductors, 3);
+    std::vector<double> drive; // impedance_bc, driven, current (re, im), axis
+    for (const auto& c : cfg.conductors)
+    {
+        drive.insert(drive.end(), {c.impedance_bc ? 1.0 : 0.0, c.driven ? 1.0 : 0.0, c.current.real(), c.current.imag(),
+                                   c.axis[0], c.axis[1], c.axis[2]});
+    }
+    global("conductor_options", drive, 7);
     const auto& H0 = cfg.source_spec.uniform_H;
     global("source_uniform_H", {H0[0].real(), H0[0].imag(), H0[1].real(), H0[1].imag(), H0[2].real(), H0[2].imag()}, 2);
     std::vector<double> coils;
@@ -353,6 +393,21 @@ Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg)
     if (!coils.empty())
     {
         global("source_coils", coils, 9);
+    }
+    std::vector<double> wires, wire_points;
+    for (const auto& w : cfg.source_spec.wires)
+    {
+        wires.insert(wires.end(), {double(w.points.size()), w.current.real(), w.current.imag(), w.radius, w.resistance,
+                                   w.voltage_driven ? 1.0 : 0.0, w.voltage.real(), w.voltage.imag()});
+        for (const Vec3& x : w.points)
+        {
+            wire_points.insert(wire_points.end(), {x[0], x[1], x[2]});
+        }
+    }
+    if (!wires.empty())
+    {
+        global("source_wires", wires, 8);
+        global("source_wire_points", wire_points, 3);
     }
     // edge dofs keyed by the node numbers of their edge (independent of the cell order)
     std::vector<double> edge_nodes;
@@ -396,6 +451,18 @@ std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& field
     {
         cfg.conductors.push_back({.domain = int(cond[i]), .sigma = cond[i + 1], .mu_r = cond[i + 2]});
     }
+    if (const Field* opt = find_field(fields, "mesh_bem_conductor_options", Field::Location::Global))
+    {
+        const auto& v = opt->real;
+        for (size_t c = 0; c < cfg.conductors.size() && 7 * c + 6 < v.size(); ++c)
+        {
+            const double* o = v.data() + 7 * c;
+            cfg.conductors[c].impedance_bc = o[0] != 0;
+            cfg.conductors[c].driven = o[1] != 0;
+            cfg.conductors[c].current = cplx(o[2], o[3]);
+            cfg.conductors[c].axis = vec3(o[4], o[5], o[6]);
+        }
+    }
     const auto& H0 = global("source_uniform_H").real;
     cfg.source_spec.uniform_H = CVec3{{cplx(H0[0], H0[1]), cplx(H0[2], H0[3]), cplx(H0[4], H0[5])}};
     if (const Field* coils = find_field(fields, "mesh_bem_source_coils", Field::Location::Global))
@@ -405,6 +472,26 @@ std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& field
         {
             cfg.source_spec.coils.push_back({vec3(v[i], v[i + 1], v[i + 2]), vec3(v[i + 3], v[i + 4], v[i + 5]),
                                              v[i + 6], cplx(v[i + 7], v[i + 8])});
+        }
+    }
+    if (const Field* wires = find_field(fields, "mesh_bem_source_wires", Field::Location::Global))
+    {
+        const auto& v = wires->real;
+        const auto& p = global("source_wire_points").real;
+        size_t at = 0;
+        for (size_t i = 0; i + 7 < v.size(); i += 8)
+        {
+            WireSpec w;
+            for (size_t k = 0; k < size_t(v[i]); ++k, at += 3)
+            {
+                w.points.push_back(vec3(p.at(at), p.at(at + 1), p.at(at + 2)));
+            }
+            w.current = cplx(v[i + 1], v[i + 2]);
+            w.radius = v[i + 3];
+            w.resistance = v[i + 4];
+            w.voltage_driven = v[i + 5] != 0;
+            w.voltage = cplx(v[i + 6], v[i + 7]);
+            cfg.source_spec.wires.push_back(std::move(w));
         }
     }
     cfg.source = cfg.source_spec.field();

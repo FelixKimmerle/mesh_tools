@@ -169,6 +169,12 @@ print(mesh_bem.run("eddy2d", mesh="tube.vtu", frequency=50, conductor=["domain=1
 print(mesh_bem.profile_report())
 ```
 
+Excitation of `solve_eddy3d`: `uniform_H`, circular `coils`, `wires=[dict(points, current | voltage,
+radius, resistance)]` (closed wire loops of any shape, `mesh_bem.wire_loops(line_mesh)` from a line
+mesh; voltage-driven wires get their current from V = R I + iω Φ), and driven rings
+(`dict(domain=..., current=I, axis=...)`). `sol.fields(pts, part="total" | "reaction" | "source")`.
+Python only for now: the command line tool knows `uniform_H` and circular coils.
+
 Operator-level API (your own formulation from the library's pieces; C++:
 `src/mesh_bem/api/operators.hpp`, Eigen views in `api/eigen.hpp`):
 

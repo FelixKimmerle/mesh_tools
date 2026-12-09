@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace mesh_tools::bem
@@ -32,8 +33,33 @@ FieldFn loop_coil_potential(Vec3 center, Vec3 axis, double radius, cplx current)
 // complete elliptic integrals K(m), E(m), parameter m = k^2 in [0, 1)
 void elliptic_ke(double m, double& K, double& E);
 
-// H of a closed polygonal current loop by Biot–Savart (for tests / arbitrary coils)
+// H of a closed polygonal current loop by Biot–Savart (exact for straight segments), and its
+// vector potential (curl A = H): per segment a -> b, with R_a, R_b the distances to the ends,
+//   A = I / (4 pi) t ln((R_a + R_b + L) / (R_a + R_b - L)),  t = (b - a) / L
 FieldFn polygon_coil_field(std::vector<Vec3> points, cplx current);
+FieldFn polygon_coil_potential(std::vector<Vec3> points, cplx current);
+
+// A thin wire coil: a closed polygon (the last point connects back to the first), e.g. from
+// a line mesh. Either the current is prescribed, or (voltage_driven) the voltage across its
+// terminals: then the solver finds the current from
+//   V = R I + i omega Phi,   Phi = the total flux through the loop (own field, the other
+//   sources and the reaction of the conductors), V, I in the loop's direction.
+// The wire must stay outside the conductors.
+struct WireSpec
+{
+    std::vector<Vec3> points;
+    cplx current = 1.0;      // prescribed current [A] (the solution's current if voltage_driven)
+    double radius = 1e-3;    // wire radius [m]: self inductance (thin wire, ln(L / radius) behaviour)
+    double resistance = 0.0; // series resistance of the loop [Ohm]
+    bool voltage_driven = false;
+    cplx voltage = 0.0; // [V], if voltage_driven
+    std::string name;
+};
+
+// Inductance matrix [H] of thin closed wires: Neumann's formula between different segments
+// (mu0 times the line integral of the exact segment potential), and for each segment its
+// partial self inductance with uniform current, mu0 l / (2 pi) (ln(2 l / a) - 3/4) (Grover).
+std::vector<std::vector<double>> wire_inductance(const std::vector<WireSpec>& wires);
 
 // A source described by data (so it can be stored with a result): a uniform field plus
 // thin circular coils. field() / potential() give H and A (curl A = H).
@@ -49,10 +75,11 @@ struct SourceSpec
 {
     CVec3 uniform_H{};
     std::vector<CoilSpec> coils;
+    std::vector<WireSpec> wires; // field() / potential() use their `current`
 
     bool empty() const
     {
-        return coils.empty() && std::abs(uniform_H[0]) + std::abs(uniform_H[1]) + std::abs(uniform_H[2]) == 0;
+        return coils.empty() && wires.empty() && std::abs(uniform_H[0]) + std::abs(uniform_H[1]) + std::abs(uniform_H[2]) == 0;
     }
     FieldFn field() const;
     FieldFn potential() const;

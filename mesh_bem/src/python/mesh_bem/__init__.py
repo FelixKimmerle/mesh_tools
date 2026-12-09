@@ -85,3 +85,36 @@ def _hmatrix_as_linear_operator(self):
 
 
 core.HMatrix.as_linear_operator = _hmatrix_as_linear_operator
+
+
+def wire_loops(mesh, cell_type="line"):
+    """The closed loops of a line mesh (mesh_io.Mesh / meshio-like, e.g. a gmsh curve) as a list of
+    (n, 3) point arrays, for solve_eddy3d(wires=[dict(points=loop, current=...)]).
+
+    Every node must have exactly two line cells (closed loops, no branches). The direction of a
+    loop is that of its first line cell."""
+    import numpy as np
+    pts = np.asarray(mesh.points, dtype=float)
+    lines = np.asarray(mesh.get_cells_type(cell_type), dtype=np.int64).reshape(-1, 2)
+    neighbours = {}
+    for a, b in lines:
+        neighbours.setdefault(int(a), []).append(int(b))
+        neighbours.setdefault(int(b), []).append(int(a))
+    bad = [n for n, nb in neighbours.items() if len(nb) != 2]
+    if bad:
+        raise ValueError(f"wire_loops: {len(bad)} nodes are not on exactly two line cells "
+                         f"(open ends or branches), e.g. node {bad[0]}")
+    loops, seen = [], set()
+    for a, b in lines:
+        a, b = int(a), int(b)
+        if a in seen:
+            continue
+        loop, prev, cur = [a], a, b
+        seen.add(a)
+        while cur != a:
+            loop.append(cur)
+            seen.add(cur)
+            n0, n1 = neighbours[cur]
+            prev, cur = cur, (n1 if n0 == prev else n0)
+        loops.append(pts[loop])
+    return loops
