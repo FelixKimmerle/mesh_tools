@@ -146,6 +146,10 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     The empty views (~1 in 20 batch screenshots, the mesh still coming into view)
     are fixed: `--screenshot` now waits for 150 ms of settled frames and for the
     face id table.
+- **Time series player: flicker at the loop.** When playback wraps from the last to the
+  first frame the view flickers briefly (not critical). Check what happens on the wrap
+  (first step not yet uploaded / cached, a frame drawn with stale or empty data, the color
+  range reset) and make the jump as smooth as any other step.
 - Outer surface extraction scales with cores (~650 ms at 4 threads).
 - Build: a precompiled header for std + Eigen (~3 s per file).
 - Storage buffer limit for vertex pulling (128 MB on some Intel drivers).
