@@ -12,6 +12,62 @@
 namespace mesh_tools_build
 {
 
+// What another nanobind extension needs to be built like mesh_io's: the same nanobind
+// library (one copy, so modules can share types) and the interpreter's details.
+struct PythonInfo
+{
+    std::shared_ptr<nob::Target> nanobind; // null: no Python development headers found
+    std::string ext_suffix;                // e.g. ".cpython-314-x86_64-linux-gnu.so"
+    std::string libs_dir;                  // Windows: directory of python3XX.lib
+    std::string lib_name;                  // Windows: python3XX
+};
+
+// A nanobind extension module: target `target_name`, sources from `src_dir`, imported as
+// `module_name`. Link the libraries it binds yourself.
+inline std::shared_ptr<nob::Target> add_python_module(nob::Scope s, const PythonInfo& py,
+                                                      const std::string& target_name, const std::string& module_name,
+                                                      const std::filesystem::path& src_dir)
+{
+    nob::Build& b = s.build();
+    const bool gcc_like = !b.toolchain().msvc_like();
+    const bool target_win = nob::target_windows || !gcc_like;
+    auto module = s.shared_lib(target_name, src_dir);
+    module->output_name = module_name + py.ext_suffix;
+    if (gcc_like)
+    {
+        module->flags.compile_flags = {"-fvisibility=hidden"};
+        if (nob::target_apple)
+        {
+            module->flags.link_flags = {"-undefined", "dynamic_lookup"};
+        }
+        else if (target_win)
+        {
+            if (!py.libs_dir.empty() && !py.lib_name.empty())
+            {
+                module->flags.link_flags = {"-L" + py.libs_dir};
+                module->link_lib(py.lib_name);
+            }
+        }
+        else
+        {
+            // Keep statically linked zlib / exodus symbols hidden from the Python
+            // process so they cannot collide with system zlib-ng or VTK's exodus.
+            module->flags.link_flags = {"-Wl,--exclude-libs,ALL"};
+        }
+    }
+    else
+    {
+        module->flags.compile_flags = {"/bigobj"};
+        if (!py.libs_dir.empty() && !py.lib_name.empty())
+        {
+            module->flags.link_flags = {"/LIBPATH:" + py.libs_dir};
+            module->link_lib(py.lib_name);
+        }
+    }
+    module->link(py.nanobind);
+    return module;
+}
+
 struct MeshIoTargets
 {
     std::shared_ptr<nob::Target> core;
@@ -21,6 +77,7 @@ struct MeshIoTargets
     std::shared_ptr<nob::Target> exodus;
     std::shared_ptr<nob::Target> test;
     std::shared_ptr<nob::Target> python;
+    PythonInfo py; // for other extension modules (empty nanobind: none built)
 };
 
 struct MeshIoOptions
@@ -295,41 +352,10 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
                 nanobind->flags.compile_flags = {"/bigobj"};
             }
 
-            auto module = s.shared_lib("mesh_io", "src/python");
-            module->output_name = "mesh_io" + py_ext_suffix;
-            if (gcc_like)
-            {
-                module->flags.compile_flags = {"-fvisibility=hidden"};
-                if (nob::target_apple)
-                {
-                    module->flags.link_flags = {"-undefined", "dynamic_lookup"};
-                }
-                else if (target_win)
-                {
-                    if (!py_libs_dir.empty() && !py_lib_name.empty())
-                    {
-                        module->flags.link_flags = {"-L" + py_libs_dir};
-                        module->link_lib(py_lib_name);
-                    }
-                }
-                else
-                {
-                    // Keep statically linked zlib / exodus symbols hidden from the Python
-                    // process so they cannot collide with system zlib-ng or VTK's exodus.
-                    module->flags.link_flags = {"-Wl,--exclude-libs,ALL"};
-                }
-            }
-            else
-            {
-                module->flags.compile_flags = {"/bigobj"};
-                if (!py_libs_dir.empty() && !py_lib_name.empty())
-                {
-                    module->flags.link_flags = {"/LIBPATH:" + py_libs_dir};
-                    module->link_lib(py_lib_name);
-                }
-            }
-            module->link(nanobind).link(out.core);
-            out.python = module;
+            out.py = {
+                .nanobind = nanobind, .ext_suffix = py_ext_suffix, .libs_dir = py_libs_dir, .lib_name = py_lib_name};
+            out.python = add_python_module(s, out.py, "mesh_io", "mesh_io", "src/python");
+            out.python->link(out.core);
         }
     }
 
