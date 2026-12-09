@@ -13,7 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <omp.h>
+#include <mesh_bem/core/omp.hpp>
 
 using namespace mesh_tools::bem;
 

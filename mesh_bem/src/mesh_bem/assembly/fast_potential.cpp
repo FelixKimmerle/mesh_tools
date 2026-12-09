@@ -18,7 +18,7 @@
 #include <mesh_bem/hmatrix/hmatrix.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 
-#include <omp.h>
+#include <mesh_bem/core/omp.hpp>
 
 #include <algorithm>
 #include <cmath>

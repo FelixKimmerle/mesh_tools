@@ -12,7 +12,7 @@
 
 #include <cstdio>
 #include <filesystem>
-#include <omp.h>
+#include <mesh_bem/core/omp.hpp>
 #include <set>
 #include <sstream>
 

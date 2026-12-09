@@ -15,7 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <omp.h>
+#include <mesh_bem/core/omp.hpp>
 #include <string>
 
 using namespace mesh_tools::bem;

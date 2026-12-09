@@ -8,7 +8,7 @@
 
 #include <mesh_bem/core/profile.hpp>
 
-#include <omp.h>
+#include <mesh_bem/core/omp.hpp>
 
 namespace mesh_tools::bem
 {
