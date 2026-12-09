@@ -246,8 +246,10 @@ centers = mesh_proc.cell_centers(mesh)[0]              # (17821, 3)
 first_ten = mesh_proc.extract_cells(mesh, np.array([[0, c] for c in range(10)], dtype=np.int64))
 
 mesh.point_data["x"] = mesh.points[:, 0].copy()
-print(mesh_proc.add_gradient(mesh, "x"))               # 'grad(x)': (1, 0, 0) everywhere
-mesh_io.write("tmp/tutorial/surface.vtu", surface)
+name = mesh_proc.add_gradient(mesh, "x")               # adds point data 'grad(x)' to `mesh`
+print(name, mesh.point_data[name][:2])                 # grad(x) [[1. 0. 0.] [1. 0. 0.]]
+mesh_io.write("tmp/tutorial/heart_grad.vtu", mesh)     # the tetrahedra with x and grad(x)
+mesh_io.write("tmp/tutorial/surface.vtu", surface)     # extracted before x existed: no x / grad
 ```
 
 ### Topology: ids, adjacency, Euler characteristic
