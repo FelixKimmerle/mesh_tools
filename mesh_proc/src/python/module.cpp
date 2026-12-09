@@ -167,16 +167,9 @@ std::vector<Eigen::Vector3d> points_from(nb::ndarray<double, nb::shape<-1, 3>, n
     return out;
 }
 
-} // namespace
-
-NB_MODULE(mesh_proc, m)
+// mesh -> mesh: surfaces, subsets, triangulation
+void bind_meshes(nb::module_& m)
 {
-    // registers mesh_io.Mesh, which every function here takes or returns
-    nb::module_::import_("mesh_io");
-
-    m.doc() = "mesh_proc: geometry, topology and filters on mesh_io meshes";
-
-    // ------------------------------------------------------------------ mesh -> mesh
     m.def(
         "extract_surface", [](const DynamicMesh& mesh) { return proc::extract_surface(to64(mesh)).to_dynamic(); },
         "mesh"_a,
@@ -205,8 +198,11 @@ NB_MODULE(mesh_proc, m)
         "triangulate", [](const DynamicMesh& mesh) { return proc::triangulate(to64(mesh)).to_dynamic(); }, "mesh"_a,
         "A copy with every quad block split into triangles (along the shorter diagonal); cell data is repeated "
         "for both triangles.");
+}
 
-    // ------------------------------------------------------------------ geometry
+// geometry
+void bind_geometry(nb::module_& m)
+{
     m.def(
         "bounds",
         [](const DynamicMesh& mesh) {
@@ -235,8 +231,11 @@ NB_MODULE(mesh_proc, m)
     m.def(
         "mean_edge_length", [](const DynamicMesh& mesh) { return proc::mean_edge_length(to64(mesh)); }, "mesh"_a,
         "Mean length of the edges of all cells (every cell counting its own edges): a typical element size.");
+}
 
-    // ------------------------------------------------------------------ fields
+// fields: gradient, ranges, real_at_phase
+void bind_fields(nb::module_& m)
+{
     m.def(
         "add_gradient",
         [](DynamicMesh& mesh, const std::string& field, int component, const std::string& location,
@@ -290,8 +289,11 @@ NB_MODULE(mesh_proc, m)
         "mesh"_a, "name"_a, "location"_a = "point", "component"_a = -1, "part"_a = "magnitude",
         "(min, max, non_finite) of one component (-1: the magnitude) of a point or cell data array; complex "
         "values are reduced with `part` ('magnitude', 'real', 'imag', 'phase') first.");
+}
 
-    // ------------------------------------------------------------------ surface meshes
+// surface meshes: operations, SurfaceTopology, cohomology
+void bind_surface(nb::module_& m)
+{
     // line meshes (curves) or triangle / quad meshes (surfaces), domains as cell data
     // dom_minus / dom_plus (the normal points out of dom_minus); see surface_mesh.hpp
     m.def(
@@ -493,8 +495,11 @@ NB_MODULE(mesh_proc, m)
         "mesh"_a, "phase"_a,
         "A copy where every complex (time-harmonic) array u_hat is replaced by its physical value "
         "Re(u_hat exp(i phase)) at the phase omega t (float64); real arrays are kept.");
+}
 
-    // ------------------------------------------------------------------ time-harmonic fields
+// time-harmonic fields and DFT
+void bind_harmonic(nb::module_& m)
+{
     m.def(
         "harmonic_time_series",
         [](const DynamicMesh& mesh, int steps_per_period, int periods, double frequency) {
@@ -561,8 +566,11 @@ NB_MODULE(mesh_proc, m)
             return to_numpy(std::move(out), {num_samples, m_});
         },
         "harmonics"_a, "num_samples"_a, "The inverse of dft: (num_samples, m) real samples of one period.");
+}
 
-    // ------------------------------------------------------------------ topology
+// MeshTopology
+void bind_topology(nb::module_& m)
+{
     nb::class_<Topology>(m, "Topology",
                          "Ids and adjacency of all entities: nodes, edges, faces (unique, original or induced) "
                          "and elements (the cells, numbered over all blocks). Arrays are int64; -1 means none.")
@@ -660,8 +668,11 @@ NB_MODULE(mesh_proc, m)
             return Topology{std::make_shared<const proc::MeshTopology>(proc::build_topology(to64(mesh)))};
         },
         "mesh"_a, "Builds the Topology of a mesh (parallel).");
+}
 
-    // ------------------------------------------------------------------ generators
+// generators (submodule generate)
+void bind_generators(nb::module_& m)
+{
     nb::module_ gen = m.def_submodule("generate", "Meshes with known geometry and topology");
     using V3 = std::array<double, 3>;
     const V3 origin{0, 0, 0};
@@ -722,4 +733,22 @@ NB_MODULE(mesh_proc, m)
         },
         "longitude"_a, "latitude"_a, "radius"_a = 1.0, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
         "Latitude / longitude sphere (triangles), `longitude` x `latitude` subdivisions, outward normals.");
+}
+
+} // namespace
+
+NB_MODULE(mesh_proc, m)
+{
+    // registers mesh_io.Mesh, which every function here takes or returns
+    nb::module_::import_("mesh_io");
+
+    m.doc() = "mesh_proc: geometry, topology and filters on mesh_io meshes";
+
+    bind_meshes(m);
+    bind_geometry(m);
+    bind_fields(m);
+    bind_surface(m);
+    bind_harmonic(m);
+    bind_topology(m);
+    bind_generators(m);
 }
