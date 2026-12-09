@@ -480,7 +480,13 @@ only exists to draw fast; mesh_bem owns what only the BEM needs and uses mesh_pr
 ./nobcpp release run mesh_proc_test        # builds only what changed, then runs
 ./nobcpp release run mesh_bem_test -- hmatrix   # one group of tests (name filter)
 ./nobcpp stats                             # which files are slow to compile
+./nobcpp release asan run mesh_proc_test   # with AddressSanitizer + UBSan (own build directory)
 ```
+
+Before a larger commit, run the test suites once with `asan`: GCC at `-O3` can hide undefined
+behaviour that crashes elsewhere (a null access in mesh_proc only showed up in the Windows
+build). `./nobcpp release --win` plus `wine build/nob/release-win/<test>.exe` checks the
+Windows side from Linux.
 
 `compile_commands.json` is written to the repository root on every build (clangd, IDEs).
 Code style: `.clang-format` (run `clang-format -i` on what you touch); comments say what happens
