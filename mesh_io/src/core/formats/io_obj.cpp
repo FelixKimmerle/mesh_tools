@@ -8,6 +8,7 @@
 #include <formats/io_obj.hpp>
 
 #include <element_type.hpp>
+#include <io_log.hpp>
 #include <polygon.hpp>
 
 #include <array>
@@ -168,6 +169,33 @@ DynamicMesh read_obj(const std::string& filepath, const IOArgs& /*args*/)
 
 void write_obj(const DynamicMesh& mesh, const std::string& filepath, const IOArgs& /*args*/)
 {
+    // OBJ holds points, lines and surface faces: other cells (volume cells, higher order) are
+    // skipped with a warning; a mesh with nothing writable is an error, not an empty file
+    std::string skipped;
+    bool any = false;
+    for (const auto& blk : mesh.cell_blocks)
+    {
+        const auto& t = blk.element_type;
+        if (t == elements::Triangle || t == elements::Quad || t == elements::Line || t == elements::Point)
+        {
+            any = true;
+        }
+        else
+        {
+            skipped += std::format("{}{} cells", skipped.empty() ? "" : ", ", t.get_friendly_name());
+        }
+    }
+    if (!any && !skipped.empty())
+    {
+        throw std::invalid_argument(std::format(
+            "OBJ write '{}': OBJ stores points, lines and surface faces only, the mesh has none ({}). For a "
+            "volume mesh write its boundary: mesh_proc.extract_surface(mesh).",
+            filepath, skipped));
+    }
+    if (!skipped.empty())
+    {
+        io_log.warning("{}: OBJ stores points, lines and surface faces only, skipped {}.", filepath, skipped);
+    }
     std::ofstream out(filepath);
     if (!out)
     {

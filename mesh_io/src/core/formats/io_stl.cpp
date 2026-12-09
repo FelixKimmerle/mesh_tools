@@ -6,6 +6,7 @@
 #include <formats/io_stl.hpp>
 
 #include <element_type.hpp>
+#include <io_log.hpp>
 
 #include <algorithm>
 #include <array>
@@ -292,10 +293,18 @@ void write_stl(const DynamicMesh& mesh, const std::string& filepath, const IOArg
         },
         mesh.points);
 
-    // Collect all triangles (and triangulate quads cleanly)
+    // Collect all triangles (and triangulate quads cleanly). STL holds surfaces only: other
+    // cells (lines, volume cells, higher order) are skipped with a warning, and a mesh without
+    // any triangle or quad is an error rather than an empty file.
     std::vector<std::array<int64_t, 3>> tris;
+    std::string skipped;
     for (const auto& blk : mesh.cell_blocks)
     {
+        if (blk.element_type != elements::Triangle && blk.element_type != elements::Quad)
+        {
+            skipped += std::format("{}{} cells", skipped.empty() ? "" : ", ", blk.element_type.get_friendly_name());
+            continue;
+        }
         if (blk.element_type == elements::Triangle)
         {
             std::visit(
@@ -327,6 +336,19 @@ void write_stl(const DynamicMesh& mesh, const std::string& filepath, const IOArg
                 },
                 blk.connectivity);
         }
+    }
+
+    if (tris.empty() && !skipped.empty())
+    {
+        throw std::invalid_argument(std::format(
+            "STL write '{}': STL stores surface triangles only, the mesh has none ({}). For a volume mesh "
+            "write its boundary: mesh_proc.extract_surface(mesh) (or every face of every cell: "
+            "mesh_proc.extract_cell_surfaces(mesh)).",
+            filepath, skipped));
+    }
+    if (!skipped.empty())
+    {
+        io_log.warning("{}: STL stores surface triangles only, skipped {}.", filepath, skipped);
     }
 
     const size_t num_pts = pts.size() / 3;

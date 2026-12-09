@@ -145,11 +145,17 @@ tets = mesh.cells_dict["tetra"]                  # (17821, 4) node ids, VTK node
 
 mesh_io.write("tmp/tutorial/heart.msh", mesh)                                # Gmsh 4.1
 mesh_io.write("tmp/tutorial/heart.vtu", mesh, binary=True, compression="zlib")
-mesh_io.write("tmp/tutorial/heart.stl", mesh_io.Mesh(mesh.points, [("triangle", tets[:, :3])]))
+
+import mesh_proc                                 # section 5: geometry and topology
+surface = mesh_proc.extract_surface(mesh)        # the boundary triangles of the tetrahedra
+mesh_io.write("tmp/tutorial/heart.stl", surface) # STL / OBJ hold surfaces only
 ```
 
 The format comes from the file extension: `.vtu`, `.vtk`, `.msh`, `.exo` / `.e`, `.pvd`, `.stl`,
-`.obj`.
+`.obj`. STL and OBJ store surfaces only: a volume mesh is written as its boundary
+(`mesh_proc.extract_surface`, the unshared faces) or as every face of every cell
+(`mesh_proc.extract_cell_surfaces`); writing a mesh with only volume cells to them is an error,
+and volume cells next to surface cells are skipped with a warning.
 
 ### Build a mesh from NumPy arrays
 

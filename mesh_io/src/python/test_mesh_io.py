@@ -116,5 +116,20 @@ def test_mesh_io() -> None:
     assert run_checks() == 0
 
 
+def test_surface_formats_refuse_volume_only_meshes(tmp_path):
+    # STL / OBJ hold surfaces: a tetra mesh is an error (not an empty file), mixed meshes keep
+    # their surface cells
+    import pytest
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+    tet = mesh_io.Mesh(pts, [("tetra", [[0, 1, 2, 3]])])
+    for ext in ("stl", "obj"):
+        with pytest.raises(ValueError, match="extract_surface"):
+            mesh_io.write(str(tmp_path / f"t.{ext}"), tet)
+    mixed = mesh_io.Mesh(pts, [("tetra", [[0, 1, 2, 3]]), ("triangle", [[0, 2, 1], [0, 1, 3]])])
+    mesh_io.write(str(tmp_path / "m.stl"), mixed)
+    assert len(mesh_io.read(str(tmp_path / "m.stl")).cells_dict["triangle"]) == 2
+
+
 if __name__ == "__main__":
     sys.exit(run_checks())
+
