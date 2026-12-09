@@ -1,0 +1,139 @@
+steinbach:
+  type: book
+  title: "Numerical Approximation Methods for Elliptic Boundary Value Problems: Finite and Boundary Elements"
+  author: Steinbach, Olaf
+  publisher: Springer
+  date: 2008
+sauterschwab:
+  type: book
+  title: Boundary Element Methods
+  author: [Sauter, Stefan A., Schwab, Christoph]
+  publisher: Springer
+  date: 2011
+rjasanow:
+  type: book
+  title: The Fast Solution of Boundary Integral Equations
+  author: [Rjasanow, Sergej, Steinbach, Olaf]
+  publisher: Springer
+  date: 2007
+bebendorf:
+  type: book
+  title: "Hierarchical Matrices: A Means to Efficiently Solve Elliptic Boundary Value Problems"
+  author: Bebendorf, Mario
+  publisher: Springer
+  date: 2008
+hackbusch:
+  type: book
+  title: "Hierarchical Matrices: Algorithms and Analysis"
+  author: Hackbusch, Wolfgang
+  publisher: Springer
+  date: 2015
+gibson:
+  type: book
+  title: The Method of Moments in Electromagnetics
+  author: Gibson, Walton C.
+  publisher: CRC Press
+  date: 2014
+bossavit:
+  type: book
+  title: "Computational Electromagnetism: Variational Formulations, Complementarity, Edge Elements"
+  author: Bossavit, Alain
+  publisher: Academic Press
+  date: 1998
+grosskotiuga:
+  type: book
+  title: "Electromagnetic Theory and Computation: A Topological Approach"
+  author: [Gross, Paul W., Kotiuga, P. Robert]
+  publisher: Cambridge University Press
+  date: 2004
+nedelec:
+  type: article
+  title: Integral equations with non integrable kernels
+  author: Nédélec, Jean-Claude
+  parent:
+    type: periodical
+    title: Integral Equations and Operator Theory
+    volume: 5
+  date: 1982
+rwg:
+  type: article
+  title: Electromagnetic scattering by surfaces of arbitrary shape
+  author: [Rao, S. M., Wilton, D. R., Glisson, A. W.]
+  parent:
+    type: periodical
+    title: IEEE Transactions on Antennas and Propagation
+    volume: 30
+  date: 1982
+dunavant:
+  type: article
+  title: High degree efficient symmetrical Gaussian quadrature rules for the triangle
+  author: Dunavant, D. A.
+  parent:
+    type: periodical
+    title: International Journal for Numerical Methods in Engineering
+    volume: 21
+  date: 1985
+saad:
+  type: book
+  title: Iterative Methods for Sparse Linear Systems
+  author: Saad, Yousef
+  publisher: SIAM
+  edition: 2
+  date: 2003
+vonpetersdorff:
+  type: article
+  title: Boundary integral equations for mixed Dirichlet, Neumann and transmission problems
+  author: von Petersdorff, Tobias
+  parent:
+    type: periodical
+    title: Mathematical Methods in the Applied Sciences
+    volume: 11
+  date: 1989
+claeys:
+  type: article
+  title: Multi-trace boundary integral equations
+  author: [Claeys, Xavier, Hiptmair, Ralf, Jerez-Hanckes, Carlos]
+  parent:
+    type: book
+    title: Direct and Inverse Problems in Wave Propagation and Applications (Radon Series)
+  date: 2013
+ramo:
+  type: book
+  title: Fields and Waves in Communication Electronics
+  author: [Ramo, Simon, Whinnery, John R., Van Duzer, Theodore]
+  publisher: Wiley
+  edition: 3
+  date: 1994
+landau:
+  type: book
+  title: Electrodynamics of Continuous Media (Course of Theoretical Physics, Vol. 8)
+  author: [Landau, L. D., Lifshitz, E. M.]
+  publisher: Pergamon
+  edition: 2
+  date: 1984
+eppstein:
+  type: article
+  title: Dynamic generators of topologically embedded graphs
+  author: Eppstein, David
+  parent:
+    type: proceedings
+    title: Proceedings of the 14th ACM-SIAM Symposium on Discrete Algorithms (SODA)
+  date: 2003
+kleninlangowski:
+  type: article
+  title: Computation of writhe in modeling of supercoiled DNA
+  author: [Klenin, Konstantin, Langowski, Jörg]
+  parent:
+    type: periodical
+    title: Biopolymers
+    volume: 54
+  date: 2000
+hiptmairostrowski:
+  type: article
+  title: Coupled boundary-element scheme for eddy-current computation
+  author: [Hiptmair, Ralf, Ostrowski, Jörg]
+  parent:
+    type: periodical
+    title: Journal of Engineering Mathematics
+    volume: 51
+  date: 2005

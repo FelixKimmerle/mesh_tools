@@ -1,6 +1,6 @@
 # mesh_tools
 
-C++23 tools for unstructured volume meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
+C++23 tools for unstructured volume meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), **`mesh_bem`** (boundary element solvers: eddy currents in 2D / 3D, transmission problems, H-matrices, optional HIP / CUDA offload), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
 
 ![Time-series scalar field, vector glyphs, and timeline playback in mesh_viewer](docs/images/heart.png)
 
@@ -19,6 +19,7 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 | [`mesh_common`](mesh_common) | Shared infrastructure: logging (channels, sinks for terminal / file / UI) and parallel execution helpers (`parallel::for_chunks`, `for_each_index`, `invoke` on `std::jthread`). |
 | [`mesh_io`](mesh_io/README.md) | Mesh data structures, file formats, and a nanobind Python module (`pip` / `uv` installable). Formats: **VTU** (`.vtu`, ascii / binary / appended, zlib, all numeric types, composite cell decomposition), **Legacy VTK** (`.vtk`), **Exodus II** (`.e` / `.exo` / `.ex2` / `.g` / `.gen`, single-step and multi-step time series), **Gmsh** (`.msh` v2.2 & v4.1, ascii & binary), **ParaView PVD** (`.pvd` time series), **STL** (`.stl`), and **Wavefront OBJ** (`.obj`). |
 | `mesh_proc` | Computational geometry, topology, and filters on top of `mesh_io` (with Eigen), parallel where it matters: outer surface / edge / node extraction, unique entity IDs (`MeshTopology`: original vs induced, adjacency), face triangulation, normals, cell centers / boxes, subsets, BVH + ray intersection, gradient filter, and spatially uniform glyph thinning. Math only — no graphics dependencies. |
+| [`mesh_bem`](mesh_bem/README.md) | Boundary element methods on surface meshes (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature), H-matrices with ACA and GMRES, solvers for scalar transmission problems and 2D / 3D eddy currents (conductors with holes through surface cohomology), field evaluation, CLI, Python module, MCP server, and an optional GPU offload (one source for HIP and CUDA). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). How it fits with the other libraries: [`docs/mesh_bem_integration.md`](docs/mesh_bem_integration.md). |
 | [`mesh_viewer`](mesh_viewer/README.md) | Interactive viewer: dockable panels (Scene, Properties, Settings, Log), streaming Exodus II & PVD time-series playback, processing pipeline (Gradient, Glyphs), exploded view (vertex pulling), CPU ray-tracing / GPU ID-buffer picking, coloring with legends, field-data plots (ImPlot), and Selection+Hover / Whole-Element ID labels. |
 
 ## Using `mesh_io` from Python
@@ -112,6 +113,7 @@ All controls, CLI options (`--screenshot`, `--filter`, `--color`, `--step`, `--s
 - `git` and `cmake` (used for fetched third-party libraries)
 - **Python 3.10+ development headers** (only for the `mesh_io` Python module)
 - **Vulkan SDK** (headers, loader, and `glslc`; only for `mesh_viewer`)
+- **OpenMP** (for `mesh_bem`; `--no-openmp` builds it serial), optionally ROCm (`hipcc`) or CUDA (`nvcc`) for its GPU offload (`--gpu=auto|hip|cuda|off`, see [`mesh_bem/README.md`](mesh_bem/README.md#building))
 
 All other dependencies (zlib, HDF5, netCDF-c, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built statically from source from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
 
@@ -172,12 +174,13 @@ wine build/nob/release-win/mesh_viewer.exe res/heart_wave.exo --color wave --fil
 
 ## Tests
 
-C++ test suites (`mesh_common_test`, `mesh_io_test`, `mesh_proc_test`) cover logging/parallelism, VTU/VTK/Exodus II/Gmsh/PVD/STL/OBJ round trips, the VTK test corpus in [`mesh_io/test_meshes`](mesh_io/test_meshes/README.md), topology extraction, BVH ray tests, and filters:
+C++ test suites (`mesh_common_test`, `mesh_io_test`, `mesh_proc_test`, `mesh_bem_test`) cover logging/parallelism, VTU/VTK/Exodus II/Gmsh/PVD/STL/OBJ round trips, the VTK test corpus in [`mesh_io/test_meshes`](mesh_io/test_meshes/README.md), topology extraction, BVH ray tests, filters, and the BEM operators and solvers against analytic references (GPU vs CPU too, when built with a GPU backend):
 
 ```sh
 ./nobcpp release run mesh_common_test
 ./nobcpp release run mesh_io_test
 ./nobcpp release run mesh_proc_test
+./nobcpp release run mesh_bem_test     # BEM validation against analytic references (~1 min)
 ```
 
 Python tests (`mesh_io` API + cross-validation against `nschloe/meshio` and VTK when installed) run either directly or via `pytest`:
@@ -187,6 +190,7 @@ PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_mesh_io.py
 PYTHONPATH=build/nob/release python3 mesh_io/src/python/test_meshio_compat.py
 # or, with mesh_io installed in a virtualenv:
 pytest mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py
+PYTHONPATH=build/nob/release python3 -m pytest mesh_bem/src/python
 ```
 
 Scratch test outputs are written to `tmp/` in the repository (gitignored).

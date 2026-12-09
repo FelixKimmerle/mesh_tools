@@ -1,0 +1,127 @@
+#pragma once
+// 3D eddy currents, pure BEM, frequency domain (exp(+i omega t)), conductors in air.
+//
+//   conductor c:  curl curl E - k_c^2 E = 0,  k_c^2 = -i omega mu_c sigma_c,  H = (i/(omega mu)) curl E
+//   air:          H = H_s - grad psi   (H_s: prescribed source field, psi: reaction potential)
+//   interface:    n x H continuous, mu H.n continuous
+//
+// Unknowns on the conductor surfaces Gamma (normal n pointing into the air):
+//   e   = n x E          (RWG, flux normalised)
+//   psi                  (P1, reaction scalar potential of the air)
+// Equations (mesh_bem/doc/manual (chapter "Eddy currents in 3D")):
+//   Maxwell–Calderón identity of each conductor (EFIE form tested with RWG):
+//       E_c e + (1/2 T + M_c) j = 0,   j = n x curl E = i omega mu_c (h_s - D0 psi)
+//   exterior Laplace identity, hypersingular form tested with P1:
+//       W psi + (1/2 M + K)^T q = 0,   q = dn psi = H_s.n + i/(omega mu0) div_Gamma e
+// where h is the tangential H as an edge cochain (line integrals of H along the mesh
+// edges) and D0 the node-to-edge incidence (the discrete surface gradient, whose
+// rotated version is exactly the surface curl of P1 in the RWG basis).
+//
+// Topology: conductors must have air on the outside. Conductors with handles (rings)
+// make the air multiply connected: the tangential air field then has a cohomology part
+//   h = h_s - D0 psi + sum_a I_a Z_a
+// with one unknown net current I_a per handle and closed, non-exact cochains Z_a
+// (topology/cohomology.hpp). The extra equations are Faraday's law along the loops that
+// bound outside the conductor (around the hole):  oint E . dl = -i omega Phi_hole, where
+// the flux is a line integral of the air vector potential, itself a surface potential of
+// the traces (mesh_bem/doc/manual (chapter "Eddy currents in 3D")).
+#include <mesh_bem/io/vtu.hpp>
+#include <mesh_bem/solver/transmission.hpp>
+#include <mesh_bem/sources/field_sources.hpp>
+
+namespace mesh_tools::bem
+{
+
+struct Conductor3D
+{
+    int domain = 1;
+    double sigma = 5.8e7;
+    double mu_r = 1.0;
+    std::string name;
+    // Surface impedance boundary condition instead of the full conductor model: valid for
+    // skin depths much smaller than the size and the curvature radii of the conductor
+    // (error ~ delta / R). Much cheaper: no Helmholtz operators for this conductor.
+    bool impedance_bc = false;
+};
+
+struct Eddy3DConfig
+{
+    double frequency = 50.0;
+    std::vector<Conductor3D> conductors;
+    int air_domain = 0;
+    FieldFn source; // H_s in A/m
+    // optional data description of the source; if set (and `source` is empty) it defines
+    // source / source_potential, and it is stored with saved results (save_eddy3d)
+    SourceSpec source_spec;
+    FieldFn source_potential;  // A_s with curl A_s = H_s; needed if a conductor has holes
+    double loop_offset = 0.01; // Faraday loops are pushed this far (x local mesh size) into the air
+    SolverOptions solver{};
+};
+
+struct ConductorResult3D
+{
+    int domain = 0;
+    std::string name;
+    double power = 0; // time averaged losses [W]
+};
+
+struct Eddy3DResult
+{
+    MeshPtr surface; // conductor boundaries, normals pointing into the air
+    SpacePtr p1, p0;
+    std::vector<SpacePtr> rwg;   // one per conductor (cells of that conductor)
+    std::vector<int> rwg_offset; // position of conductor c's e in the vector e
+    std::vector<cplx> e;         // n x E (RWG, concatenated)
+    std::vector<cplx> psi;       // reaction potential (P1)
+    std::vector<cplx> q;         // dn psi (P0)
+    std::vector<cplx> h;         // tangential H as edge circulations, per RWG dof (concatenated)
+    std::vector<cplx> hs;        // the same for the source field alone
+    std::vector<ConductorResult3D> conductors;
+    int genus = 0;
+    std::vector<cplx> loop_currents; // net current around each handle (one per genus)
+    Fields fields;
+    double omega = 0;
+    int unknowns = 0, iterations = 0;
+    double assembly_seconds = 0, solve_seconds = 0;
+};
+
+Eddy3DResult solve_eddy3d(const Mesh& mesh, const Eddy3DConfig& cfg);
+
+// reaction potential psi at points in the air (simply connected air only)
+std::vector<cplx> eddy3d_air_potential(const Eddy3DResult& r, const std::vector<Vec3>& points);
+
+// Fields at arbitrary points off the surfaces ("free space evaluation" of a result):
+//   air:        H = H_s + H_r,  H_r = curl S(n x H_r) - grad S(n . H_r)      (any topology)
+//               A = A_s + mu0 S(n x H) + i/omega curl S(e)   (B = curl A, needs source_potential)
+//   conductor:  E = -curl S_k(e) - S_k(j) - 1/k^2 grad S_k(div j),  j = n x curl E,
+//               H = i/(omega mu) curl E,  J = sigma E
+// (S, S_k: single layers with the Laplace / conductor Helmholtz kernel). A is gauge dependent
+// inside conductors and left zero there.
+struct FieldSample3D
+{
+    std::vector<int> domain; // air domain or conductor domain of each point
+    std::vector<CVec3> H, B, A, E, J;
+};
+FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& points);
+
+// A receiver coil: a closed polygon in the air. flux = oint A . dl (source and reaction
+// part), emf = -i omega flux (the voltage induced in an open-circuit coil, exp(i omega t)).
+struct CoilSignal
+{
+    cplx flux_source = 0, flux_reaction = 0, flux = 0, emf = 0;
+};
+CoilSignal eddy3d_coil(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& loop,
+                       int points_per_segment = 4);
+
+// Results as self-contained files: the VTU of the conductor surfaces with the output fields
+// plus the solution coefficients, the materials and the source (as VTU field data), so that
+// fields and receiver coils can be evaluated later without solving again. Needs
+// cfg.source_spec (sources given only as functions cannot be stored).
+void save_eddy3d(const std::string& path, const Eddy3DResult& r, const Eddy3DConfig& cfg,
+                 const MeshWriteOptions& options = {});
+std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(const std::string& path);
+
+// a circle as a closed polygon with n corners (counter-clockwise about axis)
+std::vector<Vec3> circle_polygon(Vec3 center, Vec3 axis, double radius, int n);
+
+} // namespace mesh_tools::bem

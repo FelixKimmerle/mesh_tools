@@ -13,6 +13,8 @@
 #include "mesh_common/mesh_common_build.hpp"
 #include "mesh_io/mesh_io_build.hpp"
 #include "mesh_proc/mesh_proc_build.hpp"
+// after mesh_io / mesh_proc: uses their target structs
+#include "mesh_bem/mesh_bem_build.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -236,7 +238,7 @@ int main(int argc, char** argv)
 {
     nob::rebuild_self(__FILE__, argc, argv,
                       {"nobcpp.hpp", "mesh_common/mesh_common_build.hpp", "mesh_io/mesh_io_build.hpp",
-                       "mesh_proc/mesh_proc_build.hpp"});
+                       "mesh_proc/mesh_proc_build.hpp", "mesh_bem/mesh_bem_build.hpp"});
 
     nob::Build b(argc, argv);
     b.build_dir = "build/nob";
@@ -290,7 +292,11 @@ int main(int argc, char** argv)
     auto zlib = io_targets.zlib;
 
     // ---------------------------------------------------------------- mesh_proc
-    auto proc = mesh_tools_build::add_mesh_proc(b.scope("mesh_proc"), io).core;
+    auto proc_targets = mesh_tools_build::add_mesh_proc(b.scope("mesh_proc"), io);
+    auto proc = proc_targets.core;
+
+    // ---------------------------------------------------------------- mesh_bem
+    mesh_tools_build::add_mesh_bem(b.scope("mesh_bem"), io_targets, proc_targets);
 
     // ---------------------------------------------------------------- mesh_viewer
     // SDL3 and ImGui are always optimized, also in debug builds.

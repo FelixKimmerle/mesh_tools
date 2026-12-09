@@ -1,0 +1,705 @@
+// Python bindings of mesh_bem (nanobind). Arrays go in and out as NumPy arrays (copies:
+// meshes are small compared to the matrices, and copies keep ownership simple).
+//
+//   import mesh_bem
+//   mesh = mesh_bem.icosphere(1.0, 3)
+//   V = mesh_bem.assemble("single_layer", mesh, "P0", "P0")         # dense NumPy matrix
+//   r = mesh_bem.solve_eddy3d(mesh, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
+//                          uniform_H=(0, 0, 1))
+#include <mesh_bem/app/commands.hpp>
+#include <mesh_bem/assembly/evaluator.hpp>
+#include <mesh_bem/core/profile.hpp>
+#include <mesh_bem/hmatrix/hmatrix.hpp>
+#include <mesh_bem/io/time_series.hpp>
+#include <mesh_bem/io/vtu.hpp>
+#include <mesh_bem/kernel/kernels.hpp>
+#include <mesh_bem/mesh/generators.hpp>
+#include <mesh_bem/solver/eddy2d.hpp>
+#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/topology/cohomology.hpp>
+
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/complex.h>
+#include <nanobind/stl/map.h>
+#include <nanobind/stl/pair.h>
+#include <nanobind/stl/shared_ptr.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
+#include <nanobind/stl/vector.h>
+
+namespace nb = nanobind;
+using namespace mesh_tools::bem;
+
+namespace
+{
+
+template <class T> nb::ndarray<nb::numpy, T> to_numpy(std::vector<T> v, std::vector<size_t> shape)
+{
+    auto* data = new std::vector<T>(std::move(v));
+    nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<T>*>(p); });
+    return nb::ndarray<nb::numpy, T>(data->data(), shape.size(), shape.data(), owner);
+}
+
+template <class T> nb::ndarray<nb::numpy, T> matrix_to_numpy(const Matrix<T>& M)
+{
+    // column-major storage -> NumPy array with Fortran strides
+    auto* data = new std::vector<T>(M.data);
+    nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<T>*>(p); });
+    size_t shape[2] = {size_t(M.rows), size_t(M.cols)};
+    int64_t strides[2] = {1, int64_t(M.rows)};
+    return nb::ndarray<nb::numpy, T>(data->data(), 2, shape, owner, strides);
+}
+
+Mesh mesh_from_arrays(nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> nodes,
+                      nb::ndarray<int, nb::ndim<2>, nb::c_contig, nb::device::cpu> cells,
+                      nb::ndarray<int, nb::ndim<1>, nb::c_contig, nb::device::cpu> dom_minus,
+                      nb::ndarray<int, nb::ndim<1>, nb::c_contig, nb::device::cpu> dom_plus, int dim)
+{
+    Mesh m;
+    m.dim = dim;
+    for (size_t i = 0; i < nodes.shape(0); ++i)
+    {
+        m.nodes.push_back(vec3(nodes(i, 0), nodes(i, 1), nodes(i, 2)));
+    }
+    const size_t nv = cells.shape(1);
+    MESH_BEM_CHECK(nv >= 2 && nv <= 4, "cells must have 2 (segments), 3 (triangles) or 4 (quads) columns");
+    for (size_t c = 0; c < cells.shape(0); ++c)
+    {
+        std::array<int, 4> v{-1, -1, -1, -1};
+        int count = 0;
+        for (size_t k = 0; k < nv; ++k)
+        {
+            v[k] = cells(c, k);
+            count += v[k] >= 0;
+        }
+        const CellType t = count == 2 ? CellType::Seg2 : (count == 3 ? CellType::Tri3 : CellType::Quad4);
+        m.add_cell(t, v, dom_minus(c), dom_plus(c));
+    }
+    m.validate();
+    return m;
+}
+
+Fields fields_from_dict(const nb::dict& d, Field::Location loc)
+{
+    Fields f;
+    for (auto [key, value] : d)
+    {
+        const std::string name = nb::cast<std::string>(key);
+        auto arr = nb::cast<nb::ndarray<nb::numpy>>(value);
+        const size_t n = arr.shape(0);
+        const int nc = arr.ndim() > 1 ? int(arr.shape(1)) : 1;
+        if (arr.dtype() == nb::dtype<std::complex<double>>())
+        {
+            auto a = nb::cast<nb::ndarray<std::complex<double>, nb::c_contig>>(value);
+            std::vector<cplx> v(a.data(), a.data() + n * nc);
+            f.push_back(loc == Field::Location::Node ? Field::node(name, v, nc) : Field::cell(name, v, nc));
+        }
+        else
+        {
+            auto a = nb::cast<nb::ndarray<double, nb::c_contig>>(value);
+            std::vector<double> v(a.data(), a.data() + n * nc);
+            f.push_back(loc == Field::Location::Node ? Field::node(name, v, nc) : Field::cell(name, v, nc));
+        }
+    }
+    return f;
+}
+
+nb::dict fields_to_dict(const Fields& fields, Field::Location loc)
+{
+    nb::dict d;
+    for (const auto& f : fields)
+    {
+        if (f.location != loc)
+        {
+            continue;
+        }
+        const size_t n = (f.is_complex ? f.complex.size() : f.real.size()) / f.ncomp;
+        std::vector<size_t> shape = f.ncomp == 1 ? std::vector<size_t>{n} : std::vector<size_t>{n, size_t(f.ncomp)};
+        if (f.is_complex)
+        {
+            d[f.name.c_str()] = to_numpy(f.complex, shape);
+        }
+        else
+        {
+            d[f.name.c_str()] = to_numpy(f.real, shape);
+        }
+    }
+    return d;
+}
+
+std::shared_ptr<Mesh> share(const Mesh& m)
+{
+    return std::make_shared<Mesh>(m);
+}
+
+SolverOptions solver_options_from(const nb::dict& d)
+{
+    SolverOptions s;
+    if (d.contains("hmatrix"))
+    {
+        s.hmatrix = nb::cast<bool>(d["hmatrix"]);
+    }
+    if (d.contains("aca_eps"))
+    {
+        s.hopt.eps = nb::cast<double>(d["aca_eps"]);
+    }
+    if (d.contains("eta"))
+    {
+        s.hopt.eta = nb::cast<double>(d["eta"]);
+    }
+    if (d.contains("tol"))
+    {
+        s.gopt.tol = nb::cast<double>(d["tol"]);
+    }
+    if (d.contains("verbose"))
+    {
+        s.verbose = nb::cast<bool>(d["verbose"]);
+    }
+    return s;
+}
+
+// ----------------------------------------------------------------------- solutions
+// A solved problem: the full result (for evaluating fields later) plus its summary.
+// `solution["key"]` reads the summary, so code using the former dict results still works.
+struct Eddy2DSolution
+{
+    std::shared_ptr<Mesh> mesh;
+    Eddy2DConfig cfg;
+    Eddy2DResult result;
+};
+
+struct Eddy3DSolution
+{
+    Eddy3DConfig cfg;
+    Eddy3DResult result;
+};
+
+std::vector<Vec3> points_from(nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts)
+{
+    MESH_BEM_CHECK(pts.shape(1) == 2 || pts.shape(1) == 3, "points must be an (n, 2) or (n, 3) array");
+    std::vector<Vec3> out;
+    for (size_t i = 0; i < pts.shape(0); ++i)
+    {
+        out.push_back(vec3(pts(i, 0), pts(i, 1), pts.shape(1) == 3 ? pts(i, 2) : 0.0));
+    }
+    return out;
+}
+
+nb::ndarray<nb::numpy, cplx> vectors_to_numpy(const std::vector<CVec3>& v)
+{
+    std::vector<cplx> flat;
+    flat.reserve(3 * v.size());
+    for (const auto& x : v)
+    {
+        flat.insert(flat.end(), {x[0], x[1], x[2]});
+    }
+    return to_numpy(flat, {v.size(), 3});
+}
+
+nb::dict summary2d(const Eddy2DSolution& s)
+{
+    nb::dict out;
+    nb::list conds;
+    for (const auto& c : s.result.conductors)
+    {
+        nb::dict d;
+        d["domain"] = c.domain;
+        d["current"] = c.current;
+        d["voltage_per_m"] = c.voltage;
+        d["impedance_per_m"] = c.impedance;
+        d["loss_W_per_m"] = c.power;
+        conds.append(d);
+    }
+    out["conductors"] = conds;
+    out["point_data"] = fields_to_dict(s.result.fields, Field::Location::Node);
+    out["cell_data"] = fields_to_dict(s.result.fields, Field::Location::Cell);
+    out["unknowns"] = s.result.traces.unknowns;
+    return out;
+}
+
+nb::dict summary3d(const Eddy3DSolution& s)
+{
+    nb::dict out;
+    nb::list conds;
+    for (const auto& c : s.result.conductors)
+    {
+        nb::dict d;
+        d["domain"] = c.domain;
+        d["loss_W"] = c.power;
+        conds.append(d);
+    }
+    out["conductors"] = conds;
+    out["genus"] = s.result.genus;
+    out["handle_currents"] = s.result.loop_currents;
+    out["unknowns"] = s.result.unknowns;
+    out["surface"] = *s.result.surface;
+    out["point_data"] = fields_to_dict(s.result.fields, Field::Location::Node);
+    out["cell_data"] = fields_to_dict(s.result.fields, Field::Location::Cell);
+    return out;
+}
+
+Eddy2DSolution eddy2d(const Mesh& mesh, double frequency, const std::vector<nb::dict>& conductors,
+                      std::tuple<double, double> uniform_B,
+                      const std::vector<std::tuple<double, double, double>>& line_currents, const nb::dict& solver)
+{
+    Eddy2DSolution sol;
+    sol.mesh = share(mesh);
+    Eddy2DConfig& cfg = sol.cfg;
+    cfg.frequency = frequency;
+    for (const auto& c : conductors)
+    {
+        Conductor2D cd;
+        cd.domain = nb::cast<int>(c["domain"]);
+        cd.sigma = c.contains("sigma") ? nb::cast<double>(c["sigma"]) : cd.sigma;
+        cd.mu_r = c.contains("mu_r") ? nb::cast<double>(c["mu_r"]) : 1.0;
+        if (c.contains("voltage"))
+        {
+            cd.drive = Conductor2D::Drive::Voltage;
+            cd.value = nb::cast<std::complex<double>>(c["voltage"]);
+        }
+        else if (c.contains("current"))
+        {
+            cd.value = nb::cast<std::complex<double>>(c["current"]);
+        }
+        cfg.conductors.push_back(cd);
+    }
+    cfg.uniform_B = vec3(std::get<0>(uniform_B), std::get<1>(uniform_B), 0);
+    for (const auto& [x, y, I] : line_currents)
+    {
+        cfg.line_currents.push_back({vec3(x, y, 0), I, 0});
+    }
+    cfg.solver = solver_options_from(solver);
+    sol.result = solve_eddy2d(sol.mesh, cfg);
+    return sol;
+}
+
+Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::dict>& conductors,
+                      std::tuple<double, double, double> uniform_H, const std::vector<std::vector<double>>& coils,
+                      const nb::dict& solver)
+{
+    Eddy3DSolution sol;
+    Eddy3DConfig& cfg = sol.cfg;
+    cfg.frequency = frequency;
+    for (const auto& c : conductors)
+    {
+        Conductor3D cd;
+        cd.domain = nb::cast<int>(c["domain"]);
+        cd.sigma = c.contains("sigma") ? nb::cast<double>(c["sigma"]) : cd.sigma;
+        cd.mu_r = c.contains("mu_r") ? nb::cast<double>(c["mu_r"]) : 1.0;
+        cd.impedance_bc = c.contains("impedance_bc") && nb::cast<bool>(c["impedance_bc"]);
+        cfg.conductors.push_back(cd);
+    }
+    cfg.source_spec.uniform_H = CVec3{{std::get<0>(uniform_H), std::get<1>(uniform_H), std::get<2>(uniform_H)}};
+    for (const auto& c : coils)
+    {
+        MESH_BEM_CHECK(c.size() >= 8, "coil: (cx, cy, cz, ax, ay, az, radius, current)");
+        cfg.source_spec.coils.push_back({vec3(c[0], c[1], c[2]), vec3(c[3], c[4], c[5]), c[6], c[7]});
+    }
+    MESH_BEM_CHECK(!cfg.source_spec.empty(), "eddy3d: give uniform_H or coils");
+    cfg.source = cfg.source_spec.field();
+    cfg.source_potential = cfg.source_spec.potential();
+    cfg.solver = solver_options_from(solver);
+    sol.result = solve_eddy3d(mesh, cfg);
+    return sol;
+}
+
+OperatorSpec spec_from(const std::string& op, std::complex<double> k, int singular_order)
+{
+    OperatorSpec s;
+    s.op = operator_kind_from_string(op);
+    s.k = k;
+    s.kernel = (k == 0.0 && s.op != OperatorKind::MaxwellEFIE && s.op != OperatorKind::MaxwellMFIE)
+                   ? KernelKind::Laplace
+                   : KernelKind::Helmholtz;
+    if (singular_order > 0)
+    {
+        s.quad.singular = singular_order;
+    }
+    return s;
+}
+
+} // namespace
+
+NB_MODULE(mesh_bem_core, m)
+{
+    m.doc() = "mesh_bem: boundary element template library (core bindings)";
+
+    nb::enum_<CellType>(m, "CellType")
+        .value("Seg2", CellType::Seg2)
+        .value("Tri3", CellType::Tri3)
+        .value("Quad4", CellType::Quad4);
+
+    nb::class_<Mesh>(m, "Mesh", "Boundary mesh: segments (2D) or triangles / quads (3D) with domain labels")
+        .def(
+            "__init__",
+            [](Mesh* self, nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> nodes,
+               nb::ndarray<int, nb::ndim<2>, nb::c_contig, nb::device::cpu> cells,
+               nb::ndarray<int, nb::ndim<1>, nb::c_contig, nb::device::cpu> dom_minus,
+               nb::ndarray<int, nb::ndim<1>, nb::c_contig, nb::device::cpu> dom_plus,
+               int dim) { new (self) Mesh(mesh_from_arrays(nodes, cells, dom_minus, dom_plus, dim)); },
+            nb::arg("nodes"), nb::arg("cells"), nb::arg("dom_minus"), nb::arg("dom_plus"), nb::arg("dim") = 3,
+            "cells: (n, 2|3|4) node indices (-1 pads triangles in a 4 column array)")
+        .def_ro("dim", &Mesh::dim)
+        .def_prop_ro("num_nodes", &Mesh::num_nodes)
+        .def_prop_ro("num_cells", &Mesh::num_cells)
+        .def_prop_ro(
+            "nodes",
+            [](const Mesh& mesh) {
+                std::vector<double> v;
+                for (const auto& p : mesh.nodes)
+                {
+                    v.insert(v.end(), {p[0], p[1], p[2]});
+                }
+                return to_numpy(v, {mesh.num_nodes(), 3});
+            },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "cells",
+            [](const Mesh& mesh) {
+                std::vector<int> v;
+                for (const auto& c : mesh.cells)
+                {
+                    v.insert(v.end(), c.begin(), c.end());
+                }
+                return to_numpy(v, {mesh.num_cells(), 4});
+            },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "types",
+            [](const Mesh& mesh) {
+                std::vector<int> v;
+                for (auto t : mesh.types)
+                {
+                    v.push_back(int(t));
+                }
+                return to_numpy(v, {mesh.num_cells()});
+            },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "dom_minus", [](const Mesh& mesh) { return to_numpy(mesh.dom_minus, {mesh.num_cells()}); },
+            nb::rv_policy::move)
+        .def_prop_ro(
+            "dom_plus", [](const Mesh& mesh) { return to_numpy(mesh.dom_plus, {mesh.num_cells()}); },
+            nb::rv_policy::move)
+        .def("domains", &Mesh::domains)
+        .def("__repr__", [](const Mesh& mesh) {
+            return "<mesh_bem.Mesh dim=" + std::to_string(mesh.dim) + " nodes=" + std::to_string(mesh.num_nodes()) +
+                   " cells=" + std::to_string(mesh.num_cells()) + ">";
+        });
+
+    // --------------------------------------------------------------- mesh functions
+    m.def(
+        "read_mesh",
+        [](const std::string& path, const std::string& dom_minus, const std::string& dom_plus,
+           const std::string& region) {
+            MeshReadOptions o;
+            o.dom_minus = dom_minus;
+            o.dom_plus = dom_plus;
+            o.region = region;
+            return read_mesh(path, o);
+        },
+        nb::arg("path"), nb::arg("dom_minus") = "dom_minus", nb::arg("dom_plus") = "dom_plus",
+        nb::arg("region") = "region");
+    m.def(
+        "write_mesh",
+        [](const std::string& path, const Mesh& mesh, const nb::dict& point_data, const nb::dict& cell_data,
+           const std::string& format, bool compress) {
+            Fields f = fields_from_dict(point_data, Field::Location::Node);
+            const Fields c = fields_from_dict(cell_data, Field::Location::Cell);
+            f.insert(f.end(), c.begin(), c.end());
+            write_mesh(path, mesh, f, {format, compress});
+        },
+        nb::arg("path"), nb::arg("mesh"), nb::arg("point_data") = nb::dict(), nb::arg("cell_data") = nb::dict(),
+        nb::arg("format") = "binary", nb::arg("compress") = false);
+    m.def(
+        "icosphere",
+        [](double r, int level, std::tuple<double, double, double> c, int in, int out) {
+            return gen::icosphere(r, level, vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)), in, out);
+        },
+        nb::arg("radius"), nb::arg("level"), nb::arg("center") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("inside") = 1,
+        nb::arg("outside") = 0);
+    m.def(
+        "cubesphere",
+        [](double r, int n, bool mixed, std::tuple<double, double, double> c, int in, int out) {
+            return gen::cubesphere(r, n, mixed, vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)), in, out);
+        },
+        nb::arg("radius"), nb::arg("n"), nb::arg("mixed") = false, nb::arg("center") = std::make_tuple(0.0, 0.0, 0.0),
+        nb::arg("inside") = 1, nb::arg("outside") = 0);
+    m.def(
+        "torus",
+        [](double R, double r, int nu, int nv, bool triangles, std::tuple<double, double, double> c, int in, int out) {
+            return gen::torus(R, r, nu, nv, triangles, vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)), in, out);
+        },
+        nb::arg("R"), nb::arg("r"), nb::arg("nu"), nb::arg("nv"), nb::arg("triangles") = true,
+        nb::arg("center") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("inside") = 1, nb::arg("outside") = 0);
+    m.def(
+        "box",
+        [](std::tuple<double, double, double> lo, std::tuple<double, double, double> hi, int n, bool tri, int in,
+           int out) {
+            return gen::box(vec3(std::get<0>(lo), std::get<1>(lo), std::get<2>(lo)),
+                            vec3(std::get<0>(hi), std::get<1>(hi), std::get<2>(hi)), n, n, n, tri, in, out);
+        },
+        nb::arg("lo"), nb::arg("hi"), nb::arg("n"), nb::arg("triangles") = false, nb::arg("inside") = 1,
+        nb::arg("outside") = 0);
+    m.def(
+        "circle",
+        [](double r, int n, std::tuple<double, double> c, int in, int out) {
+            return gen::circle(r, n, vec3(std::get<0>(c), std::get<1>(c), 0), in, out);
+        },
+        nb::arg("radius"), nb::arg("n"), nb::arg("center") = std::make_tuple(0.0, 0.0), nb::arg("inside") = 1,
+        nb::arg("outside") = 0);
+    m.def(
+        "annulus",
+        [](double ro, double ri, int no, int ni, std::tuple<double, double> c, int in, int out, int hole) {
+            return gen::annulus(ro, ri, no, ni, vec3(std::get<0>(c), std::get<1>(c), 0), in, out, hole);
+        },
+        nb::arg("r_outer"), nb::arg("r_inner"), nb::arg("n_outer"), nb::arg("n_inner"),
+        nb::arg("center") = std::make_tuple(0.0, 0.0), nb::arg("inside") = 1, nb::arg("outside") = 0,
+        nb::arg("hole") = 2);
+    m.def("merge", &merge);
+    m.def("refine", &refine_uniform);
+    m.def("flip_orientation", &flip_orientation);
+    m.def("transformed", [](const Mesh& mesh, double scale, std::tuple<double, double, double> s) {
+        return transformed(mesh, scale, vec3(std::get<0>(s), std::get<1>(s), std::get<2>(s)));
+    });
+
+    m.def("topology_info", [](const Mesh& mesh) {
+        const auto t = build_topology(mesh);
+        nb::dict d;
+        d["consistently_oriented"] = t.consistently_oriented;
+        d["boundary_edges"] = t.boundary_edges.size();
+        d["num_components"] = t.num_components;
+        nb::list comps;
+        for (const auto& c : component_info(mesh, t))
+        {
+            nb::dict cd;
+            cd["cells"] = c.cells;
+            cd["closed"] = c.closed;
+            cd["euler"] = c.euler;
+            cd["genus"] = c.genus;
+            comps.append(cd);
+        }
+        d["components"] = comps;
+        return d;
+    });
+    m.def(
+        "surface_cohomology",
+        [](const Mesh& mesh) {
+            const auto t = build_topology(mesh);
+            const auto s = surface_cohomology(mesh, t);
+            nb::dict d;
+            d["genus"] = s.genus;
+            d["linking"] = s.linking;
+            d["inside_bounding"] = s.inside_bounding;
+            d["outside_bounding"] = s.outside_bounding;
+            std::vector<int> edges;
+            for (const auto& e : t.edges)
+            {
+                edges.insert(edges.end(), {e[0], e[1]});
+            }
+            d["edges"] = to_numpy(edges, {t.edges.size(), 2});
+            nb::list fields;
+            for (const auto& z : s.current_fields)
+            {
+                fields.append(to_numpy(z.value, {z.value.size()}));
+            }
+            d["current_fields"] = fields;
+            return d;
+        },
+        "homology loops classified by linking numbers and the cohomology fields of the handles");
+
+    // --------------------------------------------------------------- operators
+    m.def(
+        "assemble",
+        [](const std::string& op, const Mesh& mesh, const std::string& test, const std::string& trial,
+           std::complex<double> k, int singular_order) {
+            auto mp = share(mesh);
+            auto topo = std::make_shared<Topology>(build_topology(mesh));
+            auto te = make_space(mp, space_kind_from_string(test), {}, topo);
+            auto tr = make_space(mp, space_kind_from_string(trial), {}, topo);
+            return matrix_to_numpy(make_complex_operator(spec_from(op, k, singular_order), te, tr)->dense());
+        },
+        nb::arg("operator"), nb::arg("mesh"), nb::arg("test") = "P0", nb::arg("trial") = "P0",
+        nb::arg("k") = std::complex<double>(0.0), nb::arg("singular_order") = 0,
+        "Dense Galerkin matrix. operator: single_layer, double_layer, adjoint_double_layer, hypersingular, "
+        "maxwell_efie, maxwell_mfie, vector_single_layer (or V, K, Kp, W). k = 0: Laplace.");
+    m.def(
+        "space_info",
+        [](const Mesh& mesh, const std::string& kind) {
+            auto s = make_space(share(mesh), space_kind_from_string(kind));
+            nb::dict d;
+            d["ndofs"] = s->ndofs;
+            d["parent_id"] = to_numpy(s->parent_id, {size_t(s->ndofs)});
+            return d;
+        },
+        nb::arg("mesh"), nb::arg("kind"), "dof count and dof -> node / edge / cell id");
+
+    nb::class_<HMatrix<cplx>>(m, "HMatrix")
+        .def(
+            "__init__",
+            [](HMatrix<cplx>* self, const std::string& op, const Mesh& mesh, const std::string& test,
+               const std::string& trial, std::complex<double> k, double eps, double eta, int leaf) {
+                auto mp = share(mesh);
+                auto topo = std::make_shared<Topology>(build_topology(mesh));
+                auto te = make_space(mp, space_kind_from_string(test), {}, topo);
+                auto tr = make_space(mp, space_kind_from_string(trial), {}, topo);
+                HMatrixOptions o;
+                o.eps = eps;
+                o.eta = eta;
+                o.leaf_size = leaf;
+                new (self) HMatrix<cplx>(make_complex_operator(spec_from(op, k, 0), te, tr), o);
+            },
+            nb::arg("operator"), nb::arg("mesh"), nb::arg("test") = "P0", nb::arg("trial") = "P0",
+            nb::arg("k") = std::complex<double>(0.0), nb::arg("eps") = 1e-6, nb::arg("eta") = 2.0,
+            nb::arg("leaf_size") = 32)
+        .def_prop_ro("shape", [](const HMatrix<cplx>& H) { return std::make_tuple(H.rows(), H.cols()); })
+        .def_prop_ro("compression", [](const HMatrix<cplx>& H) { return H.stats().compression; })
+        .def_prop_ro("max_rank", [](const HMatrix<cplx>& H) { return H.stats().max_rank; })
+        .def_prop_ro("memory_mb", [](const HMatrix<cplx>& H) { return H.stats().bytes / 1048576.0; })
+        .def("matvec", [](const HMatrix<cplx>& H, nb::ndarray<std::complex<double>, nb::ndim<1>, nb::c_contig> x) {
+            MESH_BEM_CHECK(int(x.shape(0)) == H.cols(), "matvec: size mismatch");
+            std::vector<cplx> y(H.rows());
+            H.apply(x.data(), y.data());
+            return to_numpy(y, {y.size()});
+        });
+
+    // --------------------------------------------------------------- solvers
+    nb::class_<Eddy2DSolution>(m, "Eddy2DSolution", "a solved 2D eddy current problem")
+        .def("__getitem__",
+             [](const Eddy2DSolution& s, const std::string& key) -> nb::object {
+                 nb::dict summary = summary2d(s);
+                 return nb::object(summary[key.c_str()]);
+             })
+        .def_prop_ro("summary", &summary2d)
+        .def(
+            "fields",
+            [](const Eddy2DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+                const auto points = points_from(pts);
+                const FieldSample2D f = sample_eddy2d(s.result, s.mesh, s.cfg, points);
+                nb::dict d;
+                d["domain"] = to_numpy(f.domain, {points.size()});
+                d["A"] = to_numpy(f.A, {points.size()});
+                d["J"] = to_numpy(f.J, {points.size()});
+                d["Bx"] = to_numpy(f.Bx, {points.size()});
+                d["By"] = to_numpy(f.By, {points.size()});
+                return d;
+            },
+            nb::arg("points"), "A, J (conductors) and B at points (n, 2) off the boundary")
+        .def(
+            "coil",
+            [](const Eddy2DSolution& s, std::tuple<double, double> go, std::tuple<double, double> back) {
+                const CoilSignal2D c = eddy2d_coil(s.result, s.mesh, s.cfg, vec3(std::get<0>(go), std::get<1>(go), 0),
+                                                   vec3(std::get<0>(back), std::get<1>(back), 0));
+                nb::dict d;
+                d["flux_per_m"] = c.flux;
+                d["emf_per_m"] = c.emf;
+                return d;
+            },
+            nb::arg("go"), nb::arg("back"), "flux / EMF per metre of a conductor pair along z");
+
+    nb::class_<Eddy3DSolution>(m, "Eddy3DSolution", "a solved 3D eddy current problem")
+        .def("__getitem__",
+             [](const Eddy3DSolution& s, const std::string& key) -> nb::object {
+                 nb::dict summary = summary3d(s);
+                 return nb::object(summary[key.c_str()]);
+             })
+        .def_prop_ro("summary", &summary3d)
+        .def(
+            "fields",
+            [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+                const auto points = points_from(pts);
+                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, points);
+                nb::dict d;
+                d["domain"] = to_numpy(f.domain, {points.size()});
+                d["H"] = vectors_to_numpy(f.H);
+                d["B"] = vectors_to_numpy(f.B);
+                d["A"] = vectors_to_numpy(f.A);
+                d["E"] = vectors_to_numpy(f.E);
+                d["J"] = vectors_to_numpy(f.J);
+                return d;
+            },
+            nb::arg("points"), "fields at points (n, 3) off the surfaces: H, B, A (air); E, J, H, B (conductors)")
+        .def(
+            "coil",
+            [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> loop,
+               int points_per_segment) {
+                const CoilSignal c = eddy3d_coil(s.result, s.cfg, points_from(loop), points_per_segment);
+                nb::dict d;
+                d["flux_source"] = c.flux_source;
+                d["flux_reaction"] = c.flux_reaction;
+                d["flux"] = c.flux;
+                d["emf"] = c.emf;
+                return d;
+            },
+            nb::arg("loop"), nb::arg("points_per_segment") = 4,
+            "receiver coil: flux and EMF of the closed polygon `loop` (m, 3)")
+        .def(
+            "coil_circle",
+            [](const Eddy3DSolution& s, std::tuple<double, double, double> c, std::tuple<double, double, double> a,
+               double radius, int corners) {
+                const CoilSignal sig =
+                    eddy3d_coil(s.result, s.cfg,
+                                circle_polygon(vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)),
+                                               vec3(std::get<0>(a), std::get<1>(a), std::get<2>(a)), radius, corners));
+                nb::dict d;
+                d["flux_source"] = sig.flux_source;
+                d["flux_reaction"] = sig.flux_reaction;
+                d["flux"] = sig.flux;
+                d["emf"] = sig.emf;
+                return d;
+            },
+            nb::arg("center"), nb::arg("axis"), nb::arg("radius"), nb::arg("corners") = 128)
+        .def(
+            "save", [](const Eddy3DSolution& s, const std::string& path) { save_eddy3d(path, s.result, s.cfg); },
+            nb::arg("path"), "self-contained VTU (fields + solution), see load_eddy3d");
+
+    m.def("solve_eddy2d", &eddy2d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
+          nb::arg("uniform_B") = std::make_tuple(0.0, 0.0),
+          nb::arg("line_currents") = std::vector<std::tuple<double, double, double>>{}, nb::arg("solver") = nb::dict(),
+          "2D eddy currents. conductors: [dict(domain, sigma, mu_r, current | voltage)]");
+    m.def("solve_eddy3d", &eddy3d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
+          nb::arg("uniform_H") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("coils") = std::vector<std::vector<double>>{},
+          nb::arg("solver") = nb::dict(), "3D eddy currents. coils: [(cx, cy, cz, ax, ay, az, radius, current)]");
+    m.def(
+        "load_eddy3d",
+        [](const std::string& path) {
+            auto [r, cfg] = load_eddy3d(path);
+            return Eddy3DSolution{std::move(cfg), std::move(r)};
+        },
+        nb::arg("path"), "a result written by Eddy3DSolution.save / `mesh_bem eddy3d`");
+
+    m.def(
+        "run_command",
+        [](const std::string& command, const std::map<std::string, std::vector<std::string>>& options) {
+            return app::run_command(command, options);
+        },
+        nb::arg("command"), nb::arg("options"), "the command line tool: returns the JSON summary");
+    m.def("help", &app::help, nb::arg("command") = "");
+
+    m.def(
+        "time_series",
+        [](const std::string& input, const std::string& prefix, int steps, int periods, double frequency) {
+            TimeSeriesOptions o;
+            o.steps_per_period = steps;
+            o.periods = periods;
+            o.frequency = frequency;
+            return time_series(input, prefix, o);
+        },
+        nb::arg("input"), nb::arg("prefix"), nb::arg("steps") = 24, nb::arg("periods") = 1, nb::arg("frequency") = 0.0,
+        "complex fields -> time steps Re(u exp(i omega t)): prefix_NNNN.vtu + prefix.pvd; returns the files");
+    m.def("profile_report", &profile::report);
+    m.def("profile_reset", &profile::reset);
+    m.def("memory_mb", [] { return std::make_tuple(profile::current_rss_mb(), profile::peak_rss_mb()); });
+
+    nb::register_exception_translator([](const std::exception_ptr& p, void*) {
+        try
+        {
+            std::rethrow_exception(p);
+        }
+        catch (const mesh_tools::bem::Error& e)
+        {
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+        }
+    });
+}
