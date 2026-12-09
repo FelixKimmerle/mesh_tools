@@ -34,7 +34,10 @@ cd mesh_io
 c++ -std=c++20 -o nobcpp nobcpp.cpp
 ./nobcpp release build mesh_io
 ./nobcpp release run mesh_io_test
+./nobcpp release --no-exodus run mesh_io_test   # without Exodus II: no HDF5 / netCDF-c / SEACAS to build
 ```
+
+`--no-exodus` (or `.with_exodus = false` when embedding) leaves out Exodus II and its three dependencies, which take most of a clean build. Everything else works unchanged; reading or writing `.exo` / `.e` / ... reports that no reader / writer is registered, and `MESH_IO_NO_EXODUS` is defined for code that links `mesh_io_core`. Outputs go to `build/nob/<profile>-no-exodus/`.
 
 Embedding in another `nobcpp` project:
 
@@ -45,7 +48,7 @@ Embedding in another `nobcpp` project:
 
 auto common = mesh_tools_build::add_mesh_common(b.scope("../mesh_tools/mesh_common"));
 auto io = mesh_tools_build::add_mesh_io(b.scope("../mesh_tools/mesh_io"), common,
-                                        {.with_tests = false, .with_python = false});
+                                        {.with_tests = false, .with_python = false, .with_exodus = true});
 my_target->link(io.core);
 ```
 

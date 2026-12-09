@@ -1,6 +1,8 @@
 #include "mesh_io.hpp"
 
+#ifndef MESH_IO_NO_EXODUS
 #include "formats/io_exodus.hpp"
+#endif
 #include "formats/io_gmsh.hpp"
 #include "formats/io_obj.hpp"
 #include "formats/io_pvd.hpp"
@@ -19,7 +21,9 @@ void register_builtin_formats()
     std::call_once(once, [] {
         vtu::register_format();
         vtk_legacy::register_format();
+#ifndef MESH_IO_NO_EXODUS
         exodus::register_format();
+#endif
         gmsh::register_format();
         stl::register_format();
         obj::register_format();

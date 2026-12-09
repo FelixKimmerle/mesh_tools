@@ -80,7 +80,7 @@ for (size_t k = 0; k < reader->num_steps(); ++k)
 }
 ```
 
-To embed `mesh_io` into another `nobcpp` project without `mesh_proc` or `mesh_viewer`, use `nob::Scope` with `mesh_common_build.hpp` and `mesh_io_build.hpp` (see [`mesh_io/README.md`](mesh_io/README.md#standalone-c-nobcpp)).
+To embed `mesh_io` into another `nobcpp` project without `mesh_proc` or `mesh_viewer`, use `nob::Scope` with `mesh_common_build.hpp` and `mesh_io_build.hpp` (`mesh_proc/mesh_proc_build.hpp` adds `mesh_proc`; see [`mesh_io/README.md`](mesh_io/README.md#standalone-c-nobcpp)).
 
 ## Using the viewer
 
@@ -147,6 +147,8 @@ c++ -std=c++20 -o nobcpp nobcpp.cpp
 ./nobcpp release build mesh_io
 ./nobcpp release run mesh_io_test
 ```
+
+`--no-exodus` (here or in the full build) skips Exodus II and with it HDF5, netCDF-c and SEACAS, the slowest part of a clean build.
 
 ### Cross-compiling for Windows from Linux (`clang-cl` + `xwin` + `wine`)
 

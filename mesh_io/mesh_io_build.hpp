@@ -27,6 +27,7 @@ struct MeshIoOptions
 {
     bool with_tests = true;
     bool with_python = true;
+    bool with_exodus = true; // default of the --exodus / --no-exodus flag
     std::string python_prefix{};
     std::vector<std::string> cmake_options{};
 };
@@ -48,136 +49,156 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
                         .probe_variables = {"ZLIB_USE_STATIC_LIBS=ON"},
                         .build_type = "Release"});
 
-    auto write_cmake_hook = [&](const char* name, const std::string& content) -> std::string {
-        const std::filesystem::path p = std::filesystem::absolute(b.build_dir) / "_deps" / name;
-        std::filesystem::create_directories(p.parent_path());
-        std::string existing;
-        if (std::ifstream in(p, std::ios::binary); in)
-        {
-            existing.assign(std::istreambuf_iterator<char>(in), {});
-        }
-        if (existing != content)
-        {
-            std::ofstream out(p, std::ios::binary);
-            out << content;
-        }
-        return p.generic_string();
-    };
-
-    // HDF5 1.14.6's CMakeFilters.cmake exports $<LINK_ONLY:ZLIB::ZLIB> without find_dependency(ZLIB),
-    // which breaks downstream try_compile calls (e.g. netcdf-c). Pre-configuring H5_ZLIB_HEADER and
-    // LINK_LIBS with the concrete static library path avoids that target-export issue everywhere.
-    const std::string hdf5_zlib_cmake =
-        write_cmake_hook("hdf5_zlib.cmake", "set(ZLIB_USE_STATIC_LIBS ON)\n"
-                                            "find_package(ZLIB REQUIRED)\n"
-                                            "set(H5_ZLIB_HEADER \"zlib.h\")\n"
-                                            "set(H5_ZLIB_INCLUDE_DIRS \"${ZLIB_INCLUDE_DIRS}\")\n"
-                                            "set(LINK_LIBS \"${ZLIB_LIBRARIES}\")\n");
-
-    // HDF5 + netCDF-c + Sandia SEACAS Exodus II: built statically from source so Exodus II
-    // (including NetCDF-4 zlib compression) works identically on Linux, Windows, and macOS
-    // with zero external system libraries.
-    std::vector<std::string> hdf5_opts = {"BUILD_SHARED_LIBS=OFF",
-                                          "ONLY_SHARED_LIBS=OFF",
-                                          "BUILD_TESTING=OFF",
-                                          "HDF5_BUILD_EXAMPLES=OFF",
-                                          "HDF5_BUILD_TOOLS=OFF",
-                                          "HDF5_BUILD_UTILS=OFF",
-                                          "HDF5_BUILD_CPP_LIB=OFF",
-                                          "HDF5_BUILD_FORTRAN=OFF",
-                                          "HDF5_BUILD_JAVA=OFF",
-                                          "HDF5_BUILD_HL_LIB=ON",
-                                          "HDF5_ENABLE_Z_LIB_SUPPORT=ON",
-                                          "HDF5_ENABLE_SZIP_SUPPORT=OFF",
-                                          "HDF5_ENABLE_THREADSAFE=OFF",
-                                          "HDF5_NO_PACKAGES=ON",
-                                          "ZLIB_USE_STATIC_LIBS=ON",
-                                          "CMAKE_PROJECT_HDF5_INCLUDE=" + hdf5_zlib_cmake};
-    hdf5_opts.insert(hdf5_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
-    out.hdf5 = b.cmake(b.fetch("hdf5", {.git = "https://github.com/HDFGroup/hdf5", .ref = "hdf5_1.14.6"}),
-                       {.targets = {"hdf5-static", "hdf5_hl-static"},
-                        .options = std::move(hdf5_opts),
-                        .package = "HDF5",
-                        .components = {"C", "HL"},
-                        .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
-                        .build_type = "Release",
-                        .depends = {out.zlib}});
-
-    // netcdf-c bundles a legacy FindZLIB.cmake that ignores ZLIB_USE_STATIC_LIBS and picks zlib.lib
-    // (DLL import lib) over zlibstatic.lib on Windows; pre-seed ZLIB_LIBRARY to the static archive.
-    const std::string netcdf_zlib_cmake =
-        write_cmake_hook("netcdf_zlib.cmake", "find_library(ZLIB_LIBRARY NAMES zlibstatic libz.a z PATHS "
-                                              "${CMAKE_PREFIX_PATH} PATH_SUFFIXES lib NO_DEFAULT_PATH)\n");
-
-    std::vector<std::string> nc_opts = {"BUILD_SHARED_LIBS=OFF",
-                                        "NETCDF_BUILD_UTILITIES=OFF",
-                                        "NETCDF_ENABLE_TESTS=OFF",
-                                        "NETCDF_ENABLE_EXAMPLES=OFF",
-                                        "NETCDF_ENABLE_DAP=OFF",
-                                        "NETCDF_ENABLE_BYTERANGE=OFF",
-                                        "NETCDF_ENABLE_NCZARR=OFF",
-                                        "NETCDF_ENABLE_PLUGINS=OFF",
-                                        "NETCDF_ENABLE_HDF5=ON",
-                                        "NETCDF_ENABLE_FILTER_TESTING=OFF",
-                                        "NETCDF_ENABLE_FILTER_SZIP=OFF",
-                                        "NETCDF_ENABLE_FILTER_BZ2=OFF",
-                                        "NETCDF_ENABLE_FILTER_BLOSC=OFF",
-                                        "NETCDF_ENABLE_FILTER_ZSTD=OFF",
-                                        "NETCDF_ENABLE_LIBXML2=OFF",
-                                        "HDF5_USE_STATIC_LIBRARIES=ON",
-                                        "CMAKE_PROJECT_netCDF_INCLUDE=" + netcdf_zlib_cmake};
-    if (b.toolchain().family == nob::Family::ClangCl && nob::target_windows)
+    // Exodus II needs SEACAS Exodus, netCDF-c and HDF5 (minutes to build from source).
+    // --no-exodus leaves them out: the Exodus II extensions stay unregistered.
+    const bool with_exodus = b.flag("exodus", opts.with_exodus, "Exodus II support (builds HDF5, netCDF-c and SEACAS)",
+                                    /*affects_build_dir=*/true);
+    if (with_exodus)
     {
-        nc_opts.push_back("CMAKE_C_FLAGS_INIT=-Wno-error=incompatible-pointer-types");
+        auto write_cmake_hook = [&](const char* name, const std::string& content) -> std::string {
+            const std::filesystem::path p = std::filesystem::absolute(b.build_dir) / "_deps" / name;
+            std::filesystem::create_directories(p.parent_path());
+            std::string existing;
+            if (std::ifstream in(p, std::ios::binary); in)
+            {
+                existing.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            if (existing != content)
+            {
+                std::ofstream out(p, std::ios::binary);
+                out << content;
+            }
+            return p.generic_string();
+        };
+
+        // HDF5 1.14.6's CMakeFilters.cmake exports $<LINK_ONLY:ZLIB::ZLIB> without find_dependency(ZLIB),
+        // which breaks downstream try_compile calls (e.g. netcdf-c). Pre-configuring H5_ZLIB_HEADER and
+        // LINK_LIBS with the concrete static library path avoids that target-export issue everywhere.
+        const std::string hdf5_zlib_cmake =
+            write_cmake_hook("hdf5_zlib.cmake", "set(ZLIB_USE_STATIC_LIBS ON)\n"
+                                                "find_package(ZLIB REQUIRED)\n"
+                                                "set(H5_ZLIB_HEADER \"zlib.h\")\n"
+                                                "set(H5_ZLIB_INCLUDE_DIRS \"${ZLIB_INCLUDE_DIRS}\")\n"
+                                                "set(LINK_LIBS \"${ZLIB_LIBRARIES}\")\n");
+
+        // HDF5 + netCDF-c + Sandia SEACAS Exodus II: built statically from source so Exodus II
+        // (including NetCDF-4 zlib compression) works identically on Linux, Windows, and macOS
+        // with zero external system libraries.
+        std::vector<std::string> hdf5_opts = {"BUILD_SHARED_LIBS=OFF",
+                                              "ONLY_SHARED_LIBS=OFF",
+                                              "BUILD_TESTING=OFF",
+                                              "HDF5_BUILD_EXAMPLES=OFF",
+                                              "HDF5_BUILD_TOOLS=OFF",
+                                              "HDF5_BUILD_UTILS=OFF",
+                                              "HDF5_BUILD_CPP_LIB=OFF",
+                                              "HDF5_BUILD_FORTRAN=OFF",
+                                              "HDF5_BUILD_JAVA=OFF",
+                                              "HDF5_BUILD_HL_LIB=ON",
+                                              "HDF5_ENABLE_Z_LIB_SUPPORT=ON",
+                                              "HDF5_ENABLE_SZIP_SUPPORT=OFF",
+                                              "HDF5_ENABLE_THREADSAFE=OFF",
+                                              "HDF5_NO_PACKAGES=ON",
+                                              "ZLIB_USE_STATIC_LIBS=ON",
+                                              "CMAKE_PROJECT_HDF5_INCLUDE=" + hdf5_zlib_cmake};
+        hdf5_opts.insert(hdf5_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+        out.hdf5 = b.cmake(b.fetch("hdf5", {.git = "https://github.com/HDFGroup/hdf5", .ref = "hdf5_1.14.6"}),
+                           {.targets = {"hdf5-static", "hdf5_hl-static"},
+                            .options = std::move(hdf5_opts),
+                            .package = "HDF5",
+                            .components = {"C", "HL"},
+                            .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
+                            .build_type = "Release",
+                            .depends = {out.zlib}});
+
+        // netcdf-c bundles a legacy FindZLIB.cmake that ignores ZLIB_USE_STATIC_LIBS and picks zlib.lib
+        // (DLL import lib) over zlibstatic.lib on Windows; pre-seed ZLIB_LIBRARY to the static archive.
+        const std::string netcdf_zlib_cmake =
+            write_cmake_hook("netcdf_zlib.cmake", "find_library(ZLIB_LIBRARY NAMES zlibstatic libz.a z PATHS "
+                                                  "${CMAKE_PREFIX_PATH} PATH_SUFFIXES lib NO_DEFAULT_PATH)\n");
+
+        std::vector<std::string> nc_opts = {"BUILD_SHARED_LIBS=OFF",
+                                            "NETCDF_BUILD_UTILITIES=OFF",
+                                            "NETCDF_ENABLE_TESTS=OFF",
+                                            "NETCDF_ENABLE_EXAMPLES=OFF",
+                                            "NETCDF_ENABLE_DAP=OFF",
+                                            "NETCDF_ENABLE_BYTERANGE=OFF",
+                                            "NETCDF_ENABLE_NCZARR=OFF",
+                                            "NETCDF_ENABLE_PLUGINS=OFF",
+                                            "NETCDF_ENABLE_HDF5=ON",
+                                            "NETCDF_ENABLE_FILTER_TESTING=OFF",
+                                            "NETCDF_ENABLE_FILTER_SZIP=OFF",
+                                            "NETCDF_ENABLE_FILTER_BZ2=OFF",
+                                            "NETCDF_ENABLE_FILTER_BLOSC=OFF",
+                                            "NETCDF_ENABLE_FILTER_ZSTD=OFF",
+                                            "NETCDF_ENABLE_LIBXML2=OFF",
+                                            "HDF5_USE_STATIC_LIBRARIES=ON",
+                                            "CMAKE_PROJECT_netCDF_INCLUDE=" + netcdf_zlib_cmake};
+        if (b.toolchain().family == nob::Family::ClangCl && nob::target_windows)
+        {
+            nc_opts.push_back("CMAKE_C_FLAGS_INIT=-Wno-error=incompatible-pointer-types");
+        }
+        nc_opts.insert(nc_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+        out.netcdf = b.cmake(b.fetch("netcdf-c", {.git = "https://github.com/Unidata/netcdf-c", .ref = "v4.9.3"}),
+                             {.targets = {"netCDF::netcdf"},
+                              .options = std::move(nc_opts),
+                              .package = "netCDF",
+                              .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
+                              .build_type = "Release",
+                              .depends = {out.zlib, out.hdf5}});
+
+        // netcdf-c 4.9.3's netCDFConfig.cmake references hdf5::hdf5_hl without calling find_dependency(HDF5).
+        const std::string seacas_hdf5_cmake =
+            write_cmake_hook("seacas_hdf5.cmake", "set(HDF5_USE_STATIC_LIBRARIES ON)\n"
+                                                  "find_package(HDF5 COMPONENTS C HL REQUIRED)\n");
+
+        std::vector<std::string> exo_opts = {"Seacas_ENABLE_SEACASExodus=ON",
+                                             "Seacas_ENABLE_SEACASExodus_for=OFF",
+                                             "Seacas_ENABLE_SEACASExoIIv2for32=OFF",
+                                             "Seacas_ENABLE_Fortran=OFF",
+                                             "Seacas_SKIP_FORTRANCINTERFACE_VERIFY_TEST=ON",
+                                             "Seacas_ENABLE_TESTS=OFF",
+                                             "SEACASExodus_ENABLE_SHARED=OFF",
+                                             "Netcdf_FORCE_MODERN=ON",
+                                             "HDF5_USE_STATIC_LIBRARIES=ON",
+                                             "ZLIB_USE_STATIC_LIBS=ON",
+                                             "CMAKE_PROJECT_Seacas_INCLUDE=" + seacas_hdf5_cmake,
+                                             "TPL_ENABLE_Netcdf=ON",
+                                             "TPL_ENABLE_MPI=OFF",
+                                             "TPL_ENABLE_X11=OFF",
+                                             "TPL_ENABLE_Matio=OFF",
+                                             "TPL_ENABLE_CGNS=OFF",
+                                             "TPL_ENABLE_HDF5=OFF",
+                                             "TPL_ENABLE_Pnetcdf=OFF"};
+        exo_opts.insert(exo_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+        out.exodus = b.cmake(b.fetch("seacas", {.git = "https://github.com/sandialabs/seacas", .ref = "v2026-08-11"}),
+                             {.targets = {"SEACASExodus::all_libs"},
+                              .options = std::move(exo_opts),
+                              .package = "SEACASExodus",
+                              .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
+                              .build_type = "Release",
+                              .depends = {out.zlib, out.hdf5, out.netcdf}});
     }
-    nc_opts.insert(nc_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
-    out.netcdf = b.cmake(b.fetch("netcdf-c", {.git = "https://github.com/Unidata/netcdf-c", .ref = "v4.9.3"}),
-                         {.targets = {"netCDF::netcdf"},
-                          .options = std::move(nc_opts),
-                          .package = "netCDF",
-                          .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
-                          .build_type = "Release",
-                          .depends = {out.zlib, out.hdf5}});
 
-    // netcdf-c 4.9.3's netCDFConfig.cmake references hdf5::hdf5_hl without calling find_dependency(HDF5).
-    const std::string seacas_hdf5_cmake =
-        write_cmake_hook("seacas_hdf5.cmake", "set(HDF5_USE_STATIC_LIBRARIES ON)\n"
-                                              "find_package(HDF5 COMPONENTS C HL REQUIRED)\n");
-
-    std::vector<std::string> exo_opts = {"Seacas_ENABLE_SEACASExodus=ON",
-                                         "Seacas_ENABLE_SEACASExodus_for=OFF",
-                                         "Seacas_ENABLE_SEACASExoIIv2for32=OFF",
-                                         "Seacas_ENABLE_Fortran=OFF",
-                                         "Seacas_SKIP_FORTRANCINTERFACE_VERIFY_TEST=ON",
-                                         "Seacas_ENABLE_TESTS=OFF",
-                                         "SEACASExodus_ENABLE_SHARED=OFF",
-                                         "Netcdf_FORCE_MODERN=ON",
-                                         "HDF5_USE_STATIC_LIBRARIES=ON",
-                                         "ZLIB_USE_STATIC_LIBS=ON",
-                                         "CMAKE_PROJECT_Seacas_INCLUDE=" + seacas_hdf5_cmake,
-                                         "TPL_ENABLE_Netcdf=ON",
-                                         "TPL_ENABLE_MPI=OFF",
-                                         "TPL_ENABLE_X11=OFF",
-                                         "TPL_ENABLE_Matio=OFF",
-                                         "TPL_ENABLE_CGNS=OFF",
-                                         "TPL_ENABLE_HDF5=OFF",
-                                         "TPL_ENABLE_Pnetcdf=OFF"};
-    exo_opts.insert(exo_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
-    out.exodus = b.cmake(b.fetch("seacas", {.git = "https://github.com/sandialabs/seacas", .ref = "v2026-08-11"}),
-                         {.targets = {"SEACASExodus::all_libs"},
-                          .options = std::move(exo_opts),
-                          .package = "SEACASExodus",
-                          .probe_variables = {"HDF5_USE_STATIC_LIBRARIES=ON", "ZLIB_USE_STATIC_LIBS=ON"},
-                          .build_type = "Release",
-                          .depends = {out.zlib, out.hdf5, out.netcdf}});
-
-    out.core = s.static_lib("mesh_io_core", "src/core");
-    out.core->link(out.zlib).link(out.exodus).link(out.netcdf).link(out.hdf5).link(common);
+    if (with_exodus)
+    {
+        out.core = s.static_lib("mesh_io_core", "src/core");
+        out.core->link(out.zlib).link(out.exodus).link(out.netcdf).link(out.hdf5).link(common);
+    }
+    else
+    {
+        out.core = s.static_lib("mesh_io_core");
+        out.core->add_sources(std::filesystem::path("src/core"), {.exclude = {"formats/io_exodus.cpp"}});
+        out.core->define("MESH_IO_NO_EXODUS", /*is_public=*/true);
+        out.core->link(out.zlib).link(common);
+    }
 
     const bool build_tests = b.flag("tests", opts.with_tests, "build mesh_io C++ tests");
     if (build_tests && std::filesystem::is_directory(s.path("src/test")))
     {
-        out.test = s.executable("mesh_io_test", "src/test");
+        out.test = s.executable("mesh_io_test");
+        out.test->add_sources(
+            std::filesystem::path("src/test"),
+            {.exclude = with_exodus ? std::vector<std::string>{} : std::vector<std::string>{"test_exodus.cpp"}});
         if (target_win && !nob::target_windows)
         {
             out.test->output_name = "mesh_io_test.exe";

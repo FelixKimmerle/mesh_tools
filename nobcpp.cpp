@@ -12,6 +12,7 @@
 
 #include "mesh_common/mesh_common_build.hpp"
 #include "mesh_io/mesh_io_build.hpp"
+#include "mesh_proc/mesh_proc_build.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -234,7 +235,8 @@ WinCrossEnv setup_win_cross(nob::Build& b, const std::string& xwin_str)
 int main(int argc, char** argv)
 {
     nob::rebuild_self(__FILE__, argc, argv,
-                      {"nobcpp.hpp", "mesh_common/mesh_common_build.hpp", "mesh_io/mesh_io_build.hpp"});
+                      {"nobcpp.hpp", "mesh_common/mesh_common_build.hpp", "mesh_io/mesh_io_build.hpp",
+                       "mesh_proc/mesh_proc_build.hpp"});
 
     nob::Build b(argc, argv);
     b.build_dir = "build/nob";
@@ -288,18 +290,7 @@ int main(int argc, char** argv)
     auto zlib = io_targets.zlib;
 
     // ---------------------------------------------------------------- mesh_proc
-    auto eigen_src = b.fetch("eigen", {.url = "https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz"});
-    auto eigen = b.header_lib("eigen", eigen_src->dir(), /*system=*/true);
-
-    auto proc = b.static_lib("mesh_proc");
-    proc->add_sources("mesh_proc/src/core");
-    proc->include_dir("mesh_proc/src").link(io).link(eigen);
-    auto proc_test = b.executable("mesh_proc_test", "mesh_proc/src/test");
-    if (cross_win)
-    {
-        proc_test->output_name = "mesh_proc_test.exe";
-    }
-    proc_test->link(proc);
+    auto proc = mesh_tools_build::add_mesh_proc(b.scope("mesh_proc"), io).core;
 
     // ---------------------------------------------------------------- mesh_viewer
     // SDL3 and ImGui are always optimized, also in debug builds.

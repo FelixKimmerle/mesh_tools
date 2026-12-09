@@ -109,7 +109,9 @@ double expected_measure(const mesh_tools::ElementType& el)
 int main()
 {
     int failures = mesh_tools::test::run_vtu_tests();
+#ifndef MESH_IO_NO_EXODUS
     failures += mesh_tools::test::run_exodus_tests();
+#endif
     failures += mesh_tools::test::run_gmsh_tests();
     failures += mesh_tools::test::run_extra_format_tests();
 
