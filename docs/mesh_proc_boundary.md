@@ -1,5 +1,10 @@
 # mesh_proc vs. mesh_viewer: where the boundary is
 
+*Status December 2026: still how the code is split. Since then mesh_proc also gained the
+surface meshes, surface topology / cohomology, generators and time-harmonic functions that came
+with mesh_bem; see [mesh_bem_integration.md](mesh_bem_integration.md) (steps 5 and 6) and
+[mesh_proc/README.md](../mesh_proc/README.md).*
+
 The trigger was the exploded view (see [performance.md](performance.md)): the
 viewer stopped storing per-cell geometry (vertex pulling), while simulations may
 need exactly that duplication. Both are valid, and they belong to different

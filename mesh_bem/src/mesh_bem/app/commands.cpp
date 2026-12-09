@@ -795,7 +795,7 @@ std::string run_command(const std::string& command, const Options& options)
 std::string help(const std::string& command)
 {
     (void)command;
-    return R"(mesh_bem - boundary element template library, command line
+    return R"(mesh_bem - boundary element methods (mesh_tools), command line
 
 usage: mesh_bem <command> [--option value ...]
        mesh_bem run config.json          (options as a JSON object, "command": "<command>")

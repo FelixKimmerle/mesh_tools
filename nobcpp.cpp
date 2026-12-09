@@ -295,13 +295,22 @@ int main(int argc, char** argv)
     auto proc_targets = mesh_tools_build::add_mesh_proc(b.scope("mesh_proc"), io_targets);
 
     // ---------------------------------------------------------------- mesh_bem
-    mesh_tools_build::add_mesh_bem(b.scope("mesh_bem"), io_targets, proc_targets);
+    auto bem_targets = mesh_tools_build::add_mesh_bem(b.scope("mesh_bem"), io_targets, proc_targets);
 
     // ---------------------------------------------------------------- mesh_viewer
     mesh_tools_build::add_mesh_viewer(b.scope("mesh_viewer"), common, io_targets, proc_targets,
                                       {.cmake_options = extra_cmake_opts,
                                        .vulkan_include = cross_win ? win_env.vulkan_include : fs::path{},
                                        .vulkan_lib = cross_win ? win_env.vulkan_lib : fs::path{}});
+
+    // ---------------------------------------------------------------- examples
+    // the whole pipeline in C++ (TUTORIAL.md): a template for own tools
+    auto example = b.executable("mesh_tools_example", "examples/cpp_pipeline");
+    if (cross_win)
+    {
+        example->output_name = "mesh_tools_example.exe";
+    }
+    example->link(bem_targets.core);
 
     return b.run();
 }
