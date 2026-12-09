@@ -141,7 +141,9 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     }
 
     DrawPushConstants pc{};
-    pc.params = {shrink, node_max_size, settings.lighting ? 1.0f : 0.0f, 0.0f};
+    // z: lighting (1) + back-face tint (2), see surface.frag
+    pc.params = {shrink, node_max_size, (settings.lighting ? 1.0f : 0.0f) + (settings.tint_back_faces ? 2.0f : 0.0f),
+                 0.0f};
     pc.depth = {proj(2, 3), 0.0f, 0.0f, 0.0f};
 
     auto set_object = [&](const DrawItem& item) {

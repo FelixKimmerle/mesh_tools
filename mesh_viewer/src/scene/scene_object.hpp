@@ -116,6 +116,7 @@ struct SceneObject
         float fps = 8.0f;
         double accumulator = 0.0;
         bool lock_color_range = false;
+        bool harmonic = false; // steps computed from complex fields (HarmonicSeriesReader)
         std::unordered_map<size_t, TimeStep> cache;
 
         size_t num_steps() const
@@ -128,6 +129,10 @@ struct SceneObject
         }
     };
     std::optional<TimeSeriesState> time_series;
+
+    // Requested by the UI, done by Scene::update(): play the complex fields as a time series of
+    // this many steps per period (Scene::animate_harmonic), or 0 to stop (stop_harmonic).
+    std::optional<int> harmonic_request;
 
     bool has_time_series() const
     {

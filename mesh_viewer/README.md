@@ -59,7 +59,7 @@ Destruction order matters for Vulkan; it is encoded in the member order of `Appl
 mesh_viewer [--screenshot out.png] [--size WxH] [--zoom steps] [--explode] [--nodes]
             [--labels nodes,edges,faces,cells] [--labels-everywhere] [--labels-element]
             [--select-cell id] [--mouse fx,fy] [--color field] [--step k] [--lock-range]
-            [--filter Type ...] [--benchmark frames] [mesh files...]
+            [--harmonic n] [--back-faces] [--filter Type ...] [--benchmark frames] [mesh files...]
 ```
 
 `--screenshot` saves the 3D view with its overlays (labels, legends, toolbar, timeline) as PNG once
@@ -70,7 +70,9 @@ the exploded view / nodes on; `--labels` switches ID labels on (`nodes,edges,fac
 `--labels-element` switches hover mode to *Whole element* and `--select-cell` selects a cell in
 block 0; `--mouse` places a virtual cursor for hover screenshots (fractions of the view).
 `--color` colors the first loaded mesh by a point or cell field, `--step` jumps to a 0-based time
-step, and `--lock-range` keeps the color bar range fixed across steps. `--filter Gradient --filter Glyphs`
+step, and `--lock-range` keeps the color bar range fixed across steps. `--harmonic n` plays the
+complex fields of the first mesh as n time steps per period (with `--step k` / `--screenshot`:
+paused at step k), `--back-faces` tints faces seen from behind (see below). `--filter Gradient --filter Glyphs`
 chains filters on the first mesh (each on the first output of the previous one). Interactively,
 `F12` saves the 3D view to `screenshots/` next to the executable.
 
@@ -206,7 +208,27 @@ How it works, and where to extend it:
 Data ranges (per component and magnitude, NaN / inf counted separately) are computed once at import
 (`scene/field_values.hpp`) and shown in the Properties panel for point and cell data.
 
-Planned: tensors, complex-valued fields (animated phase), log scale, custom color maps.
+### Complex (time-harmonic) fields and orientation
+
+Complex arrays (frequency domain results, e.g. from mesh_bem) are stored in VTU / Exodus II as
+`<name>_real` / `<name>_imag` pairs; the loader merges them back into one complex array (files and
+every time step), so they show up once, with the part combo (Abs, Real, Imag, Phase).
+
+*Animate one period* (Properties > Coloring, next to the steps per period; `--harmonic n`) plays
+them as a time series: `HarmonicSeriesReader` (`scene/harmonic_series.*`) is an in-memory
+`TimeSeriesReader` whose step k is `proc::harmonic_time_step()`, u(t) = Re(u exp(i omega t)) at
+t = k / (n f), so the ordinary timeline (play, loop, fps, scrubbing, step cache) drives it. The
+color range is fixed over the whole period (`proc::field_range_over_phases()`), the frequency comes
+from the field data `frequency` or `mesh_bem_frequency` (else t is in periods). *Show complex
+amplitudes* goes back to the complex arrays.
+
+*Tint back faces* (Settings > Display; `--back-faces`) colors surface faces seen from behind
+magenta (`gl_FrontFacing` in `surface.frag`): on a closed surface with outward normals none is
+visible from outside, so tinted faces are flipped cells, the usual input error of boundary meshes.
+Domains (`dom_minus` / `dom_plus`) are colored like any cell data array.
+
+Planned: tensors, log scale, custom color maps; phase animation in the shader (today each step is
+computed on the CPU, a few ms for 100k values).
 
 ## Time series
 

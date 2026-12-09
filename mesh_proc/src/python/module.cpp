@@ -12,6 +12,7 @@
 #include "core/filters/gradient.hpp"
 #include "core/generators/surface_generators.hpp"
 #include "core/geometry.hpp"
+#include "core/harmonic.hpp"
 #include "core/subset.hpp"
 #include "core/surface.hpp"
 #include "core/surface/cohomology.hpp"
@@ -499,6 +500,74 @@ NB_MODULE(mesh_proc, m)
         "mesh"_a, "phase"_a,
         "A copy where every complex (time-harmonic) array u_hat is replaced by its physical value "
         "Re(u_hat exp(i phase)) at the phase omega t (float64); real arrays are kept.");
+
+    // ------------------------------------------------------------------ time-harmonic fields
+    m.def(
+        "harmonic_time_series",
+        [](const DynamicMesh& mesh, int steps_per_period, int periods, double frequency) {
+            proc::TimeSeries64 s = proc::harmonic_time_series(to64(mesh), steps_per_period, periods, frequency);
+            DynamicTimeSeries out;
+            out.mesh = s.mesh.to_dynamic();
+            out.steps = std::move(s.steps);
+            return out;
+        },
+        "mesh"_a, "steps_per_period"_a = 24, "periods"_a = 1, "frequency"_a = 1.0,
+        "The complex fields of `mesh` as a mesh_io.TimeSeries: u(t) = Re(u exp(i 2 pi f t)) at t_n = n / "
+        "(steps_per_period f), n < steps_per_period * periods (loops seamlessly); real fields are copied into "
+        "every step. Write it with mesh_io.write_time_series / TimeSeriesWriter (Exodus II, PVD).");
+    m.def(
+        "harmonics_of",
+        [](const DynamicTimeSeries& series, size_t num_harmonics) {
+            proc::TimeSeries64 s;
+            s.mesh = series.mesh.cast<int64_t, double>();
+            s.steps = series.steps;
+            return proc::harmonics_of(s, num_harmonics).to_dynamic();
+        },
+        "series"_a, "num_harmonics"_a = 1,
+        "The harmonics of a time series covering one period with equally spaced steps (the end not repeated): "
+        "a mesh_io.Mesh with, for every real field u, the complex fields u_h0 (mean), u_h1 (fundamental), ... "
+        "such that u(t_n) = Re sum_k u_hk exp(2 pi i k n / N).");
+    m.def(
+        "dft",
+        [](nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> samples, size_t num_harmonics) {
+            const size_t N = samples.shape(0), m_ = samples.shape(1);
+            std::vector<Field> x;
+            for (size_t n = 0; n < N; ++n)
+            {
+                x.push_back({"x", 1, std::vector<double>(samples.data() + n * m_, samples.data() + (n + 1) * m_)});
+            }
+            std::vector<std::complex<double>> out;
+            for (const Field& h : proc::dft(x, num_harmonics))
+            {
+                const auto& v = std::get<std::vector<std::complex<double>>>(h.data);
+                out.insert(out.end(), v.begin(), v.end());
+            }
+            return to_numpy(std::move(out), {num_harmonics + 1, m_});
+        },
+        "samples"_a, "num_harmonics"_a,
+        "One-sided harmonics (num_harmonics + 1, m) of N real samples (N, m) of one period: h0 = mean, "
+        "hk = 2/N sum_n x_n exp(-2 pi i k n / N) (Nyquist 1/N), so x_n = Re sum_k hk exp(2 pi i k n / N).");
+    m.def(
+        "idft",
+        [](nb::ndarray<std::complex<double>, nb::ndim<2>, nb::c_contig, nb::device::cpu> harmonics,
+           size_t num_samples) {
+            const size_t K = harmonics.shape(0), m_ = harmonics.shape(1);
+            std::vector<Field> h;
+            for (size_t k = 0; k < K; ++k)
+            {
+                h.push_back(
+                    {"h", 1,
+                     std::vector<std::complex<double>>(harmonics.data() + k * m_, harmonics.data() + (k + 1) * m_)});
+            }
+            std::vector<double> out;
+            for (const Field& x : proc::idft(h, num_samples))
+            {
+                const auto& v = std::get<std::vector<double>>(x.data);
+                out.insert(out.end(), v.begin(), v.end());
+            }
+            return to_numpy(std::move(out), {num_samples, m_});
+        },
+        "harmonics"_a, "num_samples"_a, "The inverse of dft: (num_samples, m) real samples of one period.");
 
     // ------------------------------------------------------------------ topology
     nb::class_<Topology>(m, "Topology",

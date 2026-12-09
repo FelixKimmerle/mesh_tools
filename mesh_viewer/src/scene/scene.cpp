@@ -1,5 +1,7 @@
 #include "scene.hpp"
 
+#include "harmonic_series.hpp"
+
 #include "app/viewer_log.hpp"
 #include "core/subset.hpp"
 #include "mesh_loader.hpp"
@@ -187,6 +189,23 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
 
     for (auto& obj : m_objects)
     {
+        if (obj->harmonic_request)
+        {
+            const int steps = *obj->harmonic_request;
+            obj->harmonic_request.reset();
+            if (steps > 0)
+            {
+                animate_harmonic(obj->id, steps);
+            }
+            else
+            {
+                stop_harmonic(obj->id);
+            }
+        }
+    }
+
+    for (auto& obj : m_objects)
+    {
         // Scalars for color mapping, per geometry, whenever the colored values change.
         if (obj->boundary && obj->color.active() &&
             !(obj->boundary.scalars_for && obj->boundary.scalars_for->same_values(obj->color)))
@@ -256,6 +275,7 @@ bool Scene::set_time_step(ObjectId id, size_t step)
         try
         {
             TimeStep loaded = ts.reader->read_step(step);
+            loaded.merge_complex();
             constexpr size_t max_cached_steps = 64;
             if (ts.cache.size() >= max_cached_steps)
             {
@@ -313,6 +333,65 @@ bool Scene::set_time_step(ObjectId id, size_t step)
     viewer_log.info("{}: step {}/{} (t = {:.4g}){} in {:.1f} ms", obj->name, step + 1, ts.num_steps(),
                     ts.current_time(), from_cache ? " [cached]" : "", ms_since(start));
     return true;
+}
+
+bool Scene::animate_harmonic(ObjectId id, int steps_per_period)
+{
+    SceneObject* obj = find(id);
+    if (!obj || obj->time_series || !has_complex_fields(*obj->mesh) || steps_per_period < 2)
+    {
+        return false;
+    }
+    auto reader = std::make_shared<HarmonicSeriesReader>(obj->mesh, steps_per_period, harmonic_frequency(*obj->mesh));
+    // a fixed color range over the period: the values a component (or the magnitude) of the
+    // real part can take at any phase
+    if (obj->color.active())
+    {
+        ValueRange range;
+        for (const Field* f : find_fields(*obj->mesh, *obj->color.association, obj->color.field))
+        {
+            if (f)
+            {
+                range.merge(proc::field_range_over_phases(
+                    *f, obj->color.component, proc::is_complex(*f) ? ComplexPart::Real : obj->color.complex_part));
+            }
+        }
+        obj->color.range = range;
+        obj->color.complex_part = ComplexPart::Real;
+    }
+    SceneObject::TimeSeriesState ts;
+    ts.reader = reader;
+    ts.times = reader->times();
+    ts.current_step = ts.times.size(); // none yet: set_time_step(0) applies step 0
+    ts.playing = true;
+    ts.loop = true;
+    ts.fps = float(steps_per_period) / 2.0f; // one period in 2 s
+    ts.lock_color_range = true;
+    ts.harmonic = true;
+    obj->time_series = std::move(ts);
+    viewer_log.info("{}: complex fields as {} time steps per period (f = {:.4g} Hz{})", obj->name, steps_per_period,
+                    reader->frequency(), harmonic_frequency(*obj->mesh) > 0 ? "" : ", none given: t in periods");
+    return set_time_step(id, 0);
+}
+
+void Scene::stop_harmonic(ObjectId id)
+{
+    SceneObject* obj = find(id);
+    if (!obj || !obj->time_series || !obj->time_series->harmonic)
+    {
+        return;
+    }
+    auto reader = std::static_pointer_cast<HarmonicSeriesReader>(obj->time_series->reader);
+    obj->mesh = reader->source();
+    obj->time_series.reset();
+    update_mesh_fields_info(obj->info, *obj->mesh);
+    obj->boundary.scalars_for.reset();
+    obj->cells.scalars_for.reset();
+    if (obj->color.active() && !find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
+    {
+        obj->color.range = data_range(*obj->mesh, obj->color);
+    }
+    ++obj->version;
 }
 
 bool Scene::update_time_series(float dt)

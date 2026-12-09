@@ -190,6 +190,40 @@ void draw_coloring_section(SceneObject& obj)
     const float field_w = std::max(avail - extra_combos * (comp_w + spacing), avail * 0.4f);
     draw_color_by_combos(obj, field_w, comp_w);
 
+    // --- Complex (time-harmonic) fields: play one period as time steps ---
+    const bool harmonic = obj.time_series && obj.time_series->harmonic;
+    bool any_complex = false;
+    for (const auto* list : {&obj.info.point_fields, &obj.info.cell_fields})
+    {
+        for (const auto& f : *list)
+        {
+            any_complex = any_complex || f.complex;
+        }
+    }
+    if (harmonic)
+    {
+        if (ImGui::Button("Show complex amplitudes"))
+        {
+            obj.harmonic_request = 0;
+        }
+        widgets::item_tooltip("Stop the time steps and color by the complex fields again");
+    }
+    else if (any_complex && !obj.time_series)
+    {
+        static int steps = 24;
+        if (ImGui::Button("Animate one period"))
+        {
+            obj.harmonic_request = std::clamp(steps, 2, 3600);
+        }
+        widgets::item_tooltip("Play the complex fields as time steps u(t) = Re(u exp(i omega t)) over one period "
+                              "(timeline at the bottom of the view; omega from the field data 'frequency' or "
+                              "'mesh_bem_frequency', else t in periods)");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        ImGui::InputInt("##harmonic_steps", &steps, 4, 24);
+        widgets::item_tooltip("Time steps per period");
+    }
+
     if (!color.active())
     {
         return;

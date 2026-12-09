@@ -90,6 +90,7 @@ Application::Application(const ApplicationConfig& config)
     m_pending_color = config.color_field;
     m_pending_step = config.time_step;
     m_lock_color_range = config.lock_color_range;
+    m_pending_harmonic = config.harmonic_steps;
     m_settings.labels.nodes = config.labels.find("nodes") != std::string::npos;
     m_settings.labels.edges = config.labels.find("edges") != std::string::npos;
     m_settings.labels.faces = config.labels.find("faces") != std::string::npos;
@@ -107,6 +108,7 @@ Application::Application(const ApplicationConfig& config)
     m_batch_mouse = config.mouse;
     m_pending_zoom = config.zoom;
     m_settings.show_nodes = config.show_nodes;
+    m_settings.tint_back_faces = config.tint_back_faces;
     if (config.explode)
     {
         m_settings.explode.toggle();
@@ -236,6 +238,22 @@ void Application::frame()
             }
         }
         m_pending_color.clear();
+    }
+    // --harmonic after --color, so the fixed range is the one of the colored field
+    if (m_first_loaded && m_pending_harmonic > 0 && m_pending_color.empty())
+    {
+        if (SceneObject* obj = m_scene->find(m_first_loaded))
+        {
+            if (!m_scene->animate_harmonic(m_first_loaded, m_pending_harmonic))
+            {
+                viewer_log.warning("{}: --harmonic: no complex fields to animate", obj->name);
+            }
+            else if (m_pending_step || !m_batch_screenshot.empty())
+            {
+                obj->time_series->playing = false; // a scripted step / screenshot shows one step
+            }
+        }
+        m_pending_harmonic = 0;
     }
     advance_filter_chain(added);
     // Apply --step once the initial mesh and any chained filters have run at least once, so switching

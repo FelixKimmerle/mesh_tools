@@ -43,6 +43,8 @@ struct ApplicationConfig
     std::string color_field;         // color the first loaded mesh by this point/cell field
     std::optional<size_t> time_step; // 0-based step to jump to on the first loaded time-series mesh
     bool lock_color_range = false;   // keep color range locked when switching steps
+    int harmonic_steps = 0;          // > 0: play the complex fields of the first mesh as time steps
+    bool tint_back_faces = false;    // RenderSettings::tint_back_faces
     // Id labels to show: any of "nodes", "edges", "faces", "cells" (comma separated), and
     // where the mouse is assumed for batch screenshots (fractions of the view).
     std::string labels;
@@ -139,6 +141,7 @@ class Application
     std::string m_pending_color;             // ApplicationConfig::color_field
     std::optional<size_t> m_pending_step;    // ApplicationConfig::time_step
     bool m_lock_color_range = false;         // ApplicationConfig::lock_color_range
+    int m_pending_harmonic = 0;              // ApplicationConfig::harmonic_steps
     std::unique_ptr<Benchmark> m_benchmark;  // ApplicationConfig::benchmark_frames (null: off / done)
     bool m_benchmark_running = false;        // loaded and settled: measuring
     int m_benchmark_settled = 0;             // settled frames before measuring

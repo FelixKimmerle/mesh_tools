@@ -2,7 +2,7 @@
 
 #include <mesh_bem/core/types.hpp>
 
-#include "core/field_values.hpp"
+#include "core/harmonic.hpp"
 
 #include <mesh.hpp>
 #include <mesh_io.hpp>
@@ -62,23 +62,13 @@ std::vector<std::string> time_series(const std::string& input, const std::string
     }
     writer->write_mesh(geometry);
 
-    const double omega = 2 * pi * frequency;
+    const auto source64 = source.cast<int64_t, double>();
     const int steps = options.steps_per_period * options.periods;
     std::vector<std::string> written;
     for (int k = 0; k < steps; ++k)
     {
-        mesh_tools::TimeStep step;
-        step.time = double(k) / (options.steps_per_period * frequency);
-        const double phase = omega * step.time;
-        step.point_data = source.point_data;
-        proc::real_at_phase(step.point_data, phase);
-        for (const auto& b : source.cell_blocks)
-        {
-            step.cell_data.push_back(b.cell_data);
-            proc::real_at_phase(step.cell_data.back(), phase);
-        }
-        step.field_data = source.field_data;
-        proc::real_at_phase(step.field_data, phase);
+        const mesh_tools::TimeStep step =
+            proc::harmonic_time_step(source64, double(k) / (options.steps_per_period * frequency), frequency);
         writer->write_step(step);
         if (!exodus)
         {

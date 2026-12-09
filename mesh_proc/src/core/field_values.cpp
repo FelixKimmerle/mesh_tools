@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <complex>
+#include <numbers>
 #include <type_traits>
 #include <variant>
 
@@ -56,10 +57,11 @@ const char* to_string(ComplexPart part)
 namespace
 {
 
-template <typename T> double to_real(const T& v, ComplexPart part)
+template <typename T> double to_real(const T& value, ComplexPart part, const std::complex<double>& rotation)
 {
     if constexpr (std::is_same_v<T, std::complex<double>>)
     {
+        const std::complex<double> v = value * rotation;
         switch (part)
         {
         case ComplexPart::Real:
@@ -75,7 +77,7 @@ template <typename T> double to_real(const T& v, ComplexPart part)
     }
     else
     {
-        return static_cast<double>(v);
+        return static_cast<double>(value);
     }
 }
 
@@ -97,8 +99,9 @@ bool is_complex(const Field& field)
     return std::holds_alternative<std::vector<std::complex<double>>>(field.data);
 }
 
-double field_value(const Field& field, size_t tuple, int component, ComplexPart part)
+double field_value(const Field& field, size_t tuple, int component, ComplexPart part, double phase)
 {
+    const std::complex<double> rot = phase == 0.0 ? std::complex<double>(1.0) : std::polar(1.0, phase);
     return visit_values(field, [&](const auto& values, size_t n) -> double {
         if (n == 0 || (tuple + 1) * n > values.size() || component >= int(n))
         {
@@ -107,30 +110,58 @@ double field_value(const Field& field, size_t tuple, int component, ComplexPart 
         const auto* t = values.data() + tuple * n;
         if (component >= 0)
         {
-            return to_real(t[component], part);
+            return to_real(t[component], part, rot);
         }
         if (n == 1)
         {
-            return to_real(t[0], part); // a scalar is its own "magnitude" (keeps the sign)
+            return to_real(t[0], part, rot); // a scalar is its own "magnitude" (keeps the sign)
         }
         double sq = 0.0;
         for (size_t c = 0; c < n; ++c)
         {
-            const double v = to_real(t[c], part);
+            const double v = to_real(t[c], part, rot);
             sq += v * v;
         }
         return std::sqrt(sq);
     });
 }
 
-ValueRange field_range(const Field& field, int component, ComplexPart part)
+ValueRange field_range(const Field& field, int component, ComplexPart part, double phase)
 {
     ValueRange r;
     const size_t n = num_tuples(field);
     for (size_t t = 0; t < n; ++t)
     {
-        r.add(field_value(field, t, component, part));
+        r.add(field_value(field, t, component, part, phase));
     }
+    return r;
+}
+
+ValueRange field_range_over_phases(const Field& field, int component, ComplexPart part)
+{
+    if (!is_complex(field) || part == ComplexPart::Magnitude)
+    {
+        return field_range(field, component, part);
+    }
+    ValueRange r;
+    if (part == ComplexPart::Phase)
+    {
+        r.add(-std::numbers::pi);
+        r.add(std::numbers::pi);
+        return r;
+    }
+    // |Re(z e^{i phi})| <= |z| for one value; the norm of the real parts of a vector is at most
+    // its complex 2-norm |z|_2 (reached at some phase for real directions)
+    const ValueRange abs = field_range(field, component, ComplexPart::Magnitude);
+    if (!abs.valid())
+    {
+        r.non_finite = abs.non_finite;
+        return r;
+    }
+    const bool signed_values = component >= 0 || field.num_components == 1;
+    r.add(signed_values ? -abs.max : 0.0);
+    r.add(abs.max);
+    r.non_finite = abs.non_finite;
     return r;
 }
 
@@ -161,7 +192,7 @@ FieldRanges compute_ranges(const Field& field)
             double sq = 0.0;
             for (size_t c = 0; c < n; ++c)
             {
-                const double v = to_real(values[t * n + c], ComplexPart::Magnitude);
+                const double v = to_real(values[t * n + c], ComplexPart::Magnitude, std::complex<double>(1.0));
                 r.components[c].add(v);
                 sq += v * v;
             }

@@ -107,6 +107,10 @@ struct RenderSettings
     bool show_edges = true;
     bool show_nodes = false;
     bool lighting = true;
+    // Tint surface faces seen from behind (their normal points away from the camera): on a
+    // closed surface with outward normals none is visible from outside, so tinted faces show
+    // flipped cells (e.g. a wrongly oriented BEM boundary).
+    bool tint_back_faces = false;
 
     ExplodeControl explode;
     IdLabelSettings labels;

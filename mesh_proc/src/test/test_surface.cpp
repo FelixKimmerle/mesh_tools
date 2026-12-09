@@ -4,11 +4,13 @@
 #include "tests.hpp"
 
 #include "core/generators/surface_generators.hpp"
+#include "core/harmonic.hpp"
 #include "core/surface/cohomology.hpp"
 #include "core/surface/surface_mesh.hpp"
 #include "core/surface/surface_topology.hpp"
 
 #include <cmath>
+#include <complex>
 #include <format>
 #include <iostream>
 #include <map>
@@ -214,6 +216,73 @@ void test_cohomology()
     check(near(linking_number(hopf_a, far), 0.0, 1e-10), "separate circles: linking number 0");
 }
 
+void test_harmonic()
+{
+    std::cout << "harmonic fields\n";
+    using cplx = std::complex<double>;
+    Mesh64 m = gen::icosphere(1.0, 1);
+    const size_t n = num_points(m);
+    std::vector<cplx> u(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        u[i] = cplx(m.points[3 * i], m.points[3 * i + 1]); // Re = x, Im = y
+    }
+    m.point_data["u"] = Field{"u", 1, u};
+    m.point_data["c"] = Field{"c", 1, std::vector<double>(n, 7.0)};
+    const TimeSeries64 s = harmonic_time_series(m, 8, 2, 50.0);
+    check(s.num_steps() == 16 && near(s.steps[1].time, 1.0 / 400, 1e-12), "16 steps, t = k / (8 * 50 Hz)");
+    // t = T/4: Re(u exp(i pi/2)) = -Im(u) = -y
+    const auto& q = std::get<std::vector<double>>(s.steps[2].point_data.at("u").data);
+    bool ok = true;
+    for (size_t i = 0; i < n; ++i)
+    {
+        ok = ok && std::abs(q[i] + m.points[3 * i + 1]) < 1e-12;
+    }
+    check(ok, "a quarter period: -Im(u)");
+    check(std::get<std::vector<double>>(s.steps[5].point_data.at("c").data)[0] == 7.0, "real fields are kept");
+    check(s.mesh.point_data.empty() && s.mesh.cell_blocks.size() == m.cell_blocks.size(), "the series' mesh: geometry");
+
+    // the harmonics of one period: u_h1 = u, the rest 0 (c: h0 = 7)
+    TimeSeries64 one = harmonic_time_series(m, 8, 1, 50.0);
+    const Mesh64 h = harmonics_of(one, 4);
+    const auto& h1 = std::get<std::vector<cplx>>(h.point_data.at("u_h1").data);
+    double err = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        err = std::max(err, std::abs(h1[i] - u[i]));
+        for (int k : {0, 2, 3, 4})
+        {
+            err = std::max(err,
+                           std::abs(std::get<std::vector<cplx>>(h.point_data.at("u_h" + std::to_string(k)).data)[i]));
+        }
+    }
+    check(err < 1e-12, std::format("harmonics_of: u_h1 = u, others 0 (error {:.2g})", err));
+    check(std::abs(std::get<std::vector<cplx>>(h.point_data.at("c_h0").data)[0] - 7.0) < 1e-12, "mean of c");
+
+    // dft / idft round trip of a signal with harmonics 0 ... 3 (N = 6: Nyquist included)
+    std::vector<Field> x;
+    for (int k = 0; k < 6; ++k)
+    {
+        const double t = 2 * pi * k / 6;
+        x.push_back({"s", 2, std::vector<double>{1 + std::cos(t) - 0.5 * std::sin(2 * t), std::cos(3 * t)}});
+    }
+    const auto H = dft(x, 3);
+    const auto y = idft(H, 6);
+    double rt = 0;
+    for (int k = 0; k < 6; ++k)
+    {
+        const auto& a = std::get<std::vector<double>>(x[k].data);
+        const auto& b = std::get<std::vector<double>>(y[k].data);
+        rt = std::max({rt, std::abs(a[0] - b[0]), std::abs(a[1] - b[1])});
+    }
+    check(rt < 1e-12, std::format("idft(dft(x)) = x (error {:.2g})", rt));
+    const auto& H1 = std::get<std::vector<cplx>>(H[1].data);
+    const auto& H2 = std::get<std::vector<cplx>>(H[2].data);
+    const auto& H3 = std::get<std::vector<cplx>>(H[3].data);
+    check(std::abs(H1[0] - 1.0) < 1e-12 && std::abs(H2[0] - cplx(0, 0.5)) < 1e-12 && std::abs(H3[1] - 1.0) < 1e-12,
+          "dft: cos -> 1, -0.5 sin(2t) -> 0.5 i, Nyquist cos(3t) -> 1");
+}
+
 } // namespace
 
 namespace mesh_tools::test
@@ -225,6 +294,7 @@ int run_surface_tests()
     test_operations();
     test_incidence();
     test_cohomology();
+    test_harmonic();
     if (g_failures == 0)
     {
         std::cout << "All surface tests passed.\n";

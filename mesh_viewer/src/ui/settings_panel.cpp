@@ -23,6 +23,10 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     ImGui::Checkbox("Edges", &s.show_edges);
     ImGui::Checkbox("Nodes", &s.show_nodes);
     ImGui::Checkbox("Lighting", &s.lighting);
+    ImGui::SameLine();
+    ImGui::Checkbox("Tint back faces", &s.tint_back_faces);
+    widgets::item_tooltip("Magenta for surface faces seen from behind: on a closed surface with outward normals "
+                          "none is visible from outside, so tinted faces are flipped cells");
 
     ImGui::SeparatorText("Explode");
     ImGui::Checkbox("Exploded view", &s.explode.enabled); // animated in ExplodeControl::update()

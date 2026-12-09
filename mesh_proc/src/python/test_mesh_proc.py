@@ -173,3 +173,29 @@ def test_real_at_phase():
     assert q.point_data["u"].dtype == np.float64
     assert np.allclose(q.point_data["u"], -m.points[:, 1])
     assert m.point_data["u"].dtype == np.complex128  # the input is unchanged
+
+
+def test_harmonic_time_series_and_harmonics(tmp_path):
+    m = mesh_proc.generate.icosphere(1.0, 1)
+    u = m.points[:, 0] + 1j * m.points[:, 1]
+    m.point_data["u"] = u
+    ts = mesh_proc.harmonic_time_series(m, 8, frequency=50.0)
+    assert type(ts) is mesh_io.TimeSeries and len(ts) == 8
+    assert ts.times[2] == pytest.approx(2 / 400)
+    h = mesh_proc.harmonics_of(ts, 2)
+    assert type(h) is mesh_io.Mesh
+    assert np.allclose(h.point_data["u_h1"], u) and np.allclose(h.point_data["u_h0"], 0, atol=1e-12)
+    path = str(tmp_path / "u.exo")
+    mesh_io.write_time_series(path, ts)
+    back = mesh_io.read_time_series(path)
+    assert len(back) == 8
+
+
+def test_dft_round_trip_matches_numpy():
+    rng = np.random.default_rng(1)
+    x = rng.standard_normal((16, 5))
+    h = mesh_proc.dft(x, 8)
+    ref = np.fft.rfft(x, axis=0) / 16
+    ref[1:8] *= 2
+    assert np.allclose(h, ref)
+    assert np.allclose(mesh_proc.idft(h, 16), x)

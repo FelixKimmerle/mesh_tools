@@ -47,11 +47,21 @@ bool is_complex(const Field& field);
 
 // One real value of tuple `tuple`: a component (0 ... n-1) or the magnitude
 // (for single-component fields the value itself).
-// Complex values are reduced with `part` first. Out of range -> NaN.
-double field_value(const Field& field, size_t tuple, int component, ComplexPart part = ComplexPart::Magnitude);
+// Complex values are rotated by exp(i phase) and then reduced with `part`: with ComplexPart::Real
+// that is the physical value Re(u_hat exp(i omega t)) of a time-harmonic field at phase omega t.
+// Out of range -> NaN.
+double field_value(const Field& field, size_t tuple, int component, ComplexPart part = ComplexPart::Magnitude,
+                   double phase = 0.0);
 
 // Range of one component (or the magnitude) over all tuples.
-ValueRange field_range(const Field& field, int component, ComplexPart part = ComplexPart::Magnitude);
+ValueRange field_range(const Field& field, int component, ComplexPart part = ComplexPart::Magnitude,
+                       double phase = 0.0);
+
+// The range field_value() can take over all phases (for a fixed color range while the phase
+// is animated): Real / Imaginary parts of a component in [-max |z|, max |z|], their magnitude
+// over components in [0, max |z|_2], Magnitude as field_range(), Phase [-pi, pi]. Real
+// fields: field_range().
+ValueRange field_range_over_phases(const Field& field, int component, ComplexPart part);
 
 // Ranges of every component plus the magnitude (complex values: of |z|).
 struct FieldRanges

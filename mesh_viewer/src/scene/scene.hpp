@@ -52,6 +52,13 @@ class Scene
     // Switches a time-series object to 0-based `step`, replacing only its field data
     // without rebuilding geometry/topology/BVH. Downstream filters re-run automatically.
     bool set_time_step(ObjectId id, size_t step);
+    // Plays the complex (time-harmonic) fields of an object as a looping time series of
+    // `steps_per_period` steps (u(t) = Re(u_hat exp(i omega t)), mesh_proc::harmonic_time_step),
+    // with the color range fixed over the whole period. False if the object has no complex
+    // fields or already is a time series.
+    bool animate_harmonic(ObjectId id, int steps_per_period);
+    // Back to the complex fields.
+    void stop_harmonic(ObjectId id);
     // Advances playing time-series objects by `dt` seconds. Returns true if any object is playing.
     bool update_time_series(float dt);
     // First scene object that has a multi-step time series (nullptr if none).

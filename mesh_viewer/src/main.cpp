@@ -22,6 +22,7 @@
 //   --color <field>          color the first loaded mesh by point or cell field <field>
 //   --step <k>               switch the first loaded time-series mesh to 0-based step <k>
 //   --lock-range             keep the color bar min/max fixed when switching time steps
+//   --harmonic <n>           play the complex fields of the first mesh as n time steps per period
 //   --benchmark <frames>     once loaded, orbit the camera for that many frames, log CPU / GPU
 //                            timings per phase and pass, then quit
 int main(int argc, char** argv)
@@ -106,6 +107,14 @@ int main(int argc, char** argv)
             {
                 config.lock_color_range = true;
             }
+            else if (arg == "--back-faces")
+            {
+                config.tint_back_faces = true;
+            }
+            else if (arg == "--harmonic" && i + 1 < argc)
+            {
+                config.harmonic_steps = std::atoi(argv[++i]);
+            }
             else if (arg == "--help" || arg == "-h")
             {
                 std::puts("Usage: mesh_viewer [options] [mesh files...]\n"
@@ -123,6 +132,9 @@ int main(int argc, char** argv)
                           "  --color <field>          color the first loaded mesh by point or cell field\n"
                           "  --step <k>               switch the first time-series mesh to 0-based step <k>\n"
                           "  --lock-range             keep the color bar min/max fixed across time steps\n"
+                          "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
+                          "  --back-faces             tint surface faces seen from behind (orientation check)\n"
+                          "                           (with --step k: show step k, paused)\n"
                           "  --benchmark <frames>     orbit the camera for N frames, log timings, then quit");
                 return 0;
             }

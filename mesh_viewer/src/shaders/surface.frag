@@ -32,7 +32,14 @@ void main()
     vec3 color = pc.params.w >= 0.0   ? map_scalar(v_scalar)
                  : pc.params.w > -1.5 ? v_color      // block colors
                                       : pc.color.rgb; // solid color
-    if (pc.params.z > 0.5 && dot(v_normal, v_normal) > 0.0)
+    const bool lighting = mod(pc.params.z, 2.0) > 0.5;
+    const bool tint_back = pc.params.z > 1.5;
+    if (tint_back && !gl_FrontFacing)
+    {
+        // seen from behind: a flipped cell on a closed, outward oriented surface
+        color = mix(color, vec3(1.0, 0.0, 0.85), 0.65);
+    }
+    if (lighting && dot(v_normal, v_normal) > 0.0)
     {
         // Two-sided headlight: faces of surface cells have no inside / outside.
         float diffuse = abs(dot(normalize(v_normal), normalize(pc.light_dir.xyz)));

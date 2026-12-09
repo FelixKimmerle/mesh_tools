@@ -55,9 +55,11 @@ LoadedMesh load_mesh_or_series(const std::filesystem::path& path)
         LoadedMesh loaded;
         // Cast base geometry directly once (avoiding a full DynamicMesh copy).
         loaded.mesh = reader->mesh().cast<int64_t, double>();
+        loaded.mesh.merge_complex();
         if (reader->num_steps() > 0)
         {
             TimeStep s0 = reader->read_step(0);
+            s0.merge_complex(); // <name>_real / <name>_imag pairs -> complex <name>
             if (reader->num_steps() > 1)
             {
                 apply_time_step(loaded.mesh, s0);
@@ -83,6 +85,7 @@ LoadedMesh load_mesh_or_series(const std::filesystem::path& path)
     }
 
     DynamicMesh mesh = io::read(path.string(), args);
+    mesh.merge_complex(); // <name>_real / <name>_imag pairs (how VTU / Exodus store complex arrays) -> complex <name>
     return LoadedMesh{mesh.cast<int64_t, double>(), nullptr, std::nullopt};
 }
 
