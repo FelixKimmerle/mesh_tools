@@ -1,7 +1,11 @@
-# Release: on a version tag (git tag v0.2.0 && git push origin v0.2.0), or by hand as a dry run
-# (Actions > Release > Run workflow: everything but the uploads, or with "Upload to TestPyPI").
+# Release: on a version tag, or by hand as a dry run.
 #
-#   version          the tag must be v + the version in pyproject.toml
+#   v0.2.0   (three parts)  a release: PyPI and a GitHub release
+#   v0.0.0.3 (four parts)   a trial release: TestPyPI and a GitHub pre-release
+#   by hand (Actions > Release > Run workflow): builds and tests everything, uploads nothing (or,
+#            with "Upload to TestPyPI", to TestPyPI only; no GitHub release)
+#
+#   version          the tag must be v + the version in pyproject.toml; decides where it goes
 #   sdist            the sdists of mesh-io and mesh-tools
 #   linux-wheels     wheels-linux.yml: build both packages from the sdists, test them
 #   windows-wheels   wheels-windows.yml: the same on Windows
@@ -29,15 +33,27 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}
+      index: ${{ steps.v.outputs.index }}           # pypi, testpypi, or empty: no upload
+      prerelease: ${{ steps.v.outputs.prerelease }} # GitHub release marked as pre-release
     steps:
       - uses: actions/checkout@v4
       - id: v
         run: |
           version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version (expected v$version)"
-            exit 1
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version (expected v$version)"
+              exit 1
+            fi
+            # four parts (0.0.0.3): a trial release to TestPyPI; else PyPI
+            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "index=testpypi" >> "$GITHUB_OUTPUT"; echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "index=pypi" >> "$GITHUB_OUTPUT"; echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "${{ inputs.testpypi }}" == "true" ]]; then
+            echo "index=testpypi" >> "$GITHUB_OUTPUT"
           fi
 
   sdist:
@@ -77,11 +93,11 @@ jobs:
   # environment) for one project name only, so each project has its own environment.
   # mesh-io first: mesh-tools pins it.
   publish-mesh-io:
-    needs: [linux-wheels, windows-wheels, windows-viewer, linux-viewer]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.testpypi
+    needs: [version, linux-wheels, windows-wheels, windows-viewer, linux-viewer]
+    if: needs.version.outputs.index != ''
     runs-on: ubuntu-24.04
     environment:
-      name: ${{ startsWith(github.ref, 'refs/tags/v') && 'pypi-mesh-io' || 'testpypi-mesh-io' }}
+      name: ${{ needs.version.outputs.index }}-mesh-io
     permissions:
       id-token: write # trusted publishing
     steps:
@@ -99,13 +115,13 @@ jobs:
           ls -la dist
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          repository-url: ${{ startsWith(github.ref, 'refs/tags/v') && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+          repository-url: ${{ needs.version.outputs.index == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
 
   publish-mesh-tools:
-    needs: publish-mesh-io
+    needs: [version, publish-mesh-io]
     runs-on: ubuntu-24.04
     environment:
-      name: ${{ startsWith(github.ref, 'refs/tags/v') && 'pypi-mesh-tools' || 'testpypi-mesh-tools' }}
+      name: ${{ needs.version.outputs.index }}-mesh-tools
     permissions:
       id-token: write # trusted publishing
     steps:
@@ -123,10 +139,11 @@ jobs:
           ls -la dist
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          repository-url: ${{ startsWith(github.ref, 'refs/tags/v') && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+          repository-url: ${{ needs.version.outputs.index == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
 
+  # tags only; a trial release (four-part version) is marked as pre-release
   github-release:
-    needs: publish-mesh-tools
+    needs: [version, publish-mesh-tools]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -140,3 +157,4 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}

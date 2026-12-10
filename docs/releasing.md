@@ -60,19 +60,30 @@ Details:
 
 ## Making a release
 
-1. Set the version in `pyproject.toml` (`[project] version`; mesh-io gets the same), commit, push,
-   and wait for CI to be green.
-2. Optional, after changes to packaging or the workflows: a dry run (*Actions > Release > Run
-   workflow*), with *Upload to TestPyPI* to try the upload too.
+Where a release goes depends on its version (`[project] version` in `pyproject.toml`; mesh-io gets
+the same):
+
+| version / tag | uploads to | GitHub release |
+|---|---|---|
+| `0.0.0.3` / `v0.0.0.3` (four parts): a trial release | TestPyPI | yes, marked as pre-release |
+| `0.2.0` / `v0.2.0` (three parts): a release | PyPI | yes |
+| started by hand (*Actions > Release > Run workflow*) | nothing, or TestPyPI with *Upload to TestPyPI* | no |
+
+Until the first real release (0.0.1), trial releases count up the fourth part: 0.0.0.0, 0.0.0.1, ...
+A version can be uploaded only once per index (also when an attempt failed halfway): the next try
+needs the next number.
+
+1. Set the version, commit, push, and wait for CI to be green.
+2. Optional, after changes to packaging or the workflows: a run by hand (a dry run).
 3. Tag and push the tag:
 
    ```sh
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag v0.0.0.1          # trial: TestPyPI + pre-release
+   git push origin v0.0.0.1
    ```
 
-The release workflow then builds and tests the sdists and wheels, uploads them to PyPI and creates
-the GitHub release (all files, generated release notes). A tag that does not match the version in
+The release workflow then builds and tests the sdists and wheels, uploads them and creates the
+GitHub release (all files, generated release notes). A tag that does not match the version in
 `pyproject.toml` stops it in the first job.
 
 ## One-time setup
