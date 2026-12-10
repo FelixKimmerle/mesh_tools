@@ -48,11 +48,35 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
+| `offscreen/`| `OffscreenRenderer`: a scene and a `View` (camera + settings) rendered into an image without a window, overlays (legends) included, through the app's ImGui path (`ImageFrame`: offscreen color image + readback); `settle()` |
+| `python/`   | the Python package `mesh_viewer` (`_core` nanobind module + `mesh_viewer/__init__.py`), its tests in `python/tests` |
+| `test/`     | `mesh_viewer_test`: offscreen rendering without a display |
 | `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
 | `shaders/`  | GLSL (`surface`, `edge`, `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`; `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `cells.glsl` vertex pulling, `edge_fade.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (every shader depends on all `.glsl` includes) |
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
+
+## Python
+
+The package `mesh_viewer` (built next to `mesh_io` / `mesh_proc` / `mesh_bem` in
+`build/nob/<profile>/python`, with its shaders and fonts in the package directory) renders
+figures offscreen: a `Figure` holds meshes (`mesh_io.Mesh` objects or files, time series
+included) and one view, `render()` returns a NumPy RGBA image, `save()` a PNG, and notebooks
+show a figure as its image. It needs a Vulkan device but no display. Example and pictures:
+[TUTORIAL.ipynb](../TUTORIAL.ipynb); design and the next milestones (interactive window with a
+switch to the full app, several views): [docs/python_viewer.md](../docs/python_viewer.md).
+
+```python
+import mesh_viewer as mv
+fig = mv.Figure(size=(720, 420), edges=True, background=(1, 1, 1))
+m = fig.add("res/heart_wave.exo", color="wave", cmap="viridis", step=3)   # or a mesh_io.Mesh
+m.color("wave", range=(-1, 1))                       # component=, part= (complex), legend=
+fig.explode = 0.3
+fig.camera(view="iso", focus=m.cells([10, 20]), zoom=1.5)   # or direction=(...), up=(...)
+fig.highlight(m.cells([10, 20]), color=(1, 0.5, 0))
+img = fig.render()                                   # (h, w, 4) uint8
+```
 
 ## Command line and screenshots
 

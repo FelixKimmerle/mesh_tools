@@ -1,0 +1,104 @@
+"""pytest suite for the mesh_viewer Python package (offscreen images; needs a Vulkan device, no display).
+
+    PYTHONPATH=build/nob/release/python python3 -m pytest mesh_viewer/src/python/tests
+"""
+import os
+
+import numpy as np
+import pytest
+
+import mesh_io
+import mesh_proc
+import mesh_viewer as mv
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+RES = os.path.join(ROOT, "res")
+
+
+def sphere_with_z():
+    s = mesh_proc.generate.icosphere(1.0, 3)
+    s.point_data["z"] = np.ascontiguousarray(np.asarray(s.points)[:, 2])
+    return s
+
+
+def background_fraction(img, fig):
+    bg = np.round(np.array(fig.background[:3]) * 255)
+    return np.mean(np.all(np.abs(img[:, :, :3].astype(int) - bg) <= 2, axis=2))
+
+
+def test_render_shape_and_content():
+    fig = mv.Figure(size=(200, 120))
+    fig.add(sphere_with_z())
+    img = fig.render()
+    assert img.shape == (120, 200, 4) and img.dtype == np.uint8
+    assert 0.3 < background_fraction(img, fig) < 0.95  # the sphere is in the picture
+    assert fig.render((64, 48)).shape == (48, 64, 4)
+
+
+def test_png():
+    fig = mv.Figure(size=(64, 48))
+    fig.add(sphere_with_z())
+    png = fig._repr_png_()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_color_and_legend():
+    fig = mv.Figure(size=(320, 240))
+    s = fig.add(sphere_with_z())
+    solid = fig.render()
+    s.color("z", cmap="viridis")
+    colored = fig.render()
+    assert not np.array_equal(solid, colored)
+    # the legend sits at the right edge
+    assert background_fraction(colored[40:200, 300:], fig) < background_fraction(solid[40:200, 300:], fig)
+    with pytest.raises(ValueError):
+        s.color("no_such_field")
+    with pytest.raises(ValueError):
+        s.color("z", cmap="no_such_map")
+
+
+def test_camera_views_differ_and_state():
+    fig = mv.Figure(size=(160, 120))
+    m = fig.add(os.path.join(RES, "heart_coarse.vtu"))
+    fig.camera(view="+x")
+    a = fig.render()
+    fig.camera(view="+z")
+    b = fig.render()
+    assert not np.array_equal(a, b)
+    state = fig.camera()
+    assert set(state) == {"position", "target", "up", "distance"}
+    far = state["distance"]
+    fig.camera(zoom=2.0)
+    assert fig.camera()["distance"] == pytest.approx(far / 2.0, rel=1e-4)
+    fig.camera(focus=m.cells([5]))
+    assert fig.camera()["distance"] < far / 2.0  # one cell is much smaller than the heart
+
+
+def test_time_series_steps():
+    fig = mv.Figure(size=(160, 120))
+    w = fig.add(os.path.join(RES, "heart_wave.exo"), color="wave", range=(-1.3, 1.3))
+    assert w.num_steps == 8 and len(w.times) == 8
+    w.step = 0
+    a = fig.render()
+    w.step = 4
+    assert w.step == 4
+    b = fig.render()
+    assert not np.array_equal(a, b)
+    with pytest.raises(IndexError):
+        w.step = 8
+
+
+def test_explode_highlight_and_settings():
+    fig = mv.Figure(size=(160, 120), edges=False, background=(1, 1, 1))
+    m = fig.add(os.path.join(RES, "heart_coarse.vtu"))
+    plain = fig.render()
+    fig.explode = 0.4
+    exploded = fig.render()
+    assert not np.array_equal(plain, exploded)
+    fig.highlight(m.cells([0, 1, 2]), color=(0, 1, 0))
+    assert not np.array_equal(exploded, fig.render())
+    with pytest.raises(ValueError):
+        fig.explode = 2.0
+    other = mv.Figure(size=(32, 32)).add(sphere_with_z())
+    with pytest.raises(ValueError):
+        fig.highlight(other)  # not a mesh of this figure

@@ -90,10 +90,10 @@ The way to *see* topology, and the first teaching feature:
 - mesh_io's remaining meshio gaps: VTK node order in the Python API (quads,
   pyramids, wedges, hexes), `cells_dict` / meshio's `cell_data` layout.
 - **`mesh_viewer` Python module** (design: [python_viewer.md](python_viewer.md)): static
-  images in notebooks (offscreen, with legends), a blocking native window (reduced UI with a
-  switch to the full app), the view configured from Python (camera, coloring, glyphs,
-  highlighted nodes / edges / cells with a legend). Milestones there; together with multiple
-  viewports (phase 6).
+  images in notebooks (offscreen, with legends) **done** (milestones 1-2, used by
+  [TUTORIAL.ipynb](../TUTORIAL.ipynb)); next: a blocking native window (reduced UI with a
+  switch to the full app), glyphs and highlighted nodes / edges with a legend from Python, the
+  module in the pip wheel. Together with multiple viewports (phase 6).
 - **Type stubs (`.pyi`) and IDE docs:** auto-generate `.pyi` stubs (e.g. via nanobind's
   `stubgen`) or equivalent metadata for `mesh_io`, `mesh_proc`, and `mesh_bem` (plus
   `py.typed`) so editors/IDEs get syntax completion, type checking, and inline function

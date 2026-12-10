@@ -19,7 +19,8 @@ class VulkanContext
   public:
     static constexpr uint32_t api_version = VK_API_VERSION_1_1;
 
-    // `instance_extensions`: extensions the windowing system needs (e.g. from SDL).
+    // `instance_extensions`: extensions the windowing system needs (e.g. from SDL); none for
+    // offscreen rendering only.
     // Validation layers are enabled in debug builds when they are installed.
     explicit VulkanContext(std::span<const char* const> instance_extensions);
     ~VulkanContext();
@@ -65,6 +66,12 @@ class VulkanContext
         return m_enabled_features;
     }
 
+    // True if the device can present to a window (VK_KHR_swapchain enabled).
+    bool swapchain_support() const
+    {
+        return m_swapchain_support;
+    }
+
     // Index of a memory type matching `type_filter` with all `properties`. Throws if none.
     uint32_t find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags properties) const;
 
@@ -94,6 +101,7 @@ class VulkanContext
 
     VkCommandPool m_upload_pool = VK_NULL_HANDLE;
     VkFence m_upload_fence = VK_NULL_HANDLE;
+    bool m_swapchain_support = false;
 };
 
 } // namespace mesh_tools::viewer

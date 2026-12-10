@@ -29,6 +29,19 @@ constexpr uint32_t texture_pool_size = 16;
 } // namespace
 
 ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swapchain& swapchain)
+    : ImGuiLayer(ctx, swapchain.render_pass(), swapchain.min_image_count(), swapchain.image_count(),
+                 window.content_scale(), &window)
+{
+}
+
+ImGuiLayer::ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, float scale)
+    : ImGuiLayer(ctx, render_pass, 2, 2, scale, nullptr)
+{
+}
+
+ImGuiLayer::ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint32_t min_image_count,
+                       uint32_t image_count, float scale, const Window* window)
+    : m_window(window)
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -44,7 +57,6 @@ ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swa
     ImGui::StyleColorsDark();
     apply_glass_cockpit_theme();
 
-    const float scale = window.content_scale();
     ImGuiStyle& style = ImGui::GetStyle();
     style.ScaleAllSizes(scale);
     style.FontScaleDpi = scale;
@@ -56,9 +68,14 @@ ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swa
         style.Colors[ImGuiCol_WindowBg].w = 1.0f;
     }
 
-    if (!ImGui_ImplSDL3_InitForVulkan(window.handle()))
+    if (window && !ImGui_ImplSDL3_InitForVulkan(window->handle()))
     {
         throw std::runtime_error("ImGui_ImplSDL3_InitForVulkan failed");
+    }
+    if (!window)
+    {
+        io.BackendPlatformName = "mesh_viewer_offscreen";
+        io.DisplaySize = ImVec2(1.0f, 1.0f);
     }
 
     ImGui_ImplVulkan_InitInfo info{};
@@ -70,16 +87,19 @@ ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swa
     info.Queue = ctx.queue();
     info.PipelineCache = ctx.pipeline_cache();
     info.DescriptorPoolSize = texture_pool_size; // let the backend own its descriptor pool
-    info.MinImageCount = swapchain.min_image_count();
-    info.ImageCount = swapchain.image_count();
+    info.MinImageCount = min_image_count;
+    info.ImageCount = image_count;
     info.Allocator = ctx.allocator();
-    info.PipelineInfoMain.RenderPass = swapchain.render_pass();
+    info.PipelineInfoMain.RenderPass = render_pass;
     info.PipelineInfoMain.Subpass = 0;
     info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     info.CheckVkResultFn = check_vk_result;
     if (!ImGui_ImplVulkan_Init(&info))
     {
-        ImGui_ImplSDL3_Shutdown();
+        if (window)
+        {
+            ImGui_ImplSDL3_Shutdown();
+        }
         ImPlot::DestroyContext();
         ImGui::DestroyContext();
         throw std::runtime_error("ImGui_ImplVulkan_Init failed");
@@ -124,7 +144,10 @@ ImFont* ImGuiLayer::label_font()
 ImGuiLayer::~ImGuiLayer()
 {
     ImGui_ImplVulkan_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
+    if (m_window)
+    {
+        ImGui_ImplSDL3_Shutdown();
+    }
     ImPlot::DestroyContext();
     ImGui::DestroyContext();
 }
@@ -132,7 +155,20 @@ ImGuiLayer::~ImGuiLayer()
 void ImGuiLayer::begin_frame()
 {
     ImGui_ImplVulkan_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
+    if (m_window)
+    {
+        ImGui_ImplSDL3_NewFrame();
+    }
+    ImGui::NewFrame();
+}
+
+void ImGuiLayer::begin_offscreen_frame(float width, float height, float dt)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(width, height);
+    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    io.DeltaTime = dt;
+    ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
 }
 

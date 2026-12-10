@@ -88,6 +88,18 @@ the node sprites; edges as thick lines over the surface. A legend lists the labe
 
 ## Milestones
 
+Status 2026-12-10: 1 and 2 done (`mesh_viewer/src/offscreen/`, `mesh_viewer/src/python/`,
+[TUTORIAL.ipynb](../TUTORIAL.ipynb) uses them). Open from them:
+
+- The pip wheel (`packaging/`) does not build mesh_viewer yet: it would need Vulkan headers,
+  `glslc`, SDL3 and ImGui on every machine that builds the wheel. Today: `./nobcpp release` and
+  `PYTHONPATH=build/nob/release/python`.
+- The app still has its own camera / settings members; it moves to `View` with milestone 4.
+- Re-running the notebook: `uv run --no-project --with nbconvert --with ipykernel --with numpy
+  --with scipy jupyter nbconvert --to notebook --execute --inplace TUTORIAL.ipynb` with
+  `PYTHONPATH` unset (the notebook finds `build/nob/release/python` itself). Mesa's RADV prints
+  a "not conformant" warning on stderr; it can be dropped from the outputs.
+
 1. **Core split and headless images** (C++ only): `View` type, headless `VulkanContext`, image
    frontend with overlays and readback, `mesh_viewer_core` library. Checked by a C++ test that
    renders an image without a display, and by `--screenshot` using it.

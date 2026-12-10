@@ -223,7 +223,14 @@ void VulkanContext::create_device()
     std::vector<VkExtensionProperties> available(count);
     vkEnumerateDeviceExtensionProperties(m_physical_device, nullptr, &count, available.data());
 
-    std::vector<const char*> extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    // Presentation (a window) needs the swapchain; offscreen rendering does not (e.g. a GPU
+    // without a display, or a headless driver).
+    std::vector<const char*> extensions;
+    m_swapchain_support = has_extension(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    if (m_swapchain_support)
+    {
+        extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
 #ifdef VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME
     if (has_extension(available, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME))
     {

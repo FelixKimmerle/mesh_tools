@@ -16,6 +16,10 @@ namespace mesh_tools::viewer
 Swapchain::Swapchain(const VulkanContext& ctx, VkSurfaceKHR surface, int width, int height)
     : m_ctx(ctx), m_surface(surface)
 {
+    if (!ctx.swapchain_support())
+    {
+        throw std::runtime_error("The Vulkan device cannot present to a window (no VK_KHR_swapchain).");
+    }
     VkBool32 supported = VK_FALSE;
     vkGetPhysicalDeviceSurfaceSupportKHR(ctx.physical_device(), ctx.queue_family(), surface, &supported);
     if (supported != VK_TRUE)

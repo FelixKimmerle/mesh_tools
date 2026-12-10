@@ -31,27 +31,44 @@ Scene::~Scene()
     m_ctx.wait_idle();
 }
 
+namespace
+{
+
+// Reads a mesh or time series file and prepares it for the GPU (surface, BVH); any thread.
+PreparedMesh read_and_prepare(const std::filesystem::path& path, JobProgress* progress)
+{
+    using clock = std::chrono::steady_clock;
+    auto ms = [](clock::time_point a, clock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    const auto t0 = clock::now();
+    if (progress)
+    {
+        progress->set("Reading file", -1.0f); // mesh_io has no progress callback: unknown
+    }
+    LoadedMesh loaded = load_mesh_or_series(path);
+    const auto t1 = clock::now();
+    PreparedMesh r = prepare_mesh(path.filename().string(), path, std::move(loaded.mesh), progress);
+    r.time_series = std::move(loaded.time_series);
+    r.initial_step = std::move(loaded.step0);
+    const auto t2 = clock::now();
+    viewer_log.info("{}: read in {:.0f} ms, surface + BVH in {:.0f} ms", r.name, ms(t0, t1), ms(t1, t2));
+    return r;
+}
+
+} // namespace
+
 void Scene::import_file(const std::filesystem::path& path)
 {
     viewer_log.info("Loading {} ...", path.string());
     auto progress = std::make_shared<JobProgress>("Loading " + path.filename().string());
-    auto job = [path, progress] {
-        using clock = std::chrono::steady_clock;
-        auto ms = [](clock::time_point a, clock::time_point b) {
-            return std::chrono::duration<double, std::milli>(b - a).count();
-        };
-        const auto t0 = clock::now();
-        progress->set("Reading file", -1.0f); // mesh_io has no progress callback: unknown
-        LoadedMesh loaded = load_mesh_or_series(path);
-        const auto t1 = clock::now();
-        PreparedMesh r = prepare_mesh(path.filename().string(), path, std::move(loaded.mesh), progress.get());
-        r.time_series = std::move(loaded.time_series);
-        r.initial_step = std::move(loaded.step0);
-        const auto t2 = clock::now();
-        viewer_log.info("{}: read in {:.0f} ms, surface + BVH in {:.0f} ms", r.name, ms(t0, t1), ms(t1, t2));
-        return r;
-    };
+    auto job = [path, progress] { return read_and_prepare(path, progress.get()); };
     m_imports.push_back({std::async(std::launch::async, std::move(job)), progress});
+}
+
+SceneObject& Scene::load_file(const std::filesystem::path& path)
+{
+    return add_prepared(read_and_prepare(path, nullptr));
 }
 
 SceneObject& Scene::add_mesh(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& offset)

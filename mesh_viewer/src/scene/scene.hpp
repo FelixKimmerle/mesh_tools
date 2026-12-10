@@ -42,6 +42,8 @@ class Scene
 
     // Starts loading a mesh file in the background.
     void import_file(const std::filesystem::path& path);
+    // Loads a mesh or time series file now (scripts, Python). Throws if it cannot be read.
+    SceneObject& load_file(const std::filesystem::path& path);
 
     // Adds an in-memory mesh synchronously (e.g. generated geometry).
     SceneObject& add_mesh(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& offset = Eigen::Vector3d::Zero());

@@ -1,0 +1,128 @@
+// Offscreen rendering without a window: needs a Vulkan device, no display.
+//   mesh_viewer_test [out_dir]   (out_dir: where the rendered PNGs go, for looking at them)
+
+#include "core/generators/surface_generators.hpp"
+#include "offscreen/offscreen_renderer.hpp"
+#include "render/png.hpp"
+#include "scene/scene.hpp"
+#include "vulkan/context.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <iostream>
+#include <string>
+
+using namespace mesh_tools;
+using namespace mesh_tools::viewer;
+
+namespace
+{
+
+int g_failures = 0;
+
+void check(bool condition, const std::string& what)
+{
+    if (!condition)
+    {
+        std::cerr << "FAILED: " << what << "\n";
+        ++g_failures;
+    }
+}
+
+const uint8_t* pixel(const RgbaImage& img, uint32_t x, uint32_t y)
+{
+    return &img.rgba[(size_t(y) * img.width + x) * 4];
+}
+
+bool is_background(const RgbaImage& img, uint32_t x, uint32_t y, const std::array<float, 4>& bg)
+{
+    const uint8_t* p = pixel(img, x, y);
+    for (int c = 0; c < 3; ++c)
+    {
+        if (std::abs(int(p[c]) - int(std::lround(bg[size_t(c)] * 255.0f))) > 2)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Fraction of non-background pixels in [x0, x1) x [y0, y1).
+double coverage(const RgbaImage& img, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1,
+                const std::array<float, 4>& bg)
+{
+    size_t hit = 0;
+    for (uint32_t y = y0; y < y1; ++y)
+    {
+        for (uint32_t x = x0; x < x1; ++x)
+        {
+            hit += is_background(img, x, y, bg) ? 0 : 1;
+        }
+    }
+    return double(hit) / double(size_t(x1 - x0) * (y1 - y0));
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    const std::filesystem::path out_dir = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path();
+    auto save = [&](const RgbaImage& img, const std::string& name) {
+        if (!out_dir.empty())
+        {
+            std::filesystem::create_directories(out_dir);
+            write_png(out_dir / name, img.width, img.height, img.rgba);
+        }
+    };
+
+    VulkanContext ctx({}); // no window: no instance extensions
+    Scene scene(ctx);
+    OffscreenRenderer renderer(ctx);
+
+    proc::Mesh64 sphere = proc::gen::uv_sphere(48, 24);
+    std::vector<double> z(sphere.points.size() / 3);
+    for (size_t i = 0; i < z.size(); ++i)
+    {
+        z[i] = sphere.points[3 * i + 2];
+    }
+    sphere.point_data["z"] = Field{"z", 1, DataVariant{z}};
+    SceneObject& obj = scene.add_mesh("sphere", std::move(sphere));
+
+    View view;
+    const auto& bg = view.settings.background;
+    std::cout << "solid sphere\n";
+    const RgbaImage solid = renderer.render(scene, view, {}, 320, 240, /*fit=*/true);
+    save(solid, "solid.png");
+    check(solid.width == 320 && solid.height == 240 && solid.rgba.size() == 320 * 240 * 4, "image size");
+    check(!is_background(solid, 160, 120, bg), "the sphere covers the center");
+    check(is_background(solid, 2, 2, bg) && is_background(solid, 317, 237, bg), "corners show the background");
+    const double sphere_cover = coverage(solid, 0, 0, 320, 240, bg);
+    check(sphere_cover > 0.1 && sphere_cover < 0.8, std::format("sphere covers part of the image ({:.2f})", sphere_cover));
+
+    std::cout << "colored by z, with a legend\n";
+    obj.set_color_by(FieldAssociation::Point, "z", 0);
+    const RgbaImage colored = renderer.render(scene, view, {}, 320, 240);
+    save(colored, "colored.png");
+    const uint8_t* top = pixel(colored, 160, 70);
+    const uint8_t* bottom = pixel(colored, 160, 170);
+    check(top[0] != bottom[0] || top[1] != bottom[1] || top[2] != bottom[2], "colors change along z");
+    // The legend is drawn at the right edge; without it this strip is background.
+    check(coverage(colored, 300, 40, 320, 200, bg) > coverage(solid, 300, 40, 320, 200, bg) + 0.02,
+          "the color legend is drawn");
+
+    std::cout << "exploded, selection highlight\n";
+    view.settings.explode.enabled = true;
+    Selection selection;
+    selection.set(SelectionItem::make_object(obj.id));
+    const RgbaImage exploded = renderer.render(scene, view, selection, 160, 120);
+    save(exploded, "exploded.png");
+    check(exploded.width == 160 && !is_background(exploded, 80, 60, bg), "a second size, exploded and selected");
+
+    if (g_failures == 0)
+    {
+        std::cout << "All offscreen rendering tests passed.\n";
+    }
+    return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

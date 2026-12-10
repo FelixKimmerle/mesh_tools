@@ -33,6 +33,7 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 | `mesh_io` | read / write meshes and time series (meshio drop-in, below) |
 | `mesh_proc` | geometry, topology and filters: `extract_surface`, `extract_cells`, `triangulate`, `bounds`, `cell_centers`, `mean_edge_length`, `add_gradient`, `field_range`, `topology()` (ids and adjacency of nodes / edges / faces / elements as NumPy arrays); surface meshes: `generate.*` (icosphere, cubesphere, box, torus, circle, annulus, rectangle, uv_sphere), `merge`, `refine_uniform`, `flip_orientation`, `transformed`, `enclosed_volume`, `surface_topology()` (oriented edges, components, genus, incidence matrices for scipy), `surface_cohomology()` (homology loops, cohomology fields), `linking_number`; time-harmonic fields: `real_at_phase`, `harmonic_time_series` (complex fields -> `mesh_io.TimeSeries`), `harmonics_of`, `dft` / `idft` |
 | `mesh_bem` | boundary element solvers; takes `mesh_io.Mesh` objects, gives results back as `mesh_io.Mesh` objects |
+| `mesh_viewer` | images of meshes and results for notebooks and scripts (offscreen, no display needed): `Figure`, coloring, exploded view, camera, highlights, time steps; built with the viewer (`./nobcpp release`), not in the pip package yet ([design](docs/python_viewer.md), [tutorial notebook](TUTORIAL.ipynb)) |
 
 ```python
 import mesh_io, mesh_proc, mesh_bem
@@ -205,6 +206,8 @@ C++ test suites (`mesh_common_test`, `mesh_io_test`, `mesh_proc_test`, `mesh_bem
 ./nobcpp release run mesh_io_test
 ./nobcpp release run mesh_proc_test
 ./nobcpp release run mesh_bem_test     # BEM validation against analytic references (~1 min)
+./nobcpp release run mesh_viewer_test  # offscreen rendering (needs a Vulkan device, no display)
+PYTHONPATH=build/nob/release/python python3 -m pytest mesh_viewer/src/python/tests
 ```
 
 Python tests (`mesh_io` API + cross-validation against `nschloe/meshio` and VTK when installed) run either directly or via `pytest`:

@@ -25,7 +25,10 @@ struct MeshViewerOptions
 
 struct MeshViewerTargets
 {
-    std::shared_ptr<nob::Target> viewer;
+    std::shared_ptr<nob::Target> core;   // everything but main.cpp: the app, the Python module, tests
+    std::shared_ptr<nob::Target> viewer; // the app
+    std::shared_ptr<nob::Target> test;
+    std::shared_ptr<nob::Target> python; // the Python module mesh_viewer._core
     std::shared_ptr<nob::Target> imgui;
     std::shared_ptr<nob::Target> implot;
     std::shared_ptr<nob::Target> shaders;
@@ -120,22 +123,67 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     // shader depends on all included .glsl files (#include "cells.glsl")
     out.shaders = b.custom("shaders");
     const auto shader_includes = nob::find_files(s.path("src"), {".glsl"});
+    // The Python package (mesh_viewer/shaders) gets its own copy.
+    const bool with_python = static_cast<bool>(io.py.nanobind);
+    const fs::path package_dir = python_output_dir(b) / "mesh_viewer";
     for (const auto& shader : nob::find_files(s.path("src"), {".vert", ".frag", ".comp"}))
     {
-        auto spv = b.output_dir() / (shader.filename().string() + ".spv");
         std::vector<fs::path> inputs{shader};
         inputs.insert(inputs.end(), shader_includes.begin(), shader_includes.end());
-        out.shaders->add_command({glslc_exe, shader.string(), "-o", spv.string()}, inputs, {spv});
+        for (const fs::path& dir : {b.output_dir(), package_dir / "shaders"})
+        {
+            if (dir != b.output_dir() && !with_python)
+            {
+                continue;
+            }
+            auto spv = dir / (shader.filename().string() + ".spv");
+            out.shaders->add_command({glslc_exe, shader.string(), "-o", spv.string()}, inputs, {spv});
+        }
     }
 
-    out.viewer = s.executable("mesh_viewer", "src");
+    // The viewer without main(): the app, the Python module and the tests link it.
+    out.core = s.static_lib("mesh_viewer_core");
+    out.core->add_sources("src", {.recursive = true, .exclude = {"main.cpp", "test/*", "python/*"}});
+    out.core->include_dir("src");
+    // png.cpp (screenshots) uses zlib directly: link it explicitly instead of relying on it
+    // leaking through mesh_io_core.
+    out.core->link(common).link(proc.core).link(io.zlib).link(out.imgui).link(out.implot).link(out.shaders);
+
+    out.viewer = s.executable("mesh_viewer");
+    out.viewer->add_source("src/main.cpp");
     if (target_win && !nob::target_windows)
     {
         out.viewer->output_name = "mesh_viewer.exe";
     }
-    // png.cpp (screenshots) uses zlib directly: link it explicitly instead of relying on it
-    // leaking through mesh_io_core.
-    out.viewer->link(common).link(proc.core).link(io.zlib).link(out.imgui).link(out.implot).link(out.shaders);
+    out.viewer->link(out.core);
+
+    // Offscreen rendering without a window (needs a Vulkan device, no display).
+    out.test = s.executable("mesh_viewer_test", "src/test");
+    if (target_win && !nob::target_windows)
+    {
+        out.test->output_name = "mesh_viewer_test.exe";
+    }
+    out.test->link(out.core);
+
+    // Python: the package mesh_viewer (src/python/mesh_viewer/*.py, copied, with its shaders and
+    // fonts) and the extension module mesh_viewer._core, next to mesh_io / mesh_proc / mesh_bem.
+    if (with_python)
+    {
+        out.python = add_python_module(s, io.py, "mesh_viewer_python", "mesh_viewer/_core", "src/python");
+        out.python->link(out.core);
+        for (const auto& e : fs::directory_iterator(s.path("src/python/mesh_viewer")))
+        {
+            if (e.is_regular_file() && e.path().extension() == ".py")
+            {
+                out.python->add_copy(fs::path("src/python/mesh_viewer") / e.path().filename(),
+                                     package_dir / e.path().filename());
+            }
+        }
+        for (const char* font : {"IoskeleyMonoNerdFontMono-Regular.ttf", "nothing-font-5x7.ttf"})
+        {
+            out.python->add_copy(fs::path("../res") / font, package_dir / "res" / font);
+        }
+    }
     return out;
 }
 

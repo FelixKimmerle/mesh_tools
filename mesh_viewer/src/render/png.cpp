@@ -31,11 +31,11 @@ void put_chunk(std::vector<uint8_t>& out, std::string_view type, std::span<const
 }
 } // namespace
 
-bool write_png(const std::filesystem::path& path, uint32_t width, uint32_t height, std::span<const uint8_t> rgba)
+std::vector<uint8_t> encode_png(uint32_t width, uint32_t height, std::span<const uint8_t> rgba)
 {
     if (rgba.size() < size_t(width) * height * 4)
     {
-        return false;
+        return {};
     }
 
     // Raw scanlines with filter byte 0 (none), deflated.
@@ -51,7 +51,7 @@ bool write_png(const std::filesystem::path& path, uint32_t width, uint32_t heigh
     std::vector<uint8_t> packed(packed_size);
     if (compress2(packed.data(), &packed_size, raw.data(), uLong(raw.size()), 6) != Z_OK)
     {
-        return false;
+        return {};
     }
     packed.resize(packed_size);
 
@@ -63,7 +63,16 @@ bool write_png(const std::filesystem::path& path, uint32_t width, uint32_t heigh
     put_chunk(out, "IHDR", header);
     put_chunk(out, "IDAT", packed);
     put_chunk(out, "IEND", {});
+    return out;
+}
 
+bool write_png(const std::filesystem::path& path, uint32_t width, uint32_t height, std::span<const uint8_t> rgba)
+{
+    const std::vector<uint8_t> out = encode_png(width, height, rgba);
+    if (out.empty())
+    {
+        return false;
+    }
     std::ofstream file(path, std::ios::binary);
     file.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
     return bool(file);

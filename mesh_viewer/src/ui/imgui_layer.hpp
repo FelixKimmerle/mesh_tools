@@ -1,6 +1,9 @@
 #pragma once
 
 #include <imgui.h>
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
 
 namespace mesh_tools::viewer
 {
@@ -16,12 +19,17 @@ class ImGuiLayer
 {
   public:
     ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swapchain& swapchain);
+    // Without a window: draws into `render_pass` (an offscreen image, see ImageFrame);
+    // frames start with begin_offscreen_frame().
+    ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, float scale = 1.0f);
     ~ImGuiLayer();
 
     ImGuiLayer(const ImGuiLayer&) = delete;
     ImGuiLayer& operator=(const ImGuiLayer&) = delete;
 
     void begin_frame();
+    // Offscreen: the display is `width` x `height` pixels, `dt` seconds after the last frame.
+    void begin_offscreen_frame(float width, float height, float dt = 1.0f / 60.0f);
     // Finalizes the frame. Returns nullptr if there is nothing to draw (minimized).
     ImDrawData* end_frame();
     // Renders extra platform windows when multi-viewports are enabled.
@@ -29,6 +37,12 @@ class ImGuiLayer
 
     // Pixel font of the viewport id labels (nothing-font-5x7); the default font if it is missing.
     static ImFont* label_font();
+
+  private:
+    ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint32_t min_image_count, uint32_t image_count,
+               float scale, const Window* window);
+
+    const Window* m_window = nullptr; // null: offscreen
 };
 
 } // namespace mesh_tools::viewer
