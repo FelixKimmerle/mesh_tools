@@ -28,6 +28,13 @@ jobs:
             g++ -std=c++20 -O2 -pthread -o nobcpp nobcpp.cpp
             ./nobcpp release build mesh_viewer'  # (no GPU toolkit here: mesh_bem's --gpu=auto is off)
           sudo chown -R "$(id -u):$(id -g)" build
+      # SDL must have been built with libdecor (window decorations on GNOME / Wayland)
+      - name: Check SDL features
+        run: |
+          grep -h "SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_LIBDECOR\|SDL_VIDEO_DRIVER_X11_DYNAMIC " \
+            build/nob/_deps/SDL3-*/build/include-config-*/build_config/SDL_build_config.h \
+            build/nob/_deps/SDL3-*/build/include*/SDL_build_config.h 2>/dev/null | tee features.txt
+          grep -q WAYLAND_DYNAMIC_LIBDECOR features.txt || { echo "::error::SDL built without libdecor"; exit 1; }
       - name: Package
         run: |
           pkg=mesh_viewer-linux-x86_64

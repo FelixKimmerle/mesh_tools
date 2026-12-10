@@ -5,7 +5,7 @@ backend-path = ["packaging"]
 
 [project]
 name = "mesh-tools"
-version = "0.0.0.0"
+version = "0.0.0.1"
 description = "Unstructured meshes in C++ and Python: mesh_io (meshio drop-in: VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ), mesh_proc (geometry, topology, filters), mesh_bem (boundary element solvers, optional GPU offload) and mesh_viewer (a fast Vulkan mesh viewer, images in notebooks)"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -17,3 +17,15 @@ if ! { dnf install -y epel-release && dnf install -y glslang; }; then
     cmake --build /tmp/glslang/build --target install -j "$(nproc)"
 fi
 glslangValidator --version | head -1
+
+# libdecor (window decorations on Wayland desktops that leave them to the application, e.g. GNOME):
+# SDL is built with libdecor support only if it finds libdecor here; at run time it loads the
+# user's own libdecor (libdecor-0.so.0), nothing of this goes into the binaries. AlmaLinux 8 has no
+# libdecor package, so it is built from source (its cairo plugin needs cairo and pango).
+dnf install -y --enablerepo=powertools cairo-devel pango-devel dbus-devel
+/opt/python/cp312-cp312/bin/python -m pip install --quiet meson ninja
+curl -sSfL https://gitlab.freedesktop.org/libdecor/libdecor/-/archive/0.2.2/libdecor-0.2.2.tar.gz | tar xz -C /tmp
+PATH="/opt/python/cp312-cp312/bin:$PATH" meson setup /tmp/libdecor-0.2.2/build /tmp/libdecor-0.2.2 \
+    -Ddemo=false -Dgtk=disabled --prefix=/usr --libdir=lib64 --buildtype=release
+PATH="/opt/python/cp312-cp312/bin:$PATH" ninja -C /tmp/libdecor-0.2.2/build install
+pkg-config --modversion libdecor-0
