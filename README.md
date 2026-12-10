@@ -63,10 +63,16 @@ pip install . --config-settings=gpu=off      # mesh_bem without GPU offload (aut
 pip install . --config-settings=viewer=off   # without mesh_viewer (auto: built if Vulkan is found)
 ```
 
-Without installing, after `./nobcpp release`: `PYTHONPATH=build/nob/release/python`. The build also
-writes type stubs (`.pyi`, docstrings included) next to the modules, so editors complete and
-type-check `mesh_io`, `mesh_proc`, `mesh_bem` and `mesh_viewer` (`MYPYPATH` / pyright's
-`extraPaths` = the same directory). A complete example is [`mesh_bem/examples/python/pipeline.py`](mesh_bem/examples/python/pipeline.py).
+Without installing, after `./nobcpp release`: `PYTHONPATH=build/nob/release/python`. A complete
+example is [`mesh_bem/examples/python/pipeline.py`](mesh_bem/examples/python/pipeline.py).
+
+Every function and class has a docstring with its parameters (`help(mesh_io.read)`,
+`help(mesh_bem.solve_eddy3d)`; `help(mesh_io)` lists the file formats and their options), and
+the packages ship type stubs (`.pyi`): editors complete with signatures and docs, and pyright /
+Pylance, mypy and ty check calls (NumPy arrays as `NDArray[numpy.float64]` etc.). In an editor
+without a Python language server (e.g. Helix with only ruff, a linter), add one: `uv tool
+install ty` (Helix uses it as is) or basedpyright. For an uninstalled build, point the checker at
+`build/nob/release/python` (`MYPYPATH`, pyright's `extraPaths`).
 
 ### `mesh_io`
 

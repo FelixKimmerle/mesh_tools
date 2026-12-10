@@ -95,6 +95,11 @@ The way to *see* topology, and the first teaching feature:
   (milestones 1-3, [TUTORIAL.ipynb](../TUTORIAL.ipynb)); next: several views (milestone 4),
   the module in the pip wheel. Glyphs (`Figure.add_glyphs`) and marked nodes / edges / faces / cells
   with a legend (`Figure.mark`, focus on them) from Python: done. Together with multiple viewports (phase 6).
+- ~~**Docstrings and types for every Python function**~~: done (December 2026). NumPy-style
+  docstrings with parameters, units and defaults (the solver dicts of mesh_bem, the I/O options
+  of every format in `help(mesh_io)`), real types instead of `object` (`nb::sig`), arrays as
+  `NDArray[numpy.int64]` (`stubgen_tidy.py`), and mypy reads the installed stubs too
+  (`mesh_io-stubs`, `py.typed`); checked with pyright, mypy and ty.
 - ~~**Type stubs (`.pyi`) and IDE docs**~~: done. The build writes `.pyi` stubs next to the
   extension modules (`python_stubs` target, nanobind's stubgen via `add_python_stubs()` in
   mesh_io_build.hpp; also in the wheel), mesh_proc as a stub package (its `generate`

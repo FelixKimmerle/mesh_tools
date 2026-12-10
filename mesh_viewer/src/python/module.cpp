@@ -1143,16 +1143,17 @@ NB_MODULE(_core, m)
         "image"_a, "PNG file contents of an (h, w, 4) uint8 RGBA image.");
 
     nb::class_<Cells>(m, "Cells", "Cells or cell blocks of one mesh (for focus and highlight).")
-        .def_prop_ro("count", [](const Cells& c) { return c.items.size(); })
+        .def_prop_ro(
+            "count", [](const Cells& c) { return c.items.size(); }, "The number of cells / blocks.")
         .def("__len__", [](const Cells& c) { return c.items.size(); });
 
     nb::class_<MeshObject>(m, "MeshObject", "A mesh shown in a Figure.")
         .def_prop_rw(
             "name", [](const MeshObject& o) { return o.obj().name; },
-            [](MeshObject& o, const std::string& n) { o.obj().name = n; })
+            [](MeshObject& o, const std::string& n) { o.obj().name = n; }, "The name shown in legends and the window.")
         .def_prop_rw(
             "visible", [](const MeshObject& o) { return o.obj().visible; },
-            [](MeshObject& o, bool v) { o.obj().visible = v; })
+            [](MeshObject& o, bool v) { o.obj().visible = v; }, "Whether the mesh is drawn (in all views).")
         .def_prop_rw(
             "blocks_visible",
             [](const MeshObject& o) {
@@ -1177,11 +1178,34 @@ NB_MODULE(_core, m)
             "Visibility of each cell block.")
         .def("color", &MeshObject::color, "field"_a = nb::none(), "component"_a = nb::none(), "part"_a = nb::none(),
              "cmap"_a = nb::none(), "range"_a = nb::none(), "legend"_a = nb::none(), "blocks"_a = false,
-             "Colors by a point or cell data array (None: solid color, or block colors with blocks=True).")
+             nb::sig("def color(self, field: str | None = None, component: int | str | None = None, part: str | None = "
+                     "None, cmap: str | None = None, range: tuple[float, float] | None = None, legend: bool | None = None, "
+                     "blocks: bool = False) -> None"),
+             R"(Colors the mesh by a point or cell data array, or in a solid color.
+
+Parameters
+----------
+field : str, optional
+    The array (point data first, then cell data). None: a solid color (or one color per cell
+    block with ``blocks=True``).
+component : int or {"x", "y", "z", "magnitude"}, optional
+    For vector / tensor arrays: one component or the magnitude (the default).
+part : {"real", "imag", "magnitude", "phase"}, optional
+    For complex arrays (default: the magnitude); "phase" uses a cyclic color map over
+    [-pi, pi].
+cmap : str, optional
+    A color map name (mesh_viewer.color_maps()).
+range : (float, float), optional
+    Fixed color range (kept over the time steps); default: the data range.
+legend : bool, optional
+    Show the color legend.
+blocks : bool, default False
+    With ``field=None``: one color per cell block.
+)")
         .def("cells", &MeshObject::cells, "ids"_a, "block"_a = 0, "Cells of a cell block, by index in the block.")
         .def("blocks", &MeshObject::blocks, "ids"_a, "Whole cell blocks.")
-        .def_prop_ro("num_steps", &MeshObject::num_steps)
-        .def_prop_ro("times", &MeshObject::times)
+        .def_prop_ro("num_steps", &MeshObject::num_steps, "The number of time steps (1 for a single mesh).")
+        .def_prop_ro("times", &MeshObject::times, "The time of each step.")
         .def_prop_rw("step", &MeshObject::step, &MeshObject::set_step,
                      "Time step shown (time series; with several, all follow by time).")
         .def("harmonic", &MeshObject::harmonic, "steps_per_period"_a,
@@ -1199,22 +1223,24 @@ NB_MODULE(_core, m)
         .def_prop_ro("magnitude_range", &GlyphsObject::magnitude_range, "(min, max) of |v| over the arrows.")
         .def_prop_rw(
             "visible", [](const GlyphsObject& g) { return g.glyphs().visible; },
-            [](GlyphsObject& g, bool v) { g.glyphs().visible = v; });
+            [](GlyphsObject& g, bool v) { g.glyphs().visible = v; }, "Whether the arrows are drawn.");
 
     nb::class_<MarksObject>(m, "MarksObject", "Marked nodes, edges or cells of a mesh in a Figure.")
-        .def_prop_ro("count", [](const MarksObject& mk) { return mk.set().count(); })
+        .def_prop_ro(
+            "count", [](const MarksObject& mk) { return mk.set().count(); }, "The number of marked entities.")
         .def_prop_rw(
             "label", [](const MarksObject& mk) { return mk.set().label; },
-            [](MarksObject& mk, const std::string& l) { mk.set().label = l; })
+            [](MarksObject& mk, const std::string& l) { mk.set().label = l; }, "The legend entry.")
         .def_prop_rw(
             "color", [](const MarksObject& mk) { return mk.set().color; },
-            [](MarksObject& mk, const std::array<float, 4>& c) { mk.set().color = c; })
+            [](MarksObject& mk, const std::array<float, 4>& c) { mk.set().color = c; }, "RGBA, 0 to 1.")
         .def_prop_rw(
             "size", [](const MarksObject& mk) { return mk.set().size; },
-            [](MarksObject& mk, float s) { mk.set().size = std::max(s, 0.0f); })
+            [](MarksObject& mk, float s) { mk.set().size = std::max(s, 0.0f); },
+            "Diameter of marked nodes / width of marked edges [px]; 0: the default.")
         .def_prop_rw(
             "visible", [](const MarksObject& mk) { return mk.set().visible; },
-            [](MarksObject& mk, bool v) { mk.set().visible = v; });
+            [](MarksObject& mk, bool v) { mk.set().visible = v; }, "Whether the marks are drawn.");
 
     nb::class_<ViewRef>(m, "_View", "One view of a Figure: camera, display settings, which meshes it shows.")
         .def("camera", &ViewRef::camera, "view"_a = nb::none(), "direction"_a = nb::none(), "up"_a = nb::none(),

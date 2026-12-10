@@ -19,6 +19,8 @@
 // Mesh.point_data / Mesh.field_data / CellBlock.cell_data (FieldMap) and
 // Mesh.cell_data (CellDataMap, meshio's dict[str, list[ndarray]] layout) are
 // live mappings backed directly by the C++ mesh.
+#include "docs.hpp"
+
 #include <element_type.hpp>
 #include <mesh_io.hpp>
 #include <time_series.hpp>
@@ -693,12 +695,11 @@ struct PyTimeSeriesWriter
 
 NB_MODULE(mesh_io, m)
 {
-    m.doc() = "C++ mesh reading / writing library with a drop-in nschloe/meshio-compatible Python API.";
+    namespace doc = mesh_io_doc;
+    m.doc() = doc::module;
     mesh_tools::io::register_builtin_formats();
 
-    nb::class_<FieldMap>(m, "FieldMap",
-                         "Live mapping name -> NumPy array of point / cell / field data. Items are views into the "
-                         "mesh; assigning an array copies it into the mesh.")
+    nb::class_<FieldMap>(m, "FieldMap", doc::FieldMap)
         .def("__len__", [](const FieldMap& f) { return f.map->size(); })
         .def("__bool__", [](const FieldMap& f) { return !f.map->empty(); })
         .def("__contains__", [](const FieldMap& f, const std::string& key) { return f.map->contains(key); })
@@ -711,16 +712,16 @@ NB_MODULE(mesh_io, m)
                      throw nb::key_error(key.c_str());
                  }
                  return field_view(self, it->second);
-             })
+             }, nb::sig("def __getitem__(self, key: str, /) -> numpy.typing.NDArray[typing.Any]"))
         .def("__setitem__",
-             [](FieldMap& f, const std::string& key, nb::handle array) { (*f.map)[key] = make_field(key, array); })
+             [](FieldMap& f, const std::string& key, nb::handle array) { (*f.map)[key] = make_field(key, array); }, nb::sig("def __setitem__(self, key: str, value: numpy.typing.ArrayLike, /) -> None"))
         .def("__delitem__",
              [](FieldMap& f, const std::string& key) {
                  if (f.map->erase(key) == 0)
                  {
                      throw nb::key_error(key.c_str());
                  }
-             })
+             }, nb::sig("def __delitem__(self, key: str, /) -> None"))
         .def(
             "get",
             [](nb::handle self, const std::string& key, nb::object default_val) -> nb::object {
@@ -732,8 +733,8 @@ NB_MODULE(mesh_io, m)
                 }
                 return field_view(self, it->second);
             },
-            nb::arg("key"), nb::arg("default") = nb::none())
-        .def("keys", [](const FieldMap& f) { return f.sorted_keys(); })
+            nb::arg("key"), nb::arg("default") = nb::none(), nb::sig("def get(self, key: str, default: typing.Any = None) -> numpy.typing.NDArray[typing.Any] | typing.Any"), doc::map_get)
+        .def("keys", [](const FieldMap& f) { return f.sorted_keys(); }, nb::sig("def keys(self) -> list[str]"), "The names, sorted.")
         .def("values",
              [](nb::handle self) {
                  FieldMap& f = nb::cast<FieldMap&>(self);
@@ -743,7 +744,7 @@ NB_MODULE(mesh_io, m)
                      vals.append(field_view(self, f.map->at(k)));
                  }
                  return vals;
-             })
+             }, nb::sig("def values(self) -> list[numpy.typing.NDArray[typing.Any]]"), "The arrays, in the order of keys().")
         .def("__iter__",
              [](const FieldMap& f) {
                  nb::list keys;
@@ -752,7 +753,7 @@ NB_MODULE(mesh_io, m)
                      keys.append(k);
                  }
                  return nb::iter(keys);
-             })
+             }, nb::sig("def __iter__(self) -> collections.abc.Iterator[str]"))
         .def("items",
              [](nb::handle self) {
                  FieldMap& f = nb::cast<FieldMap&>(self);
@@ -762,7 +763,7 @@ NB_MODULE(mesh_io, m)
                      items.append(nb::make_tuple(k, field_view(self, f.map->at(k))));
                  }
                  return items;
-             })
+             }, nb::sig("def items(self) -> list[tuple[str, numpy.typing.NDArray[typing.Any]]]"), "(name, array) pairs, in the order of keys().")
         .def("update",
              [](FieldMap& f, nb::handle other) {
                  for (nb::handle item : other.attr("items")())
@@ -771,8 +772,8 @@ NB_MODULE(mesh_io, m)
                      const std::string key = nb::cast<std::string>(pair[0]);
                      (*f.map)[key] = make_field(key, pair[1]);
                  }
-             })
-        .def("clear", [](FieldMap& f) { f.map->clear(); })
+             }, nb::sig("def update(self, other: typing.Mapping[str, numpy.typing.ArrayLike], /) -> None"), doc::map_update)
+        .def("clear", [](FieldMap& f) { f.map->clear(); }, nb::sig("def clear(self) -> None"), doc::map_clear)
         .def("to_dict",
              [](nb::handle self) {
                  FieldMap& f = nb::cast<FieldMap&>(self);
@@ -782,7 +783,7 @@ NB_MODULE(mesh_io, m)
                      d[k.c_str()] = field_view(self, f.map->at(k));
                  }
                  return d;
-             })
+             }, nb::sig("def to_dict(self) -> dict[str, numpy.typing.NDArray[typing.Any]]"), doc::map_to_dict)
         .def("__repr__", [](const FieldMap& f) {
             std::string s = "FieldMap(";
             for (const auto& k : f.sorted_keys())
@@ -792,15 +793,14 @@ NB_MODULE(mesh_io, m)
             return s + ")";
         });
 
-    nb::class_<CellDataMap>(m, "CellDataMap",
-                            "Live meshio-compatible mapping name -> list[ndarray] (one array per cell block).")
+    nb::class_<CellDataMap>(m, "CellDataMap", doc::CellDataMap)
         .def("__len__", [](const CellDataMap& cd) { return cd.sorted_keys().size(); })
         .def("__bool__", [](const CellDataMap& cd) { return !cd.sorted_keys().empty(); })
         .def("__contains__", [](const CellDataMap& cd, const std::string& key) { return cd.contains(key); })
         .def("__getitem__",
              [](nb::handle self, const std::string& key) {
                  return cell_data_list(self, nb::cast<CellDataMap&>(self), key);
-             })
+             }, nb::sig("def __getitem__(self, key: str, /) -> list[numpy.typing.NDArray[typing.Any] | None]"))
         .def("__setitem__",
              [](CellDataMap& cd, const std::string& key, nb::handle seq) {
                  nb::list arrs(seq);
@@ -820,7 +820,7 @@ NB_MODULE(mesh_io, m)
                          cd.mesh->cell_blocks[i].cell_data[key] = make_field(key, arrs[i]);
                      }
                  }
-             })
+             }, nb::sig("def __setitem__(self, key: str, value: typing.Sequence[numpy.typing.ArrayLike | None], /) -> None"))
         .def("__delitem__",
              [](CellDataMap& cd, const std::string& key) {
                  if (!cd.contains(key))
@@ -831,7 +831,7 @@ NB_MODULE(mesh_io, m)
                  {
                      b.cell_data.erase(key);
                  }
-             })
+             }, nb::sig("def __delitem__(self, key: str, /) -> None"))
         .def(
             "get",
             [](nb::handle self, const std::string& key, nb::object default_val) -> nb::object {
@@ -842,8 +842,8 @@ NB_MODULE(mesh_io, m)
                 }
                 return cell_data_list(self, cd, key);
             },
-            nb::arg("key"), nb::arg("default") = nb::none())
-        .def("keys", [](const CellDataMap& cd) { return cd.sorted_keys(); })
+            nb::arg("key"), nb::arg("default") = nb::none(), nb::sig("def get(self, key: str, default: typing.Any = None) -> list[numpy.typing.NDArray[typing.Any] | None] | typing.Any"), doc::map_get)
+        .def("keys", [](const CellDataMap& cd) { return cd.sorted_keys(); }, nb::sig("def keys(self) -> list[str]"), "The names, sorted.")
         .def("values",
              [](nb::handle self) {
                  CellDataMap& cd = nb::cast<CellDataMap&>(self);
@@ -853,7 +853,7 @@ NB_MODULE(mesh_io, m)
                      vals.append(cell_data_list(self, cd, k));
                  }
                  return vals;
-             })
+             }, nb::sig("def values(self) -> list[list[numpy.typing.NDArray[typing.Any] | None]]"), "The arrays, in the order of keys().")
         .def("__iter__",
              [](const CellDataMap& cd) {
                  nb::list keys;
@@ -862,7 +862,7 @@ NB_MODULE(mesh_io, m)
                      keys.append(k);
                  }
                  return nb::iter(keys);
-             })
+             }, nb::sig("def __iter__(self) -> collections.abc.Iterator[str]"))
         .def("items",
              [](nb::handle self) {
                  CellDataMap& cd = nb::cast<CellDataMap&>(self);
@@ -872,7 +872,7 @@ NB_MODULE(mesh_io, m)
                      items.append(nb::make_tuple(k, cell_data_list(self, cd, k)));
                  }
                  return items;
-             })
+             }, nb::sig("def items(self) -> list[tuple[str, list[numpy.typing.NDArray[typing.Any] | None]]]"), "(name, array) pairs, in the order of keys().")
         .def("to_dict",
              [](nb::handle self) {
                  CellDataMap& cd = nb::cast<CellDataMap&>(self);
@@ -882,7 +882,7 @@ NB_MODULE(mesh_io, m)
                      d[k.c_str()] = cell_data_list(self, cd, k);
                  }
                  return d;
-             })
+             }, nb::sig("def to_dict(self) -> dict[str, list[numpy.typing.NDArray[typing.Any] | None]]"), doc::map_to_dict)
         .def("__repr__", [](const CellDataMap& cd) {
             std::string s = "CellDataMap(";
             for (const auto& k : cd.sorted_keys())
@@ -892,23 +892,31 @@ NB_MODULE(mesh_io, m)
             return s + ")";
         });
 
-    nb::class_<DynamicMesh::CellBlock>(m, "CellBlock")
+    nb::class_<DynamicMesh::CellBlock>(m, "CellBlock", doc::CellBlock)
         .def(
             "__init__",
             [](DynamicMesh::CellBlock* self, const std::string& cell_type, nb::handle data, const std::string& name) {
                 new (self) DynamicMesh::CellBlock(make_block(cell_type, data, name, /*internal_order=*/false));
             },
             nb::arg("cell_type"), nb::arg("data"), nb::arg("name") = "",
-            "CellBlock(cell_type, data, name=''): connectivity in standard VTK / meshio cyclic node order.")
-        .def_rw("name", &DynamicMesh::CellBlock::name)
-        .def_prop_ro("type", [](const DynamicMesh::CellBlock& b) { return std::string(meshio_name(b.element_type)); })
-        .def_prop_ro("element_type", [](const DynamicMesh::CellBlock& b) { return b.element_type.get_friendly_name(); })
+            nb::sig("def __init__(self, cell_type: str, data: " MIO_ARRAY ", name: str = '') -> None"), doc::CellBlock_init)
+        .def_rw("name", &DynamicMesh::CellBlock::name, doc::CellBlock_name)
+        .def_prop_ro(
+            "type", [](const DynamicMesh::CellBlock& b) { return std::string(meshio_name(b.element_type)); },
+            doc::CellBlock_type)
+        .def_prop_ro(
+            "element_type", [](const DynamicMesh::CellBlock& b) { return b.element_type.get_friendly_name(); },
+            doc::CellBlock_element_type)
         .def_prop_ro("meshio_type",
-                     [](const DynamicMesh::CellBlock& b) { return std::string(meshio_name(b.element_type)); })
-        .def_prop_ro("dim", [](const DynamicMesh::CellBlock& b) { return int(b.element_type.dim); })
+                     [](const DynamicMesh::CellBlock& b) { return std::string(meshio_name(b.element_type)); },
+                     doc::CellBlock_meshio_type)
+        .def_prop_ro(
+            "dim", [](const DynamicMesh::CellBlock& b) { return int(b.element_type.dim); }, doc::CellBlock_dim)
         .def_prop_ro("nodes_per_cell",
-                     [](const DynamicMesh::CellBlock& b) { return int(b.element_type.num_linear_nodes); })
-        .def_prop_ro("num_cells", [](const DynamicMesh::CellBlock& b) { return num_cells(b); })
+                     [](const DynamicMesh::CellBlock& b) { return int(b.element_type.num_linear_nodes); },
+                     doc::CellBlock_nodes_per_cell)
+        .def_prop_ro(
+            "num_cells", [](const DynamicMesh::CellBlock& b) { return num_cells(b); }, doc::CellBlock_num_cells)
         .def("__len__", [](const DynamicMesh::CellBlock& b) { return num_cells(b); })
         .def_prop_rw(
             "data",
@@ -918,7 +926,8 @@ NB_MODULE(mesh_io, m)
                 next.cell_data = std::move(b.cell_data);
                 b = std::move(next);
             },
-            "(num_cells, nodes_per_cell) connectivity in standard VTK / meshio cyclic node order.")
+            nb::for_getter(nb::sig("def data(self, /) -> " MIO_CONN)),
+            nb::for_setter(nb::sig("def data(self, value: " MIO_ARRAY ", /) -> None")), doc::CellBlock_data)
         .def_prop_rw(
             "connectivity",
             [](nb::handle self) {
@@ -930,17 +939,19 @@ NB_MODULE(mesh_io, m)
                 next.cell_data = std::move(b.cell_data);
                 b = std::move(next);
             },
-            "(num_cells, nodes_per_cell) zero-copy view in mesh_io's internal C++ node order ('prism order', "
-            "e.g. a quad's loop is 0-1-3-2). Use `.data` for VTK / meshio cyclic node order.")
+            nb::for_getter(nb::sig("def connectivity(self, /) -> " MIO_CONN)),
+            nb::for_setter(nb::sig("def connectivity(self, value: " MIO_ARRAY ", /) -> None")),
+            doc::CellBlock_connectivity)
         .def_prop_ro(
-            "cell_data", [](DynamicMesh::CellBlock& b) { return FieldMap{&b.cell_data}; }, nb::keep_alive<0, 1>())
+            "cell_data", [](DynamicMesh::CellBlock& b) { return FieldMap{&b.cell_data}; }, nb::keep_alive<0, 1>(),
+            doc::CellBlock_cell_data)
         .def("__repr__", [](const DynamicMesh::CellBlock& b) {
             return "CellBlock('" + b.name + "', " + b.element_type.get_friendly_name() + ", " +
                    std::to_string(num_cells(b)) + " cells)";
         });
 
-    nb::class_<DynamicMesh>(m, "Mesh")
-        .def(nb::init<>())
+    nb::class_<DynamicMesh>(m, "Mesh", doc::Mesh)
+        .def(nb::init<>(), "An empty mesh.")
         .def(
             "__init__",
             [](DynamicMesh* self, nb::handle points, nb::object cells, nb::object point_data, nb::object cell_data,
@@ -964,15 +975,19 @@ NB_MODULE(mesh_io, m)
             },
             nb::arg("points"), nb::arg("cells") = nb::none(), nb::arg("point_data") = nb::none(),
             nb::arg("cell_data") = nb::none(), nb::arg("field_data") = nb::none(),
-            "Mesh(points, cells=[('tetra', conn), ...], point_data=None, cell_data=None, field_data=None): "
-            "drop-in compatible with nschloe/meshio. Connectivity uses standard VTK / meshio cyclic node order.")
+            nb::sig("def __init__(self, points: " MIO_ARRAY ", cells: " MIO_CELLS " | None = None, point_data: " MIO_FIELDS
+                    " | None = None, cell_data: " MIO_CELL_FIELDS " | None = None, field_data: " MIO_FIELDS
+                    " | None = None) -> None"),
+            doc::Mesh_init)
         .def_prop_rw(
             "points", [](nb::handle self) { return variant_view(nb::cast<DynamicMesh&>(self).points, 3, self, false); },
             [](DynamicMesh& mesh, nb::handle a) { mesh.points = points_from_py(a); },
-            "(n, 3) view of the point coordinates (float32 or float64).")
+            nb::for_getter(nb::sig("def points(self, /) -> " MIO_POINTS)),
+            nb::for_setter(nb::sig("def points(self, value: " MIO_ARRAY ", /) -> None")), doc::Mesh_points)
         .def_prop_ro(
             "num_points",
-            [](const DynamicMesh& mesh) { return std::visit([](const auto& v) { return v.size() / 3; }, mesh.points); })
+            [](const DynamicMesh& mesh) { return std::visit([](const auto& v) { return v.size() / 3; }, mesh.points); },
+            doc::Mesh_num_points)
         .def_prop_rw(
             "cells",
             [](nb::handle self) {
@@ -985,7 +1000,8 @@ NB_MODULE(mesh_io, m)
                 return blocks;
             },
             [](DynamicMesh& mesh, nb::handle cells) { assign_cells(mesh, cells); },
-            "List of CellBlock objects (meshio-compatible alias for cell_blocks).")
+            nb::for_getter(nb::sig("def cells(self, /) -> list[CellBlock]")),
+            nb::for_setter(nb::sig("def cells(self, value: " MIO_CELLS ", /) -> None")), doc::Mesh_cells)
         .def_prop_ro(
             "cell_blocks",
             [](nb::handle self) {
@@ -997,8 +1013,7 @@ NB_MODULE(mesh_io, m)
                 }
                 return blocks;
             },
-            "Cell blocks: live references into the mesh (do not keep them across add_cells / "
-            "remove_cell_block, which may move the blocks).")
+            nb::for_getter(nb::sig("def cell_blocks(self, /) -> list[CellBlock]")), doc::Mesh_cell_blocks)
         .def_prop_ro(
             "cells_dict",
             [](nb::handle self) {
@@ -1023,7 +1038,7 @@ NB_MODULE(mesh_io, m)
                 }
                 return out;
             },
-            "meshio-compatible dict[str, ndarray] mapping cell type -> connectivity in VTK / meshio node order.")
+            nb::for_getter(nb::sig("def cells_dict(self, /) -> dict[str, " MIO_CONN "]")), doc::Mesh_cells_dict)
         .def(
             "get_cells_type",
             [](nb::handle self, const std::string& cell_type) -> nb::object {
@@ -1048,7 +1063,7 @@ NB_MODULE(mesh_io, m)
                 }
                 return np_module().attr("concatenate")(parts);
             },
-            nb::arg("cell_type"))
+            nb::arg("cell_type"), nb::sig("def get_cells_type(self, cell_type: str) -> " MIO_CONN), doc::Mesh_get_cells_type)
         .def(
             "get_cell_data",
             [](nb::handle self, const std::string& name, const std::string& cell_type) -> nb::object {
@@ -1077,14 +1092,18 @@ NB_MODULE(mesh_io, m)
                 }
                 return np_module().attr("concatenate")(parts);
             },
-            nb::arg("name"), nb::arg("cell_type"))
+            nb::arg("name"), nb::arg("cell_type"),
+            nb::sig("def get_cell_data(self, name: str, cell_type: str) -> " MIO_NDARRAY), doc::Mesh_get_cell_data)
         .def(
             "add_cells",
             [](DynamicMesh& mesh, const std::string& type, nb::handle connectivity, const std::string& name,
                bool internal_order) {
                 mesh.cell_blocks.push_back(make_block(type, connectivity, name, internal_order));
             },
-            nb::arg("type"), nb::arg("connectivity"), nb::arg("name") = "", nb::arg("internal_order") = false)
+            nb::arg("type"), nb::arg("connectivity"), nb::arg("name") = "", nb::arg("internal_order") = false,
+            nb::sig("def add_cells(self, type: str, connectivity: " MIO_ARRAY
+                    ", name: str = '', internal_order: bool = False) -> None"),
+            doc::Mesh_add_cells)
         .def("remove_cell_block",
              [](DynamicMesh& mesh, size_t index) {
                  if (index >= mesh.cell_blocks.size())
@@ -1092,7 +1111,8 @@ NB_MODULE(mesh_io, m)
                      throw nb::index_error();
                  }
                  mesh.cell_blocks.erase(mesh.cell_blocks.begin() + std::ptrdiff_t(index));
-             })
+             },
+             nb::arg("index"), doc::Mesh_remove_cell_block)
         .def_prop_rw(
             "point_data", [](DynamicMesh& mesh) { return FieldMap{&mesh.point_data}; },
             [](DynamicMesh& mesh, nb::handle mapping) {
@@ -1107,7 +1127,8 @@ NB_MODULE(mesh_io, m)
                     }
                 }
             },
-            nb::keep_alive<0, 1>())
+            nb::keep_alive<0, 1>(), nb::for_setter(nb::sig("def point_data(self, value: " MIO_FIELDS " | None, /) -> None")),
+            doc::Mesh_point_data)
         .def_prop_rw(
             "cell_data", [](DynamicMesh& mesh) { return CellDataMap{&mesh}; },
             [](DynamicMesh& mesh, nb::handle mapping) {
@@ -1117,7 +1138,8 @@ NB_MODULE(mesh_io, m)
                 }
                 assign_cell_data_map(mesh, mapping);
             },
-            nb::keep_alive<0, 1>(), "Live meshio-compatible mapping name -> list[ndarray] (one array per cell block).")
+            nb::keep_alive<0, 1>(), nb::for_setter(nb::sig("def cell_data(self, value: " MIO_CELL_FIELDS " | None, /) -> None")),
+            doc::Mesh_cell_data)
         .def_prop_ro(
             "cell_data_dict",
             [](nb::handle self) {
@@ -1153,7 +1175,8 @@ NB_MODULE(mesh_io, m)
                 }
                 return out;
             },
-            "meshio-compatible dict[field_name, dict[cell_type, ndarray]].")
+            nb::for_getter(nb::sig("def cell_data_dict(self, /) -> dict[str, dict[str, " MIO_NDARRAY "]]")),
+            doc::Mesh_cell_data_dict)
         .def_prop_rw(
             "field_data", [](DynamicMesh& mesh) { return FieldMap{&mesh.field_data}; },
             [](DynamicMesh& mesh, nb::handle mapping) {
@@ -1168,10 +1191,10 @@ NB_MODULE(mesh_io, m)
                     }
                 }
             },
-            nb::keep_alive<0, 1>())
-        .def("copy", [](const DynamicMesh& mesh) { return DynamicMesh(mesh); })
-        .def("merge_complex", &DynamicMesh::merge_complex,
-             "Merges '<name>_real' / '<name>_imag' array pairs into complex arrays.")
+            nb::keep_alive<0, 1>(), nb::for_setter(nb::sig("def field_data(self, value: " MIO_FIELDS " | None, /) -> None")),
+            doc::Mesh_field_data)
+        .def("copy", [](const DynamicMesh& mesh) { return DynamicMesh(mesh); }, doc::Mesh_copy)
+        .def("merge_complex", &DynamicMesh::merge_complex, doc::Mesh_merge_complex)
         .def("__str__", [](const DynamicMesh& mesh) { return std::format("{}", mesh); })
         .def("__repr__", [](const DynamicMesh& mesh) { return std::format("{}", mesh); })
         .def(
@@ -1182,7 +1205,9 @@ NB_MODULE(mesh_io, m)
                 nb::gil_scoped_release release;
                 io::write(self, path, args);
             },
-            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"));
+            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
+            nb::sig("def write(self, filepath: " MIO_PATH ", file_format: str | None = None, " MIO_OPTS ") -> None"),
+            doc::Mesh_write);
 
     m.def(
         "to_vtk_order",
@@ -1190,8 +1215,7 @@ NB_MODULE(mesh_io, m)
             auto perm = to_vtk_order(element_type_from_name(cell_type));
             return std::vector<int>(perm.begin(), perm.end());
         },
-        nb::arg("cell_type"),
-        "Returns the node permutation between mesh_io's internal prism order and VTK / meshio cyclic order.");
+        nb::arg("cell_type"), doc::to_vtk_order);
 
     m.def(
         "read",
@@ -1202,7 +1226,7 @@ NB_MODULE(mesh_io, m)
             return io::read(path, args);
         },
         nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
-        "Reads a mesh, e.g. read('a.vtu', skip_unsupported_cells=True, merge_complex=True).");
+        nb::sig("def read(filepath: " MIO_PATH ", file_format: str | None = None, " MIO_OPTS ") -> Mesh"), doc::read);
 
     m.def(
         "write",
@@ -1227,9 +1251,10 @@ NB_MODULE(mesh_io, m)
             nb::gil_scoped_release release;
             io::write(*mesh_ptr, path, args);
         },
-        nb::arg("filename_or_mesh"), nb::arg("mesh_or_filename"), nb::arg("file_format") = nb::none(),
-        nb::arg("kwargs"),
-        "Writes a mesh. Supports both meshio order write(filename, mesh, ...) and write(mesh, filename, ...).");
+        nb::arg("filename"), nb::arg("mesh"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
+        nb::sig("def write(filename: " MIO_PATH " | Mesh, mesh: Mesh | " MIO_PATH ", file_format: str | None = None, " MIO_OPTS
+                ") -> None"),
+        doc::write);
 
     m.def(
         "write_points_cells",
@@ -1257,21 +1282,24 @@ NB_MODULE(mesh_io, m)
         },
         nb::arg("filename"), nb::arg("points"), nb::arg("cells"), nb::arg("point_data") = nb::none(),
         nb::arg("cell_data") = nb::none(), nb::arg("field_data") = nb::none(), nb::arg("file_format") = nb::none(),
-        nb::arg("kwargs"), "meshio-compatible convenience wrapper to construct and write a mesh.");
+        nb::arg("kwargs"),
+        nb::sig("def write_points_cells(filename: " MIO_PATH ", points: " MIO_ARRAY ", cells: " MIO_CELLS
+                ", point_data: " MIO_FIELDS " | None = None, cell_data: " MIO_CELL_FIELDS " | None = None, field_data: " MIO_FIELDS
+                " | None = None, file_format: str | None = None, " MIO_OPTS ") -> None"),
+        doc::write_points_cells);
 
     // -----------------------------------------------------------------------
     // Time-series API (in-memory TimeSeries + streaming Reader / Writer)
     // -----------------------------------------------------------------------
 
-    nb::class_<StepCellDataMap>(m, "StepCellDataMap",
-                                "Live meshio-compatible mapping name -> list[ndarray] for one TimeStep.")
+    nb::class_<StepCellDataMap>(m, "StepCellDataMap", doc::StepCellDataMap)
         .def("__len__", [](const StepCellDataMap& cd) { return cd.sorted_keys().size(); })
         .def("__bool__", [](const StepCellDataMap& cd) { return !cd.sorted_keys().empty(); })
         .def("__contains__", [](const StepCellDataMap& cd, const std::string& key) { return cd.contains(key); })
         .def("__getitem__",
              [](nb::handle self, const std::string& key) {
                  return step_cell_data_list(self, nb::cast<StepCellDataMap&>(self), key);
-             })
+             }, nb::sig("def __getitem__(self, key: str, /) -> list[numpy.typing.NDArray[typing.Any] | None]"))
         .def("__setitem__",
              [](StepCellDataMap& cd, const std::string& key, nb::handle seq) {
                  nb::list arrs(seq);
@@ -1290,7 +1318,7 @@ NB_MODULE(mesh_io, m)
                          (*cd.blocks)[i][key] = make_field(key, arrs[i]);
                      }
                  }
-             })
+             }, nb::sig("def __setitem__(self, key: str, value: typing.Sequence[numpy.typing.ArrayLike | None], /) -> None"))
         .def("__delitem__",
              [](StepCellDataMap& cd, const std::string& key) {
                  if (!cd.contains(key))
@@ -1301,7 +1329,7 @@ NB_MODULE(mesh_io, m)
                  {
                      b.erase(key);
                  }
-             })
+             }, nb::sig("def __delitem__(self, key: str, /) -> None"))
         .def(
             "get",
             [](nb::handle self, const std::string& key, nb::object default_val) -> nb::object {
@@ -1312,8 +1340,8 @@ NB_MODULE(mesh_io, m)
                 }
                 return step_cell_data_list(self, cd, key);
             },
-            nb::arg("key"), nb::arg("default") = nb::none())
-        .def("keys", [](const StepCellDataMap& cd) { return cd.sorted_keys(); })
+            nb::arg("key"), nb::arg("default") = nb::none(), nb::sig("def get(self, key: str, default: typing.Any = None) -> list[numpy.typing.NDArray[typing.Any] | None] | typing.Any"), doc::map_get)
+        .def("keys", [](const StepCellDataMap& cd) { return cd.sorted_keys(); }, nb::sig("def keys(self) -> list[str]"), "The names, sorted.")
         .def("values",
              [](nb::handle self) {
                  StepCellDataMap& cd = nb::cast<StepCellDataMap&>(self);
@@ -1323,7 +1351,7 @@ NB_MODULE(mesh_io, m)
                      vals.append(step_cell_data_list(self, cd, k));
                  }
                  return vals;
-             })
+             }, nb::sig("def values(self) -> list[list[numpy.typing.NDArray[typing.Any] | None]]"), "The arrays, in the order of keys().")
         .def("__iter__",
              [](const StepCellDataMap& cd) {
                  nb::list keys;
@@ -1332,7 +1360,7 @@ NB_MODULE(mesh_io, m)
                      keys.append(k);
                  }
                  return nb::iter(keys);
-             })
+             }, nb::sig("def __iter__(self) -> collections.abc.Iterator[str]"))
         .def("items",
              [](nb::handle self) {
                  StepCellDataMap& cd = nb::cast<StepCellDataMap&>(self);
@@ -1342,7 +1370,7 @@ NB_MODULE(mesh_io, m)
                      items.append(nb::make_tuple(k, step_cell_data_list(self, cd, k)));
                  }
                  return items;
-             })
+             }, nb::sig("def items(self) -> list[tuple[str, list[numpy.typing.NDArray[typing.Any] | None]]]"), "(name, array) pairs, in the order of keys().")
         .def("to_dict",
              [](nb::handle self) {
                  StepCellDataMap& cd = nb::cast<StepCellDataMap&>(self);
@@ -1352,7 +1380,7 @@ NB_MODULE(mesh_io, m)
                      d[k.c_str()] = step_cell_data_list(self, cd, k);
                  }
                  return d;
-             })
+             }, nb::sig("def to_dict(self) -> dict[str, list[numpy.typing.NDArray[typing.Any] | None]]"), doc::map_to_dict)
         .def("__repr__", [](const StepCellDataMap& cd) {
             std::string s = "StepCellDataMap(";
             for (const auto& k : cd.sorted_keys())
@@ -1362,34 +1390,40 @@ NB_MODULE(mesh_io, m)
             return s + ")";
         });
 
-    nb::class_<TimeStep>(m, "TimeStep", "Time-varying fields at a single timestamp (no duplicated geometry).")
-        .def(nb::init<>())
+    nb::class_<TimeStep>(m, "TimeStep", doc::TimeStep)
+        .def(nb::init<>(), "An empty step at time 0.")
         .def(
             "__init__",
             [](TimeStep* self, double time, nb::object point_data, nb::object cell_data, nb::object field_data) {
                 new (self) TimeStep(make_time_step(time, point_data, cell_data, field_data));
             },
             nb::arg("time"), nb::arg("point_data") = nb::none(), nb::arg("cell_data") = nb::none(),
-            nb::arg("field_data") = nb::none())
-        .def_rw("time", &TimeStep::time)
+            nb::arg("field_data") = nb::none(),
+            nb::sig("def __init__(self, time: float, point_data: " MIO_FIELDS " | None = None, cell_data: " MIO_CELL_FIELDS
+                    " | None = None, field_data: " MIO_FIELDS " | None = None) -> None"),
+            doc::TimeStep_init)
+        .def_rw("time", &TimeStep::time, doc::TimeStep_time)
         .def_prop_rw(
             "point_data", [](TimeStep& s) { return FieldMap{&s.point_data}; },
-            [](TimeStep& s, nb::handle m) { assign_field_map(s.point_data, m); }, nb::keep_alive<0, 1>())
+            [](TimeStep& s, nb::handle m) { assign_field_map(s.point_data, m); }, nb::keep_alive<0, 1>(),
+            nb::for_setter(nb::sig("def point_data(self, value: " MIO_FIELDS ", /) -> None")), "Point fields of the step.")
         .def_prop_rw(
             "cell_data", [](TimeStep& s) { return StepCellDataMap{&s.cell_data}; },
-            [](TimeStep& s, nb::handle m) { assign_step_cell_data(s.cell_data, m); }, nb::keep_alive<0, 1>())
+            [](TimeStep& s, nb::handle m) { assign_step_cell_data(s.cell_data, m); }, nb::keep_alive<0, 1>(),
+            nb::for_setter(nb::sig("def cell_data(self, value: " MIO_CELL_FIELDS ", /) -> None")),
+            "Cell fields of the step: name -> one array per cell block.")
         .def_prop_rw(
             "field_data", [](TimeStep& s) { return FieldMap{&s.field_data}; },
-            [](TimeStep& s, nb::handle m) { assign_field_map(s.field_data, m); }, nb::keep_alive<0, 1>())
-        .def("merge_complex", &TimeStep::merge_complex)
+            [](TimeStep& s, nb::handle m) { assign_field_map(s.field_data, m); }, nb::keep_alive<0, 1>(),
+            nb::for_setter(nb::sig("def field_data(self, value: " MIO_FIELDS ", /) -> None")), "Field data of the step.")
+        .def("merge_complex", &TimeStep::merge_complex, doc::TimeStep_merge_complex)
         .def("__repr__", [](const TimeStep& s) {
             return std::format("TimeStep(time={}, point_data={}, field_data={})", s.time, s.point_data.size(),
                                s.field_data.size());
         });
 
-    nb::class_<DynamicTimeSeries>(m, "TimeSeries",
-                                  "One fixed Mesh (points + cells stored once) plus a sequence of TimeSteps.")
-        .def(nb::init<>())
+    nb::class_<DynamicTimeSeries>(m, "TimeSeries", doc::TimeSeries)
+        .def(nb::init<>(), "An empty series.")
         .def(
             "__init__",
             [](DynamicTimeSeries* self, const DynamicMesh& mesh, nb::object steps) {
@@ -1404,8 +1438,10 @@ NB_MODULE(mesh_io, m)
                 }
                 new (self) DynamicTimeSeries(std::move(tmp));
             },
-            nb::arg("mesh"), nb::arg("steps") = nb::none())
-        .def_rw("mesh", &DynamicTimeSeries::mesh)
+            nb::arg("mesh"), nb::arg("steps") = nb::none(),
+            nb::sig("def __init__(self, mesh: Mesh, steps: typing.Sequence[TimeStep] | None = None) -> None"),
+            doc::TimeSeries_init)
+        .def_rw("mesh", &DynamicTimeSeries::mesh, doc::TimeSeries_mesh)
         .def_prop_ro("steps",
                      [](nb::handle self) {
                          auto& ts = nb::cast<DynamicTimeSeries&>(self);
@@ -1415,62 +1451,75 @@ NB_MODULE(mesh_io, m)
                              out.append(nb::cast(&s, nb::rv_policy::reference_internal, self));
                          }
                          return out;
-                     })
-        .def_prop_ro("num_steps", &DynamicTimeSeries::num_steps)
+                     },
+                     nb::for_getter(nb::sig("def steps(self, /) -> list[TimeStep]")), doc::TimeSeries_steps)
+        .def_prop_ro("num_steps", &DynamicTimeSeries::num_steps, doc::TimeSeries_num_steps)
         .def("__len__", &DynamicTimeSeries::num_steps)
-        .def_prop_ro("times", &DynamicTimeSeries::times)
+        .def_prop_ro("times", &DynamicTimeSeries::times, doc::TimeSeries_times)
         .def(
             "add_step",
             [](DynamicTimeSeries& ts, double time, nb::object point_data, nb::object cell_data, nb::object field_data) {
                 ts.steps.push_back(make_time_step(time, point_data, cell_data, field_data));
             },
             nb::arg("time"), nb::arg("point_data") = nb::none(), nb::arg("cell_data") = nb::none(),
-            nb::arg("field_data") = nb::none())
+            nb::arg("field_data") = nb::none(),
+            nb::sig("def add_step(self, time: float, point_data: " MIO_FIELDS " | None = None, cell_data: " MIO_CELL_FIELDS
+                    " | None = None, field_data: " MIO_FIELDS " | None = None) -> None"),
+            doc::TimeSeries_add_step)
         .def(
             "apply_step", [](DynamicTimeSeries& ts, size_t index) { ts.apply_step(index); }, nb::arg("index"),
-            "Copies step `index`'s data onto `ts.mesh` without duplicating geometry.")
-        .def("merge_complex", &DynamicTimeSeries::merge_complex)
+            doc::TimeSeries_apply_step)
+        .def("merge_complex", &DynamicTimeSeries::merge_complex, doc::TimeSeries_merge_complex)
         .def(
             "write",
             [](const DynamicTimeSeries& ts, nb::handle filepath, nb::object file_format, nb::kwargs kwargs) {
                 io::write_time_series(ts, to_filepath(filepath), to_ioargs(kwargs, file_format));
             },
-            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"))
+            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
+            nb::sig("def write(self, filepath: " MIO_PATH ", file_format: str | None = None, " MIO_OPTS ") -> None"),
+            doc::TimeSeries_write)
         .def("__repr__", [](const DynamicTimeSeries& ts) {
             return std::format("TimeSeries(num_steps={}, blocks={})", ts.num_steps(), ts.mesh.cell_blocks.size());
         });
 
-    nb::class_<PyTimeSeriesReader>(m, "TimeSeriesReader",
-                                   "Random-access streaming reader for time-series mesh files (e.g. Exodus II). "
-                                   "Compatible with meshio's TimeSeriesReader context manager.")
+    nb::class_<PyTimeSeriesReader>(m, "TimeSeriesReader", doc::TimeSeriesReader)
         .def(
             "__init__",
             [](PyTimeSeriesReader* self, nb::handle filepath, nb::object file_format, nb::kwargs kwargs) {
                 new (self) PyTimeSeriesReader(
                     io::open_time_series_reader(to_filepath(filepath), to_ioargs(kwargs, file_format)));
             },
-            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"))
-        .def("__enter__", [](nb::handle self) { return nb::borrow(self); })
+            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
+            nb::sig("def __init__(self, filepath: " MIO_PATH ", file_format: str | None = None, " MIO_OPTS ") -> None"),
+            doc::TimeSeriesReader_init)
+        .def("__enter__", [](nb::handle self) { return nb::borrow(self); }, nb::sig("def __enter__(self) -> TimeSeriesReader"))
         .def(
             "__exit__", [](PyTimeSeriesReader& r, nb::object, nb::object, nb::object) { r.inner->close(); },
-            nb::arg().none(), nb::arg().none(), nb::arg().none())
-        .def("close", [](PyTimeSeriesReader& r) { r.inner->close(); })
-        .def_prop_ro("num_steps", [](const PyTimeSeriesReader& r) { return r.inner->num_steps(); })
+            nb::arg().none(), nb::arg().none(), nb::arg().none(),
+            nb::sig("def __exit__(self, exc_type: object, exc_value: object, traceback: object, /) -> None"))
+        .def("close", [](PyTimeSeriesReader& r) { r.inner->close(); }, doc::reader_close)
+        .def_prop_ro(
+            "num_steps", [](const PyTimeSeriesReader& r) { return r.inner->num_steps(); }, doc::TimeSeriesReader_num_steps)
         .def("__len__", [](const PyTimeSeriesReader& r) { return r.inner->num_steps(); })
-        .def_prop_ro("times", [](const PyTimeSeriesReader& r) { return r.inner->times(); })
-        .def("read_mesh", [](const PyTimeSeriesReader& r) { return DynamicMesh(r.inner->mesh()); })
+        .def_prop_ro(
+            "times", [](const PyTimeSeriesReader& r) { return r.inner->times(); }, doc::TimeSeriesReader_times)
+        .def(
+            "read_mesh", [](const PyTimeSeriesReader& r) { return DynamicMesh(r.inner->mesh()); },
+            doc::TimeSeriesReader_read_mesh)
         .def("read_points_cells",
              [](const PyTimeSeriesReader& r) {
                  nb::object mesh_obj = nb::cast(DynamicMesh(r.inner->mesh()));
                  return nb::make_tuple(mesh_obj.attr("points"), mesh_obj.attr("cells"));
-             })
+             },
+             nb::sig("def read_points_cells(self) -> tuple[" MIO_POINTS ", list[CellBlock]]"),
+             doc::TimeSeriesReader_read_points_cells)
         .def(
             "read_step",
             [](const PyTimeSeriesReader& r, size_t index) {
                 nb::gil_scoped_release release;
                 return r.inner->read_step(index);
             },
-            nb::arg("index"))
+            nb::arg("index"), doc::TimeSeriesReader_read_step)
         .def(
             "read_data",
             [](const PyTimeSeriesReader& r, size_t index) {
@@ -1485,11 +1534,12 @@ NB_MODULE(mesh_io, m)
                 nb::object cd = step_obj.attr("cell_data").attr("to_dict")();
                 return nb::make_tuple(t, pd, cd);
             },
-            nb::arg("index"), "meshio-compatible: returns (time, point_data_dict, cell_data_dict) for step `index`.");
+            nb::arg("index"),
+            nb::sig("def read_data(self, index: int) -> tuple[float, dict[str, " MIO_NDARRAY "], dict[str, list["
+                    MIO_NDARRAY "]]]"),
+            doc::TimeSeriesReader_read_data);
 
-    nb::class_<PyTimeSeriesWriter>(m, "TimeSeriesWriter",
-                                   "Streaming writer for time-series mesh files (e.g. Exodus II). "
-                                   "Compatible with meshio's TimeSeriesWriter context manager.")
+    nb::class_<PyTimeSeriesWriter>(m, "TimeSeriesWriter", doc::TimeSeriesWriter)
         .def(
             "__init__",
             [](PyTimeSeriesWriter* self, nb::handle filepath, nb::object file_format, nb::kwargs kwargs) {
@@ -1502,27 +1552,31 @@ NB_MODULE(mesh_io, m)
                 }
                 new (self) PyTimeSeriesWriter(std::move(writer));
             },
-            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"))
-        .def("__enter__", [](nb::handle self) { return nb::borrow(self); })
+            nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
+            nb::sig("def __init__(self, filepath: " MIO_PATH ", file_format: str | None = None, " MIO_OPTS ") -> None"),
+            doc::TimeSeriesWriter_init)
+        .def("__enter__", [](nb::handle self) { return nb::borrow(self); }, nb::sig("def __enter__(self) -> TimeSeriesWriter"))
         .def(
             "__exit__",
             [](PyTimeSeriesWriter& w, nb::object, nb::object, nb::object) {
                 nb::gil_scoped_release release;
                 w.inner->close();
             },
-            nb::arg().none(), nb::arg().none(), nb::arg().none())
+            nb::arg().none(), nb::arg().none(), nb::arg().none(),
+            nb::sig("def __exit__(self, exc_type: object, exc_value: object, traceback: object, /) -> None"))
         .def("close",
              [](PyTimeSeriesWriter& w) {
                  nb::gil_scoped_release release;
                  w.inner->close();
-             })
+             },
+             doc::writer_close)
         .def(
             "write_mesh",
             [](PyTimeSeriesWriter& w, const DynamicMesh& mesh) {
                 nb::gil_scoped_release release;
                 w.inner->write_mesh(mesh);
             },
-            nb::arg("mesh"))
+            nb::arg("mesh"), doc::TimeSeriesWriter_write_mesh)
         .def(
             "write_points_cells",
             [](PyTimeSeriesWriter& w, nb::handle points, nb::object cells) {
@@ -1532,14 +1586,16 @@ NB_MODULE(mesh_io, m)
                 nb::gil_scoped_release release;
                 w.inner->write_mesh(mesh);
             },
-            nb::arg("points"), nb::arg("cells"))
+            nb::arg("points"), nb::arg("cells"),
+            nb::sig("def write_points_cells(self, points: " MIO_ARRAY ", cells: " MIO_CELLS ") -> None"),
+            doc::TimeSeriesWriter_write_points_cells)
         .def(
             "write_step",
             [](PyTimeSeriesWriter& w, const TimeStep& step) {
                 nb::gil_scoped_release release;
                 w.inner->write_step(step);
             },
-            nb::arg("step"))
+            nb::arg("step"), doc::TimeSeriesWriter_write_step)
         .def(
             "write_data",
             [](PyTimeSeriesWriter& w, double time, nb::object point_data, nb::object cell_data, nb::object field_data) {
@@ -1548,7 +1604,10 @@ NB_MODULE(mesh_io, m)
                 w.inner->write_step(step);
             },
             nb::arg("time"), nb::arg("point_data") = nb::none(), nb::arg("cell_data") = nb::none(),
-            nb::arg("field_data") = nb::none());
+            nb::arg("field_data") = nb::none(),
+            nb::sig("def write_data(self, time: float, point_data: " MIO_FIELDS " | None = None, cell_data: " MIO_CELL_FIELDS
+                    " | None = None, field_data: " MIO_FIELDS " | None = None) -> None"),
+            doc::TimeSeriesWriter_write_data);
 
     m.def(
         "read_time_series",
@@ -1559,7 +1618,8 @@ NB_MODULE(mesh_io, m)
             return io::read_time_series(path, args);
         },
         nb::arg("filepath"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
-        "Reads a time-series file (e.g. Exodus II) into a TimeSeries (one mesh + list of TimeSteps).");
+        nb::sig("def read_time_series(filepath: " MIO_PATH ", file_format: str | None = None, " MIO_OPTS ") -> TimeSeries"),
+        doc::read_time_series);
 
     m.def(
         "write_time_series",
@@ -1582,5 +1642,8 @@ NB_MODULE(mesh_io, m)
             nb::gil_scoped_release release;
             io::write_time_series(*ts_ptr, path, args);
         },
-        nb::arg("filename_or_ts"), nb::arg("ts_or_filename"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"));
+        nb::arg("filename"), nb::arg("ts"), nb::arg("file_format") = nb::none(), nb::arg("kwargs"),
+        nb::sig("def write_time_series(filename: " MIO_PATH " | TimeSeries, ts: TimeSeries | " MIO_PATH
+                ", file_format: str | None = None, " MIO_OPTS ") -> None"),
+        doc::write_time_series);
 }

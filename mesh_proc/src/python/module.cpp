@@ -210,7 +210,8 @@ void bind_geometry(nb::module_& m)
             return std::make_pair(to_numpy(std::vector<double>{box.min.x(), box.min.y(), box.min.z()}, {3}),
                                   to_numpy(std::vector<double>{box.max.x(), box.max.y(), box.max.z()}, {3}));
         },
-        "mesh"_a, "(min, max) corners of the bounding box of all points.");
+        "mesh"_a, nb::sig("def bounds(mesh: mesh_io.Mesh) -> tuple[numpy.typing.NDArray[numpy.float64], numpy.typing.NDArray[numpy.float64]]"),
+        "(min, max) corners of the bounding box of all points.");
     m.def(
         "cell_centers",
         [](const DynamicMesh& mesh) {
@@ -227,7 +228,8 @@ void bind_geometry(nb::module_& m)
             }
             return out;
         },
-        "mesh"_a, "Vertex averages of all cells: one (n, 3) array per cell block.");
+        "mesh"_a, nb::sig("def cell_centers(mesh: mesh_io.Mesh) -> list[numpy.typing.NDArray[numpy.float64]]"),
+        "Vertex averages of all cells: one (n, 3) array per cell block.");
     m.def(
         "mean_edge_length", [](const DynamicMesh& mesh) { return proc::mean_edge_length(to64(mesh)); }, "mesh"_a,
         "Mean length of the edges of all cells (every cell counting its own edges): a typical element size.");
@@ -333,11 +335,14 @@ void bind_surface(nb::module_& m)
         "the ids of Topology; nodes of curves), cell / facet signs, components, boundary and non-manifold "
         "facets. Cells are numbered over all blocks. Arrays are int64, -1 means none.")
         .def_ro("dim", &proc::SurfaceTopology::dim, "3: surface, 2: curves")
-        .def_ro("num_nodes", &proc::SurfaceTopology::num_nodes)
-        .def_prop_ro("num_cells", &proc::SurfaceTopology::num_cells)
-        .def_prop_ro("num_edges", [](const proc::SurfaceTopology& t) { return t.edges.size(); })
-        .def_ro("num_components", &proc::SurfaceTopology::num_components)
-        .def_ro("consistently_oriented", &proc::SurfaceTopology::consistently_oriented)
+        .def_ro("num_nodes", &proc::SurfaceTopology::num_nodes, "The number of points of the mesh.")
+        .def_prop_ro("num_cells", &proc::SurfaceTopology::num_cells, "The number of cells (all blocks).")
+        .def_prop_ro(
+            "num_edges", [](const proc::SurfaceTopology& t) { return t.edges.size(); },
+            "The number of facets: edges of a surface, nodes of a curve.")
+        .def_ro("num_components", &proc::SurfaceTopology::num_components, "The number of connected components.")
+        .def_ro("consistently_oriented", &proc::SurfaceTopology::consistently_oriented,
+                "Whether every interior facet is passed in opposite directions by its two cells.")
         .def_prop_ro(
             "edges",
             [](const proc::SurfaceTopology& t) {
@@ -348,7 +353,7 @@ void bind_surface(nb::module_& m)
                 }
                 return to_numpy(std::move(v), {t.edges.size(), 2});
             },
-            nb::rv_policy::move)
+            "(edges, 2) node ids of each facet, low id first.", nb::rv_policy::move)
         .def_prop_ro(
             "cell_edges",
             [](const proc::SurfaceTopology& t) {
@@ -359,6 +364,7 @@ void bind_surface(nb::module_& m)
                 }
                 return to_numpy(std::move(v), {t.cell_edges.size(), 4});
             },
+            "(cells, 4) facet ids of each cell in cell order (-1 for unused columns: triangles, lines).",
             nb::rv_policy::move)
         .def_prop_ro(
             "cell_edge_sign",
@@ -370,6 +376,8 @@ void bind_surface(nb::module_& m)
                 }
                 return to_numpy(std::move(v), {t.cell_edge_sign.size(), 4});
             },
+            "(cells, 4) int8: +1 where the cell passes the facet in its direction (low -> high), -1 against it, "
+            "0 unused.",
             nb::rv_policy::move)
         .def_prop_ro(
             "cells",
@@ -384,27 +392,27 @@ void bind_surface(nb::module_& m)
             "(cells, 2): (block, cell) of every cell", nb::rv_policy::move)
         .def_prop_ro(
             "component", [](const proc::SurfaceTopology& t) { return to_numpy(t.component, {t.component.size()}); },
-            nb::rv_policy::move)
+            "(cells,) the connected component of each cell.", nb::rv_policy::move)
         .def_prop_ro(
             "boundary_edges",
             [](const proc::SurfaceTopology& t) { return to_numpy(t.boundary_edges, {t.boundary_edges.size()}); },
-            nb::rv_policy::move)
+            "Ids of the facets with only one cell (the boundary of an open surface).", nb::rv_policy::move)
         .def_prop_ro(
             "nonmanifold_edges",
             [](const proc::SurfaceTopology& t) { return to_numpy(t.nonmanifold_edges, {t.nonmanifold_edges.size()}); },
-            nb::rv_policy::move)
+            "Ids of the facets with more than two cells.", nb::rv_policy::move)
         .def(
             "edge_cells",
             [](const proc::SurfaceTopology& t) {
                 return std::make_pair(csr_offsets(t.edge_cells), csr_items(t.edge_cells));
             },
-            "(offsets, cells) per facet")
+            "(offsets, cells): the cells of facet e are cells[offsets[e]:offsets[e+1]].")
         .def(
             "node_cells",
             [](const proc::SurfaceTopology& t) {
                 return std::make_pair(csr_offsets(t.node_cells), csr_items(t.node_cells));
             },
-            "(offsets, cells) per node")
+            "(offsets, cells): the cells of node n are cells[offsets[n]:offsets[n+1]].")
         .def(
             "components",
             [](const proc::SurfaceTopology& t) {
@@ -423,16 +431,21 @@ void bind_surface(nb::module_& m)
                 }
                 return out;
             },
-            "per component: cells, nodes, edges, boundary_edges, euler (V - E + F), genus, closed")
+            nb::sig("def components(self) -> list[dict[str, int | bool]]"),
+            "One dict per connected component: cells, nodes, edges, boundary_edges (counts), euler (V - E + F), "
+            "genus, closed.")
         .def(
             "edge_node_incidence",
             [](const proc::SurfaceTopology& t) { return incidence_to_py(proc::edge_node_incidence(t)); },
-            "(row, col, val, shape) of the edge-node incidence (the gradient): "
-            "scipy.sparse.coo_matrix((val, (row, col)), shape=shape)")
+            nb::sig("def edge_node_incidence(self) -> tuple[numpy.typing.NDArray[numpy.int64], numpy.typing.NDArray[numpy.int64], numpy.typing.NDArray[numpy.float64], tuple[int, int]]"),
+            "(row, col, val, shape) of the facet-node incidence (the discrete gradient, d0), for "
+            "scipy.sparse.coo_matrix((val, (row, col)), shape=shape).")
         .def(
             "cell_edge_incidence",
             [](const proc::SurfaceTopology& t) { return incidence_to_py(proc::cell_edge_incidence(t)); },
-            "(row, col, val, shape) of the cell-facet incidence (the curl / boundary)");
+            nb::sig("def cell_edge_incidence(self) -> tuple[numpy.typing.NDArray[numpy.int64], numpy.typing.NDArray[numpy.int64], numpy.typing.NDArray[numpy.float64], tuple[int, int]]"),
+            "(row, col, val, shape) of the cell-facet incidence (the discrete curl, d1; its transpose is the "
+            "boundary), for scipy.sparse.coo_matrix((val, (row, col)), shape=shape).");
 
     m.def(
         "surface_topology", [](const DynamicMesh& mesh) { return proc::build_surface_topology(to64(mesh)); }, "mesh"_a,
@@ -465,7 +478,7 @@ void bind_surface(nb::module_& m)
             d["current_fields"] = cochains_to_numpy(s.current_fields, ne);
             return d;
         },
-        "mesh"_a,
+        "mesh"_a, nb::sig("def surface_cohomology(mesh: mesh_io.Mesh) -> dict[str, typing.Any]"),
         "Homology and cohomology of a closed, oriented surface (all components closed, normals out of the "
         "solids): genus; 2g generator loops (edges, orient, nodes; tree-cotree); dual cochains (2g, edges) "
         "with dual[i](generator j) = delta_ij; the linking matrix of pushed-off generators; the integer "
@@ -574,14 +587,20 @@ void bind_topology(nb::module_& m)
     nb::class_<Topology>(m, "Topology",
                          "Ids and adjacency of all entities: nodes, edges, faces (unique, original or induced) "
                          "and elements (the cells, numbered over all blocks). Arrays are int64; -1 means none.")
-        .def_prop_ro("num_nodes", [](const Topology& t) { return t.t->num_nodes(); })
-        .def_prop_ro("num_edges", [](const Topology& t) { return t.t->num_edges(); })
-        .def_prop_ro("num_faces", [](const Topology& t) { return t.t->num_faces(); })
-        .def_prop_ro("num_elements", [](const Topology& t) { return t.t->num_elements(); })
+        .def_prop_ro(
+            "num_nodes", [](const Topology& t) { return t.t->num_nodes(); }, "The number of nodes (points).")
+        .def_prop_ro(
+            "num_edges", [](const Topology& t) { return t.t->num_edges(); }, "The number of unique edges.")
+        .def_prop_ro(
+            "num_faces", [](const Topology& t) { return t.t->num_faces(); },
+            "The number of unique faces (2D elements and faces of 3D elements).")
+        .def_prop_ro(
+            "num_elements", [](const Topology& t) { return t.t->num_elements(); },
+            "The number of elements (cells of all blocks).")
         .def(
             "element_id",
             [](const Topology& t, uint32_t block, uint64_t cell) { return t.t->element_id({block, cell}); }, "block"_a,
-            "cell"_a)
+            "cell"_a, "The element id of cell ``cell`` of block ``block``.")
         .def(
             "element_cell",
             [](const Topology& t, uint32_t element) {
@@ -742,7 +761,30 @@ NB_MODULE(mesh_proc, m)
     // registers mesh_io.Mesh, which every function here takes or returns
     nb::module_::import_("mesh_io");
 
-    m.doc() = "mesh_proc: geometry, topology and filters on mesh_io meshes";
+    m.doc() = R"(Geometry, topology and filters on mesh_io meshes.
+
+Every function takes and returns mesh_io.Mesh objects (or NumPy arrays); nothing changes the
+mesh it gets unless its name says so (add_gradient).
+
+Meshes
+    extract_surface, extract_cell_surfaces, extract_cells, triangulate, refine_uniform,
+    merge, transformed, flip_orientation, with_domains
+Geometry
+    bounds, cell_centers, mean_edge_length, total_measure, enclosed_volume
+Fields
+    add_gradient, field_range, real_at_phase
+Time-harmonic fields
+    dft, idft, harmonic_time_series, harmonics_of
+Topology
+    topology (Topology: ids and adjacency of nodes, edges, faces, elements),
+    surface_topology (SurfaceTopology: oriented, with components, boundary, incidences),
+    surface_cohomology, linking_number
+Generators (mesh_proc.generate)
+    icosphere, cubesphere, uv_sphere, box, torus, circle, annulus, rectangle
+
+Surface meshes (lines, triangles, quads) carry the domains on both sides of each cell as the
+int cell data 'dom_minus' / 'dom_plus': the normal points out of dom_minus into dom_plus.
+Cells are addressed as (block, cell) pairs or as element ids numbered over all blocks.)";
 
     bind_meshes(m);
     bind_geometry(m);

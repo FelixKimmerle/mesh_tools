@@ -13,6 +13,7 @@
 //   V = mesh_bem.assemble("single_layer", mesh, "P0", "P0")         # dense NumPy matrix
 //   r = mesh_bem.solve_eddy3d(mesh, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
 //                          uniform_H=(0, 0, 1))
+#include "docs.hpp"
 #include <mesh_bem/app/commands.hpp>
 #include <mesh_bem/assembly/evaluator.hpp>
 #include <mesh_bem/core/profile.hpp>
@@ -459,14 +460,15 @@ NB_MODULE(_core, m)
     // registers mesh_io.Mesh, which functions here take and return
     nb::module_::import_("mesh_io");
 
-    m.doc() = "mesh_bem: boundary element methods in mesh_tools (core bindings)";
+    namespace doc = mesh_bem_doc;
+    m.doc() = doc::module;
 
-    nb::enum_<CellType>(m, "CellType")
+    nb::enum_<CellType>(m, "CellType", doc::CellType)
         .value("Seg2", CellType::Seg2)
         .value("Tri3", CellType::Tri3)
         .value("Quad4", CellType::Quad4);
 
-    nb::class_<Mesh>(m, "Mesh", "Boundary mesh: segments (2D) or triangles / quads (3D) with domain labels")
+    nb::class_<Mesh>(m, "Mesh", doc::Mesh)
         .def(
             "__init__",
             [](Mesh* self, nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> nodes,
@@ -475,15 +477,13 @@ NB_MODULE(_core, m)
                nb::ndarray<int, nb::ndim<1>, nb::c_contig, nb::device::cpu> dom_plus,
                int dim) { new (self) Mesh(mesh_from_arrays(nodes, cells, dom_minus, dom_plus, dim)); },
             nb::arg("nodes"), nb::arg("cells"), nb::arg("dom_minus"), nb::arg("dom_plus"), nb::arg("dim") = 3,
-            "cells: (n, 2|3|4) node indices (-1 pads triangles in a 4 column array)")
+            doc::Mesh_init_arrays)
         .def(
             "__init__",
             [](Mesh* self, const mesh_tools::DynamicMesh& mesh) {
                 new (self) Mesh(mesh_from_io(mesh, "dom_minus", "dom_plus", "region", 0));
             },
-            nb::arg("mesh"),
-            "from a mesh_io.Mesh (domains from the cell data dom_minus / dom_plus or region); also done "
-            "implicitly wherever a mesh_bem.Mesh is expected, see from_mesh_io for other field names")
+            nb::arg("mesh"), doc::Mesh_init_io)
         .def(
             "to_mesh_io",
             [](const Mesh& mesh, const nb::dict& point_data, const nb::dict& cell_data) {
@@ -493,10 +493,12 @@ NB_MODULE(_core, m)
                 return to_mesh_io(mesh, f);
             },
             nb::arg("point_data") = nb::dict(), nb::arg("cell_data") = nb::dict(),
-            "as a mesh_io.Mesh (cells grouped by type, dom_minus / dom_plus as cell data)")
-        .def_ro("dim", &Mesh::dim)
-        .def_prop_ro("num_nodes", &Mesh::num_nodes)
-        .def_prop_ro("num_cells", &Mesh::num_cells)
+            nb::sig("def to_mesh_io(self, point_data: typing.Mapping[str, numpy.typing.ArrayLike] = {}, cell_data: "
+                    "typing.Mapping[str, numpy.typing.ArrayLike] = {}) -> mesh_io.Mesh"),
+            doc::Mesh_to_mesh_io)
+        .def_ro("dim", &Mesh::dim, doc::Mesh_dim)
+        .def_prop_ro("num_nodes", &Mesh::num_nodes, doc::Mesh_num_nodes)
+        .def_prop_ro("num_cells", &Mesh::num_cells, doc::Mesh_num_cells)
         .def_prop_ro(
             "nodes",
             [](const Mesh& mesh) {
@@ -507,7 +509,7 @@ NB_MODULE(_core, m)
                 }
                 return to_numpy(v, {mesh.num_nodes(), 3});
             },
-            nb::rv_policy::move)
+            nb::rv_policy::move, doc::Mesh_nodes)
         .def_prop_ro(
             "cells",
             [](const Mesh& mesh) {
@@ -518,7 +520,7 @@ NB_MODULE(_core, m)
                 }
                 return to_numpy(v, {mesh.num_cells(), 4});
             },
-            nb::rv_policy::move)
+            nb::rv_policy::move, doc::Mesh_cells)
         .def_prop_ro(
             "types",
             [](const Mesh& mesh) {
@@ -529,14 +531,14 @@ NB_MODULE(_core, m)
                 }
                 return to_numpy(v, {mesh.num_cells()});
             },
-            nb::rv_policy::move)
+            nb::rv_policy::move, doc::Mesh_types)
         .def_prop_ro(
             "dom_minus", [](const Mesh& mesh) { return to_numpy(mesh.dom_minus, {mesh.num_cells()}); },
-            nb::rv_policy::move)
+            nb::rv_policy::move, doc::Mesh_dom_minus)
         .def_prop_ro(
             "dom_plus", [](const Mesh& mesh) { return to_numpy(mesh.dom_plus, {mesh.num_cells()}); },
-            nb::rv_policy::move)
-        .def("domains", &Mesh::domains)
+            nb::rv_policy::move, doc::Mesh_dom_plus)
+        .def("domains", &Mesh::domains, doc::Mesh_domains)
         .def("__repr__", [](const Mesh& mesh) {
             return "<mesh_bem.Mesh dim=" + std::to_string(mesh.dim) + " nodes=" + std::to_string(mesh.num_nodes()) +
                    " cells=" + std::to_string(mesh.num_cells()) + ">";
@@ -561,7 +563,7 @@ NB_MODULE(_core, m)
             return read_mesh(path, o);
         },
         nb::arg("path"), nb::arg("dom_minus") = "dom_minus", nb::arg("dom_plus") = "dom_plus",
-        nb::arg("region") = "region");
+        nb::arg("region") = "region", doc::read_mesh);
     m.def(
         "write_mesh",
         [](const std::string& path, const Mesh& mesh, const nb::dict& point_data, const nb::dict& cell_data,
@@ -572,7 +574,11 @@ NB_MODULE(_core, m)
             write_mesh(path, mesh, f, {format, compress});
         },
         nb::arg("path"), nb::arg("mesh"), nb::arg("point_data") = nb::dict(), nb::arg("cell_data") = nb::dict(),
-        nb::arg("format") = "binary", nb::arg("compress") = false);
+        nb::arg("format") = "binary", nb::arg("compress") = false,
+        nb::sig("def write_mesh(path: str, mesh: " BEM_MESH ", point_data: typing.Mapping[str, numpy.typing.ArrayLike] = {}, "
+                "cell_data: typing.Mapping[str, numpy.typing.ArrayLike] = {}, format: str = 'binary', compress: bool = "
+                "False) -> None"),
+        doc::write_mesh);
     // generators, mesh operations, topology and cohomology: see the mesh_proc module
     // (mesh_proc.generate.*, merge, refine_uniform, surface_topology, surface_cohomology, ...)
 
@@ -601,7 +607,7 @@ NB_MODULE(_core, m)
         },
         nb::arg("mesh"), nb::arg("kind"), "dof count and dof -> node / edge / cell id");
 
-    nb::class_<HMatrix<cplx>>(m, "HMatrix")
+    nb::class_<HMatrix<cplx>>(m, "HMatrix", doc::HMatrix)
         .def(
             "__init__",
             [](HMatrix<cplx>* self, const std::string& op, const Mesh& mesh, const std::string& test,
@@ -618,29 +624,38 @@ NB_MODULE(_core, m)
             },
             nb::arg("operator"), nb::arg("mesh"), nb::arg("test") = "P0", nb::arg("trial") = "P0",
             nb::arg("k") = std::complex<double>(0.0), nb::arg("eps") = 1e-6, nb::arg("eta") = 2.0,
-            nb::arg("leaf_size") = 32)
-        .def_prop_ro("shape", [](const HMatrix<cplx>& H) { return std::make_tuple(H.rows(), H.cols()); })
-        .def_prop_ro("compression", [](const HMatrix<cplx>& H) { return H.stats().compression; })
-        .def_prop_ro("max_rank", [](const HMatrix<cplx>& H) { return H.stats().max_rank; })
-        .def_prop_ro("memory_mb", [](const HMatrix<cplx>& H) { return H.stats().bytes / 1048576.0; })
+            nb::arg("leaf_size") = 32,
+            nb::sig("def __init__(self, operator: str, mesh: " BEM_MESH ", test: str = 'P0', trial: str = 'P0', k: "
+                    "complex = 0j, eps: float = 1e-06, eta: float = 2.0, leaf_size: int = 32) -> None"),
+            doc::HMatrix_init)
+        .def_prop_ro(
+            "shape", [](const HMatrix<cplx>& H) { return std::make_tuple(H.rows(), H.cols()); }, doc::HMatrix_shape)
+        .def_prop_ro(
+            "compression", [](const HMatrix<cplx>& H) { return H.stats().compression; }, doc::HMatrix_compression)
+        .def_prop_ro(
+            "max_rank", [](const HMatrix<cplx>& H) { return H.stats().max_rank; }, doc::HMatrix_max_rank)
+        .def_prop_ro(
+            "memory_mb", [](const HMatrix<cplx>& H) { return H.stats().bytes / 1048576.0; }, doc::HMatrix_memory_mb)
         .def("matvec", [](const HMatrix<cplx>& H, nb::ndarray<std::complex<double>, nb::ndim<1>, nb::c_contig> x) {
             MESH_BEM_CHECK(int(x.shape(0)) == H.cols(), "matvec: size mismatch");
             std::vector<cplx> y(H.rows());
             H.apply(x.data(), y.data());
             return to_numpy(y, {y.size()});
-        });
+        }, nb::arg("x"), doc::HMatrix_matvec);
 
     // ------------------------------------------- operator-level API (operators.cpp)
     bind_operators(m);
 
     // --------------------------------------------------------------- solvers
-    nb::class_<Eddy2DSolution>(m, "Eddy2DSolution", "a solved 2D eddy current problem")
+    nb::class_<Eddy2DSolution>(m, "Eddy2DSolution", doc::Eddy2DSolution)
         .def("__getitem__",
              [](const Eddy2DSolution& s, const std::string& key) -> nb::object {
                  nb::dict summary = summary2d(s);
                  return nb::object(summary[key.c_str()]);
-             })
-        .def_prop_ro("summary", &summary2d)
+             },
+             nb::sig("def __getitem__(self, key: str, /) -> typing.Any"), doc::Eddy3DSolution_getitem)
+        .def_prop_ro("summary", &summary2d, nb::for_getter(nb::sig("def summary(self, /) -> dict[str, typing.Any]")),
+                     doc::Eddy2DSolution_summary)
         .def(
             "fields",
             [](const Eddy2DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
@@ -654,7 +669,9 @@ NB_MODULE(_core, m)
                 d["By"] = to_numpy(f.By, {points.size()});
                 return d;
             },
-            nb::arg("points"), "A, J (conductors) and B at points (n, 2) off the boundary")
+            nb::arg("points"),
+            nb::sig("def fields(self, points: numpy.typing.ArrayLike) -> dict[str, numpy.typing.NDArray[typing.Any]]"),
+            doc::Eddy2DSolution_fields)
         .def(
             "coil",
             [](const Eddy2DSolution& s, std::tuple<double, double> go, std::tuple<double, double> back) {
@@ -665,10 +682,12 @@ NB_MODULE(_core, m)
                 d["emf_per_m"] = c.emf;
                 return d;
             },
-            nb::arg("go"), nb::arg("back"), "flux / EMF per metre of a conductor pair along z")
+            nb::arg("go"), nb::arg("back"),
+            nb::sig("def coil(self, go: tuple[float, float], back: tuple[float, float]) -> dict[str, complex]"),
+            doc::Eddy2DSolution_coil)
         .def(
             "to_mesh", [](const Eddy2DSolution& s) { return to_mesh_io(*s.mesh, s.result.fields); },
-            "the boundary mesh with the result fields (complex arrays) as a mesh_io.Mesh")
+            doc::Eddy2DSolution_to_mesh)
         .def(
             "evaluate_on",
             [](const Eddy2DSolution& s, const mesh_tools::DynamicMesh& target) {
@@ -682,16 +701,17 @@ NB_MODULE(_core, m)
                 return with_point_data(target, {{"A", f.A}, {"J", f.J}, {"B", std::move(B)}}, f.domain);
             },
             nb::arg("mesh"),
-            "a copy of the mesh_io.Mesh `mesh` (any cells, e.g. a grid in the z = 0 plane) with A, J and B "
-            "(complex, B with 3 components) and the domain of every point as point data");
+            doc::Eddy2DSolution_evaluate_on);
 
-    nb::class_<Eddy3DSolution>(m, "Eddy3DSolution", "a solved 3D eddy current problem")
+    nb::class_<Eddy3DSolution>(m, "Eddy3DSolution", doc::Eddy3DSolution)
         .def("__getitem__",
              [](const Eddy3DSolution& s, const std::string& key) -> nb::object {
                  nb::dict summary = summary3d(s);
                  return nb::object(summary[key.c_str()]);
-             })
-        .def_prop_ro("summary", &summary3d)
+             },
+             nb::sig("def __getitem__(self, key: str, /) -> typing.Any"), doc::Eddy3DSolution_getitem)
+        .def_prop_ro("summary", &summary3d, nb::for_getter(nb::sig("def summary(self, /) -> dict[str, typing.Any]")),
+                     doc::Eddy3DSolution_summary)
         .def_prop_ro(
             "coefficients",
             [](const Eddy3DSolution& s) {
@@ -706,8 +726,8 @@ NB_MODULE(_core, m)
                 return d;
             },
             nb::rv_policy::move,
-            "the discrete solution: e (n x E, RWG per conductor, concatenated), psi (P1), q = dn psi "
-            "(P0), h / hs (tangential H / source H as edge circulations)")
+            nb::for_getter(nb::sig("def coefficients(self, /) -> dict[str, numpy.typing.NDArray[numpy.complex128]]")),
+            doc::Eddy3DSolution_coefficients)
         .def(
             "fields",
             [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts,
@@ -724,9 +744,9 @@ NB_MODULE(_core, m)
                 return d;
             },
             nb::arg("points"), nb::arg("part") = "total",
-            "fields at points (n, 3) off the surfaces: H, B, A (air); E, J, H, B (conductors). part: 'total', "
-            "'reaction' (of the conductors) or 'source' (free-space field of the excitation) for H, B, A; E and J "
-            "are always total")
+            nb::sig("def fields(self, points: numpy.typing.ArrayLike, part: str = 'total') -> dict[str, "
+                    "numpy.typing.NDArray[typing.Any]]"),
+            doc::Eddy3DSolution_fields)
         .def(
             "coil",
             [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> loop,
@@ -740,7 +760,8 @@ NB_MODULE(_core, m)
                 return d;
             },
             nb::arg("loop"), nb::arg("points_per_segment") = 4,
-            "receiver coil: flux and EMF of the closed polygon `loop` (m, 3)")
+            nb::sig("def coil(self, loop: numpy.typing.ArrayLike, points_per_segment: int = 4) -> dict[str, complex]"),
+            doc::Eddy3DSolution_coil)
         .def(
             "coil_circle",
             [](const Eddy3DSolution& s, std::tuple<double, double, double> c, std::tuple<double, double, double> a,
@@ -756,15 +777,17 @@ NB_MODULE(_core, m)
                 d["emf"] = sig.emf;
                 return d;
             },
-            nb::arg("center"), nb::arg("axis"), nb::arg("radius"), nb::arg("corners") = 128)
+            nb::arg("center"), nb::arg("axis"), nb::arg("radius"), nb::arg("corners") = 128,
+            nb::sig("def coil_circle(self, center: tuple[float, float, float], axis: tuple[float, float, float], radius: "
+                    "float, corners: int = 128) -> dict[str, complex]"),
+            doc::Eddy3DSolution_coil_circle)
         .def(
             "save", [](const Eddy3DSolution& s, const std::string& path) { save_eddy3d(path, s.result, s.cfg); },
-            nb::arg("path"), "self-contained VTU (fields + solution), see load_eddy3d")
+            nb::arg("path"), doc::Eddy3DSolution_save)
         .def(
             "to_mesh",
             [](const Eddy3DSolution& s) { return to_mesh_io(*s.result.surface, eddy3d_state(s.result, s.cfg)); },
-            "the conductor surfaces with the result fields and the solver state as a mesh_io.Mesh: what save() "
-            "writes; load_eddy3d() takes it back")
+            doc::Eddy3DSolution_to_mesh)
         .def(
             "evaluate_on",
             [](const Eddy3DSolution& s, const mesh_tools::DynamicMesh& target, const std::string& part) {
@@ -777,23 +800,22 @@ NB_MODULE(_core, m)
                                         {"J", flatten(f.J)}},
                                        f.domain);
             },
-            nb::arg("mesh"), nb::arg("part") = "total",
-            "a copy of the mesh_io.Mesh `mesh` (any cells: a plane, a volume mesh of the air, ...) with H, B, A "
-            "(air), E, J (conductors) as complex (n, 3) point data and the domain of every point; points must be "
-            "off the surfaces");
+            nb::arg("mesh"), nb::arg("part") = "total", doc::Eddy3DSolution_evaluate_on);
 
     m.def("solve_eddy2d", &eddy2d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
           nb::arg("uniform_B") = std::make_tuple(0.0, 0.0),
           nb::arg("line_currents") = std::vector<std::tuple<double, double, double>>{}, nb::arg("solver") = nb::dict(),
-          "2D eddy currents. conductors: [dict(domain, sigma, mu_r, current | voltage)]");
+          nb::sig("def solve_eddy2d(mesh: " BEM_MESH ", frequency: float, conductors: " BEM_DICTS
+                  ", uniform_B: tuple[float, float] = (0.0, 0.0), line_currents: typing.Sequence[tuple[float, float, "
+                  "float]] = [], solver: " BEM_OPTS " = {}) -> Eddy2DSolution"),
+          doc::solve_eddy2d);
     m.def("solve_eddy3d", &eddy3d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
           nb::arg("uniform_H") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("coils") = std::vector<std::vector<double>>{},
           nb::arg("wires") = std::vector<nb::dict>{}, nb::arg("solver") = nb::dict(),
-          "3D eddy currents. conductors: [dict(domain, sigma, mu_r, impedance_bc, name, current, axis)] (current: a "
-          "driven ring, counter-clockwise about axis). coils: [(cx, cy, cz, ax, ay, az, radius, current)] thin "
-          "circular loops. wires: [dict(points=(n, 3), current | voltage, radius, resistance, name)] closed "
-          "polygonal wire loops (mesh_bem.wire_loops(line_mesh) turns a line mesh into point arrays); a voltage "
-          "sets the terminal voltage V = R I + i w flux and the current is solved for.");
+          nb::sig("def solve_eddy3d(mesh: " BEM_MESH ", frequency: float, conductors: " BEM_DICTS
+                  ", uniform_H: tuple[float, float, float] = (0.0, 0.0, 0.0), coils: typing.Sequence[typing.Sequence["
+                  "float]] = [], wires: " BEM_DICTS " = [], solver: " BEM_OPTS " = {}) -> Eddy3DSolution"),
+          doc::solve_eddy3d);
     m.def(
         "load_eddy3d",
         [](const std::string& path) {
@@ -816,7 +838,7 @@ NB_MODULE(_core, m)
             return app::run_command(command, options);
         },
         nb::arg("command"), nb::arg("options"), "the command line tool: returns the JSON summary");
-    m.def("help", &app::help, nb::arg("command") = "");
+    m.def("help", &app::help, nb::arg("command") = "", doc::help);
 
     m.def(
         "time_series",
@@ -830,9 +852,9 @@ NB_MODULE(_core, m)
         nb::arg("input"), nb::arg("prefix"), nb::arg("steps") = 24, nb::arg("periods") = 1, nb::arg("frequency") = 0.0,
         "complex fields -> time steps Re(u exp(i omega t)): prefix_NNNN.vtu + prefix.pvd, or one Exodus II "
         "file if `prefix` ends in .exo; returns the files");
-    m.def("profile_report", &profile::report);
-    m.def("profile_reset", &profile::reset);
-    m.def("memory_mb", [] { return std::make_tuple(profile::current_rss_mb(), profile::peak_rss_mb()); });
+    m.def("profile_report", &profile::report, doc::profile_report);
+    m.def("profile_reset", &profile::reset, doc::profile_reset);
+    m.def("memory_mb", [] { return std::make_tuple(profile::current_rss_mb(), profile::peak_rss_mb()); }, doc::memory_mb);
 
     nb::register_exception_translator([](const std::exception_ptr& p, void*) {
         try

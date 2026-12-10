@@ -109,6 +109,7 @@ class View:
             self._view.hide_meshes(m)
 
     def shows(self, mesh: Any) -> bool:
+        """Whether this view shows ``mesh`` (a MeshObject of the figure)."""
         return self._view.shows(mesh)
 
 
@@ -130,6 +131,17 @@ class Figure:
     """
 
     def __init__(self, size: Sequence[int] = (800, 500), shape: int | Sequence[int] = (1, 1), **settings: Any) -> None:
+        """Creates an empty figure.
+
+        Parameters
+        ----------
+        size : (width, height), default (800, 500)
+            Image size in pixels (also the initial window size of show()).
+        shape : int or (rows, columns), default (1, 1)
+            Views in a grid; an int is one row with that many views.
+        **settings
+            Display settings (see the class docstring) and ``title``, ``link_cameras``.
+        """
         rows, columns = (1, int(shape)) if isinstance(shape, int) else (int(shape[0]), int(shape[1]))
         object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1]), rows, columns))
         object.__setattr__(self, "_next_color", 0)
@@ -146,6 +158,7 @@ class Figure:
 
     @property
     def shape(self) -> tuple[int, int]:
+        """(rows, columns) of views."""
         return self._fig.shape
 
     def __getitem__(self, index: int | tuple[int, int]) -> View:
@@ -342,6 +355,7 @@ class Figure:
             self.highlight_color = color
 
     def clear_highlight(self) -> None:
+        """Removes all highlights (see highlight())."""
         self._fig.clear_highlight()
 
     @property

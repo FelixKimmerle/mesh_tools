@@ -6,6 +6,7 @@
 //   P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()
 //   V = mesh_bem.assemble("V", P0, P0)            # NumPy (n, n), complex
 //   D = mesh_bem.divergence_matrix(RWG, P0)       # scipy.sparse
+#include "docs.hpp"
 #include <mesh_bem/api/operators.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 
@@ -99,10 +100,13 @@ QuadOptions quad_from(int singular_order)
 void bind_operators(nb::module_& m)
 {
     nb::class_<Space>(m, "Space", "a discrete function space (P0, P1 or RWG) on a Surface")
-        .def_prop_ro("kind", [](const Space& s) { return to_string(s.kind); })
-        .def_prop_ro("ndofs", [](const Space& s) { return s.ndofs; })
         .def_prop_ro(
-            "cells", [](const Space& s) { return to_numpy(s.cells, {s.cells.size()}); }, nb::rv_policy::move)
+            "kind", [](const Space& s) { return to_string(s.kind); }, mesh_bem_doc::Space_kind)
+        .def_prop_ro(
+            "ndofs", [](const Space& s) { return s.ndofs; }, mesh_bem_doc::Space_ndofs)
+        .def_prop_ro(
+            "cells", [](const Space& s) { return to_numpy(s.cells, {s.cells.size()}); }, nb::rv_policy::move,
+            mesh_bem_doc::Space_cells)
         .def_prop_ro(
             "parent_id", [](const Space& s) { return to_numpy(s.parent_id, {s.parent_id.size()}); },
             nb::rv_policy::move, "dof -> node (P1), edge (RWG) or cell (P0) id of the surface")
@@ -115,7 +119,7 @@ void bind_operators(nb::module_& m)
                          }
                          return to_numpy(p, {s.dof_points.size(), 3});
                      },
-                     nb::rv_policy::move)
+                     nb::rv_policy::move, mesh_bem_doc::Space_dof_points)
         .def("__repr__", [](const Space& s) { return to_string(s.kind) + " space, " + std::to_string(s.ndofs) + " dofs"; });
 
     nb::class_<Surface>(m, "Surface",
@@ -127,11 +131,15 @@ void bind_operators(nb::module_& m)
                 auto mp = std::make_shared<Mesh>(mesh);
                 new (self) Surface{mp, std::make_shared<Topology>(build_topology(*mp))};
             },
-            "mesh"_a)
-        .def_prop_ro("num_cells", [](const Surface& s) { return s.mesh->num_cells(); })
-        .def_prop_ro("num_nodes", [](const Surface& s) { return s.mesh->num_nodes(); })
-        .def_prop_ro("num_edges", [](const Surface& s) { return s.topo->edges.size(); })
-        .def_prop_ro("closed", [](const Surface& s) { return s.topo->boundary_edges.empty(); })
+            "mesh"_a, nb::sig("def __init__(self, mesh: Mesh | mesh_io.Mesh) -> None"), mesh_bem_doc::Surface_init)
+        .def_prop_ro(
+            "num_cells", [](const Surface& s) { return s.mesh->num_cells(); }, mesh_bem_doc::Surface_num_cells)
+        .def_prop_ro(
+            "num_nodes", [](const Surface& s) { return s.mesh->num_nodes(); }, mesh_bem_doc::Surface_num_nodes)
+        .def_prop_ro(
+            "num_edges", [](const Surface& s) { return s.topo->edges.size(); }, mesh_bem_doc::Surface_num_edges)
+        .def_prop_ro(
+            "closed", [](const Surface& s) { return s.topo->boundary_edges.empty(); }, mesh_bem_doc::Surface_closed)
         .def_prop_ro("edges",
                      [](const Surface& s) {
                          std::vector<int> e;
@@ -141,7 +149,7 @@ void bind_operators(nb::module_& m)
                          }
                          return to_numpy(e, {s.topo->edges.size(), 2});
                      },
-                     nb::rv_policy::move)
+                     nb::rv_policy::move, mesh_bem_doc::Surface_edges)
         .def(
             "P0", [](const Surface& s, std::optional<std::vector<int>> cells) { return s.space(SpaceKind::P0, cells); },
             "cells"_a = nb::none(), "piecewise constants (on `cells`, default all)")
