@@ -28,7 +28,7 @@ release.
 | workflow | runs | jobs (as GitHub shows them) |
 |---|---|---|
 | `ci.yml` (CI) | every push to `main` and every pull request; pushes that only change docs (`*.md`, `docs/`, notebooks, `licenses/`) are skipped | `linux / build and test`, `windows / build and test` |
-| `release.yml` (Release) | a `v*` tag; by hand as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `linux-viewer / build`, `linux-viewer / start on other distros`, `publish-pypi`, `github-release` |
+| `release.yml` (Release) | a `v*` tag; by hand as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `linux-viewer / build`, `linux-viewer / start on other distros`, `publish-mesh-io`, `publish-mesh-tools`, `github-release` |
 
 | building block | what it does |
 |---|---|
@@ -86,10 +86,20 @@ token is stored anywhere.
    Add a new pending publisher* (works before the project exists):
    - PyPI project name: `mesh-tools` (then again for `mesh-io`)
    - Owner: `FelixKimmerle`, repository: `mesh_tools`
-   - Workflow name: `release.yml` (the upload job is in it; the building blocks only build)
-   - Environment name: `pypi` (on test.pypi.org: `testpypi`)
-3. On GitHub: *Settings > Environments*: create `pypi` and `testpypi`; for `pypi` optionally
-   *Required reviewers* (yourself), so every upload waits for a click.
+   - Workflow name: `release.yml` (the upload jobs are in it; the building blocks only build)
+   - Environment name: one per project, because PyPI accepts a pending publisher (repository,
+     workflow, environment) for one project name only:
+
+     | project | pypi.org | test.pypi.org |
+     |---|---|---|
+     | `mesh-tools` | `pypi-mesh-tools` | `testpypi-mesh-tools` |
+     | `mesh-io` | `pypi-mesh-io` | `testpypi-mesh-io` |
+
+     (Once the projects exist the publishers are ordinary trusted publishers.)
+3. On GitHub: *Settings > Environments*: create `pypi-mesh-io`, `pypi-mesh-tools`,
+   `testpypi-mesh-io` and `testpypi-mesh-tools` (a job also creates its environment on first use);
+   for the `pypi-*` ones optionally *Required reviewers* (yourself), so every upload waits for a
+   click (two per release).
 
 ## Licenses
 

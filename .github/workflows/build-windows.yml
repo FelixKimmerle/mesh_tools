@@ -46,10 +46,11 @@ jobs:
           if ("${{ inputs.viewer-only }}" -eq "true") {
             .\nobcpp.exe release build mesh_viewer
           } else {
-            # all Python modules too (their Windows-only compile errors show here, not first in the release)
+            # all Python modules and their stubs too (Windows-only compile errors and DLLs a module
+            # does not find when imported show here, not first in the release)
             .\nobcpp.exe release --python "$((Get-Command python).Source)" build `
               mesh_common_test mesh_io_test mesh_proc_test mesh_bem_test mesh_viewer mesh_viewer_test `
-              mesh_io mesh_proc_python mesh_bem_python mesh_viewer_python
+              mesh_io mesh_proc_python mesh_bem_python mesh_viewer_python python_stubs
           }
           Get-ChildItem build/nob -Directory
 

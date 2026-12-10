@@ -51,9 +51,31 @@ def _drop_name(m: re.Match[str], name: str) -> str:
     return f"from typing import {', '.join(names)}" if names else ""
 
 
+# Windows: Python (3.8+) does not search PATH for the DLLs an extension module links, so a module
+# that links a runtime DLL of the toolchain (mesh_bem: LLVM's libomp.dll next to clang-cl) does not
+# import in a plain build. stubgen runs with PATH's directories added (os.add_dll_directory); the
+# wheels bundle those DLLs (delvewheel).
+_WINDOWS_STUBGEN = """
+import os, runpy, sys
+for d in os.environ.get("PATH", "").split(os.pathsep):
+    if d and os.path.isdir(d):
+        try:
+            os.add_dll_directory(d)
+        except OSError:
+            pass
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 def main() -> int:
     stubgen, args = sys.argv[1], sys.argv[2:]
-    code = subprocess.run([sys.executable, stubgen, *args]).returncode
+    if sys.platform == "win32":
+        cmd = [sys.executable, "-c", _WINDOWS_STUBGEN, stubgen, *args]
+    else:
+        cmd = [sys.executable, stubgen, *args]
+    code = subprocess.run(cmd).returncode
     if code != 0:
         return code
     out = args[args.index("-o") + 1]

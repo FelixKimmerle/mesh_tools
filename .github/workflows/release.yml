@@ -7,7 +7,8 @@
 #   windows-wheels   wheels-windows.yml: the same on Windows
 #   windows-viewer   build-windows.yml (viewer-only): mesh_viewer-windows-x64.zip
 #   linux-viewer     viewer-linux.yml: mesh_viewer-linux-x86_64.tar.gz, started on several distros
-#   publish-pypi     sdists and wheels to PyPI (trusted publishing, no token) or TestPyPI
+#   publish-mesh-io     mesh-io's sdist and wheels to PyPI (trusted publishing, no token) or TestPyPI
+#   publish-mesh-tools  the same for mesh-tools (own job and environment: see below)
 #   github-release   the GitHub release with all files (tags only)
 #
 # The C++ tests are not repeated here: CI ran them on the same commit.
@@ -72,31 +73,60 @@ jobs:
     needs: version
     uses: ./.github/workflows/viewer-linux.yml
 
-  publish-pypi:
+  # One upload job per project: PyPI allows a pending trusted publisher (repository, workflow,
+  # environment) for one project name only, so each project has its own environment.
+  # mesh-io first: mesh-tools pins it.
+  publish-mesh-io:
     needs: [linux-wheels, windows-wheels, windows-viewer, linux-viewer]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.testpypi
     runs-on: ubuntu-24.04
     environment:
-      name: ${{ startsWith(github.ref, 'refs/tags/v') && 'pypi' || 'testpypi' }}
+      name: ${{ startsWith(github.ref, 'refs/tags/v') && 'pypi-mesh-io' || 'testpypi-mesh-io' }}
     permissions:
       id-token: write # trusted publishing
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: sdist
-          path: dist
+          path: sdist
       - uses: actions/download-artifact@v4
         with:
-          pattern: wheels-*
+          pattern: wheels-*-mesh-io
           path: dist
           merge-multiple: true
-      - run: ls -la dist
+      - run: |
+          mv sdist/mesh_io-*.tar.gz dist/
+          ls -la dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ startsWith(github.ref, 'refs/tags/v') && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+
+  publish-mesh-tools:
+    needs: publish-mesh-io
+    runs-on: ubuntu-24.04
+    environment:
+      name: ${{ startsWith(github.ref, 'refs/tags/v') && 'pypi-mesh-tools' || 'testpypi-mesh-tools' }}
+    permissions:
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: sdist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*-mesh-tools
+          path: dist
+          merge-multiple: true
+      - run: |
+          mv sdist/mesh_tools-*.tar.gz dist/
+          ls -la dist
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: ${{ startsWith(github.ref, 'refs/tags/v') && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
 
   github-release:
-    needs: publish-pypi
+    needs: publish-mesh-tools
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
