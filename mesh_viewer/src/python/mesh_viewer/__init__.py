@@ -207,16 +207,23 @@ class Figure:
             obj.step = step
         return obj
 
-    def add_glyphs(self, mesh, field=None, *, part="real", phase=None, scale=None, length=None, thickness=None,
-                   color=None, cmap=None, range=None, thinning="even", max_glyphs=20000, stride=10,
-                   surface_only=True, view=None):
+    def add_glyphs(self, mesh, field=None, *, part="real", phase=None, scale=None, reference=None, length=None,
+                   thickness=None, color=None, cmap=None, range=None, thinning="even", max_glyphs=20000,
+                   stride=10, surface_only=True, view=None):
         """Arrows for a vector array of ``mesh`` (point or cell data, 2 or 3 components). They
         follow the mesh: another time step makes them again.
 
         Complex arrays: part 'real' (default) or 'imag', or phase: the vectors
         Re(u exp(i phase)) at that phase angle of the oscillation (radians; 0: real part,
         -pi/2: imaginary part). Abs / phase per component are no vectors: color the mesh by them
-        instead (``mesh.color(field, part="magnitude")``).
+        instead (``mesh.color(field, part="magnitude")``). Real and imaginary parts as two arrow
+        sets on one scale (``reference=`` the first set) show the phase offset: parallel arrows
+        are in phase, perpendicular ones 90 degrees apart.
+
+        reference: the magnitude drawn one glyph spacing long (times ``scale``): a number, or
+        another GlyphsObject to use its scale (several sets comparable); default: each set's
+        longest arrow. A value below the largest magnitudes makes the bulk readable when a few
+        arrows are huge (e.g. near a source).
 
         field: the array (default: the first vector array); scale: arrow size (1: the longest
         spans about one glyph spacing); length: 'magnitude' (default) or 'uniform' (direction
@@ -239,7 +246,10 @@ class Figure:
             phase = parts[part]
         g = self._fig.add_glyphs(mesh, field, float(phase), thinning, int(max_glyphs), int(stride),
                                  bool(surface_only), views)
-        g.style(scale, length, thickness, None if color is None else _rgba(color), cmap, range)
+        if isinstance(reference, GlyphsObject):
+            reference = reference.reference
+        g.style(scale, length, thickness, None if color is None else _rgba(color), cmap, range,
+                None if reference is None else float(reference))
         return g
 
     def _view_index(self, v):

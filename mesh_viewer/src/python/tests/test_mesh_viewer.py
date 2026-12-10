@@ -285,3 +285,22 @@ def test_time():
     assert w.step == 3 and fig.time == pytest.approx(0.375)       # the last step at or before
     w.step = 5
     assert fig.time == pytest.approx(0.625)
+
+
+def test_glyph_reference_scale():
+    s = sphere_with_z()
+    p = np.asarray(s.points)
+    s.point_data["c"] = np.ascontiguousarray(p + 0.25j * p)       # Im is a quarter of Re
+    fig = mv.Figure(size=(200, 150), background=(1, 1, 1))
+    m = fig.add(s)
+    re = fig.add_glyphs(m, "c", color=(1, 0, 0))
+    im_own = fig.add_glyphs(m, "c", part="imag", color=(0, 0, 1))
+    assert re.reference == pytest.approx(1.0, rel=1e-3) and im_own.reference == pytest.approx(0.25, rel=1e-3)
+    im_own.visible = False
+    im = fig.add_glyphs(m, "c", part="imag", color=(0, 0, 1), reference=re)   # the scale of `re`
+    assert im.reference == pytest.approx(re.reference)
+    shared = fig.render()
+    im.style(reference=0.25)                                    # own scale: as long as the real arrows
+    assert not np.array_equal(shared, fig.render())
+    with pytest.raises(ValueError):
+        im.style(reference=-1.0)

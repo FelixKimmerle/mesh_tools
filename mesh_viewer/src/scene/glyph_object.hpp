@@ -24,6 +24,9 @@ struct GlyphStyle
     };
     Length length = Length::Magnitude;
     float size = 1.0f;      // relative to the automatic size (glyph spacing)
+    // Magnitude drawn `size` x the glyph spacing long (Length::Magnitude). 0: the longest glyph's.
+    // A fixed value gives several glyph sets one scale (e.g. real and imaginary parts).
+    float reference = 0.0f;
     float thickness = 1.0f; // relative to the automatic shaft radius
 
     bool color_by_magnitude = true;

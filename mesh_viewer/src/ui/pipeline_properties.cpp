@@ -221,7 +221,15 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
         s.length = length == 0 ? GlyphStyle::Length::Magnitude : GlyphStyle::Length::Uniform;
     }
     ImGui::SliderFloat("Size", &s.size, 0.1f, 10.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
-    widgets::item_tooltip("1: the longest glyph spans one glyph spacing (no overlap)");
+    widgets::item_tooltip("1: the longest glyph (or the reference |v|) spans one glyph spacing");
+    if (s.length == GlyphStyle::Length::Magnitude)
+    {
+        ImGui::InputFloat("Reference |v|", &s.reference, 0.0f, 0.0f, "%.4g");
+        s.reference = std::max(s.reference, 0.0f);
+        widgets::item_tooltip("The |v| drawn one glyph spacing long; 0: the longest glyph. The same value\n"
+                              "in several glyph sets puts them on one scale (e.g. real and imaginary\n"
+                              "parts); a smaller one makes the bulk readable next to a few huge arrows.");
+    }
     ImGui::SliderFloat("Thickness", &s.thickness, 0.1f, 5.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Shaft radius; constant for all glyphs, so short vectors stay readable");
 

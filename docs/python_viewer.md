@@ -102,7 +102,8 @@ Images show one moment: `mesh.step = k` or `fig.time = t` (the shared timeline: 
 series at its last step at or before t; `fig.times`). The interactive window plays it (time bar,
 `show(play=True, fps=...)`); the time shown when it closes stays. Complex fields: coloring by
 part (real, imag, magnitude, phase); arrows of `part="real" | "imag"` or `phase=φ`
-(Re(u e^{iφ})); `mesh.harmonic(n)` turns them into a time series over one period.
+(Re(u e^{iφ})), several sets on one length scale with `reference=` (Re and Im together show the
+phase offset); `mesh.harmonic(n)` turns them into a time series over one period.
 
 ## Backends
 

@@ -109,7 +109,10 @@ g = fig.add_glyphs(m, "grad(wave)", max_glyphs=500, scale=1.5,   # arrows of a v
 Glyphs from Python are the Glyphs filter on the mesh (`GlyphParameters`): they are made again when
 the mesh changes (another time step). Complex vectors: `part="real"` (default) or `"imag"`, or
 `phase=φ` for Re(u e^{iφ}), the field at that phase angle (also in the filter's panel); abs and
-phase per component are no vectors (color the mesh by them).
+phase per component are no vectors (color the mesh by them). `reference=` puts several arrow
+sets on one length scale (a magnitude, or another GlyphsObject; *Reference |v|* in the panel):
+real and imaginary parts drawn together show the phase offset (parallel: in phase,
+perpendicular: 90 degrees).
 
 Time series: images show one moment (`mesh.step = k`, or `fig.time = t` for all time series,
 matched by time; `fig.times`); the interactive window plays them (`fig.show(play=True, fps=...)`).

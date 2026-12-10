@@ -477,9 +477,8 @@ std::vector<GlyphDrawItem> Scene::glyph_draw_items(const View& view) const
         item.model = g->model;
         item.uniform_length = s.length == GlyphStyle::Length::Uniform;
         const float length = s.size * 0.9f * spacing;
-        item.length_scale = item.uniform_length             ? length
-                            : g->data->max_magnitude > 0.0f ? length / g->data->max_magnitude
-                                                            : 0.0f;
+        const float reference = s.reference > 0.0f ? s.reference : g->data->max_magnitude;
+        item.length_scale = item.uniform_length ? length : reference > 0.0f ? length / reference : 0.0f;
         item.shaft_radius = s.thickness * 0.05f * spacing;
         item.color_map = s.color_by_magnitude ? static_cast<int>(s.color_map) : -1;
         item.range_min = s.range.valid() ? float(s.range.min) : 0.0f;

@@ -350,9 +350,17 @@ class GlyphsObject
 
     void style(std::optional<float> size, const std::optional<std::string>& length, std::optional<float> thickness,
                const std::optional<std::array<float, 4>>& color, const std::optional<std::string>& cmap,
-               const std::optional<std::pair<double, double>>& range)
+               const std::optional<std::pair<double, double>>& range, std::optional<float> reference)
     {
         GlyphStyle& s = glyphs().style;
+        if (reference)
+        {
+            if (*reference < 0.0f)
+            {
+                throw std::invalid_argument("reference: a magnitude > 0 (0: the longest arrow)");
+            }
+            s.reference = *reference;
+        }
         if (size)
         {
             if (*size <= 0.0f)
@@ -402,6 +410,13 @@ class GlyphsObject
             s.range.add(range->second);
             s.fixed_range = true;
         }
+    }
+
+    // The magnitude drawn one glyph spacing long (scale 1): the fixed reference, else the longest.
+    float reference() const
+    {
+        const GlyphObject& g = glyphs();
+        return g.style.reference > 0.0f ? g.style.reference : (g.data ? g.data->max_magnitude : 0.0f);
     }
 
     size_t count() const
@@ -1056,9 +1071,12 @@ NB_MODULE(_core, m)
     nb::class_<GlyphsObject>(m, "GlyphsObject", "Arrows of a vector array of a mesh in a Figure.")
         .def("style", &GlyphsObject::style, "scale"_a = nb::none(), "length"_a = nb::none(),
              "thickness"_a = nb::none(), "color"_a = nb::none(), "cmap"_a = nb::none(), "range"_a = nb::none(),
+             "reference"_a = nb::none(),
              "Display: scale (1: the longest arrow spans about one glyph spacing), length ('magnitude' or "
              "'uniform'), thickness, a solid color (RGBA) or a color map by magnitude with an optional range.")
         .def_prop_ro("count", &GlyphsObject::count, "Number of arrows.")
+        .def_prop_ro("reference", &GlyphsObject::reference,
+                     "The magnitude drawn one glyph spacing long (at scale 1): fixed, or the longest arrow's.")
         .def_prop_ro("magnitude_range", &GlyphsObject::magnitude_range, "(min, max) of |v| over the arrows.")
         .def_prop_rw(
             "visible", [](const GlyphsObject& g) { return g.glyphs().visible; },
