@@ -29,6 +29,8 @@ std::string superscript(int n)
 // One color legend: its text and size, laid out before drawing.
 struct Legend
 {
+    // a box of marked sets instead (color swatch + label each), when not empty
+    std::vector<std::pair<std::array<float, 4>, std::string>> entries;
     const SceneObject* obj = nullptr;
     std::string name;      // the field
     std::string qualifier; // "(Real, Magnitude)", may be empty
@@ -130,6 +132,24 @@ std::vector<Legend> build_legends(const Scene& scene, const View& view, float ba
         l.size = ImVec2(content_w + 2.0f * m.margin, text_h + 0.6f * m.line + bar_h + nan_h + 2.0f * m.margin);
         legends.push_back(std::move(l));
     }
+    // labelled marked nodes / edges / cells shown in this view: one box with an entry each
+    Legend marks;
+    float marks_w = 0.0f;
+    for (const auto& set : scene.mark_sets())
+    {
+        if (set->label.empty() || !view.shows(set->id, set->visible))
+        {
+            continue;
+        }
+        const std::string label = ellipsized(set->label, 9.0f * ImGui::GetFontSize());
+        marks_w = std::max(marks_w, m.line + m.gap + ImGui::CalcTextSize(label.c_str()).x);
+        marks.entries.emplace_back(set->color, label);
+    }
+    if (!marks.entries.empty())
+    {
+        marks.size = ImVec2(marks_w + 2.0f * m.margin, float(marks.entries.size()) * m.line + 2.0f * m.margin);
+        legends.insert(legends.begin(), std::move(marks)); // at the bottom of the stack
+    }
     return legends;
 }
 
@@ -175,6 +195,20 @@ void draw_legend(ImDrawList* dl, const Legend& l, float bar_h, bool box, bool li
     const ImU32 bright = light ? IM_COL32(20, 20, 20, 255) : IM_COL32(235, 235, 235, 255);
     const ImU32 dim = light ? IM_COL32(80, 80, 80, 255) : IM_COL32(175, 175, 175, 255);
     const ImU32 ink = light ? IM_COL32(40, 40, 40, 255) : IM_COL32(220, 220, 220, 255);
+    if (!l.entries.empty())
+    {
+        float ey = min.y + m.margin;
+        for (const auto& [color, label] : l.entries)
+        {
+            const float s = m.line * 0.7f;
+            const ImVec2 sw(min.x + m.margin, ey + (m.line - s) * 0.5f);
+            dl->AddRectFilled(sw, ImVec2(sw.x + s, sw.y + s),
+                              ImGui::ColorConvertFloat4ToU32(ImVec4(color[0], color[1], color[2], 1.0f)), 2.0f);
+            dl->AddText(ImVec2(min.x + m.margin + m.line + m.gap, ey), bright, label.c_str());
+            ey += m.line;
+        }
+        return;
+    }
     float y = min.y + m.margin;
     const float x = min.x + m.margin;
     dl->AddText(ImVec2(x, y), bright, l.name.c_str());
@@ -304,7 +338,8 @@ void draw_color_legends(const Scene& scene, const View& view, ImVec2 min, ImVec2
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (const Legend& l : legends)
     {
-        if (l.pos.x >= min.x && l.pos.y >= min.y - 1.0f)
+        // a box a bit wider than the area (a narrow tile) is drawn anyway: better than none
+        if (l.pos.x + 0.5f * l.size.x >= min.x && l.pos.y >= min.y - 1.0f)
         {
             draw_legend(dl, l, bar_h, overlay, light_background && !overlay, m);
         }

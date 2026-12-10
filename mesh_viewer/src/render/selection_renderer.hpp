@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace mesh_tools::viewer
@@ -32,6 +33,10 @@ struct HighlightItem
     const GpuCells* cells = nullptr;         // instead of `mesh`
     int block = -1;                          // cells: one block, or -1 for all of `visible_blocks`
     std::span<const uint8_t> visible_blocks; // cells, block == -1
+
+    // A tint in this color (alpha: its strength) and no outline (marked cells); none: the
+    // selection's fill and outline.
+    std::optional<std::array<float, 4>> fill;
 };
 
 // Draws the selection in two layers:

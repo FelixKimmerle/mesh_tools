@@ -114,6 +114,13 @@ std::vector<ObjectId> Scene::dependents(ObjectId id) const
                     todo.push_back(f->id);
                 }
             }
+            for (const auto& m : m_marks)
+            {
+                if (m->object == x)
+                {
+                    todo.push_back(m->id); // marks go with their mesh
+                }
+            }
         }
     }
     return result;

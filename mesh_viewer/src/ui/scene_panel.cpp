@@ -276,6 +276,58 @@ void TreeDrawer::mesh_row(SceneObject& obj)
             ImGui::EndDisabled();
             ImGui::PopID();
         }
+        // marked nodes / edges / cells of this mesh (e.g. from Python)
+        for (const auto& set : m_scene.mark_sets())
+        {
+            if (set->object != obj.id)
+            {
+                continue;
+            }
+            MarkSet& marks = *set;
+            ImGui::PushID(int(marks.id));
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            const char* what = marks.kind == MarkSet::Kind::Nodes   ? "nodes"
+                               : marks.kind == MarkSet::Kind::Edges ? "edges"
+                               : marks.kind == MarkSet::Kind::Faces ? "faces"
+                                                                    : "cells";
+            const ImVec4 c(marks.color[0], marks.color[1], marks.color[2], 1.0f);
+            ImGui::ColorButton("##mark_color", c, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                               ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+            ImGui::SameLine();
+            const std::string name = marks.label.empty() ? std::format("marked {}", what) : marks.label;
+            const bool dim = !shown_in_active(marks.id, marks.visible);
+            if (dim)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            }
+            ImGui::TreeNodeEx("##marks", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
+                                             ImGuiTreeNodeFlags_SpanAvailWidth,
+                              "%s", name.c_str());
+            if (dim)
+            {
+                ImGui::PopStyleColor();
+            }
+            if (ImGui::IsItemClicked())
+            {
+                click_select(m_selection, SelectionItem::make_object(marks.id)); // F: focus on them
+            }
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            {
+                m_actions.focus_selection = true;
+            }
+            widgets::item_tooltip(std::format("{} marked {} of {} (double-click: focus)", marks.count(), what,
+                                              obj.name));
+            if (ImGui::BeginPopupContextItem("##marks_ctx"))
+            {
+                remove_item(marks.id);
+                ImGui::EndPopup();
+            }
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextDisabled("%s", widgets::format_count(marks.count()).c_str());
+            eyes(marks.id, marks.visible, "the marks");
+            ImGui::PopID();
+        }
         children_of(obj.id);
         ImGui::TreePop();
     }

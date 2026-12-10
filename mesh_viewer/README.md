@@ -114,6 +114,11 @@ sets on one length scale (a magnitude, or another GlyphsObject; *Reference |v|* 
 real and imaginary parts drawn together show the phase offset (parallel: in phase,
 perpendicular: 90 degrees).
 
+Marks: `fig.mark(mesh, nodes=... | edges=... | faces=... | cells=..., color=, label=, size=, view=)`
+draws node, edge, face or cell sets in their own colors with a legend entry each (a scene item:
+eye buttons per view, a row under its mesh in the Scene panel; click it and `F`, or
+`camera(focus=marks)`, frames it).
+
 Time series: images show one moment (`mesh.step = k`, or `fig.time = t` for all time series,
 matched by time; `fig.times`); the interactive window plays them (`fig.show(play=True, fps=...)`).
 

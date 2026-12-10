@@ -160,9 +160,10 @@ void SelectionRenderer::resize(uint32_t width, uint32_t height)
 void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
                                     std::span<const HighlightItem> items, float shrink) const
 {
-    if (items.empty() || !m_mask_framebuffer)
+    const bool outline = std::any_of(items.begin(), items.end(), [](const HighlightItem& i) { return !i.fill; });
+    if (!outline || !m_mask_framebuffer)
     {
-        return;
+        return; // only marked cells: no outline
     }
 
     VkClearValue clear{};
@@ -181,7 +182,10 @@ void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& v
 
     for (const auto& item : items)
     {
-        draw(cb, m_mask_pipeline, m_cell_mask_pipeline, item, make_push(view_proj * item.model, shrink));
+        if (!item.fill)
+        {
+            draw(cb, m_mask_pipeline, m_cell_mask_pipeline, item, make_push(view_proj * item.model, shrink));
+        }
     }
     vkCmdEndRenderPass(cb);
 }
@@ -195,12 +199,17 @@ void SelectionRenderer::record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f
         return;
     }
 
-    // 1. Translucent fill of the visible part.
+    // 1. Translucent fill of the visible part (marked cells: their own color and strength).
     for (const auto& item : items)
     {
         DrawPushConstants pc = make_push(view_proj * item.model, shrink);
-        pc.color = {style.color[0], style.color[1], style.color[2], style.fill_alpha};
+        pc.color = item.fill ? *item.fill
+                             : std::array<float, 4>{style.color[0], style.color[1], style.color[2], style.fill_alpha};
         draw(cb, m_fill_pipeline, m_cell_fill_pipeline, item, pc);
+    }
+    if (std::none_of(items.begin(), items.end(), [](const HighlightItem& i) { return !i.fill; }))
+    {
+        return; // no selection: no outline
     }
 
     // 2. Screen-space outline from the mask (full-screen triangle).

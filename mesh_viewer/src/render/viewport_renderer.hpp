@@ -46,6 +46,17 @@ struct DrawItem
     float range_max = 1.0f;
 };
 
+// Marked nodes or edges (MarkSet): wire vertices drawn in one color, on top of the mesh's own.
+struct MarkItem
+{
+    const Buffer* vertices = nullptr; // WireVertex
+    uint32_t count = 0;               // vertices (edges: 2 per edge)
+    bool edges = false;               // line list, else points
+    std::array<float, 4> color = {1.0f, 0.2f, 0.2f, 1.0f};
+    float size = 0.0f; // nodes: diameter, edges: width (px); 0: a default
+    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+};
+
 // Renders the 3D scene into an offscreen RenderTarget that the UI shows as an image.
 //
 // Draw order: opaque surfaces, edges, nodes, glyphs, transparent surfaces,
@@ -70,7 +81,7 @@ class ViewportRenderer
     // `highlight`: selected triangles (see Scene::highlight_items), may be empty.
     void record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
                 std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
-                const RenderSettings& settings) const;
+                const RenderSettings& settings, std::span<const MarkItem> marks = {}) const;
 
     ImTextureID texture_id() const
     {

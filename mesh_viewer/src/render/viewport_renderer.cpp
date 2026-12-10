@@ -110,7 +110,7 @@ void ViewportRenderer::resize(uint32_t width, uint32_t height)
 
 void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
                               std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
-                              const RenderSettings& settings) const
+                              const RenderSettings& settings, std::span<const MarkItem> marks) const
 {
     if (!m_target.valid())
     {
@@ -270,6 +270,42 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         }
     };
 
+    // Marked edges / nodes: their own color and size, at the true geometry (no shrink), pulled
+    // towards the camera so they win against the mesh's own edges and nodes there.
+    auto draw_marks = [&] {
+        bound = nullptr;
+        for (const MarkItem& m : marks)
+        {
+            DrawPushConstants mp = pc;
+            const Eigen::Matrix4f mvp = view_proj * m.model;
+            std::copy_n(mvp.data(), 16, mp.mvp.begin());
+            mp.color = m.color;
+            mp.params[0] = 1.0f; // no shrink (centers are the positions anyway)
+            const Pipeline& p = m.edges ? m_edge_pipeline : m_node_pipeline;
+            bind(p);
+            if (m.edges)
+            {
+                mp.params[1] = 0.0f; // no fading
+                mp.depth[1] = node_pull_to_camera;
+                mp.depth[2] = 0.5f * static_cast<float>(m_target.extent().width);
+                mp.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
+                vkCmdSetLineWidth(cb, std::clamp(m.size > 0.0f ? m.size : 3.0f, 1.0f, max_line_width()));
+            }
+            else
+            {
+                mp.params[1] = m.size > 0.0f ? m.size : 10.0f; // fixed pixel diameter
+                mp.depth[1] = node_pull_to_camera;
+                mp.depth[2] = 0.0f;
+                mp.depth[3] = 0.0f;
+            }
+            p.push_constants(cb, mp);
+            const VkBuffer vb = m.vertices->handle();
+            const VkDeviceSize offset = 0;
+            vkCmdBindVertexBuffers(cb, 0, 1, &vb, &offset);
+            vkCmdDraw(cb, m.count, 1, 0, 0);
+        }
+    };
+
     // Opaque surfaces first (they fill the depth buffer edges / nodes are tested against).
     // Transparent surfaces last, over the opaque edges / nodes: every surface layer in
     // front of an edge dims it, which keeps the depth order readable.
@@ -287,6 +323,11 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     {
         draw_nodes();
         m_timer.mark(cb, "nodes");
+    }
+    if (!marks.empty())
+    {
+        draw_marks();
+        m_timer.mark(cb, "marks");
     }
     if (!glyphs.empty())
     {

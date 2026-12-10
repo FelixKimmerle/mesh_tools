@@ -399,12 +399,13 @@ void Application::frame()
             std::vector<DrawItem> items;
             std::vector<GlyphDrawItem> glyphs;
             std::vector<HighlightItem> highlight;
+            std::vector<MarkItem> marks;
         };
         std::vector<Lists> lists;
         for (const ViewSlot& slot : m_views)
         {
             lists.push_back({m_scene->draw_items(*slot.view), m_scene->glyph_draw_items(*slot.view),
-                             m_scene->highlight_items(m_selection, *slot.view)});
+                             m_scene->highlight_items(m_selection, *slot.view), m_scene->mark_items(*slot.view)});
         }
         end_phase(Benchmark::DrawLists);
         double record_ms = 0.0;
@@ -414,7 +415,7 @@ void Application::frame()
             {
                 const ViewSlot& slot = m_views[i];
                 slot.renderer->record(cb, slot.view->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
-                                      slot.view->settings);
+                                      slot.view->settings, lists[i].marks);
             }
             record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
         });

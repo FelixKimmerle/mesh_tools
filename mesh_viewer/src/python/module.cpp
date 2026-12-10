@@ -439,6 +439,36 @@ class GlyphsObject
     ObjectId m_filter;
 };
 
+// Marked nodes, edges or cells of a mesh in a Figure (a MarkSet).
+class MarksObject
+{
+  public:
+    MarksObject(std::shared_ptr<Scene> scene, ObjectId id) : m_scene(std::move(scene)), m_id(id)
+    {
+    }
+    MarkSet& set() const
+    {
+        MarkSet* m = m_scene->find_marks(m_id);
+        if (!m)
+        {
+            throw std::runtime_error("the marks were removed from their figure");
+        }
+        return *m;
+    }
+    ObjectId id() const
+    {
+        return m_id;
+    }
+    const Scene* scene() const
+    {
+        return m_scene.get();
+    }
+
+  private:
+    std::shared_ptr<Scene> m_scene;
+    ObjectId m_id;
+};
+
 // How the camera is set up: applied at render time, when the scene (and its bounds) is final.
 struct CameraSpec
 {
@@ -474,6 +504,12 @@ std::vector<SelectionItem> items_of(const nb::object& what, const Scene* scene)
             const GlyphsObject& g = nb::cast<const GlyphsObject&>(h);
             owner = g.scene();
             items.push_back(SelectionItem::make_object(g.id()));
+        }
+        else if (nb::isinstance<MarksObject>(h))
+        {
+            const MarksObject& mk = nb::cast<const MarksObject&>(h);
+            owner = mk.scene();
+            items.push_back(SelectionItem::make_object(mk.id()));
         }
         else if (nb::isinstance<Cells>(h))
         {
@@ -632,6 +668,10 @@ class ViewRef
                 {
                     g->visible = true;
                 }
+                else if (MarkSet* mk = m_scene->find_marks(item.object))
+                {
+                    mk->visible = true;
+                }
             }
             else
             {
@@ -645,6 +685,11 @@ class ViewRef
         {
             const GlyphsObject& g = nb::cast<const GlyphsObject&>(what);
             return m_view->view->shows(g.id(), g.glyphs().visible);
+        }
+        if (nb::isinstance<MarksObject>(what))
+        {
+            const MarksObject& mk = nb::cast<const MarksObject&>(what);
+            return m_view->view->shows(mk.id(), mk.set().visible);
         }
         const MeshObject& obj = nb::cast<const MeshObject&>(what);
         return m_view->view->shows(obj.id(), obj.obj().visible);
@@ -841,6 +886,59 @@ class Figure
         }
         nb::gil_scoped_release release;
         m_scene->set_timeline_step(timeline.step_at(t));
+    }
+
+    // Marks nodes, edges (node pairs) or cells (of `block`) of `mesh`; `views`: the views that show
+    // them (None: those that show the mesh).
+    MarksObject mark(const MeshObject& mesh, const std::string& kind, const std::vector<uint64_t>& ids,
+                     const std::vector<std::array<uint64_t, 2>>& edges,
+                     const std::vector<std::vector<uint64_t>>& faces, uint32_t block,
+                     const std::array<float, 4>& color, const std::string& label, float size,
+                     const std::optional<std::vector<int>>& views)
+    {
+        if (mesh.scene() != m_scene.get())
+        {
+            throw std::invalid_argument("the mesh does not belong to this figure");
+        }
+        MarkSet set;
+        set.color = color;
+        set.label = label;
+        set.size = size;
+        if (kind == "nodes")
+        {
+            set.kind = MarkSet::Kind::Nodes;
+            set.nodes = ids;
+        }
+        else if (kind == "edges")
+        {
+            set.kind = MarkSet::Kind::Edges;
+            set.edges = edges;
+        }
+        else if (kind == "faces")
+        {
+            set.kind = MarkSet::Kind::Faces;
+            set.faces = faces;
+        }
+        else
+        {
+            set.kind = MarkSet::Kind::Cells;
+            for (uint64_t c : ids)
+            {
+                set.cells.push_back({block, c});
+            }
+        }
+        const ObjectId id = m_scene->add_marks(mesh.id(), std::move(set)).id;
+        for (size_t v = 0; v < m_views.size(); ++v)
+        {
+            View& view = *m_views[v]->view;
+            const bool wanted = views ? std::find(views->begin(), views->end(), int(v)) != views->end()
+                                      : !view.hidden.contains(mesh.id());
+            if (!wanted)
+            {
+                view.hidden.insert(id);
+            }
+        }
+        return MarksObject(m_scene, id);
     }
 
     ViewRef view(int i)
@@ -1081,6 +1179,21 @@ NB_MODULE(_core, m)
             "visible", [](const GlyphsObject& g) { return g.glyphs().visible; },
             [](GlyphsObject& g, bool v) { g.glyphs().visible = v; });
 
+    nb::class_<MarksObject>(m, "MarksObject", "Marked nodes, edges or cells of a mesh in a Figure.")
+        .def_prop_ro("count", [](const MarksObject& mk) { return mk.set().count(); })
+        .def_prop_rw(
+            "label", [](const MarksObject& mk) { return mk.set().label; },
+            [](MarksObject& mk, const std::string& l) { mk.set().label = l; })
+        .def_prop_rw(
+            "color", [](const MarksObject& mk) { return mk.set().color; },
+            [](MarksObject& mk, const std::array<float, 4>& c) { mk.set().color = c; })
+        .def_prop_rw(
+            "size", [](const MarksObject& mk) { return mk.set().size; },
+            [](MarksObject& mk, float s) { mk.set().size = std::max(s, 0.0f); })
+        .def_prop_rw(
+            "visible", [](const MarksObject& mk) { return mk.set().visible; },
+            [](MarksObject& mk, bool v) { mk.set().visible = v; });
+
     nb::class_<ViewRef>(m, "_View", "One view of a Figure: camera, display settings, which meshes it shows.")
         .def("camera", &ViewRef::camera, "view"_a = nb::none(), "direction"_a = nb::none(), "up"_a = nb::none(),
              "focus"_a = nb::none(), "zoom"_a = nb::none())
@@ -1173,6 +1286,8 @@ NB_MODULE(_core, m)
         .def_rw("title", &Figure::title)
         .def("add", &Figure::add, "data"_a, "name"_a = nb::none(), "views"_a = nb::none())
         .def("view", &Figure::view, "index"_a)
+        .def("mark", &Figure::mark, "mesh"_a, "kind"_a, "ids"_a, "edges"_a, "faces"_a, "block"_a, "color"_a, "label"_a,
+             "size"_a, "views"_a = nb::none())
         .def("add_glyphs", &Figure::add_glyphs, "mesh"_a, "field"_a = nb::none(), "phase"_a = 0.0,
              "thinning"_a = "even",
              "max_glyphs"_a = 20000, "stride"_a = 10, "surface_only"_a = true, "views"_a = nb::none())

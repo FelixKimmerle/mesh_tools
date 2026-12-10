@@ -1,6 +1,7 @@
 #pragma once
 
 #include "glyph_object.hpp"
+#include "mark_set.hpp"
 #include "job_progress.hpp"
 #include "labels/id_labels.hpp"
 #include "pipeline/filter.hpp"
@@ -98,6 +99,17 @@ class Scene
     const SceneObject* find(ObjectId id) const;
     GlyphObject* find_glyphs(ObjectId id);
     const GlyphObject* find_glyphs(ObjectId id) const;
+    // Marks nodes, edges (node pairs) or cells of mesh `object` (see MarkSet; only the ids of
+    // `set.kind` are used). Throws std::out_of_range for ids the mesh does not have.
+    MarkSet& add_marks(ObjectId object, MarkSet set);
+    MarkSet* find_marks(ObjectId id);
+    const MarkSet* find_marks(ObjectId id) const;
+    const std::vector<std::unique_ptr<MarkSet>>& mark_sets() const
+    {
+        return m_marks;
+    }
+    // Marked nodes / edges shown in `view` (marked cells come with highlight_items()).
+    std::vector<MarkItem> mark_items(const View& view) const;
     FilterNode* find_filter(ObjectId id);
     const FilterNode* find_filter(ObjectId id) const;
     bool contains(ObjectId id) const;
@@ -179,6 +191,7 @@ class Scene
     const VulkanContext& m_ctx;
     std::vector<std::unique_ptr<SceneObject>> m_objects;
     std::vector<std::unique_ptr<GlyphObject>> m_glyphs;
+    std::vector<std::unique_ptr<MarkSet>> m_marks;
     std::vector<std::unique_ptr<FilterNode>> m_filters;
     std::vector<ImportJob> m_imports;
     ObjectId m_next_id = 1;

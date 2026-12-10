@@ -304,3 +304,35 @@ def test_glyph_reference_scale():
     assert not np.array_equal(shared, fig.render())
     with pytest.raises(ValueError):
         im.style(reference=-1.0)
+
+
+def test_marks():
+    import mesh_proc
+    heart = mesh_io.read(os.path.join(RES, "heart_coarse.vtu"))
+    t = mesh_proc.topology(heart)
+    fig = mv.Figure(size=(320, 240), shape=(1, 2), background=(1, 1, 1))
+    h = fig.add(heart)
+    plain = fig.render()
+    n = fig.mark(h, nodes=[0, 10, 20], label="nodes", size=12)
+    e = fig.mark(h, edges=t.edge_nodes()[:50], label="edges")
+    boundary = np.flatnonzero(np.diff(t.face_volumes()[0]) == 1)[:200]
+    f = fig.mark(h, faces=t.face_nodes()[boundary], label="faces", color=(0, 0.7, 0))
+    c = fig.mark(h, cells=[0, 1, 2], view=1)
+    assert (n.count, e.count, f.count, c.count) == (3, 50, 200, 3)
+    assert isinstance(f, mv.MarksObject) and f.label == "faces" and f.color[3] == pytest.approx(0.8)
+    assert fig[0].shows(n) and not fig[0].shows(c) and fig[1].shows(c)
+    marked = fig.render()
+    assert not np.array_equal(plain, marked)
+    for m in (n, e, f, c):
+        m.visible = False
+    assert np.array_equal(fig.render(), plain)          # nothing else changed
+    # focus on marks: framing the marked nodes moves the camera close
+    far = fig.camera()["distance"]
+    fig.camera(focus=n)
+    assert fig.camera()["distance"] < far
+    with pytest.raises(ValueError):
+        fig.mark(h, nodes=[1], cells=[1])
+    with pytest.raises(IndexError):
+        fig.mark(h, nodes=[10**9])
+    with pytest.raises(ValueError):
+        fig.mark(h, faces=[[0, 1]])

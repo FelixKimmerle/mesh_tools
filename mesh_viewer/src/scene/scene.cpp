@@ -792,6 +792,7 @@ void Scene::remove(ObjectId id)
     }
     std::erase_if(m_objects, [&](const auto& obj) { return is_doomed(obj->id); });
     std::erase_if(m_glyphs, [&](const auto& g) { return is_doomed(g->id); });
+    std::erase_if(m_marks, [&](const auto& m) { return is_doomed(m->id); });
     std::erase_if(m_filters, [&](const auto& f) { return is_doomed(f->id); });
     // A removed output leaves an empty slot in its (surviving) filter, so dependents() does not
     // count it again when the filter is removed later. A rerun of the filter recreates it.
@@ -816,6 +817,7 @@ void Scene::clear()
     }
     m_filters.clear();
     m_glyphs.clear();
+    m_marks.clear();
     m_objects.clear();
 }
 
@@ -955,6 +957,149 @@ void update_selection_geometry(const VulkanContext& ctx, const SceneObject& obj,
 
 } // namespace
 
+MarkSet& Scene::add_marks(ObjectId object, MarkSet set)
+{
+    SceneObject* obj = find(object);
+    if (!obj)
+    {
+        throw std::invalid_argument("marks: no such mesh");
+    }
+    const proc::Mesh64& mesh = *obj->mesh;
+    const size_t num_points = mesh.points.size() / 3;
+    auto check_node = [&](uint64_t n) {
+        if (n >= num_points)
+        {
+            throw std::out_of_range("node " + std::to_string(n) + " of " + obj->name + " does not exist (" +
+                                    std::to_string(num_points) + " nodes)");
+        }
+    };
+    auto local = [&](uint64_t n) {
+        const Eigen::Vector3d p = proc::point(mesh, int64_t(n)) - obj->origin;
+        return std::array<float, 3>{float(p.x()), float(p.y()), float(p.z())};
+    };
+    set.id = m_next_id++;
+    set.object = object;
+    std::vector<WireVertex> vertices;
+    if (set.kind == MarkSet::Kind::Nodes)
+    {
+        for (uint64_t n : set.nodes)
+        {
+            check_node(n);
+            const auto p = local(n);
+            vertices.push_back({p, p, p}); // center = position: not shrunk
+        }
+    }
+    else if (set.kind == MarkSet::Kind::Edges)
+    {
+        for (const auto& [a, b] : set.edges)
+        {
+            check_node(a);
+            check_node(b);
+            const auto pa = local(a), pb = local(b);
+            vertices.push_back({pa, pa, pb});
+            vertices.push_back({pb, pb, pa});
+        }
+    }
+    else if (set.kind == MarkSet::Kind::Faces)
+    {
+        // a triangle mesh on the mesh's points: each face fanned out from its first corner
+        proc::Mesh64 faces;
+        faces.points = mesh.points;
+        std::vector<int64_t> connectivity;
+        for (const auto& loop : set.faces)
+        {
+            if (loop.size() < 3)
+            {
+                throw std::invalid_argument("a face needs at least 3 nodes");
+            }
+            for (uint64_t n : loop)
+            {
+                check_node(n);
+            }
+            for (size_t k = 1; k + 1 < loop.size(); ++k)
+            {
+                connectivity.insert(connectivity.end(), {int64_t(loop[0]), int64_t(loop[k]), int64_t(loop[k + 1])});
+            }
+        }
+        if (!connectivity.empty())
+        {
+            proc::Mesh64::CellBlock block;
+            block.element_type = elements::Triangle;
+            block.connectivity = std::move(connectivity);
+            faces.cell_blocks.push_back(std::move(block));
+            auto cpu = std::make_shared<const MeshGeometry>(
+                build_mesh_geometry(faces, proc::TopologyMode::Boundary, obj->origin));
+            set.geometry.gpu = std::make_unique<GpuMesh>(m_ctx, *cpu);
+            set.geometry.cpu = std::move(cpu);
+        }
+    }
+    else
+    {
+        for (const proc::CellRef& c : set.cells)
+        {
+            if (c.block >= mesh.cell_blocks.size() || c.cell >= proc::num_cells(mesh.cell_blocks[c.block]))
+            {
+                throw std::out_of_range("cell " + std::to_string(c.cell) + " of block " + std::to_string(c.block) +
+                                        " of " + obj->name + " does not exist");
+            }
+        }
+        if (!set.cells.empty())
+        {
+            auto cpu = std::make_shared<const MeshGeometry>(build_mesh_geometry(
+                proc::extract_cells(mesh, set.cells), proc::TopologyMode::Boundary, obj->origin));
+            set.geometry.gpu = std::make_unique<GpuMesh>(m_ctx, *cpu);
+            set.geometry.cpu = std::move(cpu);
+        }
+    }
+    if (!vertices.empty())
+    {
+        set.vertices = Buffer::create_device_local(m_ctx, std::span<const WireVertex>(vertices),
+                                                   VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        set.vertex_count = uint32_t(vertices.size());
+    }
+    m_marks.push_back(std::make_unique<MarkSet>(std::move(set)));
+    return *m_marks.back();
+}
+
+MarkSet* Scene::find_marks(ObjectId id)
+{
+    for (auto& m : m_marks)
+    {
+        if (m->id == id)
+        {
+            return m.get();
+        }
+    }
+    return nullptr;
+}
+
+const MarkSet* Scene::find_marks(ObjectId id) const
+{
+    return const_cast<Scene*>(this)->find_marks(id);
+}
+
+std::vector<MarkItem> Scene::mark_items(const View& view) const
+{
+    std::vector<MarkItem> items;
+    for (const auto& m : m_marks)
+    {
+        const SceneObject* obj = find(m->object);
+        if (!obj || !view.shows(m->id, m->visible) || m->vertex_count == 0)
+        {
+            continue;
+        }
+        MarkItem item;
+        item.vertices = &m->vertices;
+        item.count = m->vertex_count;
+        item.edges = m->kind == MarkSet::Kind::Edges;
+        item.color = m->color;
+        item.size = m->size;
+        item.model = obj->model;
+        items.push_back(item);
+    }
+    return items;
+}
+
 std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, const View& view)
 {
     const RenderSettings& settings = view.settings;
@@ -1050,6 +1195,21 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
             add_range(obj.selected_cells.geometry, 0, obj.selected_cells.geometry.gpu->triangle_count() * 3);
         }
     }
+    // Marked cells: tinted in their set's color (no outline: that is the selection's).
+    for (const auto& m : m_marks)
+    {
+        const SceneObject* obj = find(m->object);
+        if (!obj || !m->geometry || !view.shows(m->id, m->visible))
+        {
+            continue;
+        }
+        HighlightItem h;
+        h.mesh = m->geometry.gpu.get();
+        h.model = obj->model;
+        h.index_count = m->geometry.gpu->triangle_count() * 3;
+        h.fill = m->color;
+        items.push_back(h);
+    }
     return items;
 }
 
@@ -1071,6 +1231,43 @@ std::optional<std::pair<Eigen::Vector3f, float>> Scene::selection_bounds(const S
     };
     for (const SelectionItem& item : selection.items)
     {
+        if (const MarkSet* marks = find_marks(item.object))
+        {
+            // marked nodes / edges / faces / cells: the box of their nodes
+            const SceneObject* owner = find(marks->object);
+            if (!owner || !owner->mesh)
+            {
+                continue;
+            }
+            proc::Aabb box;
+            auto node = [&](uint64_t n) {
+                if (n < owner->mesh->points.size() / 3)
+                {
+                    box.extend(proc::point(*owner->mesh, int64_t(n)));
+                }
+            };
+            std::ranges::for_each(marks->nodes, node);
+            for (const auto& [a, b] : marks->edges)
+            {
+                node(a);
+                node(b);
+            }
+            for (const auto& loop : marks->faces)
+            {
+                std::ranges::for_each(loop, node);
+            }
+            if (!marks->cells.empty())
+            {
+                const proc::Aabb cells = proc::compute_bounds(*owner->mesh, marks->cells);
+                if (cells.valid())
+                {
+                    box.extend(cells.min);
+                    box.extend(cells.max);
+                }
+            }
+            add_box(*owner, box);
+            continue;
+        }
         const SceneObject* obj = find(item.object);
         if (!obj || !obj->mesh)
         {

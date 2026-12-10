@@ -145,13 +145,14 @@ RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, 
         std::vector<DrawItem> items;
         std::vector<GlyphDrawItem> glyphs;
         std::vector<HighlightItem> highlight;
+        std::vector<MarkItem> marks;
     };
     std::vector<Lists> lists;
     std::vector<FrameUnderlay> underlays;
     for (size_t i = 0; i < views.size(); ++i)
     {
         lists.push_back({scene.draw_items(*views[i]), scene.glyph_draw_items(*views[i]),
-                         scene.highlight_items(selection, *views[i])});
+                         scene.highlight_items(selection, *views[i]), scene.mark_items(*views[i])});
         if (m_renderers[i]->ready())
         {
             const Eigen::Vector2f s = m_renderers[i]->size();
@@ -166,7 +167,7 @@ RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, 
             for (size_t i = 0; i < views.size(); ++i)
             {
                 m_renderers[i]->record(cb, views[i]->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
-                                       views[i]->settings);
+                                       views[i]->settings, lists[i].marks);
             }
         },
         bg, underlays);

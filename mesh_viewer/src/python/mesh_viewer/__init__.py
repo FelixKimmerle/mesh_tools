@@ -25,9 +25,9 @@ from . import _core
 
 _core._set_data_dir(_os.path.dirname(_os.path.abspath(__file__)))
 
-from ._core import Cells, GlyphsObject, MeshObject, color_maps, set_log_level  # noqa: E402
+from ._core import Cells, GlyphsObject, MarksObject, MeshObject, color_maps, set_log_level  # noqa: E402
 
-__all__ = ["Figure", "View", "MeshObject", "GlyphsObject", "Cells", "color_maps", "set_log_level", "set_backend",
+__all__ = ["Figure", "View", "MeshObject", "GlyphsObject", "MarksObject", "Cells", "color_maps", "set_log_level", "set_backend",
            "get_backend"]
 
 # How figures are shown: a deliberate choice, never guessed from the environment.
@@ -125,6 +125,7 @@ class Figure:
     def __init__(self, size=(800, 500), shape=(1, 1), **settings):
         rows, columns = (1, int(shape)) if isinstance(shape, int) else (int(shape[0]), int(shape[1]))
         object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1]), rows, columns))
+        object.__setattr__(self, "_next_color", 0)
         self.edge_color = (0.0, 0.0, 0.0, 0.3)
         for key, value in settings.items():
             if key not in _view_settings and key not in ("title", "link_cameras"):
@@ -252,6 +253,51 @@ class Figure:
                 None if reference is None else float(reference))
         return g
 
+    def mark(self, mesh, *, nodes=None, edges=None, faces=None, cells=None, block=0, color=None, label=None,
+             size=None, view=None):
+        """Marks nodes, edges, faces or cells of ``mesh`` in one color, with a legend entry ``label``.
+
+        Exactly one of: nodes (node ids), edges (pairs of node ids, e.g. an (n, 2) array), faces
+        (node ids per face in mesh_io node order, like ``mesh_proc.topology(mesh).face_nodes()``
+        rows: -1 entries are ignored, quads in mesh_io's order; more corners: cyclic), cells (cell
+        ids of cell block ``block``).
+        ``camera(focus=marks)`` frames them. color: RGB(A) (default: the next of a palette;
+        faces / cells: alpha is the tint strength, default 0.8); size: node diameter / edge
+        width in pixels;
+        view: the views that show them (default: those showing the mesh). Drawn at the true
+        geometry, depth tested: on the surface, inside with ``explode`` / ``opacity``.
+        Returns the MarksObject (label, color, size, visible, count).
+        """
+        given = [k for k, v in (("nodes", nodes), ("edges", edges), ("faces", faces), ("cells", cells))
+                 if v is not None]
+        if len(given) != 1:
+            raise ValueError("mark: exactly one of nodes=, edges=, faces=, cells=")
+        kind = given[0]
+        if color is None:
+            color = _palette[self._next_color % len(_palette)]
+            object.__setattr__(self, "_next_color", self._next_color + 1)
+        rgba = _rgba(color)
+        if kind in ("cells", "faces") and len(color) == 3:
+            rgba[3] = 0.8
+        ids, pairs, loops = [], [], []
+        if kind == "edges":
+            import numpy as _np
+            pairs = _np.asarray(edges, dtype=_np.int64).reshape(-1, 2).tolist()
+        elif kind == "faces":
+            for face in faces:
+                loop = [int(n) for n in face if int(n) >= 0]
+                if len(loop) == 4:
+                    loop = [loop[0], loop[1], loop[3], loop[2]]  # mesh_io quad order -> cyclic
+                loops.append(loop)
+        else:
+            ids = [int(i) for i in (nodes if kind == "nodes" else cells)]
+        views = None
+        if view is not None:
+            items = view if isinstance(view, list) else [view]
+            views = [self._view_index(v) for v in items]
+        return self._fig.mark(mesh, kind, ids, pairs, loops, int(block), rgba, label or "",
+                              0.0 if size is None else float(size), views)
+
     def _view_index(self, v):
         if isinstance(v, tuple):
             rows, columns = self._fig.shape
@@ -345,6 +391,11 @@ class Figure:
 
     def __repr__(self):
         return f"<mesh_viewer.Figure {self._fig.width}x{self._fig.height}>"
+
+
+# Distinct colors for marks (matplotlib's tab10, without gray).
+_palette = [(0.84, 0.15, 0.16), (0.12, 0.47, 0.71), (0.17, 0.63, 0.17), (1.0, 0.5, 0.05), (0.58, 0.4, 0.74),
+            (0.55, 0.34, 0.29), (0.89, 0.47, 0.76), (0.74, 0.74, 0.13), (0.09, 0.75, 0.81)]
 
 
 def _rgba(value):
