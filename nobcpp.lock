@@ -8,4 +8,5 @@ implot	https://github.com/epezent/implot	master	851cdbdd60d1dfb64c23e987969694de
 nanobind	https://github.com/wjakob/nanobind	v2.5.0	4ccbe6e005fc017652312305f280742da49d3dd5
 netcdf-c	https://github.com/Unidata/netcdf-c	v4.9.3	3a6b1debf1557f07b606ce3653e44f0d711203be
 seacas	https://github.com/sandialabs/seacas	v2026-08-11	789b71d5629eb51833bed321b867044f252e6acb
+volk	https://github.com/zeux/volk	vulkan-sdk-1.4.363.0	54fc0d7a72887cbfc5b030d26897b2b40ac53fb8
 zlib	https://github.com/madler/zlib	v1.3.1	51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
