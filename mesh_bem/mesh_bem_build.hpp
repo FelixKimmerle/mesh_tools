@@ -222,7 +222,7 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
     else if (openmp)
     {
         // the object files name the runtime (libomp.lib -> libomp140.x86_64.dll) for the linker
-        out.core->public_flags.compile_flags.push_back(clang_cl ? "-fopenmp" : "/openmp:llvm");
+        out.core->public_flags.compile_flags.push_back(clang_cl ? "/openmp" : "/openmp:llvm");
     }
     // the hot loops are templates: unrolling pays off there
     if (gcc_like && b.profile_active("release"))

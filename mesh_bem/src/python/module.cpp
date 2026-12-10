@@ -14,6 +14,7 @@
 //   r = mesh_bem.solve_eddy3d(mesh, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
 //                          uniform_H=(0, 0, 1))
 #include "docs.hpp"
+#include <algorithm>
 #include <mesh_bem/app/commands.hpp>
 #include <mesh_bem/assembly/evaluator.hpp>
 #include <mesh_bem/core/profile.hpp>
