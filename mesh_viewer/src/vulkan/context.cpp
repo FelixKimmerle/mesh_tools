@@ -3,6 +3,7 @@
 #include "app/viewer_log.hpp"
 #include "vk_check.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -70,6 +71,10 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
 
 VulkanContext::VulkanContext(std::span<const char* const> instance_extensions)
 {
+    // a window: the windowing system asks for VK_KHR_surface (+ its platform surface)
+    m_swapchain_support = std::any_of(instance_extensions.begin(), instance_extensions.end(), [](const char* e) {
+        return std::string_view(e) == VK_KHR_SURFACE_EXTENSION_NAME;
+    });
     create_instance(instance_extensions);
     select_physical_device();
     create_device();
@@ -223,10 +228,10 @@ void VulkanContext::create_device()
     std::vector<VkExtensionProperties> available(count);
     vkEnumerateDeviceExtensionProperties(m_physical_device, nullptr, &count, available.data());
 
-    // Presentation (a window) needs the swapchain; offscreen rendering does not (e.g. a GPU
-    // without a display, or a headless driver).
+    // Presentation (a window) needs the swapchain; offscreen rendering does not (no surface
+    // extensions asked for, a GPU without a display, a headless driver).
     std::vector<const char*> extensions;
-    m_swapchain_support = has_extension(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    m_swapchain_support = m_swapchain_support && has_extension(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     if (m_swapchain_support)
     {
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);

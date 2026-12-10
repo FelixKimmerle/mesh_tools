@@ -63,6 +63,12 @@ class RenderTarget
     {
         return m_height == 0 ? 1.0f : float(m_width) / float(m_height);
     }
+    // The displayed (single-sample) image, SHADER_READ_ONLY_OPTIMAL after end(); it can be the
+    // source of a transfer (ImageFrame).
+    VkImage displayed_image() const
+    {
+        return m_resolve.valid() ? m_resolve.handle() : m_color.handle();
+    }
     // Texture handle for ImGui::Image().
     ImTextureID texture_id() const
     {

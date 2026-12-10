@@ -129,7 +129,10 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         m_timer.mark(cb, "selection mask");
     }
 
-    m_target.begin(cb, settings.background);
+    // Premultiplied alpha: a transparent background (images for papers) stays correct where
+    // edges and outlines blend over it. Opaque backgrounds are unchanged.
+    const auto& bg = settings.background;
+    m_target.begin(cb, {bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]});
     m_timer.mark(cb, "clear");
     const Eigen::Vector3f light_world = -camera.forward(); // headlight
 

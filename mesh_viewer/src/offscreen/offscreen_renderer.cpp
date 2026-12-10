@@ -73,7 +73,8 @@ RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& s
 
     // Layout (text measuring needs the frame): title band, legend strip, the 3D view.
     const auto& bg = settings.background;
-    const bool light = 0.2126f * bg[0] + 0.7152f * bg[1] + 0.0722f * bg[2] > 0.5f;
+    // dark text on light or (mostly) transparent backgrounds: papers are white
+    const bool light = 0.2126f * bg[0] + 0.7152f * bg[1] + 0.0722f * bg[2] > 0.5f || bg[3] < 0.5f;
     const float line = ImGui::GetTextLineHeight();
     const float title_h = title.empty() ? 0.0f : std::floor(line * 2.0f);
     const float strip = settings.legend == LegendPlacement::Side
@@ -83,11 +84,7 @@ RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& s
     const ImVec2 view_max(size.x - strip, size.y);
     m_renderer.resize(uint32_t(view_max.x - view_min.x), uint32_t(view_max.y - view_min.y));
 
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (m_renderer.ready())
-    {
-        dl->AddImage(m_renderer.texture_id(), view_min, view_max);
-    }
+    ImDrawList* dl = ImGui::GetWindowDrawList(); // the 3D view itself is copied in (ImageFrame::Underlay)
     if (!title.empty())
     {
         const ImVec2 t = ImGui::CalcTextSize(title.c_str());
@@ -108,10 +105,16 @@ RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& s
     const std::vector<DrawItem> items = scene.draw_items(settings);
     const std::vector<GlyphDrawItem> glyphs = scene.glyph_draw_items();
     const std::vector<HighlightItem> highlight = scene.highlight_items(selection, settings);
+    FrameUnderlay view_image;
+    if (m_renderer.ready())
+    {
+        const Eigen::Vector2f s = m_renderer.size();
+        view_image = {m_renderer.image(), {uint32_t(s.x()), uint32_t(s.y())}, {int32_t(view_min.x), int32_t(view_min.y)}};
+    }
     return m_frame.render(
         width, height, draw_data,
         [&](VkCommandBuffer cb) { m_renderer.record(cb, camera, items, glyphs, highlight, settings); },
-        settings.background);
+        settings.background, view_image);
 }
 
 } // namespace mesh_tools::viewer

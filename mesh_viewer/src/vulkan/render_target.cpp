@@ -114,8 +114,10 @@ bool RenderTarget::resize(uint32_t width, uint32_t height)
     m_height = height;
 
     const bool msaa = m_samples != VK_SAMPLE_COUNT_1_BIT;
-    const VkImageUsageFlags color_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                          (msaa ? VkImageUsageFlags(0) : VkImageUsageFlags(VK_IMAGE_USAGE_SAMPLED_BIT));
+    // the displayed image can also be copied (ImageFrame: images without a window)
+    const VkImageUsageFlags displayed_usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    const VkImageUsageFlags color_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (msaa ? VkImageUsageFlags(0) : displayed_usage);
 
     m_color = Image(m_ctx, {width, height, m_desc.color_format, color_usage, m_samples, VK_IMAGE_ASPECT_COLOR_BIT});
     m_depth = Image(m_ctx, {width, height, m_desc.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, m_samples,
@@ -123,8 +125,8 @@ bool RenderTarget::resize(uint32_t width, uint32_t height)
     if (msaa)
     {
         m_resolve = Image(m_ctx, {width, height, m_desc.color_format,
-                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT});
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | displayed_usage, VK_SAMPLE_COUNT_1_BIT,
+                                  VK_IMAGE_ASPECT_COLOR_BIT});
     }
 
     std::vector<VkImageView> views = {m_color.view(), m_depth.view()};

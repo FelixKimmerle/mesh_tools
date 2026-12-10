@@ -25,10 +25,23 @@ struct RgbaImage
     std::vector<uint8_t> rgba;
 };
 
-// What a window frame is without the window: an offscreen color image that ImGui draws into
-// (the 3D view as an ImGui image plus its overlays: legends, id labels), read back to the CPU.
-// Used for images without a display (Python, tests). The format matches the usual swapchain
-// format, so the ImGui pipeline works for both.
+// A color image copied into an ImageFrame before the overlays (the 3D view):
+// SHADER_READ_ONLY_OPTIMAL before and after, premultiplied alpha.
+struct FrameUnderlay
+{
+    VkImage image = VK_NULL_HANDLE;
+    VkExtent2D extent{};
+    VkOffset2D offset{}; // where it goes in the frame
+};
+
+// What a window frame is without the window: an offscreen color image holding the 3D view
+// (copied in) with ImGui overlays drawn on top (legends, titles), read back to the CPU. Used for
+// images without a display (Python, tests). The format matches the usual swapchain format, so
+// the ImGui pipeline works for both.
+//
+// Alpha: the image is composed with premultiplied alpha (the 3D view is rendered so, ImGui's
+// blending keeps it) and read back as straight alpha, so transparent backgrounds come out right
+// where edges, outlines and text are semi-transparent.
 class ImageFrame
 {
   public:
@@ -46,10 +59,12 @@ class ImageFrame
         return m_render_pass;
     }
 
-    // Records `before` (e.g. the 3D view's own render pass), then `draw_data` into a
-    // `width` x `height` image cleared to `clear`, submits, waits and reads the image back.
+    // Records `before` (e.g. the 3D view's own render pass), clears a `width` x `height` image
+    // to `clear` (straight alpha), copies `underlay` in, draws `draw_data` over it, submits,
+    // waits and reads the image back.
     RgbaImage render(uint32_t width, uint32_t height, ImDrawData* draw_data,
-                     const std::function<void(VkCommandBuffer)>& before, const std::array<float, 4>& clear);
+                     const std::function<void(VkCommandBuffer)>& before, const std::array<float, 4>& clear,
+                     const FrameUnderlay& underlay = {});
 
   private:
     void resize(uint32_t width, uint32_t height);

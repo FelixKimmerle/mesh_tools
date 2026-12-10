@@ -61,7 +61,8 @@ class Figure:
     (centered above the view), ``legend`` ('right': beside the view, default; 'inside': over
     it; None), ``edges``, ``nodes``, ``surface``, ``lighting`` (headlight, default on),
     ``explode`` (gap 0..0.9, 0: off), ``opacity``, ``back_faces`` (tint faces seen from behind),
-    ``background``, ``surface_color``, ``edge_color`` (default black at 30 % opacity: the mesh
+    ``background`` (RGB or RGBA; alpha 0: transparent, see ``save(transparent=True)``),
+    ``surface_color``, ``edge_color`` (default black at 30 % opacity: the mesh
     shows without darkening the colors), ``highlight_color`` (RGBA in 0..1).
     """
 
@@ -154,15 +155,25 @@ class Figure:
                 raise RuntimeError("show() with the static backend needs IPython; use save() or render()") from None
             display(self)
 
-    def render(self, size=None):
-        """The image as a NumPy array (height, width, 4) of uint8 RGBA."""
-        if size is None:
-            return self._fig.render()
-        return self._fig.render(int(size[0]), int(size[1]))
+    def render(self, size=None, transparent=False):
+        """The image as a NumPy array (height, width, 4) of uint8 RGBA (straight alpha).
 
-    def save(self, path, size=None):
-        """Saves the image as PNG."""
-        data = _core.encode_png(self.render(size))
+        transparent: no background (alpha 0 around the mesh), e.g. for papers; the same as a
+        background with alpha 0 (``fig.background = (1, 1, 1, 0)``) for this image only.
+        """
+        saved = self._fig.background
+        if transparent:
+            self._fig.background = [saved[0], saved[1], saved[2], 0.0]
+        try:
+            if size is None:
+                return self._fig.render()
+            return self._fig.render(int(size[0]), int(size[1]))
+        finally:
+            self._fig.background = saved
+
+    def save(self, path, size=None, transparent=False):
+        """Saves the image as PNG (transparent: no background, see render())."""
+        data = _core.encode_png(self.render(size, transparent))
         with open(path, "wb") as f:
             f.write(data)
 

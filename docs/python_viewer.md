@@ -88,6 +88,14 @@ matplotlib colorbar; titles are the field on one line and the part / component o
 cut with "..." when long. Python figures can have a `title` centered above the view (and the
 window title, once `show()` exists).
 
+## Backgrounds
+
+`fig.background` takes any RGB(A) color; `render(transparent=True)` / `save(...,
+transparent=True)` (or a background with alpha 0) give no background, for papers. Images are
+composed with premultiplied alpha (3D view cleared premultiplied, copied into the image frame,
+ImGui overlays blended on top) and read back as straight alpha, so edges, outlines and text
+keep correct partial alpha; on transparent or light backgrounds legend and title text is dark.
+
 ## Backends
 
 How a figure is shown is chosen explicitly, never guessed from the environment:

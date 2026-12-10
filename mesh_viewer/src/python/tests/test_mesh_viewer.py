@@ -125,3 +125,21 @@ def test_title_legend_and_backend():
         mv.set_backend("interactive")
     with pytest.raises(ValueError):
         mv.set_backend("qt")
+
+
+def test_background_and_transparency(tmp_path):
+    fig = mv.Figure(size=(200, 150), background=(1, 1, 1))
+    fig.add(sphere_with_z(), color="z")
+    white = fig.render()
+    assert tuple(white[2, 2]) == (255, 255, 255, 255)
+    fig.background = (0.2, 0.3, 0.4)
+    assert np.abs(fig.render()[2, 2][:3].astype(int) - [51, 77, 102]).max() <= 1
+    clear = fig.render(transparent=True)
+    assert clear[2, 2, 3] == 0                      # no background
+    assert clear[75, 60, 3] == 255                  # the sphere is opaque
+    edge_alpha = clear[:, :, 3][(clear[:, :, 3] > 0) & (clear[:, :, 3] < 255)]
+    assert edge_alpha.size > 0                      # antialiased outline: partial alpha
+    assert fig.background[3] == 1.0                 # render(transparent=True) does not keep it
+    path = tmp_path / "t.png"
+    fig.save(path, transparent=True)
+    assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

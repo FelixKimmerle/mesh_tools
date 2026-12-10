@@ -80,6 +80,11 @@ class ViewportRenderer
     {
         return m_target.valid();
     }
+    // The rendered image (premultiplied alpha), for copies (ImageFrame).
+    VkImage image() const
+    {
+        return m_target.displayed_image();
+    }
     float aspect() const
     {
         return m_target.aspect();
