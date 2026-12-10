@@ -100,7 +100,6 @@ jobs:
       - name: Python tests
         env:
           PYTHONPATH: ${{ github.workspace }}/build/nob/release/python
-          MESH_VIEWER_REQUIRE_VULKAN: "1"
         run: |
           python -m pytest -q -m "not slow" \
             mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py \
@@ -147,7 +146,7 @@ jobs:
           uv pip install -p /tmp/venv --find-links dist mesh-tools pytest meshio scipy
           cd /tmp
           /tmp/venv/bin/mesh-viewer --help
-          MESH_VIEWER_REQUIRE_VULKAN=1 /tmp/venv/bin/python -m pytest -q \
+          /tmp/venv/bin/python -m pytest -q \
             $GITHUB_WORKSPACE/mesh_io/src/python/test_mesh_io.py \
             $GITHUB_WORKSPACE/mesh_proc/src/python/test_mesh_proc.py \
             $GITHUB_WORKSPACE/mesh_viewer/src/python/tests

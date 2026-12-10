@@ -1,7 +1,7 @@
 # Release on a version tag (git tag v0.2.0 && git push origin v0.2.0):
 #   - checks that the tag matches the version in pyproject.toml
 #   - sdists of mesh-io and mesh-tools; wheels of both for Linux (manylinux x86_64) and Windows
-#     (AMD64), CPython 3.10 - 3.14
+#     (AMD64): one per platform (stable ABI, CPython 3.12 and newer)
 #   - tests the wheels on a plain Ubuntu (with a CPU Vulkan driver for the viewer)
 #   - the Windows mesh_viewer.exe (native build, windows.yml)
 #   - uploads to PyPI (trusted publishing, no token) and creates the GitHub release
@@ -19,7 +19,8 @@ on:
         default: false
 
 env:
-  CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-*"
+  # one wheel per platform: the stable ABI (abi3) covers every Python from 3.12 on
+  CIBW_BUILD: "cp312-*"
   CIBW_SKIP: "*-musllinux_* cp3??t-*"
   CIBW_ARCHS_LINUX: x86_64
   CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
@@ -68,16 +69,24 @@ jobs:
           path: dist
       # built from the sdist (proves it is complete)
       - run: mkdir staging && tar xzf dist/mesh_io-*.tar.gz -C staging && mv staging/mesh_io-* staging/mesh_io
+      # The fetched and built dependencies, cached: the container builds into a host directory
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: ~/meshbuild/_deps
+          key: wheel-deps-linux-io-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'packaging/manylinux_before_all.sh') }}
       - uses: pypa/cibuildwheel@v3.1.4
         with:
           package-dir: staging/mesh_io
           output-dir: wheelhouse
         env:
-          CIBW_ENVIRONMENT: MESH_TOOLS_BUILD_DIR=/tmp/meshbuild
+          CIBW_CONTAINER_ENGINE: "docker; create_args: --volume=/home/runner/meshbuild:/meshbuild"
+          CIBW_ENVIRONMENT: MESH_TOOLS_BUILD_DIR=/meshbuild
           CIBW_TEST_COMMAND: >-
             python -c "import mesh_io, numpy as np;
             m = mesh_io.Mesh(np.zeros((3, 3)), [('triangle', np.array([[0, 1, 2]]))]);
             print('mesh_io', m)"
+      - run: sudo chown -R "$(id -u):$(id -g)" ~/meshbuild # the container wrote as root; the cache saves it
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-mesh-io
@@ -97,6 +106,11 @@ jobs:
           name: wheels-mesh-io
           path: wheelhouse-io
       - run: mkdir staging && tar xzf dist/mesh_tools-*.tar.gz -C staging && mv staging/mesh_tools-* staging/mesh_tools && cp -r wheelhouse-io staging/mesh_tools/
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: ~/meshbuild/_deps
+          key: wheel-deps-linux-tools-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'packaging/manylinux_before_all.sh') }}
       - uses: pypa/cibuildwheel@v3.1.4
         with:
           package-dir: staging/mesh_tools
@@ -104,11 +118,13 @@ jobs:
         env:
           CIBW_BEFORE_ALL_LINUX: sh /project/packaging/manylinux_before_all.sh
           # MESH_TOOLS_VIEWER=on: fail instead of quietly leaving the viewer out
+          CIBW_CONTAINER_ENGINE: "docker; create_args: --volume=/home/runner/meshbuild:/meshbuild"
           CIBW_ENVIRONMENT: >-
-            MESH_TOOLS_BUILD_DIR=/tmp/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
+            MESH_TOOLS_BUILD_DIR=/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
             PIP_FIND_LINKS=/project/staging/mesh_tools/wheelhouse-io
           CIBW_TEST_COMMAND: >-
             python -c "import mesh_io, mesh_proc, mesh_bem, mesh_viewer; print('ok')" && mesh-viewer --help
+      - run: sudo chown -R "$(id -u):$(id -g)" ~/meshbuild
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-mesh-tools
@@ -143,6 +159,14 @@ jobs:
           tar xzf (Get-ChildItem dist/mesh_tools-*.tar.gz).FullName -C staging
           Get-ChildItem staging/mesh_io-* | Rename-Item -NewName mesh_io
           Get-ChildItem staging/mesh_tools-* | Rename-Item -NewName mesh_tools
+      # (separate build directories: each package's sdist builds its own build tool)
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:/meshbuild-io/_deps
+            C:/meshbuild/_deps
+          key: wheel-deps-windows-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'packaging/manylinux_before_all.sh') }}
       - name: mesh-io wheels
         uses: pypa/cibuildwheel@v3.1.4
         with:
@@ -186,7 +210,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.12", "3.14"]
+        python: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
@@ -202,7 +226,7 @@ jobs:
           uv pip install -p /tmp/venv pytest meshio scipy netCDF4
           cd /tmp
           /tmp/venv/bin/mesh-viewer --help > /dev/null
-          MESH_VIEWER_REQUIRE_VULKAN=1 /tmp/venv/bin/python -m pytest -q \
+          /tmp/venv/bin/python -m pytest -q \
             $GITHUB_WORKSPACE/mesh_io/src/python/test_mesh_io.py \
             $GITHUB_WORKSPACE/mesh_io/src/python/test_meshio_compat.py \
             $GITHUB_WORKSPACE/mesh_proc/src/python/test_mesh_proc.py \
@@ -217,7 +241,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.14"]
+        python: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -233,7 +257,6 @@ jobs:
           7z x mesa.7z -omesa -y | Out-Null
           $icd = Get-ChildItem mesa/x64 -Filter "lvp_icd*.json" | Select-Object -First 1
           "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "MESH_VIEWER_REQUIRE_VULKAN=1" | Out-File -FilePath $env:GITHUB_ENV -Append
       - uses: astral-sh/setup-uv@v6
       - shell: pwsh
         run: |

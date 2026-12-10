@@ -76,7 +76,6 @@ jobs:
           7z x mesa.7z -omesa -y | Out-Null
           $icd = Get-ChildItem mesa/x64 -Filter "lvp_icd*.json" | Select-Object -First 1
           "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "MESH_VIEWER_REQUIRE_VULKAN=1" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Tests
         working-directory: build/nob/release

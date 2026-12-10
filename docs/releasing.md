@@ -32,8 +32,7 @@ On every push to `main` and every pull request (Ubuntu 24.04, GCC 14):
 - natively on Windows (windows.yml): the build with clang-cl, the C++ tests, the viewer's on
   lavapipe (mesa-dist-win), and the viewer zip
 
-The Python rendering tests skip themselves without a Vulkan device; CI sets
-`MESH_VIEWER_REQUIRE_VULKAN=1`, so a broken driver setup fails instead. Fetched dependencies
+The rendering tests need a Vulkan driver (CI: lavapipe on Linux and Windows). Fetched dependencies
 (`build/nob/_deps`) are cached per `nobcpp.lock` / build headers.
 
 ## Making a release
@@ -50,13 +49,14 @@ The Python rendering tests skip themselves without a Vulkan device; CI sets
 
 1. checks that the tag is `v` + the version in `pyproject.toml`
 2. builds both sdists
-3. builds manylinux_2_28 x86_64 wheels (CPython 3.10 - 3.14) with cibuildwheel, from the sdists
+3. builds manylinux_2_28 x86_64 wheels with cibuildwheel: one per package (the stable ABI, `cp312-abi3`,
+   runs on every CPython from 3.12 on), from the sdists
    (proves they are complete), mesh-io first; auditwheel bundles libgomp (OpenMP) and leaves the
    Vulkan loader to the system; mesh_bem without GPU offload (GPU users: build from the sdist,
    `MESH_TOOLS_GPU=cuda pip install --no-binary mesh-tools mesh-tools`)
 4. the same for Windows (AMD64): native wheels, delvewheel bundles the C++ / OpenMP runtimes (not
    the Vulkan loader)
-5. installs the wheels on a plain Ubuntu (3.10, 3.12, 3.14) and Windows (3.10, 3.14) and runs all
+5. installs the wheels on a plain Ubuntu (3.12, 3.13, 3.14) and Windows (3.12, 3.14) and runs all
    Python tests, the viewer's on lavapipe
 6. builds `mesh_viewer.exe` natively on Windows (windows.yml) with the C++ tests
 7. uploads sdists and wheels to PyPI, then creates the GitHub release with all files and
@@ -89,4 +89,3 @@ The project is MIT licensed (`LICENSE`, `license = "MIT"` in both pyproject file
 ## Not yet
 
 - macOS (not supported: no device to test on; the viewer would need MoltenVK), Linux aarch64
-- the stable Python ABI (one wheel for 3.12+ instead of one per version; nanobind supports it)

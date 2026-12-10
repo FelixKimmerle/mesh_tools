@@ -338,6 +338,8 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
         std::string py_ext_suffix;
         std::string py_libs_dir;
         std::string py_lib_name;
+        int py_minor = 0;
+        bool py_free_threaded = false;
 
         if (!opts.python_prefix.empty())
         {
@@ -371,7 +373,9 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
                                             "print(sysconfig.get_paths()['include'])\n"
                                             "print(sysconfig.get_config_var('EXT_SUFFIX') or '.so')\n"
                                             "print(str(pathlib.Path(sys.base_prefix) / 'libs'))\n"
-                                            "print(f'python{sys.version_info.major}{sys.version_info.minor}')\n"});
+                                            "print(f'python{sys.version_info.major}{sys.version_info.minor}')\n"
+                                            "print(sys.version_info.minor if sys.version_info.major == 3 else 0)\n"
+                                            "print(int(bool(sysconfig.get_config_var('Py_GIL_DISABLED'))))\n"});
             if (python.exit_code == 0)
             {
                 auto lines = nob::split(python.output, '\n');
@@ -391,7 +395,30 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
                         py_libs_dir = lines[2];
                         py_lib_name = lines[3];
                     }
+                    if (lines.size() >= 6)
+                    {
+                        py_minor = std::atoi(lines[4].c_str());
+                        py_free_threaded = lines[5] == "1";
+                    }
                 }
+            }
+        }
+
+        // The stable ABI (Python >= 3.12, not free-threaded): the limited C API, so one module works for
+        // every later Python version too (wheels tagged abi3); file names *.abi3.so, on Windows the
+        // version-independent python3.lib.
+        const bool stable_abi = !py_include.empty() && py_minor >= 12 && !py_free_threaded &&
+                                b.flag("stable-abi", true, "Python modules for the stable ABI (Python >= 3.12)");
+        if (stable_abi)
+        {
+            if (target_win)
+            {
+                py_ext_suffix = ".pyd";
+                py_lib_name = "python3";
+            }
+            else
+            {
+                py_ext_suffix = ".abi3.so";
             }
         }
 
@@ -406,6 +433,10 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
                 .system_include_dir(*nanobind_src / "ext/robin_map/include")
                 .system_include_dir(py_include);
             nanobind->flags.opt = nob::Opt::Os; // like nanobind's own build, it's big
+            if (stable_abi)
+            {
+                nanobind->define("Py_LIMITED_API=0x030C0000", /*public=*/true); // nanobind's STABLE_ABI
+            }
             nanobind->flags.warnings = nob::Warnings::Off;
             if (gcc_like)
             {

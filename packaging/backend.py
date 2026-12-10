@@ -48,7 +48,26 @@ def _normalize_dist_name(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name).lower()
 
 
+def _stable_abi() -> bool:
+    """The modules are built for the stable ABI (mesh_io_build.hpp: Python >= 3.12, not free-threaded):
+    one wheel (cp312-abi3) for every Python from 3.12 on."""
+    return (
+        sys.implementation.name == "cpython"
+        and sys.version_info >= (3, 12)
+        and not sysconfig.get_config_var("Py_GIL_DISABLED")
+    )
+
+
+def _ext_suffix() -> str:
+    if _stable_abi():
+        return ".pyd" if sys.platform == "win32" else ".abi3.so"
+    return sysconfig.get_config_var("EXT_SUFFIX") or (".pyd" if sys.platform == "win32" else ".so")
+
+
 def _wheel_tags() -> tuple[str, str, str]:
+    plat = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+    if _stable_abi():
+        return "cp312", "abi3", plat
     impl = sys.implementation.name
     ver = f"{sys.version_info.major}{sys.version_info.minor}"
     if impl == "cpython":
@@ -60,8 +79,6 @@ def _wheel_tags() -> tuple[str, str, str]:
         py_tag = f"py{ver}"
         soabi = sysconfig.get_config_var("SOABI") or ""
         abi_tag = soabi.replace("-", "_").replace(".", "_") if soabi else "none"
-
-    plat = sysconfig.get_platform().replace("-", "_").replace(".", "_")
     return py_tag, abi_tag, plat
 
 
@@ -322,7 +339,7 @@ def _build_extension(root: Path, config_settings: dict | None, kind: str = "mesh
     out_dir = Path((build_dir / "python_dir.txt").read_text(encoding="utf-8").strip())
     if not viewer and (out_dir / "mesh_viewer").exists():
         shutil.rmtree(out_dir / "mesh_viewer")  # left over from an earlier build with it
-    ext_suffix = sysconfig.get_config_var("EXT_SUFFIX") or (".pyd" if sys.platform == "win32" else ".so")
+    ext_suffix = _ext_suffix()
     expected = [f"mesh_io{ext_suffix}"]
     if kind == "mesh-tools":
         expected += [f"mesh_proc{ext_suffix}", f"mesh_bem/_core{ext_suffix}"]
@@ -341,6 +358,9 @@ def _payload(out_dir: Path, kind: str) -> list[tuple[str, bytes | Path]]:
     for p in sorted(out_dir.rglob("*")):
         rel = p.relative_to(out_dir).as_posix()
         if _is_mesh_io_file(rel) != (kind == "mesh-io"):
+            continue
+        # modules of other Python versions left in the build directory (stable ABI: *.abi3.so only)
+        if p.suffix in (".so", ".pyd") and _stable_abi() and sys.platform != "win32" and ".abi3." not in p.name:
             continue
         if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}:
             files.append((rel, p))
@@ -527,6 +547,7 @@ SDIST_DIRS = {
         "mesh_bem/src/cli",
         "mesh_bem/src/python",
         "mesh_viewer/src",
+        "mesh_viewer/third_party",
     ],
 }
 

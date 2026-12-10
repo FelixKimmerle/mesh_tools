@@ -156,7 +156,7 @@ All controls, CLI options (`--screenshot`, `--filter`, `--color`, `--step`, `--s
 
 - A **C++23 compiler** (GCC 14+, Clang 18+, or MSVC 2022)
 - `git` and `cmake` (used for fetched third-party libraries)
-- **Python 3.10+ development headers** (only for the `mesh_io` Python module)
+- **Python 3.12+ development headers** (only for the Python modules; built for the stable ABI, so they also work with every later Python)
 - **Vulkan SDK** (headers, loader, and `glslc`; only for `mesh_viewer`)
 - **OpenMP** (for `mesh_bem`; `--no-openmp` builds it serial), optionally ROCm (`hipcc`) or CUDA (`nvcc`) for its GPU offload (`--gpu=auto|hip|cuda|off`, see [`mesh_bem/README.md`](mesh_bem/README.md#building))
 
