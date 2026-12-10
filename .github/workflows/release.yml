@@ -144,13 +144,14 @@ jobs:
             $GITHUB_WORKSPACE/mesh_bem/src/python/tests \
             $GITHUB_WORKSPACE/mesh_viewer/src/python/tests
 
-  # mesh_viewer.exe for the GitHub release: built natively on Windows (windows.yml), tested there
-  windows-viewer:
+  # Windows: the native build with its C++ tests (windows.yml), which also makes the mesh_viewer
+  # zip of the GitHub release (artifact windows-viewer). Windows wheels: not yet.
+  windows:
     needs: version
     uses: ./.github/workflows/windows.yml
 
   publish-pypi:
-    needs: [version, test-wheels, windows-viewer]
+    needs: [version, test-wheels, windows]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.testpypi
     runs-on: ubuntu-24.04
     environment:

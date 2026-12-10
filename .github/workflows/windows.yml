@@ -9,7 +9,8 @@ on:
   workflow_call:
 
 jobs:
-  build:
+  build-and-test:
+    name: build, test, viewer zip
     runs-on: windows-latest
     timeout-minutes: 120
     defaults:
