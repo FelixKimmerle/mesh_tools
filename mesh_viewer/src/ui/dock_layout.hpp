@@ -3,13 +3,21 @@
 namespace mesh_tools::viewer
 {
 
-// Full-window dock space below the main menu bar. On the first call the
-// default layout is built: Scene (left), Properties + Settings as tabs (right),
-// Log (bottom), 3D Viewport (center).
-void draw_dockspace();
+// Which layout the dock space was built for (one per Application: each has its own ImGui context).
+struct DockLayoutState
+{
+    bool built = false;
+    bool reduced = false;
+    bool viewport_focused = false;
+};
 
-// Brings the 3D viewport tab to front on the first frame.
+// Full-window dock space below the main menu bar. The layout is (re)built on the first call and
+// whenever `reduced` changes: the full layout has Scene (left), Properties + Settings as tabs
+// (right), Log (bottom) and the 3D Viewport (center); the reduced one only the 3D Viewport.
+void draw_dockspace(DockLayoutState& state, bool reduced);
+
+// Brings the 3D viewport tab to front once (after the layout was built).
 // Call after all panels have been submitted (so the window exists).
-void focus_viewport_once();
+void focus_viewport_once(DockLayoutState& state);
 
 } // namespace mesh_tools::viewer

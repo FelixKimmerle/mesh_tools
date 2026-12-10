@@ -100,8 +100,10 @@ keep correct partial alpha; on transparent or light backgrounds legend and title
 
 How a figure is shown is chosen explicitly, never guessed from the environment:
 `mv.set_backend("static")` (default: images; `fig.show()` displays the image) or
-`mv.set_backend("interactive")` (milestone 3: `show()` opens the native window; until then it
-raises NotImplementedError).
+`mv.set_backend("interactive")` (`show()` opens the native window and blocks until it is
+closed; the camera the user left there is kept until `camera()` is called again). Whether a
+display exists is not guessed either: without one, opening the window fails with an error.
+`Figure._fig.show(screenshot, full)` is a test hook (draw, save the view, close).
 
 ## Highlights and legends
 
@@ -112,7 +114,10 @@ the node sprites; edges as thick lines over the surface. A legend lists the labe
 
 ## Milestones
 
-Status 2026-12-10: 1 and 2 done (`mesh_viewer/src/offscreen/`, `mesh_viewer/src/python/`,
+Status 2026-12-10: 1, 2 and 3 done (3: `Application` on an `ExternalSession`: the figure's
+context, scene, `View` and selection; reduced / full dock layouts in one window; the Python
+context is created with the window surface extensions, which need no display; each ImGui layer
+keeps and re-selects its own context). Before: 1 and 2 done (`mesh_viewer/src/offscreen/`, `mesh_viewer/src/python/`,
 [TUTORIAL.ipynb](../TUTORIAL.ipynb) uses them). Open from them:
 
 - The pip wheel (`packaging/`) does not build mesh_viewer yet: it would need Vulkan headers,

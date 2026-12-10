@@ -13,6 +13,7 @@
 #include <implot.h>
 
 #include <filesystem>
+#include <unordered_map>
 #include <stdexcept>
 
 namespace mesh_tools::viewer
@@ -22,7 +23,8 @@ namespace
 {
 constexpr const char* font_file = "IoskeleyMonoNerdFontMono-Regular.ttf";
 constexpr const char* label_font_file = "nothing-font-5x7.ttf/nothing-font-5x7.ttf";
-ImFont* g_label_font = nullptr;
+// The label font of each ImGui context (several: offscreen images and windows from Python).
+std::unordered_map<ImGuiContext*, ImFont*> g_label_fonts;
 constexpr float font_size = 20.0f;
 // Number of textures ImGui may register (font atlas + viewport targets + future images).
 constexpr uint32_t texture_pool_size = 16;
@@ -44,8 +46,10 @@ ImGuiLayer::ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint3
     : m_window(window)
 {
     IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImPlot::CreateContext();
+    m_context = ImGui::CreateContext();
+    ImGui::SetCurrentContext(m_context);
+    m_plot_context = ImPlot::CreateContext();
+    ImPlot::SetCurrentContext(m_plot_context);
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr; // the dock layout is built in code
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -128,7 +132,7 @@ ImGuiLayer::ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint3
         config.PixelSnapH = true;
         config.OversampleH = 1;
         config.OversampleV = 1;
-        g_label_font = io.Fonts->AddFontFromFileTTF(labels.string().c_str(), font_size, &config);
+        g_label_fonts[m_context] = io.Fonts->AddFontFromFileTTF(labels.string().c_str(), font_size, &config);
     }
     else
     {
@@ -138,22 +142,32 @@ ImGuiLayer::ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint3
 
 ImFont* ImGuiLayer::label_font()
 {
-    return g_label_font ? g_label_font : ImGui::GetFont();
+    const auto it = g_label_fonts.find(ImGui::GetCurrentContext());
+    return it != g_label_fonts.end() && it->second ? it->second : ImGui::GetFont();
 }
 
 ImGuiLayer::~ImGuiLayer()
 {
+    make_current();
+    g_label_fonts.erase(m_context);
     ImGui_ImplVulkan_Shutdown();
     if (m_window)
     {
         ImGui_ImplSDL3_Shutdown();
     }
-    ImPlot::DestroyContext();
-    ImGui::DestroyContext();
+    ImPlot::DestroyContext(m_plot_context);
+    ImGui::DestroyContext(m_context);
+}
+
+void ImGuiLayer::make_current() const
+{
+    ImGui::SetCurrentContext(m_context);
+    ImPlot::SetCurrentContext(m_plot_context);
 }
 
 void ImGuiLayer::begin_frame()
 {
+    make_current();
     ImGui_ImplVulkan_NewFrame();
     if (m_window)
     {
@@ -164,6 +178,7 @@ void ImGuiLayer::begin_frame()
 
 void ImGuiLayer::begin_offscreen_frame(float width, float height, float dt)
 {
+    make_current();
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(width, height);
     io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);

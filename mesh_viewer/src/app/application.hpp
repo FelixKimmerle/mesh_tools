@@ -7,8 +7,10 @@
 #include "platform/window.hpp"
 #include "render/camera.hpp"
 #include "render/render_settings.hpp"
+#include "render/view.hpp"
 #include "render/viewport_renderer.hpp"
 #include "scene/scene.hpp"
+#include "ui/dock_layout.hpp"
 #include "ui/imgui_layer.hpp"
 #include "ui/log_panel.hpp"
 #include "ui/main_menu.hpp"
@@ -55,13 +57,27 @@ struct ApplicationConfig
     std::optional<Eigen::Vector2f> mouse;
     float zoom = 0.0f;        // mouse wheel steps applied once the view is fitted (screenshots)
     int benchmark_frames = 0; // > 0: orbit for that many frames once loaded, log the timings, quit
+    bool log_file = true;     // also log into logs/ next to the executable (not for Python)
+    bool reduced_ui = false;  // start with only the 3D view (a button switches to all panels)
+};
+
+// What an Application shows when it is not the whole program (Python's Figure.show()): the
+// GPU context, scene, view and selection of the caller, used and changed in place, so the
+// caller keeps what the user did in the window. The context must have the window surface
+// extensions (VulkanContext::available_surface_extensions()).
+struct ExternalSession
+{
+    VulkanContext& ctx;
+    std::shared_ptr<Scene> scene;
+    std::shared_ptr<View> view;
+    Selection& selection;
 };
 
 // Sets up logging for the application: terminal (default), a log file and an
 // in-memory buffer for the Log panel. Lives longer than everything else.
 struct LoggingSetup
 {
-    LoggingSetup();
+    explicit LoggingSetup(bool log_file = true);
     ~LoggingSetup();
 
     std::shared_ptr<logging::FileSink> file;
@@ -77,6 +93,8 @@ class Application
 {
   public:
     explicit Application(const ApplicationConfig& config = {});
+    // A window on someone else's scene (see ExternalSession).
+    Application(const ApplicationConfig& config, const ExternalSession& session);
     ~Application();
 
     Application(const Application&) = delete;
@@ -85,6 +103,7 @@ class Application
     int run();
 
   private:
+    Application(const ApplicationConfig& config, const ExternalSession* session);
     void frame();
     void draw_ui();
     void handle_event(const SDL_Event& event);
@@ -108,23 +127,28 @@ class Application
 
     LoggingSetup m_logging;
     Window m_window;
-    VulkanContext m_vulkan;
+    std::unique_ptr<VulkanContext> m_own_vulkan; // null with an ExternalSession
+    VulkanContext& m_vulkan;
     std::unique_ptr<Swapchain> m_swapchain;
     std::unique_ptr<ImGuiLayer> m_imgui;
     std::unique_ptr<ViewportRenderer> m_renderer;
-    std::unique_ptr<Scene> m_scene;
+    std::shared_ptr<Scene> m_scene;
     RayPicker m_ray_picker;
     std::unique_ptr<GpuPicker> m_gpu_picker;
 
-    Camera m_camera;
-    RenderSettings m_settings;
+    std::shared_ptr<View> m_view; // camera and display settings (shared with Python's Figure)
+    Camera& m_camera;
+    RenderSettings& m_settings;
     IdLabelResult m_labels;                       // id labels, computed from selection / hover / camera
     std::optional<Eigen::Vector2f> m_batch_mouse; // ApplicationConfig::mouse
     std::vector<uint64_t> m_pending_select_cells;
     float m_pending_zoom = 0.0f; // ApplicationConfig::zoom, until applied
     bool m_pending_focus = false; // ApplicationConfig::focus, until applied
     IdLabelCache m_label_cache;
-    Selection m_selection;
+    Selection m_own_selection;
+    Selection& m_selection; // m_own_selection, or the ExternalSession's
+    bool m_reduced_ui = false; // only the 3D view (ApplicationConfig::reduced_ui; a button toggles)
+    DockLayoutState m_dock;
     MenuState m_menu_state;
     MeshFileDialog m_file_dialog;
     LogPanel m_log_panel;

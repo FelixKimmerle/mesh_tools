@@ -11,11 +11,17 @@ namespace mesh_tools::viewer
 namespace
 {
 
-void build_default_layout(ImGuiID dockspace_id, ImVec2 size)
+void build_layout(ImGuiID dockspace_id, ImVec2 size, bool reduced)
 {
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, size);
+    if (reduced)
+    {
+        ImGui::DockBuilderDockWindow(panel_names::viewport, dockspace_id);
+        ImGui::DockBuilderFinish(dockspace_id);
+        return;
+    }
 
     ImGuiID main = dockspace_id;
     const ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.20f, nullptr, &main);
@@ -34,7 +40,7 @@ void build_default_layout(ImGuiID dockspace_id, ImVec2 size)
 
 } // namespace
 
-void draw_dockspace()
+void draw_dockspace(DockLayoutState& state, bool reduced)
 {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -54,22 +60,25 @@ void draw_dockspace()
     const ImGuiID dockspace_id = ImGui::GetID("MainDockSpace");
     ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
 
-    static bool first_time = true;
-    if (first_time)
+    if (!state.built || state.reduced != reduced)
     {
-        first_time = false;
-        build_default_layout(dockspace_id, viewport->Size);
+        state.built = true;
+        state.reduced = reduced;
+        state.viewport_focused = false;
+        build_layout(dockspace_id, viewport->Size, reduced);
     }
     ImGui::End();
 }
 
-void focus_viewport_once()
+void focus_viewport_once(DockLayoutState& state)
 {
-    static bool done = false;
-    if (!done)
+    if (!state.viewport_focused)
     {
-        done = true;
-        ImGui::SetWindowFocus(panel_names::properties); // front tab of the right dock node
+        state.viewport_focused = true;
+        if (!state.reduced)
+        {
+            ImGui::SetWindowFocus(panel_names::properties); // front tab of the right dock node
+        }
         ImGui::SetWindowFocus(panel_names::viewport);
     }
 }

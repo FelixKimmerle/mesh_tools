@@ -121,10 +121,30 @@ def test_title_legend_and_backend():
         mv.Figure(no_such_setting=1)
     assert fig.lighting is True  # the headlight is on by default
     assert mv.get_backend() == "static"
-    with pytest.raises(NotImplementedError):
-        mv.set_backend("interactive")
     with pytest.raises(ValueError):
         mv.set_backend("qt")
+    mv.set_backend("interactive")
+    assert mv.get_backend() == "interactive"
+    mv.set_backend("static")
+
+
+@pytest.mark.skipif(not os.environ.get("MESH_VIEWER_TEST_WINDOW"),
+                    reason="opens a window for a moment (set MESH_VIEWER_TEST_WINDOW=1, needs a display)")
+def test_window(tmp_path):
+    """The interactive window on a figure's scene: it draws, closes itself (test hook), and images
+    work again afterwards (the offscreen ImGui context is restored)."""
+    fig = mv.Figure(size=(320, 200), title="window test")
+    m = fig.add(sphere_with_z(), color="z")
+    fig.highlight(m.cells([0, 1]))
+    before = fig.render()
+    shot = tmp_path / "window.png"
+    fig._fig.show(str(shot))           # the window's 3D view, saved, then closed
+    assert shot.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    after = fig.render()
+    assert after.shape == before.shape
+    fig._fig.show(str(shot))           # a second window in the same process
+    assert fig.render().shape == before.shape
+
 
 
 def test_background_and_transparency(tmp_path):

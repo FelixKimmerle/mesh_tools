@@ -5,6 +5,8 @@
 
 #include <cstdint>
 
+struct ImPlotContext;
+
 namespace mesh_tools::viewer
 {
 
@@ -38,11 +40,17 @@ class ImGuiLayer
     // Pixel font of the viewport id labels (nothing-font-5x7); the default font if it is missing.
     static ImFont* label_font();
 
+    // Makes this layer's ImGui (and ImPlot) context the current one. Frames do it themselves;
+    // needed when several layers live in one process (offscreen images and Python windows).
+    void make_current() const;
+
   private:
     ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint32_t min_image_count, uint32_t image_count,
                float scale, const Window* window);
 
     const Window* m_window = nullptr; // null: offscreen
+    ImGuiContext* m_context = nullptr;
+    ImPlotContext* m_plot_context = nullptr;
 };
 
 } // namespace mesh_tools::viewer

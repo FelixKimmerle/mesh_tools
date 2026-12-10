@@ -18,7 +18,9 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -34,11 +36,15 @@ constexpr std::array<float, 4> window_clear_color = {0.45f, 0.55f, 0.60f, 1.00f}
 // LoggingSetup
 // =============================================================================
 
-LoggingSetup::LoggingSetup()
+LoggingSetup::LoggingSetup(bool log_file)
 {
     auto& logger = logging::Logger::instance();
     ui = std::make_shared<logging::RingBufferSink>(5000);
     logger.add_sink(ui);
+    if (!log_file)
+    {
+        return;
+    }
 
     file = std::make_shared<logging::FileSink>(
         logging::FileSink::timestamped_path(executable_dir() / "logs", "mesh_viewer"));
@@ -57,7 +63,10 @@ LoggingSetup::~LoggingSetup()
 {
     auto& logger = logging::Logger::instance();
     logger.flush();
-    logger.remove_sink(file);
+    if (file)
+    {
+        logger.remove_sink(file);
+    }
     logger.remove_sink(ui);
 }
 
@@ -65,9 +74,37 @@ LoggingSetup::~LoggingSetup()
 // Application
 // =============================================================================
 
-Application::Application(const ApplicationConfig& config)
-    : m_window(config.window), m_vulkan(m_window.required_vulkan_extensions())
+Application::Application(const ApplicationConfig& config) : Application(config, nullptr)
 {
+}
+
+Application::Application(const ApplicationConfig& config, const ExternalSession& session)
+    : Application(config, &session)
+{
+}
+
+Application::Application(const ApplicationConfig& config, const ExternalSession* session)
+    : m_logging(config.log_file), m_window(config.window),
+      m_own_vulkan(session ? nullptr : std::make_unique<VulkanContext>(m_window.required_vulkan_extensions())),
+      m_vulkan(session ? session->ctx : *m_own_vulkan),
+      m_view(session ? session->view : std::make_shared<View>()), m_camera(m_view->camera),
+      m_settings(m_view->settings), m_selection(session ? session->selection : m_own_selection),
+      m_reduced_ui(config.reduced_ui)
+{
+    if (session)
+    {
+        // the window's surface needs instance extensions the caller's context was created with
+        const auto available = VulkanContext::available_surface_extensions();
+        for (const char* needed : m_window.required_vulkan_extensions())
+        {
+            if (std::none_of(available.begin(), available.end(),
+                             [&](const char* e) { return std::string_view(e) == needed; }))
+            {
+                throw std::runtime_error(std::string("the Vulkan context cannot present to this window: no ") +
+                                         needed);
+            }
+        }
+    }
     int width = 0, height = 0;
     m_window.framebuffer_size(width, height);
     m_swapchain = std::make_unique<Swapchain>(m_vulkan, m_window.create_surface(m_vulkan.instance()), width, height);
@@ -76,7 +113,7 @@ Application::Application(const ApplicationConfig& config)
 
     m_imgui = std::make_unique<ImGuiLayer>(m_window, m_vulkan, *m_swapchain);
     m_renderer = std::make_unique<ViewportRenderer>(m_vulkan);
-    m_scene = std::make_unique<Scene>(m_vulkan);
+    m_scene = session ? session->scene : std::make_shared<Scene>(m_vulkan);
     m_gpu_picker = std::make_unique<GpuPicker>(m_vulkan);
 
     m_window.set_event_handler([this](const SDL_Event& e) { handle_event(e); });
@@ -478,7 +515,9 @@ void Application::save_screenshot(const Swapchain::Capture& capture, const std::
 
 void Application::draw_ui()
 {
-    const MenuActions actions = draw_main_menu(m_menu_state, m_settings.explode.enabled);
+    // Reduced: only the 3D view (no menu, no panels); the view's button switches.
+    const MenuActions actions =
+        m_reduced_ui ? MenuActions{} : draw_main_menu(m_menu_state, m_settings.explode.enabled);
     if (actions.open_file)
     {
         m_file_dialog.open();
@@ -518,14 +557,17 @@ void Application::draw_ui()
         import_file(*path);
     }
 
-    draw_dockspace();
+    draw_dockspace(m_dock, m_reduced_ui);
 
-    const ScenePanelActions scene_actions =
-        draw_scene_panel(*m_scene, m_selection, m_settings.highlight.color, m_reveal_selection);
-    m_reveal_selection = false;
-    draw_properties_panel(*m_scene, m_selection);
-    draw_settings_panel(m_settings, *m_renderer, m_vulkan);
-    m_log_panel.draw(*m_logging.ui);
+    ScenePanelActions scene_actions;
+    if (!m_reduced_ui)
+    {
+        scene_actions = draw_scene_panel(*m_scene, m_selection, m_settings.highlight.color, m_reveal_selection);
+        m_reveal_selection = false;
+        draw_properties_panel(*m_scene, m_selection);
+        draw_settings_panel(m_settings, *m_renderer, m_vulkan);
+        m_log_panel.draw(*m_logging.ui);
+    }
     // The coloring toolbar acts on the selected object (or the only one).
     SceneObject* active = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
     if (!active && m_scene->objects().size() == 1)
@@ -536,7 +578,7 @@ void Application::draw_ui()
     const ViewportPanelResult viewport =
         draw_viewport_panel(*m_renderer, m_camera, m_settings,
                             {m_scene->busy(), m_scene->jobs(), m_scene.get(), active, time_object,
-                             &m_scene->timeline(), &m_labels});
+                             &m_scene->timeline(), &m_labels, &m_reduced_ui});
     if (const auto& request = viewport.set_time_step)
     {
         if (request->first == 0)
@@ -562,7 +604,7 @@ void Application::draw_ui()
         ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);
     }
 
-    focus_viewport_once();
+    focus_viewport_once(m_dock);
 
     if (viewport.click)
     {

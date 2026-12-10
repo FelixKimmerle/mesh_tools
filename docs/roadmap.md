@@ -90,10 +90,10 @@ The way to *see* topology, and the first teaching feature:
 - mesh_io's remaining meshio gaps: VTK node order in the Python API (quads,
   pyramids, wedges, hexes), `cells_dict` / meshio's `cell_data` layout.
 - **`mesh_viewer` Python module** (design: [python_viewer.md](python_viewer.md)): static
-  images in notebooks (offscreen, with legends) **done** (milestones 1-2, used by
-  [TUTORIAL.ipynb](../TUTORIAL.ipynb)); next: a blocking native window (reduced UI with a
-  switch to the full app), glyphs and highlighted nodes / edges with a legend from Python, the
-  module in the pip wheel. Together with multiple viewports (phase 6).
+  images in notebooks (offscreen, with legends, any or no background) and the blocking native
+  window (`set_backend("interactive")`, reduced UI with a switch to the full app) **done**
+  (milestones 1-3, [TUTORIAL.ipynb](../TUTORIAL.ipynb)); next: several views (milestone 4),
+  glyphs and highlighted nodes / edges with a legend from Python, the module in the pip wheel. Together with multiple viewports (phase 6).
 - **Type stubs (`.pyi`) and IDE docs:** auto-generate `.pyi` stubs (e.g. via nanobind's
   `stubgen`) or equivalent metadata for `mesh_io`, `mesh_proc`, and `mesh_bem` (plus
   `py.typed`) so editors/IDEs get syntax completion, type checking, and inline function
@@ -120,6 +120,8 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     panels, both objects step together; the *Sync* toggle (off: per-object players).
   - Playback: no colorless frame between steps or at the loop wrap; the Log panel shows
     only the 10 s summaries while playing; no progress bar flicker.
+  - Python `show()` (interactive backend): the "Full app" / "Only the view" button, picking,
+    playback and filters in a window on a figure; camera / selection kept after closing.
   - Color legends beside the view (new default): resizing, several colored objects, the
     *Color legends* setting, F12 screenshots include the strip.
   - `F` with a cell, a block, a whole mesh and a mixed selection over two meshes

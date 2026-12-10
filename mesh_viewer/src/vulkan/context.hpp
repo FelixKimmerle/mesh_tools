@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -23,6 +24,12 @@ class VulkanContext
     // offscreen rendering only.
     // Validation layers are enabled in debug builds when they are installed.
     explicit VulkanContext(std::span<const char* const> instance_extensions);
+
+    // The window surface extensions this Vulkan loader offers (VK_KHR_surface and the platform
+    // ones: Wayland, Xlib, XCB, Win32, Metal), without opening a display: a context created with
+    // them renders offscreen and can later present to a window (Python: images, then show()).
+    // Empty if there are none (a headless loader).
+    static std::vector<const char*> available_surface_extensions();
     ~VulkanContext();
 
     VulkanContext(const VulkanContext&) = delete;

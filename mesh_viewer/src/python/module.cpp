@@ -4,6 +4,7 @@
 // A Figure is a scene (its own meshes on the GPU) with one view (camera + display settings),
 // rendered offscreen into images: no window, no display needed. Meshes are mesh_io.Mesh objects
 // (the type mesh_io binds, shared through nanobind) or files. Design: docs/python_viewer.md.
+#include "app/application.hpp"
 #include "core/cell_geometry.hpp"
 #include "log/log.hpp"
 #include "offscreen/offscreen_renderer.hpp"
@@ -46,7 +47,9 @@ namespace
 // device.
 struct Runtime
 {
-    VulkanContext ctx{{}};
+    // With the window surface extensions when the driver has them (no display needed): images
+    // offscreen, and Figure.show() can open a window on the same context and scenes.
+    VulkanContext ctx{VulkanContext::available_surface_extensions()};
     OffscreenRenderer renderer{ctx};
 
     static Runtime& get()
@@ -340,6 +343,7 @@ class Figure
             throw std::invalid_argument("width and height must be positive");
         }
         m_scene = std::make_shared<Scene>(Runtime::get().ctx);
+        m_view = std::make_shared<View>();
         m_camera.preset = ViewPreset::Isometric;
     }
 
@@ -370,6 +374,7 @@ class Figure
     void camera(const std::optional<std::string>& view, const std::optional<std::array<double, 3>>& direction,
                 const std::optional<std::array<double, 3>>& up, const nb::object& focus, std::optional<double> zoom)
     {
+        m_camera_from_window = false; // set up from here again
         if (view)
         {
             m_camera.preset = parse_view(*view);
@@ -401,7 +406,7 @@ class Figure
     nb::dict camera_state()
     {
         apply_camera();
-        const Camera& c = m_view.camera;
+        const Camera& c = m_view->camera;
         nb::dict d;
         auto list = [](const Eigen::Vector3f& v) { return std::array<double, 3>{v.x(), v.y(), v.z()}; };
         d["position"] = list(c.position());
@@ -434,14 +439,42 @@ class Figure
             throw std::invalid_argument("width and height must be positive");
         }
         nb::gil_scoped_release release;
-        settle(*m_scene, m_view.settings);
+        settle(*m_scene, m_view->settings);
         apply_camera();
-        return Runtime::get().renderer.render(*m_scene, m_view, m_selection, w, h, false, title);
+        return Runtime::get().renderer.render(*m_scene, *m_view, m_selection, w, h, false, title);
+    }
+
+    // A window on this figure (reduced UI, a button switches to the full app); blocks until it
+    // is closed. Camera, selection and display settings changed there stay in the figure.
+    // `screenshot` (tests): save the window's 3D view as PNG once everything is drawn, then close.
+    void show(const std::string& screenshot = {}, bool full = false)
+    {
+        Runtime& runtime = Runtime::get();
+        if (!runtime.ctx.swapchain_support())
+        {
+            throw std::runtime_error(
+                "this Vulkan driver cannot open windows (no window surface extensions); use images");
+        }
+        apply_camera();
+        ApplicationConfig config;
+        config.window.title = title.empty() ? std::string("mesh_viewer") : title;
+        config.window.width = int(std::max<uint32_t>(m_width, 960));
+        config.window.height = int(std::max<uint32_t>(m_height, 640));
+        config.startup_sphere = false;
+        config.log_file = false;
+        config.reduced_ui = !full;
+        config.screenshot = screenshot;
+        {
+            nb::gil_scoped_release release;
+            Application app(config, ExternalSession{runtime.ctx, m_scene, m_view, m_selection});
+            app.run();
+        }
+        m_camera_from_window = true; // keep where the user left the camera
     }
 
     RenderSettings& settings()
     {
-        return m_view.settings;
+        return m_view->settings;
     }
     uint32_t m_width, m_height;
     std::string title; // drawn centered above the 3D view
@@ -490,11 +523,15 @@ class Figure
     // Orientation first (keeps target / distance), then framing (keeps the orientation).
     void apply_camera()
     {
-        settle(*m_scene, m_view.settings);
-        Camera& c = m_view.camera;
+        settle(*m_scene, m_view->settings);
+        Camera& c = m_view->camera;
         if (const auto bounds = m_scene->bounds())
         {
             c.set_scene_bounds(bounds->first, bounds->second);
+        }
+        if (m_camera_from_window)
+        {
+            return;
         }
         if (m_camera.preset)
         {
@@ -527,9 +564,10 @@ class Figure
     }
 
     std::shared_ptr<Scene> m_scene;
-    View m_view;
+    std::shared_ptr<View> m_view; // shared with the window of show()
     Selection m_selection;
     CameraSpec m_camera;
+    bool m_camera_from_window = false; // the camera is where show()'s window left it
     int m_unnamed = 0;
 };
 
@@ -645,6 +683,7 @@ NB_MODULE(_core, m)
         .def("camera_state", &Figure::camera_state)
         .def("highlight", &Figure::highlight, "what"_a)
         .def("clear_highlight", &Figure::clear_highlight)
+        .def("show", &Figure::show, "screenshot"_a = "", "full"_a = false)
         .def(
             "render",
             [](Figure& f, std::optional<uint32_t> w, std::optional<uint32_t> h) { return to_numpy(f.render(w, h)); },

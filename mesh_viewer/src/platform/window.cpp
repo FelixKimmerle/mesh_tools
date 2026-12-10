@@ -16,6 +16,15 @@ Window::Window(const WindowConfig& config)
     {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
     }
+    // Without a display SDL may fall back to drivers that show nothing: a window there would
+    // never be seen nor closed.
+    const char* driver = SDL_GetCurrentVideoDriver();
+    const std::string video = driver ? driver : "";
+    if (video.empty() || video == "offscreen" || video == "dummy")
+    {
+        SDL_Quit();
+        throw std::runtime_error("no display to open a window on (SDL video driver: '" + video + "')");
+    }
 
     m_content_scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
     if (m_content_scale <= 0.0f)

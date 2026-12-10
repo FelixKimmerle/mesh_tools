@@ -69,6 +69,28 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
 
 } // namespace
 
+std::vector<const char*> VulkanContext::available_surface_extensions()
+{
+    uint32_t count = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> available(count);
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
+    if (!has_extension(available, VK_KHR_SURFACE_EXTENSION_NAME))
+    {
+        return {};
+    }
+    std::vector<const char*> out = {VK_KHR_SURFACE_EXTENSION_NAME};
+    for (const char* platform : {"VK_KHR_wayland_surface", "VK_KHR_xlib_surface", "VK_KHR_xcb_surface",
+                                 "VK_KHR_win32_surface", "VK_EXT_metal_surface"})
+    {
+        if (has_extension(available, platform))
+        {
+            out.push_back(platform);
+        }
+    }
+    return out.size() > 1 ? out : std::vector<const char*>{};
+}
+
 VulkanContext::VulkanContext(std::span<const char* const> instance_extensions)
 {
     // a window: the windowing system asks for VK_KHR_surface (+ its platform surface)

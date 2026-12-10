@@ -30,6 +30,7 @@ struct ViewportPanelState
     SceneObject* time_object = nullptr;      // object the timeline transport bar acts on (may be null)
     Timeline* timeline = nullptr;            // the shared timeline, used instead when it is on
     const IdLabelResult* labels = nullptr;   // id labels of the lens (computed from the last hover)
+    bool* reduced_ui = nullptr;              // the window shows only the 3D view (a button toggles it)
 };
 
 // A left click into the 3D view (not a drag, not on an overlay widget).

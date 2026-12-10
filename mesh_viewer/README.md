@@ -81,6 +81,10 @@ img = fig.render()                                   # (h, w, 4) uint8
 mv.set_backend("static")                             # the default; chosen explicitly, never guessed
 fig.background = (1, 1, 1)                           # any color (RGB / RGBA)
 fig.save("paper.png", transparent=True)              # no background: PNG with alpha
+
+mv.set_backend("interactive")
+fig.show()        # a native window: the 3D view, "Full app" switches to all panels; blocks until closed
+fig.camera()      # where the camera was left in the window
 ```
 
 Figures draw edges at 30 % opacity by default (`fig.edge_color`), so dense meshes do not turn

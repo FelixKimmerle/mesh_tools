@@ -2,6 +2,7 @@
 
 #include "render/camera.hpp"
 #include "render/render_settings.hpp"
+#include "render/view.hpp"
 #include "render/viewport_renderer.hpp"
 #include "scene/selection.hpp"
 #include "ui/imgui_layer.hpp"
@@ -16,14 +17,6 @@ namespace mesh_tools::viewer
 
 class Scene;
 class VulkanContext;
-
-// One look at a scene: the camera and the display settings (edges, explode, lighting,
-// labels...). The app has one; images and (later) multiple viewports have one each.
-struct View
-{
-    Camera camera;
-    RenderSettings settings;
-};
 
 // Lets the scene finish the background work `settings` needs (imports, per-cell geometry,
 // filters, topology), so an image shows the final state. False if it took longer than `timeout`.

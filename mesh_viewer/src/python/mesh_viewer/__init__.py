@@ -34,18 +34,17 @@ _backend = "static"
 
 
 def set_backend(name):
-    """How figures are shown (like matplotlib's backends, but always chosen explicitly).
+    """How ``Figure.show()`` shows figures (like matplotlib's backends, but always chosen explicitly).
 
-    'static' (default): a figure is an image (offscreen; notebooks display it, ``show()``
-    shows it there too). 'interactive': ``show()`` opens a native window (reduced UI with a
-    switch to the full app) and blocks until it is closed -- not available yet (milestone 3 of
-    docs/python_viewer.md).
+    'static' (default): as an image (offscreen; in a notebook: in the cell's output).
+    'interactive': in a native window, the 3D view alone with a button for the full app (panels,
+    filters, settings); ``show()`` blocks until the window is closed, and the camera, selection
+    and settings changed there stay in the figure. Needs a display and a Vulkan driver that can
+    present. A figure in a notebook cell's output is always its image.
     """
     global _backend
     if name not in _backends:
         raise ValueError(f"backend: one of {_backends}")
-    if name == "interactive":
-        raise NotImplementedError("the interactive window is not implemented yet (docs/python_viewer.md, milestone 3)")
     _backend = name
 
 
@@ -146,9 +145,12 @@ class Figure:
     def show(self):
         """Shows the figure with the backend chosen by set_backend().
 
-        'static': as an image (in a notebook: displayed in the cell's output).
+        'static': as an image (in a notebook: displayed in the cell's output). 'interactive': a
+        native window; blocks until it is closed.
         """
-        if _backend == "static":
+        if _backend == "interactive":
+            self._fig.show()
+        else:
             try:
                 from IPython.display import display
             except ImportError:
