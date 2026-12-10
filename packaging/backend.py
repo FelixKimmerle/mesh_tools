@@ -1,10 +1,16 @@
 """Minimal PEP 517 / PEP 660 build backend for mesh_tools' Python modules (mesh_io, mesh_proc,
-mesh_bem) backed by nobcpp (packaging/nobcpp.cpp).
+mesh_bem, mesh_viewer) backed by nobcpp (packaging/nobcpp.cpp).
+
+Two distributions come from this repository, chosen by `[tool.mesh_tools] package` in pyproject.toml:
+    mesh-tools  everything (mesh_proc, mesh_bem, mesh_viewer); requires mesh-io of the same version
+    mesh-io     only the mesh_io module (its sdist: `python packaging/backend.py sdist mesh-io <dir>`)
 
 Settings (pip --config-settings / uv --config-setting, or environment variables):
-    build-dir   MESH_TOOLS_BUILD_DIR   default build/nob
+    build-dir   MESH_TOOLS_BUILD_DIR   default: build/nob for editable installs (shared with ./nobcpp, so
+                                       rebuilds take effect), build/wheel/<python tag> for wheels
     profile     MESH_TOOLS_PROFILE     default release
     gpu         MESH_TOOLS_GPU         mesh_bem GPU offload: auto (default), hip, cuda, off
+    viewer      MESH_TOOLS_VIEWER      mesh_viewer: auto (default: if pkg-config finds Vulkan), on, off
 
 
 Uses only the Python standard library (plus tomli on Python < 3.11) so `pip` and
@@ -59,13 +65,46 @@ def _wheel_tags() -> tuple[str, str, str]:
     return py_tag, abi_tag, plat
 
 
-def _format_metadata(root: Path, pyproject: dict) -> str:
+# Third-party code in the mesh_io module (licenses/README.md); mesh-tools ships all of licenses/.
+MESH_IO_LICENSES = {"README.md", "pugixml.txt", "base64.txt", "zlib.txt", "hdf5.txt", "netcdf-c.txt",
+                    "seacas-exodus.txt", "nanobind.txt", "robin-map.txt"}
+
+
+def _license_files(root: Path, kind: str = "mesh-tools") -> list[Path]:
+    """LICENSE (if there is one) and the third-party license texts in licenses/."""
+    files = [p for p in (root / "LICENSE", root / "LICENSE.md", root / "LICENSE.txt") if p.is_file()]
+    if (root / "licenses").is_dir():
+        files += sorted(
+            p for p in (root / "licenses").iterdir()
+            if p.is_file() and (kind == "mesh-tools" or p.name in MESH_IO_LICENSES)
+        )
+    return files
+
+
+def _format_entry_points(pyproject: dict) -> str:
+    scripts = pyproject["project"].get("scripts", {})
+    gui = pyproject["project"].get("gui-scripts", {})
+    out = ""
+    for section, entries in (("console_scripts", scripts), ("gui_scripts", gui)):
+        if entries:
+            out += f"[{section}]\n" + "".join(f"{k} = {v}\n" for k, v in entries.items()) + "\n"
+    return out
+
+
+def _format_metadata(root: Path, pyproject: dict, editable: bool = False) -> str:
     proj = pyproject["project"]
     lines = [
-        "Metadata-Version: 2.1",
+        "Metadata-Version: 2.4",
         f"Name: {proj['name']}",
         f"Version: {proj['version']}",
     ]
+    lic = proj.get("license")
+    if isinstance(lic, str):
+        lines.append(f"License-Expression: {lic}")
+    for p in _license_files(root, _package(pyproject)):
+        lines.append(f"License-File: {p.relative_to(root).as_posix()}")
+    for name, url in proj.get("urls", {}).items():
+        lines.append(f"Project-URL: {name}, {url}")
     if "description" in proj:
         lines.append(f"Summary: {proj['description']}")
     if "requires-python" in proj:
@@ -75,7 +114,7 @@ def _format_metadata(root: Path, pyproject: dict) -> str:
         lines.append(f"Keywords: {','.join(kw) if isinstance(kw, list) else kw}")
     for c in proj.get("classifiers", []):
         lines.append(f"Classifier: {c}")
-    for dep in proj.get("dependencies", []):
+    for dep in _dependencies(pyproject, editable):
         lines.append(f"Requires-Dist: {dep}")
     for extra, deps in proj.get("optional-dependencies", {}).items():
         lines.append(f"Provides-Extra: {extra}")
@@ -137,14 +176,20 @@ def _config_str(config_settings: dict | None, key: str) -> str | None:
     return str(val)
 
 
-def _resolve_build_dir(root: Path, config_settings: dict | None) -> Path:
+def _resolve_build_dir(root: Path, config_settings: dict | None, editable: bool = False) -> Path:
     cfg = _config_str(config_settings, "build-dir")
     if cfg:
         return Path(cfg).resolve()
     env_dir = os.environ.get("MESH_TOOLS_BUILD_DIR")
     if env_dir:
         return Path(env_dir).resolve()
-    return (root / "build" / "nob").resolve()
+    if editable:
+        return (root / "build" / "nob").resolve()
+    # Wheels: apart from the development build. Two nobcpp scripts (./nobcpp, nobcpp_python) in one
+    # build directory each keep their own record of what they built, so one can take an object
+    # file the other rebuilt (e.g. for another Python) as up to date.
+    py_tag, abi_tag, _ = _wheel_tags()
+    return (root / "build" / "wheel" / f"{py_tag}-{abi_tag}").resolve()
 
 
 def _resolve_profile(config_settings: dict | None) -> str:
@@ -158,7 +203,45 @@ def _resolve_gpu(config_settings: dict | None) -> str | None:
     return _config_str(config_settings, "gpu") or os.environ.get("MESH_TOOLS_GPU") or None
 
 
-TOP_LEVEL = ("mesh_io", "mesh_proc", "mesh_bem")
+TOP_LEVEL = {"mesh-tools": ("mesh_proc", "mesh_bem", "mesh_viewer"), "mesh-io": ("mesh_io",)}
+
+
+def _package(pyproject: dict) -> str:
+    kind = pyproject.get("tool", {}).get("mesh_tools", {}).get("package", "mesh-tools")
+    if kind not in TOP_LEVEL:
+        raise ValueError(f"[tool.mesh_tools] package: mesh-tools or mesh-io, not {kind!r}")
+    return kind
+
+
+def _dependencies(pyproject: dict, editable: bool = False) -> list[str]:
+    """[project] dependencies, or [tool.mesh_tools] dependencies when they are dynamic. A mesh-tools
+    wheel requires mesh-io of the same version (its mesh_io module); an editable install has it in
+    its own build directory."""
+    proj = pyproject["project"]
+    deps = list(proj.get("dependencies", []) or pyproject.get("tool", {}).get("mesh_tools", {}).get("dependencies", []))
+    if _package(pyproject) == "mesh-tools" and not editable:
+        deps.insert(0, f"mesh-io=={proj['version']}")
+    return deps
+
+
+def _is_mesh_io_file(rel: str) -> bool:
+    """The mesh_io module's files in the Python output directory (mesh_io.cpython-*.so, mesh_io.pyi)."""
+    return "/" not in rel and rel.startswith("mesh_io.")
+
+
+def _resolve_viewer(config_settings: dict | None) -> bool:
+    val = (_config_str(config_settings, "viewer") or os.environ.get("MESH_TOOLS_VIEWER") or "auto").lower()
+    if val in ("on", "1", "true", "yes"):
+        return True
+    if val in ("off", "0", "false", "no"):
+        return False
+    if sys.platform == "win32":
+        return bool(os.environ.get("VULKAN_SDK"))
+    pkg_config = shutil.which("pkg-config") or shutil.which("pkgconf")
+    have_glslc = shutil.which("glslc") or shutil.which("glslangValidator")
+    if not pkg_config or not have_glslc:
+        return False
+    return subprocess.run([pkg_config, "--exists", "vulkan"], check=False).returncode == 0
 
 
 def _ensure_nobcpp_binary(root: Path, build_dir: Path) -> Path:
@@ -174,6 +257,7 @@ def _ensure_nobcpp_binary(root: Path, build_dir: Path) -> Path:
         (root / "mesh_io" / "mesh_io_build.hpp").resolve(),
         (root / "mesh_proc" / "mesh_proc_build.hpp").resolve(),
         (root / "mesh_bem" / "mesh_bem_build.hpp").resolve(),
+        (root / "mesh_viewer" / "mesh_viewer_build.hpp").resolve(),
     ]
 
     needs_build = not nobcpp_bin.exists()
@@ -210,32 +294,55 @@ def _ensure_nobcpp_binary(root: Path, build_dir: Path) -> Path:
     return nobcpp_bin
 
 
-def _build_extension(root: Path, config_settings: dict | None) -> Path:
+def _build_extension(root: Path, config_settings: dict | None, kind: str = "mesh-tools", editable: bool = False) -> Path:
     """Build the Python modules with nobcpp and return the directory holding them."""
-    build_dir = _resolve_build_dir(root, config_settings)
+    build_dir = _resolve_build_dir(root, config_settings, editable)
     profile = _resolve_profile(config_settings)
     nobcpp_bin = _ensure_nobcpp_binary(root, build_dir)
     cmd = [str(nobcpp_bin), profile, "--build-dir", str(build_dir), "--python", sys.executable]
     gpu = _resolve_gpu(config_settings)
     if gpu:
         cmd.append(f"--gpu={gpu}")
-    cmd += ["build", "mesh_io", "mesh_proc_python", "mesh_bem_python", "python_stubs"]
+    viewer = kind == "mesh-tools" and _resolve_viewer(config_settings)
+    if kind == "mesh-io":
+        targets = ["mesh_io"]
+        if (root / "mesh_proc").is_dir():
+            cmd.append("--mesh-io-only")  # the repository, not the mesh-io sdist
+    else:
+        targets = ["mesh_io", "mesh_proc_python", "mesh_bem_python"]
+        if viewer:
+            targets.append("mesh_viewer_python")
+        else:
+            cmd.append("--no-viewer")
+            print("mesh_tools: building without mesh_viewer (no Vulkan found; MESH_TOOLS_VIEWER=on forces it)")
+    cmd += ["build", *targets, "python_stubs"]
     subprocess.run(cmd, cwd=str(root), check=True)
 
     out_dir = Path((build_dir / "python_dir.txt").read_text(encoding="utf-8").strip())
+    if not viewer and (out_dir / "mesh_viewer").exists():
+        shutil.rmtree(out_dir / "mesh_viewer")  # left over from an earlier build with it
     ext_suffix = sysconfig.get_config_var("EXT_SUFFIX") or (".pyd" if sys.platform == "win32" else ".so")
-    for rel in (f"mesh_io{ext_suffix}", f"mesh_proc{ext_suffix}", f"mesh_bem/_core{ext_suffix}"):
+    expected = [f"mesh_io{ext_suffix}"]
+    if kind == "mesh-tools":
+        expected += [f"mesh_proc{ext_suffix}", f"mesh_bem/_core{ext_suffix}"]
+    if viewer:
+        expected.append(f"mesh_viewer/_core{ext_suffix}")
+    for rel in expected:
         if not (out_dir / rel).is_file():
             raise FileNotFoundError(f"Expected built extension at {out_dir / rel}, but it was not produced.")
     return out_dir
 
 
-def _payload(out_dir: Path) -> list[tuple[str, Path]]:
-    """The files of the wheel: everything below the Python output directory."""
+def _payload(out_dir: Path, kind: str) -> list[tuple[str, Path]]:
+    """The files of the wheel: below the Python output directory, the mesh_io module (mesh-io) or
+    everything else (mesh-tools)."""
     files = []
     for p in sorted(out_dir.rglob("*")):
+        rel = p.relative_to(out_dir).as_posix()
+        if _is_mesh_io_file(rel) != (kind == "mesh-io"):
+            continue
         if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}:
-            files.append((p.relative_to(out_dir).as_posix(), p))
+            files.append((rel, p))
     return files
 
 
@@ -249,8 +356,10 @@ def _write_wheel_file(
     root: Path,
     pyproject: dict,
     payload_files: list[tuple[str, bytes | Path]],
+    editable: bool = False,
 ) -> str:
     proj = pyproject["project"]
+    kind = _package(pyproject)
     dist = _normalize_dist_name(proj["name"])
     version = proj["version"]
     py_tag, abi_tag, plat_tag = _wheel_tags()
@@ -259,10 +368,6 @@ def _write_wheel_file(
     wheel_name = f"{dist}-{version}-{tag}.whl"
     wheel_path = Path(wheel_directory) / wheel_name
     dist_info = f"{dist}-{version}.dist-info"
-
-    metadata_bytes = _format_metadata(root, pyproject).encode("utf-8")
-    wheel_bytes = _format_wheel_file(tag).encode("utf-8")
-    top_level_bytes = ("\n".join(TOP_LEVEL) + "\n").encode("utf-8")
 
     records: list[str] = []
     with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -277,13 +382,11 @@ def _write_wheel_file(
                 zf.writestr(arcname, data)
             records.append(_record_entry(arcname, data))
 
-        for name, data in (
-            (f"{dist_info}/METADATA", metadata_bytes),
-            (f"{dist_info}/WHEEL", wheel_bytes),
-            (f"{dist_info}/top_level.txt", top_level_bytes),
-        ):
-            zf.writestr(name, data)
-            records.append(_record_entry(name, data))
+        meta = _dist_info_files(root, pyproject, tag, editable)
+        meta += [(f"licenses/{p.relative_to(root).as_posix()}", p.read_bytes()) for p in _license_files(root, kind)]
+        for name, data in meta:
+            zf.writestr(f"{dist_info}/{name}", data)
+            records.append(_record_entry(f"{dist_info}/{name}", data))
 
         record_arcname = f"{dist_info}/RECORD"
         records.append(f"{record_arcname},,")
@@ -292,13 +395,27 @@ def _write_wheel_file(
     return wheel_name
 
 
+def _dist_info_files(root: Path, pyproject: dict, tag: str, editable: bool) -> list[tuple[str, bytes]]:
+    """METADATA, WHEEL, top_level.txt and entry_points.txt."""
+    files = [
+        ("METADATA", _format_metadata(root, pyproject, editable).encode("utf-8")),
+        ("WHEEL", _format_wheel_file(tag).encode("utf-8")),
+        ("top_level.txt", ("\n".join(TOP_LEVEL[_package(pyproject)]) + "\n").encode("utf-8")),
+    ]
+    if entry_points := _format_entry_points(pyproject):
+        files.append(("entry_points.txt", entry_points.encode("utf-8")))
+    return files
+
+
 # ---------------------------------------------------------------------------
 # PEP 517 / PEP 660 hooks
 # ---------------------------------------------------------------------------
 
 
 def get_requires_for_build_wheel(config_settings: dict | None = None) -> list[str]:
-    return []
+    # the type stubs of mesh_viewer import the package, which imports numpy
+    pyproject = _load_pyproject(Path.cwd().resolve())
+    return ["numpy"] if _package(pyproject) == "mesh-tools" and _resolve_viewer(config_settings) else []
 
 
 def get_requires_for_build_sdist(config_settings: dict | None = None) -> list[str]:
@@ -306,29 +423,28 @@ def get_requires_for_build_sdist(config_settings: dict | None = None) -> list[st
 
 
 def get_requires_for_build_editable(config_settings: dict | None = None) -> list[str]:
-    return []
+    return get_requires_for_build_wheel(config_settings)
 
 
-def prepare_metadata_for_build_wheel(metadata_directory: str, config_settings: dict | None = None) -> str:
+def _prepare_metadata(metadata_directory: str, editable: bool) -> str:
     root = Path.cwd().resolve()
     pyproject = _load_pyproject(root)
     proj = pyproject["project"]
-    dist = _normalize_dist_name(proj["name"])
-    version = proj["version"]
     py_tag, abi_tag, plat_tag = _wheel_tags()
-    tag = f"{py_tag}-{abi_tag}-{plat_tag}"
-
-    dist_info = f"{dist}-{version}.dist-info"
+    dist_info = f"{_normalize_dist_name(proj['name'])}-{proj['version']}.dist-info"
     out = Path(metadata_directory) / dist_info
     out.mkdir(parents=True, exist_ok=True)
-    (out / "METADATA").write_text(_format_metadata(root, pyproject), encoding="utf-8")
-    (out / "WHEEL").write_text(_format_wheel_file(tag), encoding="utf-8")
-    (out / "top_level.txt").write_text("\n".join(TOP_LEVEL) + "\n", encoding="utf-8")
+    for name, data in _dist_info_files(root, pyproject, f"{py_tag}-{abi_tag}-{plat_tag}", editable):
+        (out / name).write_bytes(data)
     return dist_info
 
 
+def prepare_metadata_for_build_wheel(metadata_directory: str, config_settings: dict | None = None) -> str:
+    return _prepare_metadata(metadata_directory, editable=False)
+
+
 def prepare_metadata_for_build_editable(metadata_directory: str, config_settings: dict | None = None) -> str:
-    return prepare_metadata_for_build_wheel(metadata_directory, config_settings)
+    return _prepare_metadata(metadata_directory, editable=True)
 
 
 def build_wheel(
@@ -338,8 +454,9 @@ def build_wheel(
 ) -> str:
     root = Path.cwd().resolve()
     pyproject = _load_pyproject(root)
-    out_dir = _build_extension(root, config_settings)
-    return _write_wheel_file(wheel_directory, root, pyproject, _payload(out_dir))
+    kind = _package(pyproject)
+    out_dir = _build_extension(root, config_settings, kind)
+    return _write_wheel_file(wheel_directory, root, pyproject, _payload(out_dir, kind))
 
 
 def build_editable(
@@ -347,41 +464,58 @@ def build_editable(
     config_settings: dict | None = None,
     metadata_directory: str | None = None,
 ) -> str:
+    # all modules (mesh_io included) from the build directory, whatever the package
     root = Path.cwd().resolve()
     pyproject = _load_pyproject(root)
-    out_dir = _build_extension(root, config_settings)
+    out_dir = _build_extension(root, config_settings, _package(pyproject), editable=True)
     pth_bytes = (str(out_dir.resolve()) + "\n").encode("utf-8")
-    return _write_wheel_file(wheel_directory, root, pyproject, [("mesh_tools.pth", pth_bytes)])
+    return _write_wheel_file(wheel_directory, root, pyproject, [("mesh_tools.pth", pth_bytes)], editable=True)
 
 
-def _iter_sdist_files(root: Path) -> list[Path]:
-    include_files = [
-        "pyproject.toml",
+# What each sdist holds (relative to the repository root).
+SDIST_FILES = {
+    "mesh-io": [
         "nobcpp.hpp",
         "nobcpp.lock",
         "mesh_common/mesh_common_build.hpp",
         "mesh_io/mesh_io_build.hpp",
         "mesh_io/nobcpp.cpp",
         "mesh_io/README.md",
-        "README.md",
         "packaging/backend.py",
         "packaging/nobcpp.cpp",
+        "LICENSE",
+    ],
+    "mesh-tools": [
+        "pyproject.toml",
+        "README.md",
         "mesh_proc/mesh_proc_build.hpp",
         "mesh_bem/mesh_bem_build.hpp",
         "mesh_bem/README.md",
-    ]
-    include_dirs = [
-        "mesh_common/src/core",
-        "mesh_io/src/core",
-        "mesh_io/src/python",
-        "mesh_io/src/python_shared",
+        "mesh_viewer/mesh_viewer_build.hpp",
+        "mesh_viewer/README.md",
+        "res/IoskeleyMonoNerdFontMono-Regular.ttf",
+    ],
+}
+SDIST_DIRS = {
+    "mesh-io": ["mesh_common/src/core", "mesh_io/src/core", "mesh_io/src/python", "mesh_io/src/python_shared"],
+    "mesh-tools": [
         "mesh_proc/src/core",
         "mesh_proc/src/python",
         "mesh_bem/src/mesh_bem",
         "mesh_bem/src/gpu",
         "mesh_bem/src/cli",
         "mesh_bem/src/python",
-    ]
+        "mesh_viewer/src",
+    ],
+}
+
+
+def _iter_sdist_files(root: Path, kind: str) -> list[Path]:
+    """mesh-io: mesh_common and mesh_io; mesh-tools: everything (the pip install from the sdist builds
+    mesh_io too, for the type stubs and editable installs)."""
+    kinds = ["mesh-io"] if kind == "mesh-io" else ["mesh-io", "mesh-tools"]
+    include_files = [f for k in kinds for f in SDIST_FILES[k]]
+    include_dirs = [d for k in kinds for d in SDIST_DIRS[k]]
     skip_suffixes = {".pyc", ".pyo", ".so", ".pyd", ".dll", ".o", ".obj", ".a"}
 
     files: list[Path] = []
@@ -400,31 +534,54 @@ def _iter_sdist_files(root: Path) -> list[Path]:
             if "__pycache__" in p.parts or p.suffix.lower() in skip_suffixes:
                 continue
             files.append(p)
+    files += _license_files(root, kind)
+    return list(dict.fromkeys(files))
 
-    return files
+
+def _write_sdist(sdist_directory: str, root: Path, pyproject: dict, pyproject_text: str | None = None) -> str:
+    proj = pyproject["project"]
+    kind = _package(pyproject)
+    prefix = f"{_normalize_dist_name(proj['name'])}-{proj['version']}"
+    sdist_name = f"{prefix}.tar.gz"
+
+    def add_bytes(tf: tarfile.TarFile, name: str, data: bytes) -> None:
+        info = tarfile.TarInfo(name=f"{prefix}/{name}")
+        info.size = len(data)
+        info.mode = 0o644
+        tf.addfile(info, io.BytesIO(data))
+
+    with tarfile.open(Path(sdist_directory) / sdist_name, "w:gz") as tf:
+        add_bytes(tf, "PKG-INFO", _format_metadata(root, pyproject).encode("utf-8"))
+        if pyproject_text is not None:
+            add_bytes(tf, "pyproject.toml", pyproject_text.encode("utf-8"))
+        for path in _iter_sdist_files(root, kind):
+            rel = path.relative_to(root).as_posix()
+            tf.add(path, arcname=f"{prefix}/{rel}", recursive=False)
+    return sdist_name
 
 
 def build_sdist(sdist_directory: str, config_settings: dict | None = None) -> str:
     root = Path.cwd().resolve()
     pyproject = _load_pyproject(root)
-    proj = pyproject["project"]
-    dist = _normalize_dist_name(proj["name"])
-    version = proj["version"]
-    prefix = f"{dist}-{version}"
+    if _package(pyproject) == "mesh-io":  # building again from an extracted mesh-io sdist
+        return _write_sdist(sdist_directory, root, pyproject, (root / "pyproject.toml").read_text(encoding="utf-8"))
+    return _write_sdist(sdist_directory, root, pyproject)
 
-    sdist_name = f"{prefix}.tar.gz"
-    sdist_path = Path(sdist_directory) / sdist_name
 
-    pkg_info_bytes = _format_metadata(root, pyproject).encode("utf-8")
+def build_mesh_io_sdist(sdist_directory: str, root: Path | None = None) -> str:
+    """The mesh-io sdist from the repository: its pyproject.toml is packaging/mesh_io.pyproject.toml
+    with the version of the repository's pyproject.toml (both packages are released together)."""
+    root = (root or Path.cwd()).resolve()
+    version = _load_pyproject(root)["project"]["version"]
+    text = (root / "packaging" / "mesh_io.pyproject.toml").read_text(encoding="utf-8")
+    text = re.sub(r'(?m)^version = ".*"$', f'version = "{version}"', text, count=1)
+    return _write_sdist(sdist_directory, root, tomllib.loads(text), text)
 
-    with tarfile.open(sdist_path, "w:gz") as tf:
-        info = tarfile.TarInfo(name=f"{prefix}/PKG-INFO")
-        info.size = len(pkg_info_bytes)
-        info.mode = 0o644
-        tf.addfile(info, io.BytesIO(pkg_info_bytes))
 
-        for path in _iter_sdist_files(root):
-            rel = path.relative_to(root).as_posix()
-            tf.add(path, arcname=f"{prefix}/{rel}", recursive=False)
-
-    return sdist_name
+if __name__ == "__main__":
+    # python packaging/backend.py sdist mesh-io <dir>
+    if len(sys.argv) == 4 and sys.argv[1] == "sdist" and sys.argv[2] == "mesh-io":
+        Path(sys.argv[3]).mkdir(parents=True, exist_ok=True)
+        print(build_mesh_io_sdist(sys.argv[3]))
+    else:
+        sys.exit("usage: python packaging/backend.py sdist mesh-io <dir>")

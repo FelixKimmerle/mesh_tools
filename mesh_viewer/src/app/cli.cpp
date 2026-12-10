@@ -1,0 +1,186 @@
+#include "cli.hpp"
+
+#include "app/application.hpp"
+#include "log/log.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <string_view>
+
+namespace mesh_tools::viewer
+{
+
+// Usage: mesh_viewer [options] [mesh files...]
+//   --screenshot <file.png>  save the 3D view once everything is loaded, then quit
+//   --explode                start in the exploded view
+//   --nodes                  start with nodes shown
+//   --size <W>x<H>           window size (logical pixels), e.g. 2560x1600 for bigger screenshots
+//   --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)
+//   --labels-everywhere      camera-only zoomed-in id labels across the view
+//   --labels-element         hover shows the whole 3D element (all faces/edges/nodes) instead of only the surface face
+//   --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)
+//   --focus                  frame the selection once loaded (the F key), before --zoom
+//   --compare                one 3D view per file (each shows its file), cameras linked
+//   --screenshot-window      --screenshot saves the whole window, not only the 3D view
+//   --zoom <steps>           zoom in by mouse wheel steps after fitting the view
+//   --mouse <fx>,<fy>        assumed mouse position (fractions of the view), e.g. for screenshots
+//   --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh; repeat to
+//                            chain filters, each on the first output of the previous one
+//   --color <field>          color the first loaded mesh by point or cell field <field>
+//   --step <k>               switch the first loaded time-series mesh to 0-based step <k>
+//   --lock-range             keep the color bar min/max fixed when switching time steps
+//   --harmonic <n>           play the complex fields of the first mesh as n time steps per period
+//   --benchmark <frames>     once loaded, orbit the camera for that many frames, log CPU / GPU
+//                            timings per phase and pass, then quit
+int run_cli(int argc, const char* const* argv)
+{
+    try
+    {
+        ApplicationConfig config;
+        config.window.title = "mesh_viewer";
+        for (int i = 1; i < argc; ++i)
+        {
+            const std::string_view arg = argv[i];
+            if (arg == "--screenshot" && i + 1 < argc)
+            {
+                config.screenshot = argv[++i];
+            }
+            else if (arg == "--explode")
+            {
+                config.explode = true;
+            }
+            else if (arg == "--nodes")
+            {
+                config.show_nodes = true;
+            }
+            else if (arg == "--size" && i + 1 < argc)
+            {
+                int w = 0, h = 0;
+                if (std::sscanf(argv[++i], "%dx%d", &w, &h) == 2 && w > 0 && h > 0)
+                {
+                    config.window.width = w;
+                    config.window.height = h;
+                }
+            }
+            else if (arg == "--labels" && i + 1 < argc)
+            {
+                config.labels = argv[++i];
+            }
+            else if (arg == "--zoom" && i + 1 < argc)
+            {
+                config.zoom = std::strtof(argv[++i], nullptr);
+            }
+            else if (arg == "--labels-everywhere")
+            {
+                config.labels_everywhere = true;
+            }
+            else if (arg == "--labels-element")
+            {
+                config.labels_element = true;
+            }
+            else if (arg == "--focus")
+            {
+                config.focus = true;
+            }
+            else if (arg == "--select-cell" && i + 1 < argc)
+            {
+                config.select_cells.push_back(static_cast<uint64_t>(std::strtoull(argv[++i], nullptr, 10)));
+            }
+            else if (arg == "--mouse" && i + 1 < argc)
+            {
+                float x = 0.5f, y = 0.5f;
+                if (std::sscanf(argv[++i], "%f,%f", &x, &y) == 2)
+                {
+                    config.mouse = Eigen::Vector2f(x, y);
+                }
+            }
+            else if (arg == "--benchmark" && i + 1 < argc)
+            {
+                config.benchmark_frames = std::atoi(argv[++i]);
+            }
+            else if (arg == "--filter" && i + 1 < argc)
+            {
+                config.filters.emplace_back(argv[++i]);
+            }
+            else if (arg == "--color" && i + 1 < argc)
+            {
+                config.color_field = argv[++i];
+            }
+            else if (arg == "--step" && i + 1 < argc)
+            {
+                const int s = std::atoi(argv[++i]);
+                if (s >= 0)
+                {
+                    config.time_step = static_cast<size_t>(s);
+                }
+            }
+            else if (arg == "--compare")
+            {
+                config.compare = true;
+            }
+            else if (arg == "--screenshot-window")
+            {
+                config.screenshot_window = true;
+            }
+            else if (arg == "--lock-range")
+            {
+                config.lock_color_range = true;
+            }
+            else if (arg == "--back-faces")
+            {
+                config.tint_back_faces = true;
+            }
+            else if (arg == "--harmonic" && i + 1 < argc)
+            {
+                config.harmonic_steps = std::atoi(argv[++i]);
+            }
+            else if (arg == "--help" || arg == "-h")
+            {
+                std::puts("Usage: mesh_viewer [options] [mesh files...]\n"
+                          "  --screenshot <file.png>  save the 3D view once everything is loaded, then quit\n"
+                          "  --explode                start in the exploded view\n"
+                          "  --nodes                  start with nodes shown\n"
+                          "  --size <W>x<H>           window size (logical pixels), e.g. 1600x1000\n"
+                          "  --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)\n"
+                          "  --labels-everywhere      camera-only zoomed-in id labels across the view\n"
+                          "  --labels-element         hover shows the whole element instead of only the surface face\n"
+                          "  --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)\n"
+                          "  --focus                  frame the selection once loaded (the F key), before --zoom\n"
+                          "  --zoom <steps>           zoom in by mouse wheel steps after fitting the view\n"
+                          "  --mouse <fx>,<fy>        assumed mouse position (fractions of the view)\n"
+                          "  --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh\n"
+                          "  --color <field>          color the first loaded mesh by point or cell field\n"
+                          "  --step <k>               switch the first time-series mesh to 0-based step <k>\n"
+                          "  --lock-range             keep the color bar min/max fixed across time steps\n"
+                          "  --compare                one 3D view per file (each shows its file), cameras linked\n"
+                          "  --screenshot-window      --screenshot saves the whole window, not only the 3D view\n"
+                          "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
+                          "  --back-faces             tint surface faces seen from behind (orientation check)\n"
+                          "                           (with --step k: show step k, paused)\n"
+                          "  --benchmark <frames>     orbit the camera for N frames, log timings, then quit");
+                return 0;
+            }
+            else if (arg.starts_with("--"))
+            {
+                std::fprintf(stderr, "Unknown or incomplete option: %.*s (try --help)\n", int(arg.size()), arg.data());
+                return 1;
+            }
+            else
+            {
+                config.files_to_open.emplace_back(arg);
+            }
+        }
+
+        Application app(config);
+        return app.run();
+    }
+    catch (const std::exception& e)
+    {
+        logging::error("Fatal error: {}", e.what());
+        logging::Logger::instance().flush();
+        return 1;
+    }
+}
+
+} // namespace mesh_tools::viewer

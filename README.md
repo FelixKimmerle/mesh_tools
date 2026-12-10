@@ -33,7 +33,7 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 | `mesh_io` | read / write meshes and time series (meshio drop-in, below) |
 | `mesh_proc` | geometry, topology and filters: `extract_surface`, `extract_cells`, `triangulate`, `bounds`, `cell_centers`, `mean_edge_length`, `add_gradient`, `field_range`, `topology()` (ids and adjacency of nodes / edges / faces / elements as NumPy arrays); surface meshes: `generate.*` (icosphere, cubesphere, box, torus, circle, annulus, rectangle, uv_sphere), `merge`, `refine_uniform`, `flip_orientation`, `transformed`, `enclosed_volume`, `surface_topology()` (oriented edges, components, genus, incidence matrices for scipy), `surface_cohomology()` (homology loops, cohomology fields), `linking_number`; time-harmonic fields: `real_at_phase`, `harmonic_time_series` (complex fields -> `mesh_io.TimeSeries`), `harmonics_of`, `dft` / `idft` |
 | `mesh_bem` | boundary element solvers; takes `mesh_io.Mesh` objects, gives results back as `mesh_io.Mesh` objects |
-| `mesh_viewer` | images of meshes and results for notebooks and scripts (offscreen, no display needed): `Figure`, coloring, exploded view, camera, highlights, time steps; built with the viewer (`./nobcpp release`), not in the pip package yet ([design](docs/python_viewer.md), [tutorial notebook](TUTORIAL.ipynb)) |
+| `mesh_viewer` | images of meshes and results for notebooks and scripts (offscreen, no display needed): `Figure`, coloring, exploded view, camera, highlights, time steps; also the blocking interactive window `show()`; in the pip package ([design](docs/python_viewer.md), [tutorial notebook](TUTORIAL.ipynb)) |
 
 ```python
 import mesh_io, mesh_proc, mesh_bem
@@ -46,10 +46,21 @@ mesh_io.write("ring_result.vtu", sol.to_mesh())      # surface + solution (mesh_
 mesh_io.write("plane.vtu", sol.evaluate_on(mesh_io.read("plane.vtu")))   # H, B, A, E, J at its points
 ```
 
+Releases (Linux x86_64 wheels, once published; see [docs/releasing.md](docs/releasing.md)):
+
 ```sh
-pip install .            # or: uv pip install .
-pip install -e .         # editable: points at build/nob/release/python
+pip install mesh-tools   # or: uv add mesh-tools / uv tool install mesh-tools (only the viewer command)
+mesh-viewer heart.vtu    # the viewer as a command (also: python -m mesh_viewer heart.vtu)
+```
+
+`mesh-tools` is everything; it pulls in `mesh-io` (the `mesh_io` module, also usable on its own:
+`pip install mesh-io`). From this repository:
+
+```sh
+pip install .            # or: uv pip install .  (needs mesh-io of the same version, see docs/releasing.md)
+pip install -e .         # editable, all modules: points at build/nob/release/python
 pip install . --config-settings=gpu=off      # mesh_bem without GPU offload (auto: HIP / CUDA if found)
+pip install . --config-settings=viewer=off   # without mesh_viewer (auto: built if Vulkan is found)
 ```
 
 Without installing, after `./nobcpp release`: `PYTHONPATH=build/nob/release/python`. The build also

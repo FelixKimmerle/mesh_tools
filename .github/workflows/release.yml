@@ -1,0 +1,251 @@
+# Release on a version tag (git tag v0.2.0 && git push origin v0.2.0):
+#   - checks that the tag matches the version in pyproject.toml
+#   - sdists of mesh-io and mesh-tools; manylinux wheels (x86_64, CPython 3.10 - 3.14) of both
+#   - tests the wheels on a plain Ubuntu (with a CPU Vulkan driver for the viewer)
+#   - the Windows mesh_viewer.exe (cross-compiled), started once on Windows
+#   - uploads to PyPI (trusted publishing, no token) and creates the GitHub release
+# Run by hand (Actions > Release > Run workflow): everything but the uploads, or to TestPyPI.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      testpypi:
+        description: "Upload to TestPyPI"
+        type: boolean
+        default: false
+
+env:
+  CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-*"
+  CIBW_SKIP: "*-musllinux_* cp3??t-*"
+  CIBW_ARCHS_LINUX: x86_64
+  CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+  # the Vulkan loader comes from the user's system (its drivers), never from the wheel
+  CIBW_REPAIR_WHEEL_COMMAND_LINUX: auditwheel repair --exclude libvulkan.so.1 -w {dest_dir} {wheel}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version (expected v$version)"
+            exit 1
+          fi
+
+  sdist:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          python3 packaging/backend.py sdist mesh-io dist
+          uv build --sdist -o dist
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  wheels-mesh-io:
+    needs: sdist
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      # built from the sdist (proves it is complete)
+      - run: mkdir staging && tar xzf dist/mesh_io-*.tar.gz -C staging && mv staging/mesh_io-* staging/mesh_io
+      - uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_io
+          output-dir: wheelhouse
+        env:
+          CIBW_ENVIRONMENT: MESH_TOOLS_BUILD_DIR=/tmp/meshbuild
+          CIBW_TEST_COMMAND: >-
+            python -c "import mesh_io, numpy as np;
+            m = mesh_io.Mesh(np.zeros((3, 3)), [('triangle', np.array([[0, 1, 2]]))]);
+            print('mesh_io', m)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-mesh-io
+          path: wheelhouse/*.whl
+
+  wheels-mesh-tools:
+    needs: wheels-mesh-io
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-mesh-io
+          path: wheelhouse-io
+      - run: mkdir staging && tar xzf dist/mesh_tools-*.tar.gz -C staging && mv staging/mesh_tools-* staging/mesh_tools && cp -r wheelhouse-io staging/mesh_tools/
+      - uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_tools
+          output-dir: wheelhouse
+        env:
+          CIBW_BEFORE_ALL_LINUX: >-
+            dnf install -y --enablerepo=powertools
+            vulkan-headers vulkan-loader-devel glslang
+            libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXi-devel libXScrnSaver-devel
+            libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols-devel mesa-libEGL-devel
+          # MESH_TOOLS_VIEWER=on: fail instead of quietly leaving the viewer out
+          CIBW_ENVIRONMENT: >-
+            MESH_TOOLS_BUILD_DIR=/tmp/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
+            PIP_FIND_LINKS=/project/staging/mesh_tools/wheelhouse-io
+          CIBW_TEST_COMMAND: >-
+            python -c "import mesh_io, mesh_proc, mesh_bem, mesh_viewer; print('ok')" && mesh-viewer --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-mesh-tools
+          path: wheelhouse/*.whl
+
+  # The wheels on a plain Ubuntu, as a user installs them, with the full Python test suites (the
+  # viewer renders on lavapipe, a CPU Vulkan driver).
+  test-wheels:
+    needs: wheels-mesh-tools
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: wheels
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv venv -p ${{ matrix.python }} /tmp/venv
+          uv pip install -p /tmp/venv --find-links wheels mesh-tools
+          uv pip install -p /tmp/venv pytest meshio scipy
+          cd /tmp
+          /tmp/venv/bin/mesh-viewer --help > /dev/null
+          /tmp/venv/bin/python -m pytest -q \
+            $GITHUB_WORKSPACE/mesh_io/src/python/test_mesh_io.py \
+            $GITHUB_WORKSPACE/mesh_io/src/python/test_meshio_compat.py \
+            $GITHUB_WORKSPACE/mesh_proc/src/python/test_mesh_proc.py \
+            $GITHUB_WORKSPACE/mesh_bem/src/python/tests \
+            $GITHUB_WORKSPACE/mesh_viewer/src/python/tests
+
+  # mesh_viewer.exe, cross-compiled with clang-cl and the MSVC / Windows SDK files from xwin
+  # (xwin accepts Microsoft's license for them), Wine runs HDF5's build-time generators.
+  windows-viewer:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake git glslc libvulkan-dev wine wine64 g++-14 zip
+          # a recent clang (the MSVC STL from xwin needs Clang 19 or newer)
+          curl -sSfL https://apt.llvm.org/llvm.sh -o llvm.sh && sudo bash llvm.sh 21
+          for t in clang-cl clang lld-link llvm-lib llvm-rc llvm-dlltool llvm-readobj llvm-ar; do
+            sudo ln -sf /usr/lib/llvm-21/bin/$t /usr/local/bin/$t
+          done
+          curl -sSfL https://github.com/Jake-Shadle/xwin/releases/download/0.6.5/xwin-0.6.5-x86_64-unknown-linux-musl.tar.gz | tar xz
+          ./xwin-0.6.5-x86_64-unknown-linux-musl/xwin --accept-license --arch x86_64 splat --use-winsysroot-style --output $HOME/xwin
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: build/nob/_deps
+          key: win-deps-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'nobcpp.cpp') }}
+          restore-keys: win-deps-
+      - name: Build
+        run: |
+          g++-14 -std=c++20 -O2 -o nobcpp nobcpp.cpp
+          ./nobcpp release --win --xwin=$HOME/xwin --gpu=off build mesh_viewer
+      - name: Package
+        run: |
+          out=build/nob/release-win
+          pkg=mesh_viewer-windows-x64
+          mkdir -p $pkg/res $pkg/licenses
+          cp $out/mesh_viewer.exe $out/*.spv $pkg/
+          cp res/IoskeleyMonoNerdFontMono-Regular.ttf $pkg/res/
+          cp licenses/* $pkg/licenses/
+          cp README.md mesh_viewer/README.md $pkg/ 2>/dev/null || true
+          zip -r $pkg.zip $pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-viewer
+          path: mesh_viewer-windows-x64.zip
+
+  windows-smoke:
+    needs: windows-viewer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-viewer
+      # vulkan-1.dll (on a user's PC it comes with the graphics driver)
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+      # starts (all DLLs found) and parses its command line; no GPU here to render with
+      - shell: pwsh
+        run: |
+          Expand-Archive mesh_viewer-windows-x64.zip -DestinationPath .
+          .\mesh_viewer-windows-x64\mesh_viewer.exe --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  publish-pypi:
+    needs: [version, test-wheels, windows-smoke]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.testpypi
+    runs-on: ubuntu-24.04
+    environment:
+      name: ${{ startsWith(github.ref, 'refs/tags/v') && 'pypi' || 'testpypi' }}
+    permissions:
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ startsWith(github.ref, 'refs/tags/v') && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+
+  github-release:
+    needs: [version, publish-pypi]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

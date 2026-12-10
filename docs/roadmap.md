@@ -158,10 +158,14 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   (*Settings > Performance > Render on demand*, default on). Measured: no frames at all once
   loaded and idle (before: 60 / s). To check by hand: nothing on screen goes stale (hover
   highlights, tooltips, progress, the Log panel while idle).
-- **Separate wheels.** Today one wheel `mesh-tools` holds mesh_io, mesh_proc and mesh_bem
-  (mesh_viewer not yet). Shipping them separately: `mesh-io`, then `mesh-proc` / `mesh-bem`
-  depending on it, `mesh-viewer` on both, and `mesh-tools` as the convenient all-in-one;
-  they share `mesh_io.Mesh` through nanobind, so all must use the same nanobind version.
+- ~~**Packages and releases**~~: done (December 2026, [releasing.md](releasing.md)). `mesh-tools` (all,
+  with mesh_viewer and the `mesh-viewer` command) requires `mesh-io` (the mesh_io module alone, also
+  useful outside the ecosystem), same version. CI on every push (build, all tests, packages from
+  their sdists); a `v*` tag builds manylinux wheels, tests them, uploads to PyPI (trusted
+  publishing) and creates the GitHub release with the Windows viewer zip. Open: the project's
+  own LICENSE; the first run of the release workflow (not tried yet: manylinux packages for the
+  viewer, the Windows cross build in CI); macOS / Windows wheels; the stable ABI. The removed
+  5x7 label font is still in the git history (rewrite before publishing, or accept).
 - MSAA setting (1 / 2 / 4x), chosen after the laptop benchmark.
 - **Id labels: performance and settings.** Not good enough yet in daily use.
   - Cost: 4.8-5.9 ms per recompute on heart.vtu (32 threads; expect several times

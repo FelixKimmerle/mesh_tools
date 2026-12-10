@@ -1,0 +1,81 @@
+# Releasing
+
+Two Python packages come from this repository, always with the same version:
+
+| package | contents | built from |
+|---|---|---|
+| `mesh-io` | the `mesh_io` module (meshio drop-in), useful on its own | `packaging/mesh_io.pyproject.toml` (sdist: `python packaging/backend.py sdist mesh-io dist`) |
+| `mesh-tools` | `mesh_proc`, `mesh_bem`, `mesh_viewer` and the `mesh-viewer` command; requires `mesh-io==<same version>` | `pyproject.toml` |
+
+Two packages, not one wheel with everything: two packages may not ship the same module, so
+`mesh-io` alone and an all-in-one `mesh-tools` with its own `mesh_io` could not be installed
+together. Users still install one thing (`pip install mesh-tools`). The modules share
+`mesh_io.Mesh` through nanobind: both wheels come from the same CI run (same nanobind,
+compiler and source version), and the exact version pin keeps them together.
+
+The GitHub release also carries `mesh_viewer-windows-x64.zip` (the viewer executable, shaders,
+font and licenses; cross-compiled on Linux with clang-cl and xwin).
+
+## CI (`.github/workflows/ci.yml`)
+
+On every push to `main` and every pull request (Ubuntu 24.04, GCC 14):
+
+- `./nobcpp release`, all C++ tests (`mesh_viewer_test` renders on lavapipe, Mesa's CPU Vulkan
+  driver) and all Python test suites
+- both sdists, wheels built from them, installed into a fresh venv and tested
+
+Fetched dependencies (`build/nob/_deps`) are cached per `nobcpp.lock` / build headers.
+
+## Making a release
+
+1. Set the version in `pyproject.toml` (`[project] version`), commit, push; CI green.
+2. Tag and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+`.github/workflows/release.yml` then:
+
+1. checks that the tag is `v` + the version in `pyproject.toml`
+2. builds both sdists
+3. builds manylinux_2_28 x86_64 wheels (CPython 3.10 - 3.14) with cibuildwheel, from the sdists
+   (proves they are complete), mesh-io first; auditwheel bundles libgomp (OpenMP) and leaves the
+   Vulkan loader to the system; mesh_bem without GPU offload (GPU users: build from the sdist,
+   `MESH_TOOLS_GPU=cuda pip install --no-binary mesh-tools mesh-tools`)
+4. installs the wheels on a plain Ubuntu (Python 3.10, 3.12, 3.14) and runs all Python tests
+5. cross-compiles `mesh_viewer.exe`, starts it once on a Windows runner (`--help`)
+6. uploads sdists and wheels to PyPI, then creates the GitHub release with all files and
+   generated release notes
+
+*Actions > Release > Run workflow* runs it without a tag: everything but the uploads, or with
+*Upload to TestPyPI* checked, to test.pypi.org.
+
+## One-time setup
+
+PyPI uploads use trusted publishing: PyPI trusts this repository's release workflow, no API
+token is stored anywhere.
+
+1. Accounts on pypi.org and test.pypi.org (2FA required).
+2. For each project name (`mesh-tools`, `mesh-io`) and on both sites: *Your account > Publishing >
+   Add a new pending publisher* (works before the project exists):
+   - PyPI project name: `mesh-tools` (then again for `mesh-io`)
+   - Owner: `FelixKimmerle`, repository: `mesh_tools`
+   - Workflow name: `release.yml`
+   - Environment name: `pypi` (on test.pypi.org: `testpypi`)
+3. On GitHub: *Settings > Environments*: create `pypi` and `testpypi`; for `pypi` optionally
+   *Required reviewers* (yourself), so every upload waits for a click.
+
+## Licenses
+
+`licenses/` holds the license texts of everything linked into the binaries (see
+`licenses/README.md`); they go into every wheel (`*.dist-info/licenses/`) and the Windows zip.
+The project's own `LICENSE` file is picked up automatically once it exists (also add
+`license = "<SPDX expression>"` to both pyproject files).
+
+## Not yet
+
+- macOS (no OpenMP in Apple clang, the viewer needs MoltenVK) and Windows wheels (the cross
+  build already makes the `.pyd` modules), Linux aarch64
+- the stable Python ABI (one wheel for 3.12+ instead of one per version; nanobind supports it)

@@ -178,7 +178,12 @@ WinCrossEnv setup_win_cross(nob::Build& b, const std::string& xwin_str)
     const fs::path vk_lib = meta_dir / "vulkan-1.lib";
     if (!fs::exists(vk_lib))
     {
-        const fs::path wine_vk = "/usr/lib/wine/x86_64-windows/vulkan-1.dll";
+        // Arch: /usr/lib/wine, Debian / Ubuntu: /usr/lib/x86_64-linux-gnu/wine
+        fs::path wine_vk = "/usr/lib/wine/x86_64-windows/vulkan-1.dll";
+        if (!fs::exists(wine_vk))
+        {
+            wine_vk = "/usr/lib/x86_64-linux-gnu/wine/x86_64-windows/vulkan-1.dll";
+        }
         if (fs::exists(wine_vk))
         {
             auto exports = nob::run_capture({"llvm-readobj", "--coff-exports", wine_vk.string()});

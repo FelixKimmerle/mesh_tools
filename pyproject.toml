@@ -6,12 +6,11 @@ backend-path = ["packaging"]
 [project]
 name = "mesh-tools"
 version = "0.1.0"
-description = "Unstructured meshes in C++ and Python: mesh_io (meshio drop-in: VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ), mesh_proc (geometry, topology, filters) and mesh_bem (boundary element solvers, optional GPU offload)"
+description = "Unstructured meshes in C++ and Python: mesh_io (meshio drop-in: VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ), mesh_proc (geometry, topology, filters), mesh_bem (boundary element solvers, optional GPU offload) and mesh_viewer (a fast Vulkan mesh viewer, images in notebooks)"
 readme = "README.md"
-requires-python = ">=3.9"
-dependencies = [
-    "numpy>=1.22",
-]
+requires-python = ">=3.10"
+# dependencies: [tool.mesh_tools] below (wheels add mesh-io of the same version)
+dynamic = ["dependencies"]
 keywords = [
     "mesh",
     "fem",
@@ -28,6 +27,9 @@ keywords = [
     "bem",
     "boundary-element",
     "eddy-currents",
+    "viewer",
+    "visualization",
+    "vulkan",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -37,8 +39,24 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 
+[project.urls]
+Homepage = "https://github.com/FelixKimmerle/mesh_tools"
+Source = "https://github.com/FelixKimmerle/mesh_tools"
+Issues = "https://github.com/FelixKimmerle/mesh_tools/issues"
+
+[project.scripts]
+mesh-viewer = "mesh_viewer.__main__:main"
+
 [project.optional-dependencies]
 test = [
     "pytest",
     "meshio",
+]
+
+[tool.mesh_tools]
+# packaging/backend.py: this repository's pyproject.toml is the mesh-tools package (mesh_proc,
+# mesh_bem, mesh_viewer); mesh-io comes from packaging/mesh_io.pyproject.toml
+package = "mesh-tools"
+dependencies = [
+    "numpy>=1.22",
 ]

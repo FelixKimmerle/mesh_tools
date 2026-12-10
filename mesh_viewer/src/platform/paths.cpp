@@ -1,6 +1,7 @@
 #include "paths.hpp"
 
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_stdinc.h>
 
 namespace mesh_tools::viewer
 {
@@ -42,12 +43,33 @@ std::filesystem::path resource_path(const std::filesystem::path& subpath)
     {
         return g_data_dir / "res" / subpath;
     }
-    const auto local = std::filesystem::path("res") / subpath;
-    if (std::filesystem::exists(local))
+    for (const auto& dir : {executable_dir(), std::filesystem::path()})
     {
-        return local;
+        if (const auto p = dir / "res" / subpath; std::filesystem::exists(p))
+        {
+            return p;
+        }
     }
     return std::filesystem::path(PROJECT_ROOT_DIR) / "res" / subpath;
+}
+
+std::filesystem::path log_dir()
+{
+    if (g_data_dir.empty())
+    {
+        return executable_dir() / "logs";
+    }
+    // Installed (pip): the per-user data directory, e.g. ~/.local/share/mesh_viewer/.
+    char* pref = SDL_GetPrefPath(nullptr, "mesh_viewer");
+    std::filesystem::path dir = pref ? std::filesystem::path(pref) : std::filesystem::temp_directory_path() / "mesh_viewer";
+    SDL_free(pref);
+    return dir / "logs";
+}
+
+std::filesystem::path screenshot_dir()
+{
+    // Installed (pip): where the user started it, like other command line tools.
+    return g_data_dir.empty() ? executable_dir() / "screenshots" : std::filesystem::current_path();
 }
 
 } // namespace mesh_tools::viewer

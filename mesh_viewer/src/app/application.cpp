@@ -48,7 +48,7 @@ LoggingSetup::LoggingSetup(bool log_file)
     }
 
     file = std::make_shared<logging::FileSink>(
-        logging::FileSink::timestamped_path(executable_dir() / "logs", "mesh_viewer"));
+        logging::FileSink::timestamped_path(log_dir(), "mesh_viewer"));
     if (file->is_open())
     {
         logger.add_sink(file);
@@ -529,7 +529,7 @@ void Application::handle_screenshots(bool animating)
     {
         m_screenshot_requested = false;
         const auto now = std::chrono::system_clock::now();
-        const auto dir = executable_dir() / "screenshots";
+        const auto dir = screenshot_dir();
         std::filesystem::create_directories(dir);
         m_screenshot_path =
             dir / std::format("mesh_viewer_{:%Y-%m-%d_%H-%M-%S}.png", std::chrono::floor<std::chrono::seconds>(now));

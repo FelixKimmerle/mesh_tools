@@ -122,6 +122,14 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     // shaders are compiled straight into the output directory, next to the executable; every
     // shader depends on all included .glsl files (#include "cells.glsl")
     out.shaders = b.custom("shaders");
+    // glslc (Vulkan SDK / shaderc) by default; glslangValidator where only that is installed (the
+    // manylinux containers of the wheel builds: RHEL's glslang package). The shaders enable
+    // GL_GOOGLE_include_directive themselves, so both compile them alike.
+    auto on_path = [](const char* exe) {
+        return nob::run_capture({"sh", "-c", std::string("command -v ") + exe}).exit_code == 0;
+    };
+    const bool use_glslang = !nob::target_windows && !target_win && glslc_exe == "glslc" && !on_path("glslc") &&
+                             on_path("glslangValidator");
     const auto shader_includes = nob::find_files(s.path("src"), {".glsl"});
     // The Python package (mesh_viewer/shaders) gets its own copy.
     const bool with_python = static_cast<bool>(io.py.nanobind);
@@ -137,7 +145,15 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
                 continue;
             }
             auto spv = dir / (shader.filename().string() + ".spv");
-            out.shaders->add_command({glslc_exe, shader.string(), "-o", spv.string()}, inputs, {spv});
+            if (use_glslang)
+            {
+                out.shaders->add_command({"glslangValidator", "-V", "-q", shader.string(), "-o", spv.string()},
+                                         inputs, {spv});
+            }
+            else
+            {
+                out.shaders->add_command({glslc_exe, shader.string(), "-o", spv.string()}, inputs, {spv});
+            }
         }
     }
 
@@ -180,9 +196,13 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
             }
         }
         out.python->add_copy("src/python/mesh_viewer/py.typed", package_dir / "py.typed");
-        for (const char* font : {"IoskeleyMonoNerdFontMono-Regular.ttf", "nothing-font-5x7.ttf"})
+        // (a missing font falls back to ImGui's default font)
+        for (const char* font : {"IoskeleyMonoNerdFontMono-Regular.ttf"})
         {
-            out.python->add_copy(fs::path("../res") / font, package_dir / "res" / font);
+            if (fs::exists(s.path("../res") / font))
+            {
+                out.python->add_copy(fs::path("../res") / font, package_dir / "res" / font);
+            }
         }
     }
     return out;

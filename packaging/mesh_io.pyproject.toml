@@ -1,0 +1,32 @@
+# pyproject.toml of the mesh-io sdist (python packaging/backend.py sdist mesh-io <dir>); the version
+# is replaced by the one of the repository's pyproject.toml.
+[build-system]
+requires = ["tomli>=2.0; python_version < '3.11'"]
+build-backend = "backend"
+backend-path = ["packaging"]
+
+[project]
+name = "mesh-io"
+version = "0.0.0"
+description = "Fast mesh I/O for C++ and Python, a meshio drop-in: VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ"
+readme = "mesh_io/README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.22",
+]
+keywords = ["mesh", "fem", "finite-element", "vtu", "vtk", "exodus", "gmsh", "pvd", "stl", "obj", "meshio"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Homepage = "https://github.com/FelixKimmerle/mesh_tools"
+Source = "https://github.com/FelixKimmerle/mesh_tools"
+Issues = "https://github.com/FelixKimmerle/mesh_tools/issues"
+
+[tool.mesh_tools]
+package = "mesh-io"

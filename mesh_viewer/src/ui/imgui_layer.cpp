@@ -22,7 +22,9 @@ namespace mesh_tools::viewer
 namespace
 {
 constexpr const char* font_file = "IoskeleyMonoNerdFontMono-Regular.ttf";
-constexpr const char* label_font_file = "nothing-font-5x7.ttf/nothing-font-5x7.ttf";
+// Id labels: the UI font for now (the 5x7 pixel font used before may not be redistributed); a
+// separate entry, so a pixel font with a suitable license can take its place.
+constexpr const char* label_font_file = "IoskeleyMonoNerdFontMono-Regular.ttf";
 // The label font of each ImGui context (several: offscreen images and windows from Python).
 std::unordered_map<ImGuiContext*, ImFont*> g_label_fonts;
 constexpr float font_size = 20.0f;
@@ -123,15 +125,13 @@ ImGuiLayer::ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint3
         io.Fonts->AddFontDefault(); // the first font is the default: not the label font
     }
 
-    // Id labels: a 5x7 pixel font. Sizes are chosen per label at draw time (ImGui
-    // >= 1.92 rasterizes fonts at any size on demand).
+    // Id labels: their own font entry (label_font_file). Sizes are chosen per label at draw
+    // time (ImGui >= 1.92 rasterizes fonts at any size on demand).
     const std::filesystem::path labels = resource_path(label_font_file);
     if (std::filesystem::exists(labels))
     {
         ImFontConfig config;
         config.PixelSnapH = true;
-        config.OversampleH = 1;
-        config.OversampleV = 1;
         g_label_fonts[m_context] = io.Fonts->AddFontFromFileTTF(labels.string().c_str(), font_size, &config);
     }
     else

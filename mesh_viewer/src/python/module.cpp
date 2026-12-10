@@ -5,6 +5,7 @@
 // rendered offscreen into images: no window, no display needed. Meshes are mesh_io.Mesh objects
 // (the type mesh_io binds, shared through nanobind) or files. Design: docs/python_viewer.md.
 #include "app/application.hpp"
+#include "app/cli.hpp"
 #include "core/cell_geometry.hpp"
 #include "log/log.hpp"
 #include "offscreen/offscreen_renderer.hpp"
@@ -1083,6 +1084,27 @@ NB_MODULE(_core, m)
 
     m.def("_set_data_dir", [](const std::string& dir) { set_data_dir(dir); }, "dir"_a,
           "Where the package's shaders/ and res/ are (called by mesh_viewer/__init__.py).");
+    m.def(
+        "_run_cli",
+        [](const std::vector<std::string>& args) {
+            std::vector<const char*> argv;
+            for (const std::string& a : args)
+            {
+                argv.push_back(a.c_str());
+            }
+            argv.push_back(nullptr);
+            // The app's own log level (the module defaults to warnings for notebooks).
+            const logging::Level before = logging::Logger::instance().min_level();
+            logging::Logger::instance().set_min_level(logging::Level::Info);
+            int code = 0;
+            {
+                nb::gil_scoped_release release;
+                code = run_cli(int(args.size()), argv.data());
+            }
+            logging::Logger::instance().set_min_level(before);
+            return code;
+        },
+        "argv"_a, "The mesh_viewer app with these command line arguments (argv[0]: the program name); blocks.");
     m.def(
         "set_log_level",
         [](const std::string& level) {

@@ -366,7 +366,8 @@ When several labels belong to a small hovered or selected element, radial callou
 overlapping boxes outward from the element/face center with thin leader lines back to their true anchor
 positions, so every ID remains readable without zooming all the way in.
 
-The font is the 5x7 pixel font in `res/nothing-font-5x7.ttf/` (ImGui rasterizes it at any size).
+The labels use the UI font (Ioskeley Mono, `res/`) through their own font entry (`label_font_file` in
+`ui/imgui_layer.cpp`), so a pixel font can be swapped in; ImGui rasterizes it at any size.
 
 ## Dense meshes zoomed out
 
