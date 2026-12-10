@@ -4,10 +4,12 @@
 // Include after "nobcpp.hpp" and call:
 //   auto io = mesh_tools_build::add_mesh_io(b.scope("path/to/mesh_io"), common);
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace mesh_tools_build
 {
@@ -21,6 +23,8 @@ struct PythonInfo
     std::string libs_dir;                  // Windows: directory of python3XX.lib
     std::string lib_name;                  // Windows: python3XX
     std::filesystem::path shared_include;  // mesh_io/src/python_shared (nb_numpy.hpp, ...)
+    std::string python;                    // the interpreter the modules are built for
+    std::filesystem::path stubgen;         // nanobind's stub generator (src/stubgen.py): .pyi files
 };
 
 // Python modules go into their own directory next to the executables, so PYTHONPATH can point
@@ -28,6 +32,41 @@ struct PythonInfo
 inline std::filesystem::path python_output_dir(nob::Build& b)
 {
     return b.output_dir() / "python";
+}
+
+// A Python module to write a .pyi stub for (add_python_stubs()).
+struct PythonStub
+{
+    std::shared_ptr<nob::Target> target; // the extension module (null: skipped)
+    std::string file;                    // its file below python_output_dir() without suffix ("mesh_bem/_core")
+    std::string module;                  // what to import ("mesh_proc.generate")
+    std::string stub;                    // the stub below python_output_dir() without .pyi
+};
+
+// .pyi type stubs next to built extension modules (nanobind's stubgen imports each one), so
+// editors complete and type-check them. A module with submodules gets a package of stubs
+// (mesh_proc/__init__.pyi, mesh_proc/generate.pyi): a directory without an __init__.py next to
+// the extension does not hide it at run time.
+inline std::shared_ptr<nob::Target> add_python_stubs(nob::Build& b, const PythonInfo& py,
+                                                     const std::vector<PythonStub>& modules)
+{
+    auto stubs = b.custom("python_stubs");
+    const std::filesystem::path py_dir = python_output_dir(b);
+    for (const PythonStub& m : modules)
+    {
+        if (!m.target)
+        {
+            continue;
+        }
+        const std::filesystem::path so = py_dir / (m.file + py.ext_suffix);
+        const std::filesystem::path pyi = py_dir / (m.stub + ".pyi");
+        // the module file as input: the command waits for its link
+        stubs->add_command(
+            {py.python, py.stubgen.string(), "-q", "-i", py_dir.string(), "-m", m.module, "-o", pyi.string()}, {so},
+            {pyi});
+        stubs->link(m.target);
+    }
+    return stubs;
 }
 
 // A nanobind extension module: target `target_name`, sources from `src_dir`, imported as
@@ -369,7 +408,9 @@ inline MeshIoTargets add_mesh_io(nob::Scope s, std::shared_ptr<nob::Target> comm
                       .ext_suffix = py_ext_suffix,
                       .libs_dir = py_libs_dir,
                       .lib_name = py_lib_name,
-                      .shared_include = std::filesystem::absolute(s.path("src/python_shared"))};
+                      .shared_include = std::filesystem::absolute(s.path("src/python_shared")),
+                      .python = py_exe,
+                      .stubgen = nanobind_src->dir() / "src" / "stubgen.py"};
             out.python = add_python_module(s, out.py, "mesh_io", "mesh_io", "src/python");
             out.python->link(out.core);
         }

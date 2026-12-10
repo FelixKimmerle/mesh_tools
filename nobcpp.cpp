@@ -298,10 +298,23 @@ int main(int argc, char** argv)
     auto bem_targets = mesh_tools_build::add_mesh_bem(b.scope("mesh_bem"), io_targets, proc_targets);
 
     // ---------------------------------------------------------------- mesh_viewer
-    mesh_tools_build::add_mesh_viewer(b.scope("mesh_viewer"), common, io_targets, proc_targets,
+    auto viewer_targets = mesh_tools_build::add_mesh_viewer(b.scope("mesh_viewer"), common, io_targets, proc_targets,
                                       {.cmake_options = extra_cmake_opts,
                                        .vulkan_include = cross_win ? win_env.vulkan_include : fs::path{},
                                        .vulkan_lib = cross_win ? win_env.vulkan_lib : fs::path{}});
+
+    // ---------------------------------------------------------------- Python type stubs
+    // .pyi files next to the extension modules (mesh_bem / mesh_viewer also carry py.typed).
+    if (io_targets.py.nanobind && !cross_win)
+    {
+        mesh_tools_build::add_python_stubs(
+            b, io_targets.py,
+            {{io_targets.python, "mesh_io", "mesh_io", "mesh_io"},
+             {proc_targets.python, "mesh_proc", "mesh_proc", "mesh_proc/__init__"},
+             {proc_targets.python, "mesh_proc", "mesh_proc.generate", "mesh_proc/generate"},
+             {bem_targets.python, "mesh_bem/_core", "mesh_bem._core", "mesh_bem/_core"},
+             {viewer_targets.python, "mesh_viewer/_core", "mesh_viewer._core", "mesh_viewer/_core"}});
+    }
 
     // ---------------------------------------------------------------- examples
     // the whole pipeline in C++ (TUTORIAL.md): a template for own tools

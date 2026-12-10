@@ -277,6 +277,7 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
         {
             out.python->add_copy(fs::path("src/python/mesh_bem") / f, python_output_dir(b) / "mesh_bem" / f);
         }
+        out.python->add_copy("src/python/mesh_bem/py.typed", python_output_dir(b) / "mesh_bem" / "py.typed");
     }
     return out;
 }

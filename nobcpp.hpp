@@ -4478,6 +4478,15 @@ class Planner
             job.output = cmd.outputs[0];
             job.extra_outputs.assign(cmd.outputs.begin() + 1, cmd.outputs.end());
             job.deps = dep_command_jobs;
+            // An input that another (already planned) job produces, e.g. a linked library of a
+            // dependency, is waited for: commands can post-process build results.
+            for (const auto& in : cmd.inputs)
+            {
+                if (auto it = graph_.by_output.find(in); it != graph_.by_output.end())
+                {
+                    job.deps.push_back(it->second);
+                }
+            }
             job.display = cmd.inputs.empty() ? job.output : source_display_path(cmd.inputs[0]);
             if (graph_.by_output.contains(job.output))
             {

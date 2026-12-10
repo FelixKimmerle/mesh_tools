@@ -95,10 +95,11 @@ The way to *see* topology, and the first teaching feature:
   (milestones 1-3, [TUTORIAL.ipynb](../TUTORIAL.ipynb)); next: several views (milestone 4),
   the module in the pip wheel. Glyphs (`Figure.add_glyphs`) and marked nodes / edges / faces / cells
   with a legend (`Figure.mark`, focus on them) from Python: done. Together with multiple viewports (phase 6).
-- **Type stubs (`.pyi`) and IDE docs:** auto-generate `.pyi` stubs (e.g. via nanobind's
-  `stubgen`) or equivalent metadata for `mesh_io`, `mesh_proc`, and `mesh_bem` (plus
-  `py.typed`) so editors/IDEs get syntax completion, type checking, and inline function
-  documentation.
+- ~~**Type stubs (`.pyi`) and IDE docs**~~: done. The build writes `.pyi` stubs next to the
+  extension modules (`python_stubs` target, nanobind's stubgen via `add_python_stubs()` in
+  mesh_io_build.hpp; also in the wheel), mesh_proc as a stub package (its `generate`
+  submodule), `py.typed` in the packages mesh_bem / mesh_viewer, and the mesh_viewer wrapper is
+  annotated: editors complete with docstrings, mypy checks (e.g. `obj.num_steps` is an int).
 
 ## 5. Cohomology paths (L)
 

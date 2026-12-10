@@ -179,6 +179,7 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
                                      package_dir / e.path().filename());
             }
         }
+        out.python->add_copy("src/python/mesh_viewer/py.typed", package_dir / "py.typed");
         for (const char* font : {"IoskeleyMonoNerdFontMono-Regular.ttf", "nothing-font-5x7.ttf"})
         {
             out.python->add_copy(fs::path("../res") / font, package_dir / "res" / font);

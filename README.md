@@ -52,7 +52,10 @@ pip install -e .         # editable: points at build/nob/release/python
 pip install . --config-settings=gpu=off      # mesh_bem without GPU offload (auto: HIP / CUDA if found)
 ```
 
-Without installing, after `./nobcpp release`: `PYTHONPATH=build/nob/release/python`. A complete example is [`mesh_bem/examples/python/pipeline.py`](mesh_bem/examples/python/pipeline.py).
+Without installing, after `./nobcpp release`: `PYTHONPATH=build/nob/release/python`. The build also
+writes type stubs (`.pyi`, docstrings included) next to the modules, so editors complete and
+type-check `mesh_io`, `mesh_proc`, `mesh_bem` and `mesh_viewer` (`MYPYPATH` / pyright's
+`extraPaths` = the same directory). A complete example is [`mesh_bem/examples/python/pipeline.py`](mesh_bem/examples/python/pipeline.py).
 
 ### `mesh_io`
 

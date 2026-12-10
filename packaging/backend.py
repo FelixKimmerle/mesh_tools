@@ -219,7 +219,7 @@ def _build_extension(root: Path, config_settings: dict | None) -> Path:
     gpu = _resolve_gpu(config_settings)
     if gpu:
         cmd.append(f"--gpu={gpu}")
-    cmd += ["build", "mesh_io", "mesh_proc_python", "mesh_bem_python"]
+    cmd += ["build", "mesh_io", "mesh_proc_python", "mesh_bem_python", "python_stubs"]
     subprocess.run(cmd, cwd=str(root), check=True)
 
     out_dir = Path((build_dir / "python_dir.txt").read_text(encoding="utf-8").strip())

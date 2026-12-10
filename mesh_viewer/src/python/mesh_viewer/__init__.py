@@ -18,8 +18,13 @@ color legends included. In a notebook a Figure shows itself as its image.
 Design and what comes next (interactive window, several views, highlights of nodes / edges):
 docs/python_viewer.md.
 """
+from __future__ import annotations
+
 import math as _math
 import os as _os
+from typing import Any, Sequence
+
+import numpy as _np
 
 from . import _core
 
@@ -35,7 +40,7 @@ _backends = ("static", "interactive")
 _backend = "static"
 
 
-def set_backend(name):
+def set_backend(name: str) -> None:
     """How ``Figure.show()`` shows figures (like matplotlib's backends, but always chosen explicitly).
 
     'static' (default): as an image (offscreen; in a notebook: in the cell's output).
@@ -50,7 +55,7 @@ def set_backend(name):
     _backend = name
 
 
-def get_backend():
+def get_backend() -> str:
     """The backend chosen with set_backend(): 'static' or 'interactive'."""
     return _backend
 
@@ -84,24 +89,26 @@ class View:
             raise AttributeError(f"View: unknown setting '{name}'")
         setattr(self._view, name, _setting(name, value))
 
-    def camera(self, view=None, *, direction=None, up=None, focus=None, zoom=None):
+    def camera(self, view: str | None = None, *, direction: Sequence[float] | None = None,
+               up: Sequence[float] | None = None, focus: Any = None,
+               zoom: float | None = None) -> dict[str, Any] | None:
         """Like Figure.camera(), for this view only."""
         if view is None and direction is None and up is None and focus is None and zoom is None:
             return self._view.camera_state()
         self._view.camera(view, direction, up, focus, zoom)
         return None
 
-    def show(self, *meshes):
+    def show(self, *meshes: Any) -> None:
         """Shows these meshes in this view."""
         for m in meshes:
             self._view.show_meshes(m)
 
-    def hide(self, *meshes):
+    def hide(self, *meshes: Any) -> None:
         """Hides these meshes in this view (the figure's other views keep them)."""
         for m in meshes:
             self._view.hide_meshes(m)
 
-    def shows(self, mesh):
+    def shows(self, mesh: Any) -> bool:
         return self._view.shows(mesh)
 
 
@@ -122,7 +129,7 @@ class Figure:
     views) belongs to the figure.
     """
 
-    def __init__(self, size=(800, 500), shape=(1, 1), **settings):
+    def __init__(self, size: Sequence[int] = (800, 500), shape: int | Sequence[int] = (1, 1), **settings: Any) -> None:
         rows, columns = (1, int(shape)) if isinstance(shape, int) else (int(shape[0]), int(shape[1]))
         object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1]), rows, columns))
         object.__setattr__(self, "_next_color", 0)
@@ -133,15 +140,15 @@ class Figure:
             setattr(self, key, value)
 
     @property
-    def views(self):
+    def views(self) -> list[View]:
         """The views, row by row."""
         return [View(self._fig.view(i)) for i in range(self._fig.num_views)]
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, int]:
         return self._fig.shape
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int | tuple[int, int]) -> View:
         if isinstance(index, tuple):
             row, column = index
             rows, columns = self._fig.shape
@@ -150,7 +157,7 @@ class Figure:
             index = row * columns + column
         return View(self._fig.view(int(index)))
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self._fig.num_views
 
     # display settings: all views (reading: the first view's)
@@ -177,7 +184,7 @@ class Figure:
             object.__setattr__(self, name, value)
 
     @property
-    def size(self):
+    def size(self) -> tuple[int, int]:
         """Image size in pixels (width, height)."""
         return (self._fig.width, self._fig.height)
 
@@ -185,8 +192,10 @@ class Figure:
     def size(self, value):
         self._fig.width, self._fig.height = int(value[0]), int(value[1])
 
-    def add(self, data, name=None, *, view=None, color=None, component=None, part=None, cmap=None, range=None,
-            legend=True, blocks=False, visible=True, step=None):
+    def add(self, data: Any, name: str | None = None, *, view: Any = None, color: str | None = None,
+            component: int | str | None = None, part: str | None = None, cmap: str | None = None,
+            range: tuple[float, float] | None = None, legend: bool = True, blocks: bool = False,
+            visible: bool = True, step: int | None = None) -> MeshObject:
         """Adds a mesh: a mesh_io.Mesh or a file (anything mesh_io reads, time series included).
 
         view: the views that show it (an index, (row, column), or a list of them; default: all);
@@ -208,9 +217,12 @@ class Figure:
             obj.step = step
         return obj
 
-    def add_glyphs(self, mesh, field=None, *, part="real", phase=None, scale=None, reference=None, length=None,
-                   thickness=None, color=None, cmap=None, range=None, thinning="even", max_glyphs=20000,
-                   stride=10, surface_only=True, view=None):
+    def add_glyphs(self, mesh: MeshObject, field: str | None = None, *, part: str = "real",
+                   phase: float | None = None, scale: float | None = None,
+                   reference: float | GlyphsObject | None = None, length: str | None = None,
+                   thickness: float | None = None, color: Sequence[float] | None = None, cmap: str | None = None,
+                   range: tuple[float, float] | None = None, thinning: str = "even", max_glyphs: int = 20000,
+                   stride: int = 10, surface_only: bool = True, view: Any = None) -> GlyphsObject:
         """Arrows for a vector array of ``mesh`` (point or cell data, 2 or 3 components). They
         follow the mesh: another time step makes them again.
 
@@ -253,8 +265,9 @@ class Figure:
                 None if reference is None else float(reference))
         return g
 
-    def mark(self, mesh, *, nodes=None, edges=None, faces=None, cells=None, block=0, color=None, label=None,
-             size=None, view=None):
+    def mark(self, mesh: MeshObject, *, nodes: Any = None, edges: Any = None, faces: Any = None,
+             cells: Any = None, block: int = 0, color: Sequence[float] | None = None, label: str | None = None,
+             size: float | None = None, view: Any = None) -> MarksObject:
         """Marks nodes, edges, faces or cells of ``mesh`` in one color, with a legend entry ``label``.
 
         Exactly one of: nodes (node ids), edges (pairs of node ids, e.g. an (n, 2) array), faces
@@ -304,7 +317,9 @@ class Figure:
             return int(v[0]) * columns + int(v[1])
         return int(v)
 
-    def camera(self, view=None, *, direction=None, up=None, focus=None, zoom=None):
+    def camera(self, view: str | None = None, *, direction: Sequence[float] | None = None,
+               up: Sequence[float] | None = None, focus: Any = None,
+               zoom: float | None = None) -> dict[str, Any] | None:
         """Sets up the camera of every view, or returns the first view's state (position, target,
         up, distance) without arguments. Per view: ``fig[i].camera(...)``.
 
@@ -319,33 +334,33 @@ class Figure:
             self._fig.view(i).camera(view, direction, up, focus, zoom)
         return None
 
-    def highlight(self, *what, color=None):
+    def highlight(self, *what: Any, color: Sequence[float] | None = None) -> None:
         """Highlights meshes, cells or blocks (outline and tint, like the app's selection)."""
         for w in what:
             self._fig.highlight(w)
         if color is not None:
             self.highlight_color = color
 
-    def clear_highlight(self):
+    def clear_highlight(self) -> None:
         self._fig.clear_highlight()
 
     @property
-    def times(self):
+    def times(self) -> list[float]:
         """The times of the figure's time series, merged into one timeline (they play together,
         matched by time; harmonic animations wrap by their period). Empty without any."""
         return self._fig.times
 
     @property
-    def time(self):
+    def time(self) -> float:
         """The time shown. Setting it moves every time series to its last step at or before it
         (``mesh.step`` does the same through one mesh's steps)."""
         return self._fig.time
 
     @time.setter
-    def time(self, t):
+    def time(self, t: float) -> None:
         self._fig.time = float(t)
 
-    def show(self, play=False, fps=None):
+    def show(self, play: bool = False, fps: float | None = None) -> None:
         """Shows the figure with the backend chosen by set_backend().
 
         'static': as an image (in a notebook: displayed in the cell's output) at ``time``.
@@ -362,7 +377,7 @@ class Figure:
                 raise RuntimeError("show() with the static backend needs IPython; use save() or render()") from None
             display(self)
 
-    def render(self, size=None, transparent=False):
+    def render(self, size: Sequence[int] | None = None, transparent: bool = False) -> _np.ndarray:
         """The image as a NumPy array (height, width, 4) of uint8 RGBA (straight alpha).
 
         transparent: no background (alpha 0 around the mesh), e.g. for papers; the same as a
@@ -380,16 +395,17 @@ class Figure:
             for i, b in enumerate(saved):
                 self._fig.view(i).background = b
 
-    def save(self, path, size=None, transparent=False):
+    def save(self, path: str | _os.PathLike[str], size: Sequence[int] | None = None,
+             transparent: bool = False) -> None:
         """Saves the image as PNG (transparent: no background, see render())."""
         data = _core.encode_png(self.render(size, transparent))
         with open(path, "wb") as f:
             f.write(data)
 
-    def _repr_png_(self):
+    def _repr_png_(self) -> bytes:
         return _core.encode_png(self.render())
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<mesh_viewer.Figure {self._fig.width}x{self._fig.height}>"
 
 
