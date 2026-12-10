@@ -380,6 +380,10 @@ void Application::frame()
     bool animating = ts_playing;
     for (ViewSlot& slot : m_views)
     {
+        if (slot.renderer->ready())
+        {
+            slot.view->camera.set_aspect(slot.renderer->aspect()); // framing fits the panel's shape
+        }
         animating = slot.view->camera.update(dt) || animating;
         animating = slot.view->settings.explode.update(dt) || animating;
     }

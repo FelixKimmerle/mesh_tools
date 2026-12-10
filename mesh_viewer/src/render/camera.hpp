@@ -35,6 +35,8 @@ class Camera
     float distance = 4.0f;
     Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity();
     float fov_y = 45.0f * std::numbers::pi_v<float> / 180.0f;
+    // Width / height of the view. Framing fits the narrower direction (a tall view: the width).
+    float aspect = 1.0f;
 
     // Bounding sphere of the scene, used for near / far planes, zoom limits and fitting.
     Eigen::Vector3f scene_center = {0.0f, 0.0f, 0.0f};
@@ -70,6 +72,11 @@ class Camera
     // Looks along `direction` with `up` as screen up, keeping the current target / distance.
     void look_along(const Eigen::Vector3f& direction, const Eigen::Vector3f& up, bool animate = true);
 
+    // The view's width / height changed (a resized panel, an image tile): a camera framed by
+    // fit() / frame() / a preset moves so the framed sphere fits again; after panning or zooming
+    // by hand it stays.
+    void set_aspect(float aspect);
+
     // Advances a running animation. Returns true while animating.
     bool update(float dt);
     bool animating() const
@@ -78,9 +85,12 @@ class Camera
     }
 
   private:
+    // Distance per radius that fits a sphere into the view in both directions (with a margin).
+    float fit_factor() const;
     void animate_to(const Eigen::Vector3f& target, float distance, const Eigen::Quaternionf& orientation, bool animate);
 
     bool m_anim_active = false;
+    bool m_framed = false; // the distance is a fit (frame / fit / preset), not the user's
     float m_anim_time = 0.0f;
     float m_anim_duration = 0.35f;
     Eigen::Vector3f m_from_target, m_to_target;

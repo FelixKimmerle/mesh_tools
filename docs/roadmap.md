@@ -111,7 +111,9 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   outside classification by linking numbers, current fields); volumes are open.
 - H¹ / cuts (relative cohomology H¹(M, ∂M), thick cuts): face sets as cut
   surfaces, edge cochains.
-- Shown as layers; pinch edges (non-manifold meshes) reported, not hidden.
+- Shown as layers; pinch edges (non-manifold meshes) reported, not hidden. Drawing them from
+  Python already works with `Figure.mark` (homology loops, dual cochains and the current field
+  of a torus in [TUTORIAL.ipynb](../TUTORIAL.ipynb)).
 
 ## 6. Viewer for laptops and daily use (S-M each, independent)
 

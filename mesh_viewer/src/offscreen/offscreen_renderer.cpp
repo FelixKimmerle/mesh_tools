@@ -127,6 +127,7 @@ RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, 
         const ImVec2 view_max(tile_max.x - strip, tile_max.y);
         m_renderers[i]->resize(uint32_t(std::max(1.0f, view_max.x - view_min.x)),
                                uint32_t(std::max(1.0f, view_max.y - view_min.y)));
+        views[i]->camera.set_aspect(std::max(1.0f, view_max.x - view_min.x) / std::max(1.0f, view_max.y - view_min.y));
         view_mins[i] = view_min;
         if (settings.legend == LegendPlacement::Overlay)
         {

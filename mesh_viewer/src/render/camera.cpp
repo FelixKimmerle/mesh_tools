@@ -98,6 +98,7 @@ void Camera::orbit(float dx, float dy)
 void Camera::pan(float dx, float dy, float viewport_height)
 {
     m_anim_active = false;
+    m_framed = false;
     // Move the target in the view plane so the point under the cursor follows it.
     const float world_per_pixel = 2.0f * distance * std::tan(fov_y / 2.0f) / std::max(viewport_height, 1.0f);
     target += (-dx * right() + dy * up()) * world_per_pixel;
@@ -106,6 +107,7 @@ void Camera::pan(float dx, float dy, float viewport_height)
 void Camera::zoom(float wheel_steps)
 {
     m_anim_active = false;
+    m_framed = false;
     distance *= std::pow(zoom_step, wheel_steps);
     distance = std::clamp(distance, scene_radius * 1e-3f, scene_radius * 100.0f);
 }
@@ -116,6 +118,30 @@ void Camera::set_scene_bounds(const Eigen::Vector3f& center, float radius)
     scene_radius = std::max(radius, 1e-6f);
 }
 
+float Camera::fit_factor() const
+{
+    const float half_y = fov_y / 2.0f;
+    const float half_x = std::atan(std::tan(half_y) * std::max(aspect, 1e-3f));
+    return 1.1f / std::sin(std::min(half_y, half_x));
+}
+
+void Camera::set_aspect(float new_aspect)
+{
+    if (!(new_aspect > 0.0f) || new_aspect == aspect)
+    {
+        return;
+    }
+    const float before = fit_factor();
+    aspect = new_aspect;
+    if (m_framed)
+    {
+        const float scale = fit_factor() / before;
+        distance *= scale;
+        m_to_distance *= scale;
+        m_from_distance *= scale;
+    }
+}
+
 void Camera::fit(bool animate)
 {
     frame(scene_center, scene_radius, animate);
@@ -123,8 +149,9 @@ void Camera::fit(bool animate)
 
 void Camera::frame(const Eigen::Vector3f& center, float radius, bool animate)
 {
-    const float fit_distance = std::max(radius, 1e-6f) / std::sin(fov_y / 2.0f) * 1.1f;
+    const float fit_distance = std::max(radius, 1e-6f) * fit_factor();
     animate_to(center, fit_distance, orientation, animate);
+    m_framed = true;
 }
 
 void Camera::look_along(const Eigen::Vector3f& direction, const Eigen::Vector3f& up_hint, bool animate)
@@ -163,8 +190,9 @@ void Camera::set_view(ViewPreset preset, bool animate)
         break;
     }
     // Presets also re-center on the scene, like ParaView.
-    const float fit_distance = scene_radius / std::sin(fov_y / 2.0f) * 1.1f;
+    const float fit_distance = scene_radius * fit_factor();
     animate_to(scene_center, fit_distance, q, animate);
+    m_framed = true;
 }
 
 void Camera::animate_to(const Eigen::Vector3f& new_target, float new_distance,
