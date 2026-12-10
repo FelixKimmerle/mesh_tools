@@ -9,6 +9,15 @@
 #include <sstream>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// (after windows.h) PSAPI_VERSION 2 (the default since Windows 7): K32GetProcessMemoryInfo from kernel32
+#include <psapi.h>
+#endif
+
 namespace mesh_tools::bem::profile
 {
 
@@ -92,7 +101,7 @@ double now_seconds()
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-double status_field_mb(const char* key)
+[[maybe_unused]] double status_field_mb(const char* key)
 {
     std::ifstream f("/proc/self/status");
     std::string line;
@@ -110,6 +119,23 @@ double status_field_mb(const char* key)
 }
 } // namespace
 
+#ifdef _WIN32
+// The working set: the Windows counterpart of the resident set size.
+double current_rss_mb()
+{
+    PROCESS_MEMORY_COUNTERS pmc{};
+    return K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)) ? double(pmc.WorkingSetSize) / 1048576.0
+                                                                           : 0.0;
+}
+
+double peak_rss_mb()
+{
+    PROCESS_MEMORY_COUNTERS pmc{};
+    return K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))
+               ? double(pmc.PeakWorkingSetSize) / 1048576.0
+               : 0.0;
+}
+#else
 double current_rss_mb()
 {
     return status_field_mb("VmRSS:");
@@ -119,6 +145,7 @@ double peak_rss_mb()
 {
     return status_field_mb("VmHWM:");
 }
+#endif
 
 Scope::Scope(std::string name) : start_seconds_(now_seconds()), start_rss_mb_(current_rss_mb())
 {
