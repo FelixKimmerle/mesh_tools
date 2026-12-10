@@ -219,10 +219,35 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
         out.core->public_flags.compile_flags.push_back("-fopenmp");
         out.core->public_flags.link_flags.push_back("-fopenmp");
     }
+    else if (openmp && clang_cl)
+    {
+        // clang-cl compiles OpenMP with /openmp but does not link its runtime: LLVM's libomp, next to
+        // the clang-cl in use (Visual Studio ships it: Tools/Llvm/x64/lib/libomp.lib, bin/libomp.dll)
+        fs::path libomp;
+        for (const std::string& line : nob::split(nob::run_capture({"clang-cl", "--version"}).output, '\n'))
+        {
+            if (line.rfind("InstalledDir:", 0) == 0)
+            {
+                std::string dir = line.substr(13);
+                dir.erase(0, dir.find_first_not_of(" \t"));
+                dir.erase(dir.find_last_not_of(" \t\r") + 1);
+                libomp = fs::path(dir).parent_path() / "lib" / "libomp.lib";
+            }
+        }
+        if (!libomp.empty() && fs::exists(libomp))
+        {
+            out.core->public_flags.compile_flags.push_back("/openmp");
+            out.core->public_flags.link_flags.push_back(libomp.string());
+        }
+        else
+        {
+            nob::warn_once("mesh_bem: no libomp.lib next to clang-cl: serial assembly (no OpenMP)");
+        }
+    }
     else if (openmp)
     {
-        // the object files name the runtime (libomp.lib -> libomp140.x86_64.dll) for the linker
-        out.core->public_flags.compile_flags.push_back(clang_cl ? "/openmp" : "/openmp:llvm");
+        // cl: the object files name the runtime (libomp.lib -> libomp140.x86_64.dll) for the linker
+        out.core->public_flags.compile_flags.push_back("/openmp:llvm");
     }
     // the hot loops are templates: unrolling pays off there
     if (gcc_like && b.profile_active("release"))

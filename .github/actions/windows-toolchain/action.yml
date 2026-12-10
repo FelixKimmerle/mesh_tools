@@ -15,13 +15,14 @@ runs:
     - uses: ilammy/msvc-dev-cmd@v1
     # Visual Studio's own clang-cl first: its C++ library requires a matching (recent) clang, which
     # the runner's separately installed LLVM (C:\Program Files\LLVM, earlier in PATH) may not be.
-    # OMP_DIR: the OpenMP runtime (libomp140.x86_64.dll), for delvewheel.
+    # Its folder also has LLVM's OpenMP runtime (libomp.dll, mesh_bem): OMP_DIR, for delvewheel.
     - shell: pwsh
       run: |
-        "$env:VCINSTALLDIR\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-        $env:PATH = "$env:VCINSTALLDIR\Tools\Llvm\x64\bin;$env:PATH"
-        $omp = Get-ChildItem "$env:VCINSTALLDIR\Redist\MSVC" -Recurse -Filter libomp140.x86_64.dll | Select-Object -First 1
-        if ($omp) { "OMP_DIR=$($omp.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append }
+        $llvm = "$env:VCINSTALLDIR\Tools\Llvm\x64\bin"
+        $llvm | Out-File -FilePath $env:GITHUB_PATH -Append
+        $env:PATH = "$llvm;$env:PATH"
+        "OMP_DIR=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
+        Get-ChildItem "$llvm\libomp*.dll", "$llvm\..\lib\libomp*.lib" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
         python -m pip install ninja
         (Get-Command clang-cl).Source
         clang-cl --version
