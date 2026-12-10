@@ -436,7 +436,7 @@ class Figure
         nb::gil_scoped_release release;
         settle(*m_scene, m_view.settings);
         apply_camera();
-        return Runtime::get().renderer.render(*m_scene, m_view, m_selection, w, h);
+        return Runtime::get().renderer.render(*m_scene, m_view, m_selection, w, h, false, title);
     }
 
     RenderSettings& settings()
@@ -444,6 +444,7 @@ class Figure
         return m_view.settings;
     }
     uint32_t m_width, m_height;
+    std::string title; // drawn centered above the 3D view
 
   private:
     std::vector<SelectionItem> items_of(const nb::object& what) const
@@ -689,6 +690,39 @@ NB_MODULE(_core, m)
         .def_prop_rw(
             "edge_color", [](Figure& f) { return f.settings().edge_color; },
             [](Figure& f, const std::array<float, 4>& v) { f.settings().edge_color = v; })
+        .def_rw("title", &Figure::title)
+        .def_prop_rw(
+            "legend",
+            [](Figure& f) -> nb::object {
+                switch (f.settings().legend)
+                {
+                case LegendPlacement::Side:
+                    return nb::str("right");
+                case LegendPlacement::Overlay:
+                    return nb::str("inside");
+                default:
+                    return nb::none();
+                }
+            },
+            [](Figure& f, const std::optional<std::string>& v) {
+                const std::string s = v ? normalized(*v) : std::string("none");
+                if (s == "none")
+                {
+                    f.settings().legend = LegendPlacement::Hidden;
+                }
+                else if (s == "right")
+                {
+                    f.settings().legend = LegendPlacement::Side;
+                }
+                else if (s == "inside")
+                {
+                    f.settings().legend = LegendPlacement::Overlay;
+                }
+                else
+                {
+                    throw std::invalid_argument("legend: 'right' (beside the view), 'inside' (over it) or None");
+                }
+            })
         .def_prop_rw(
             "highlight_color", [](Figure& f) { return f.settings().highlight.color; },
             [](Figure& f, const std::array<float, 4>& v) { f.settings().highlight.color = v; });

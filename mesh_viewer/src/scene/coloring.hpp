@@ -70,5 +70,7 @@ std::vector<float> mesh_scalars(const proc::Mesh64& mesh, const ColorBy& color);
 // "pointVectors", "pointVectors (Magnitude)", "pointVectors (Y)", "z (Real, Magnitude)".
 std::string component_label(int component, size_t num_components);
 std::string color_by_title(const ColorBy& color, size_t num_components, bool complex);
+// What color_by_title() puts in parentheses ("Real, Magnitude"); empty for a plain scalar.
+std::string color_by_details(const ColorBy& color, size_t num_components, bool complex);
 
 } // namespace mesh_tools::viewer

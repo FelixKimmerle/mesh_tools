@@ -96,6 +96,14 @@ struct IdLabelSettings
     }
 };
 
+// Where the color legends (scalar bars) go.
+enum class LegendPlacement
+{
+    Side,    // a strip beside the 3D view: never covers the mesh
+    Overlay, // over the 3D view, bottom right
+    Hidden,
+};
+
 // User-facing display options of the 3D viewport.
 struct RenderSettings
 {
@@ -111,6 +119,7 @@ struct RenderSettings
     // closed surface with outward normals none is visible from outside, so tinted faces show
     // flipped cells (e.g. a wrongly oriented BEM boundary).
     bool tint_back_faces = false;
+    LegendPlacement legend = LegendPlacement::Side;
 
     ExplodeControl explode;
     IdLabelSettings labels;

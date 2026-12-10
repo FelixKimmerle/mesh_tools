@@ -25,6 +25,15 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     ImGui::Checkbox("Lighting", &s.lighting);
     ImGui::SameLine();
     ImGui::Checkbox("Tint back faces", &s.tint_back_faces);
+    {
+        const char* placements[] = {"Beside the view", "Over the view", "Hidden"};
+        int placement = static_cast<int>(s.legend);
+        if (ImGui::Combo("Color legends", &placement, placements, IM_ARRAYSIZE(placements)))
+        {
+            s.legend = static_cast<LegendPlacement>(placement);
+        }
+        widgets::item_tooltip("Beside the view: a strip that never covers the mesh");
+    }
     widgets::item_tooltip("Magenta for surface faces seen from behind: on a closed surface with outward normals "
                           "none is visible from outside, so tinted faces are flipped cells");
 

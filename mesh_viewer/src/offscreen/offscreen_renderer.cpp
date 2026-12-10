@@ -1,10 +1,11 @@
 #include "offscreen_renderer.hpp"
 
 #include "scene/scene.hpp"
-#include "ui/coloring_ui.hpp"
+#include "ui/color_legend.hpp"
 
 #include <imgui.h>
 
+#include <cmath>
 #include <thread>
 #include <vector>
 
@@ -39,7 +40,7 @@ OffscreenRenderer::OffscreenRenderer(const VulkanContext& ctx)
 }
 
 RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& selection, uint32_t width,
-                                    uint32_t height, bool fit)
+                                    uint32_t height, bool fit, const std::string& title)
 {
     RenderSettings& settings = view.settings;
     settings.explode.value = settings.explode.enabled ? settings.explode.gap : 0.0f; // no animation
@@ -58,9 +59,7 @@ RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& s
     {
         // finish a camera animation started by the caller
     }
-    m_renderer.resize(width, height);
 
-    // The same overlays as the app's 3D view, over a window covering the whole image.
     const ImVec2 size{float(width), float(height)};
     m_imgui.begin_offscreen_frame(size.x, size.y);
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
@@ -71,11 +70,38 @@ RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& s
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoInputs);
     ImGui::PopStyleVar(2);
+
+    // Layout (text measuring needs the frame): title band, legend strip, the 3D view.
+    const auto& bg = settings.background;
+    const bool light = 0.2126f * bg[0] + 0.7152f * bg[1] + 0.0722f * bg[2] > 0.5f;
+    const float line = ImGui::GetTextLineHeight();
+    const float title_h = title.empty() ? 0.0f : std::floor(line * 2.0f);
+    const float strip = settings.legend == LegendPlacement::Side
+                            ? std::floor(std::min(color_legends_width(scene, size.y - title_h), size.x * 0.5f))
+                            : 0.0f;
+    const ImVec2 view_min(0.0f, title_h);
+    const ImVec2 view_max(size.x - strip, size.y);
+    m_renderer.resize(uint32_t(view_max.x - view_min.x), uint32_t(view_max.y - view_min.y));
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     if (m_renderer.ready())
     {
-        ImGui::GetWindowDrawList()->AddImage(m_renderer.texture_id(), ImVec2(0.0f, 0.0f), size);
+        dl->AddImage(m_renderer.texture_id(), view_min, view_max);
     }
-    draw_color_legends(scene, ImVec2(0.0f, 0.0f), size);
+    if (!title.empty())
+    {
+        const ImVec2 t = ImGui::CalcTextSize(title.c_str());
+        dl->AddText(ImVec2(std::max(0.0f, (size.x - t.x) * 0.5f), (title_h - t.y) * 0.5f),
+                    light ? IM_COL32(20, 20, 20, 255) : IM_COL32(235, 235, 235, 255), title.c_str());
+    }
+    if (settings.legend == LegendPlacement::Overlay)
+    {
+        draw_color_legends(scene, view_min, view_max, /*overlay=*/true);
+    }
+    else if (strip > 0.0f)
+    {
+        draw_color_legends(scene, ImVec2(view_max.x, view_min.y), ImVec2(size.x, size.y), /*overlay=*/false, light);
+    }
     ImGui::End();
     ImDrawData* draw_data = m_imgui.end_frame();
 

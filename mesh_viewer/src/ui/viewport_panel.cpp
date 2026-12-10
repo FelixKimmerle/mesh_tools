@@ -1,5 +1,6 @@
 #include "viewport_panel.hpp"
 
+#include "color_legend.hpp"
 #include "coloring_ui.hpp"
 #include "imgui_layer.hpp"
 #include "panel_names.hpp"
@@ -585,7 +586,12 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
     ImGui::Begin(panel_names::viewport);
     ImGui::PopStyleVar();
 
-    const ImVec2 size = ImGui::GetContentRegionAvail();
+    // The 3D view, and the legend strip beside it (LegendPlacement::Side).
+    const ImVec2 panel = ImGui::GetContentRegionAvail();
+    const float strip = settings.legend == LegendPlacement::Side && state.scene
+                            ? std::min(color_legends_width(*state.scene, panel.y), panel.x * 0.5f)
+                            : 0.0f;
+    const ImVec2 size(panel.x - strip, panel.y);
     if (size.x > 1.0f && size.y > 1.0f)
     {
         // Render at full pixel resolution on HiDPI displays.
@@ -693,9 +699,14 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
                 draw_inspect_card(*state.labels->inspect, view_min, view_max, !state.jobs.empty());
             }
         }
-        if (state.scene)
+        if (state.scene && settings.legend == LegendPlacement::Overlay)
         {
-            draw_color_legends(*state.scene, view_min, view_max);
+            draw_color_legends(*state.scene, view_min, view_max, /*overlay=*/true);
+        }
+        else if (state.scene && strip > 0.0f)
+        {
+            draw_color_legends(*state.scene, ImVec2(view_max.x, view_min.y), ImVec2(view_max.x + strip, view_max.y),
+                               /*overlay=*/false);
         }
         draw_toolbar(settings, state.active, view_min);
         if (Transport* transport = time_transport(state))
@@ -710,6 +721,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         const bool over_triad = draw_axis_triad(camera, view_min, view_max);
         result.view_size = {size.x, size.y};
         result.view_origin = {view_min.x, view_min.y};
+        result.legend_strip = strip;
         // The lens follows the mouse over the view, also while orbiting (item active).
         if ((hovered || active) && !over_triad)
         {

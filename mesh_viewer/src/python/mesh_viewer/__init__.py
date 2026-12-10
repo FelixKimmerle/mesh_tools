@@ -26,23 +26,54 @@ _core._set_data_dir(_os.path.dirname(_os.path.abspath(__file__)))
 
 from ._core import Cells, MeshObject, color_maps, set_log_level  # noqa: E402
 
-__all__ = ["Figure", "MeshObject", "Cells", "color_maps", "set_log_level"]
+__all__ = ["Figure", "MeshObject", "Cells", "color_maps", "set_log_level", "set_backend", "get_backend"]
+
+# How figures are shown: a deliberate choice, never guessed from the environment.
+_backends = ("static", "interactive")
+_backend = "static"
+
+
+def set_backend(name):
+    """How figures are shown (like matplotlib's backends, but always chosen explicitly).
+
+    'static' (default): a figure is an image (offscreen; notebooks display it, ``show()``
+    shows it there too). 'interactive': ``show()`` opens a native window (reduced UI with a
+    switch to the full app) and blocks until it is closed -- not available yet (milestone 3 of
+    docs/python_viewer.md).
+    """
+    global _backend
+    if name not in _backends:
+        raise ValueError(f"backend: one of {_backends}")
+    if name == "interactive":
+        raise NotImplementedError("the interactive window is not implemented yet (docs/python_viewer.md, milestone 3)")
+    _backend = name
+
+
+def get_backend():
+    """The backend chosen with set_backend(): 'static' or 'interactive'."""
+    return _backend
 
 
 class Figure:
     """Meshes and one view of them (camera and display settings), rendered to images.
 
-    Display settings are attributes: ``edges``, ``nodes``, ``surface``, ``lighting``,
+    Display settings are attributes (also keyword arguments of the constructor): ``title``
+    (centered above the view), ``legend`` ('right': beside the view, default; 'inside': over
+    it; None), ``edges``, ``nodes``, ``surface``, ``lighting`` (headlight, default on),
     ``explode`` (gap 0..0.9, 0: off), ``opacity``, ``back_faces`` (tint faces seen from behind),
-    ``background``, ``surface_color``, ``edge_color``, ``highlight_color`` (RGBA in 0..1).
+    ``background``, ``surface_color``, ``edge_color`` (default black at 30 % opacity: the mesh
+    shows without darkening the colors), ``highlight_color`` (RGBA in 0..1).
     """
 
-    _settings = ("edges", "nodes", "surface", "lighting", "back_faces", "explode", "opacity",
-                 "background", "surface_color", "edge_color", "highlight_color")
+    _settings = ("title", "legend", "edges", "nodes", "surface", "lighting", "back_faces", "explode",
+                 "opacity", "background", "surface_color", "edge_color", "highlight_color")
 
     def __init__(self, size=(800, 500), **settings):
         object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1])))
+        self.edge_color = (0.0, 0.0, 0.0, 0.3)
         for key, value in settings.items():
+            if key not in Figure._settings:
+                raise TypeError(f"Figure: unknown setting '{key}'")
             setattr(self, key, value)
 
     # display settings live in the C++ figure
@@ -55,6 +86,8 @@ class Figure:
         if name in Figure._settings:
             if name.endswith("color") or name == "background":
                 value = _rgba(value)
+            elif name == "legend" and value is None:
+                value = "none"
             setattr(self._fig, name, value)
         else:
             object.__setattr__(self, name, value)
@@ -108,6 +141,18 @@ class Figure:
 
     def clear_highlight(self):
         self._fig.clear_highlight()
+
+    def show(self):
+        """Shows the figure with the backend chosen by set_backend().
+
+        'static': as an image (in a notebook: displayed in the cell's output).
+        """
+        if _backend == "static":
+            try:
+                from IPython.display import display
+            except ImportError:
+                raise RuntimeError("show() with the static backend needs IPython; use save() or render()") from None
+            display(self)
 
     def render(self, size=None):
         """The image as a NumPy array (height, width, 4) of uint8 RGBA."""

@@ -120,6 +120,8 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     panels, both objects step together; the *Sync* toggle (off: per-object players).
   - Playback: no colorless frame between steps or at the loop wrap; the Log panel shows
     only the 10 s summaries while playing; no progress bar flicker.
+  - Color legends beside the view (new default): resizing, several colored objects, the
+    *Color legends* setting, F12 screenshots include the strip.
   - `F` with a cell, a block, a whole mesh and a mixed selection over two meshes
     (Shift+click); then orbiting turns around the selection. `Shift+F` fits all.
 

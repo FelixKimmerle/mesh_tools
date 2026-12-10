@@ -17,10 +17,6 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
 // Full coloring section (Properties panel): combos, color map, range, legend.
 void draw_coloring_section(SceneObject& obj);
 
-// Color legends (scalar bars) of all visible colored objects, stacked from the
-// bottom right corner of the view.
-void draw_color_legends(const Scene& scene, ImVec2 view_min, ImVec2 view_max);
-
 // Horizontal or vertical gradient of a color map (t = 0 at the left / bottom).
 void draw_color_map_gradient(ImDrawList* dl, ImVec2 min, ImVec2 max, const ColorMap& map, bool vertical);
 

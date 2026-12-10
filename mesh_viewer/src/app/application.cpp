@@ -456,7 +456,8 @@ void Application::save_screenshot(const Swapchain::Capture& capture, const std::
     const ImVec2 window = ImGui::GetMainViewport()->Pos;
     const int x0 = std::clamp(int((m_view_origin.x() - window.x) * scale.x), 0, int(capture.width));
     const int y0 = std::clamp(int((m_view_origin.y() - window.y) * scale.y), 0, int(capture.height));
-    const int x1 = std::clamp(int((m_view_origin.x() + m_view_size.x() - window.x) * scale.x), x0, int(capture.width));
+    const float width = m_view_size.x() + m_legend_strip; // the 3D view with its legend strip
+    const int x1 = std::clamp(int((m_view_origin.x() + width - window.x) * scale.x), x0, int(capture.width));
     const int y1 = std::clamp(int((m_view_origin.y() + m_view_size.y() - window.y) * scale.y), y0, int(capture.height));
     std::vector<uint8_t> pixels;
     pixels.reserve(size_t(x1 - x0) * size_t(y1 - y0) * 4);
@@ -554,6 +555,7 @@ void Application::draw_ui()
     update_id_labels(viewport);
     m_view_origin = viewport.view_origin;
     m_view_size = viewport.view_size;
+    m_legend_strip = viewport.legend_strip;
 
     if (m_menu_state.show_imgui_demo)
     {

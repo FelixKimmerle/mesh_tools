@@ -160,6 +160,12 @@ std::string component_label(int component, size_t num_components)
 
 std::string color_by_title(const ColorBy& color, size_t num_components, bool complex)
 {
+    const std::string details = color_by_details(color, num_components, complex);
+    return details.empty() ? color.field : std::format("{} ({})", color.field, details);
+}
+
+std::string color_by_details(const ColorBy& color, size_t num_components, bool complex)
+{
     std::string details;
     if (complex)
     {
@@ -169,7 +175,7 @@ std::string color_by_title(const ColorBy& color, size_t num_components, bool com
     {
         details += (details.empty() ? "" : ", ") + component_label(color.component, num_components);
     }
-    return details.empty() ? color.field : std::format("{} ({})", color.field, details);
+    return details;
 }
 
 } // namespace mesh_tools::viewer

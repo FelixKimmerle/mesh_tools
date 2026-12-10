@@ -75,8 +75,14 @@ m.color("wave", range=(-1, 1))                       # component=, part= (comple
 fig.explode = 0.3
 fig.camera(view="iso", focus=m.cells([10, 20]), zoom=1.5)   # or direction=(...), up=(...)
 fig.highlight(m.cells([10, 20]), color=(1, 0.5, 0))
+fig.title = "heart_wave, step 3"                     # centered above the view
+fig.legend = "right"                                 # default; "inside" (over the view) or None
 img = fig.render()                                   # (h, w, 4) uint8
+mv.set_backend("static")                             # the default; chosen explicitly, never guessed
 ```
+
+Figures draw edges at 30 % opacity by default (`fig.edge_color`), so dense meshes do not turn
+the colors dark; the headlight (`fig.lighting`) is on.
 
 ## Command line and screenshots
 
@@ -206,6 +212,11 @@ has every face of a block, so the block is drawn again with `GpuCells`). The hig
    also shows selected parts hidden behind other geometry ("x-ray", in the normal and the exploded view).
 
 ## Coloring by point / cell data
+
+Color legends sit in a strip beside the 3D view by default, so they never cover the mesh
+(*Settings > Display > Color legends*: beside the view / over the view / hidden; screenshots
+include the strip). Ticks are nice values with a shared power of ten (`×10⁵`), titles the field
+plus a second line with the part / component, cut with "..." when long.
 
 Like ParaView's coloring toolbar: the combo in the viewport toolbar (and Properties > Coloring) colors the
 selected object (or the only one) by "Solid Color" (Settings > Style > Surface color), "Block Colors"

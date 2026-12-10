@@ -4,6 +4,7 @@
 #include "core/generators/surface_generators.hpp"
 #include "offscreen/offscreen_renderer.hpp"
 #include "render/png.hpp"
+#include "ui/color_legend.hpp"
 #include "scene/scene.hpp"
 #include "vulkan/context.hpp"
 
@@ -77,6 +78,25 @@ int main(int argc, char** argv)
         }
     };
 
+    std::cout << "legend ticks\n";
+    {
+        const LegendTicks a = legend_ticks(0.0, 0.0010984, 6);
+        check(a.exponent == "×10⁻³", "small values share a power of ten: " + a.exponent);
+        check(!a.labels.empty() && a.labels.front() == "0.0" && a.labels.back() == "1.0", "labels 0.0 ... 1.0");
+        const LegendTicks b = legend_ticks(-1.26831, 1.34982, 5);
+        check(b.exponent.empty() && b.labels == std::vector<std::string>{"-1.0", "-0.5", "0.0", "0.5", "1.0"},
+              "nice ticks -1.0 ... 1.0 in steps of 0.5");
+        const LegendTicks c = legend_ticks(109664, 321380, 5);
+        check(c.exponent == "×10⁵" && c.labels.front() == "1.5" && c.labels.back() == "3.0",
+              "large values: " + c.labels.front() + " ... " + c.labels.back() + " " + c.exponent);
+        const LegendTicks d = legend_ticks(2.0, 2.0, 5);
+        check(d.values.size() == 1 && d.labels.front() == "2", "a constant field: one tick");
+        for (const auto& t : {a, b, c})
+        {
+            check(t.values.size() >= 2 && t.values.size() <= 6, "between 2 and max_ticks ticks");
+        }
+    }
+
     VulkanContext ctx({}); // no window: no instance extensions
     Scene scene(ctx);
     OffscreenRenderer renderer(ctx);
@@ -91,6 +111,7 @@ int main(int argc, char** argv)
     SceneObject& obj = scene.add_mesh("sphere", std::move(sphere));
 
     View view;
+    view.settings.legend = LegendPlacement::Overlay; // the checks below look at fixed pixels of the view
     const auto& bg = view.settings.background;
     std::cout << "solid sphere\n";
     const RgbaImage solid = renderer.render(scene, view, {}, 320, 240, /*fit=*/true);
@@ -111,6 +132,15 @@ int main(int argc, char** argv)
     // The legend is drawn at the right edge; without it this strip is background.
     check(coverage(colored, 300, 40, 320, 200, bg) > coverage(solid, 300, 40, 320, 200, bg) + 0.02,
           "the color legend is drawn");
+
+    std::cout << "legend beside the view\n";
+    view.settings.legend = LegendPlacement::Side;
+    const RgbaImage side = renderer.render(scene, view, {}, 320, 240);
+    save(side, "side.png");
+    // the sphere moves left (the view is narrower), the legend is in the strip at the right
+    check(coverage(side, 0, 0, 160, 240, bg) > coverage(colored, 0, 0, 160, 240, bg), "the view is narrower");
+    check(coverage(side, 230, 40, 320, 200, bg) > 0.02, "the legend is in the strip");
+    view.settings.legend = LegendPlacement::Overlay;
 
     std::cout << "exploded, selection highlight\n";
     view.settings.explode.enabled = true;

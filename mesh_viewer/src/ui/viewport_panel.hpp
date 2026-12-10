@@ -48,6 +48,7 @@ struct ViewportPanelResult
     std::optional<Eigen::Vector2f> hover;
     Eigen::Vector2f view_size = Eigen::Vector2f::Zero();
     Eigen::Vector2f view_origin = Eigen::Vector2f::Zero(); // top left in ImGui screen coordinates
+    float legend_strip = 0.0f; // width of the legend strip right of the view (screenshots include it)
     // Time step change requested from the timeline bar or keyboard shortcuts: (object, step), or
     // (0, step) for a step of the shared timeline.
     std::optional<std::pair<ObjectId, size_t>> set_time_step;

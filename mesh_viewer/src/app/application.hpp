@@ -138,6 +138,7 @@ class Application
     bool m_screenshot_quit = false;                          // batch screenshot captured: quit after saving
     Eigen::Vector2f m_view_origin = Eigen::Vector2f::Zero(); // 3D view panel (screenshots crop to it)
     Eigen::Vector2f m_view_size = Eigen::Vector2f::Zero();
+    float m_legend_strip = 0.0f; // legend strip right of the 3D view (part of screenshots)
     std::vector<std::string> m_filter_chain; // filters still to add (ApplicationConfig::filters)
     ObjectId m_chain_input = 0;              // input of the next filter in the chain
     ObjectId m_chain_filter = 0;             // last filter added by the chain

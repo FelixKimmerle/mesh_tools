@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 namespace mesh_tools::viewer
 {
@@ -39,9 +40,11 @@ class OffscreenRenderer
     explicit OffscreenRenderer(const VulkanContext& ctx);
 
     // `view.camera` keeps its orientation; with `fit` it is first framed on the whole scene.
-    // The exploded view is shown at its final gap (no animation).
+    // The exploded view is shown at its final gap (no animation). Layout of the image: `title`
+    // (if any) centered in a band at the top, the legends in a strip at the right
+    // (view.settings.legend == LegendPlacement::Side), the 3D view in the rest.
     RgbaImage render(Scene& scene, View& view, const Selection& selection, uint32_t width, uint32_t height,
-                     bool fit = false);
+                     bool fit = false, const std::string& title = {});
 
   private:
     // Construction order: the render pass, then ImGui (needs it), then the 3D view's target

@@ -79,6 +79,22 @@ mesh_viewer_core (static library)             mesh_viewer (app)      mesh_viewer
 - The toolbar, time bar and legends belong to their view; selection and the Properties panel
   stay global.
 
+## Color legends
+
+Legends never cover the mesh by default: they sit in a strip beside the view (the app:
+*Settings > Display > Color legends*: beside / over the view / hidden; Python: `fig.legend =
+"right" | "inside" | None`). Ticks are "nice" values with a shared power of ten (`×10⁻⁴`), like a
+matplotlib colorbar; titles are the field on one line and the part / component on a second,
+cut with "..." when long. Python figures can have a `title` centered above the view (and the
+window title, once `show()` exists).
+
+## Backends
+
+How a figure is shown is chosen explicitly, never guessed from the environment:
+`mv.set_backend("static")` (default: images; `fig.show()` displays the image) or
+`mv.set_backend("interactive")` (milestone 3: `show()` opens the native window; until then it
+raises NotImplementedError).
+
 ## Highlights and legends
 
 `highlight()` creates an entity set: nodes, edges, faces or cells of one object with a color and

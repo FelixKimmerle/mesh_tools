@@ -48,10 +48,6 @@ bool field_selectable(const char* label, FieldAssociation association, bool sele
     return clicked;
 }
 
-std::string format_value(double v)
-{
-    return std::format("{:.6g}", v);
-}
 
 } // namespace
 
@@ -284,99 +280,6 @@ void draw_coloring_section(SceneObject& obj)
     widgets::item_tooltip("Rescale the range to the data range");
 
     ImGui::Checkbox("Show legend", &color.show_legend);
-}
-
-void draw_color_legends(const Scene& scene, ImVec2 view_min, ImVec2 view_max)
-{
-    const float scale = ImGui::GetFontSize() / 13.0f;
-    const float line = ImGui::GetTextLineHeight();
-    const float bar_w = 12.0f * scale;
-    const float margin = 10.0f * scale;
-    const auto presets = color_map_presets();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-
-    auto shown = [](const SceneObject& obj) { return obj.visible && obj.color.active() && obj.color.show_legend; };
-    const auto count = std::count_if(scene.objects().begin(), scene.objects().end(),
-                                     [&](const auto& o) { return shown(*o); });
-    // Legends stack upwards at the right edge (shorter bars when there are several), then in
-    // further columns to the left when the height runs out.
-    const float view_h = view_max.y - view_min.y;
-    const float per_legend = view_h * 0.7f / float(std::max<ptrdiff_t>(count, 1));
-    const float bar_h = std::clamp(std::min(view_h * 0.35f, per_legend - 2.0f * line - 3.0f * margin), 40.0f * scale,
-                                   220.0f * scale);
-
-    float right = view_max.x - margin;
-    const float bottom = view_max.y - margin - line * 1.6f; // above the status line
-    float column_bottom = bottom;
-    float column_left = right;
-    for (const auto& obj_ptr : scene.objects())
-    {
-        const SceneObject& obj = *obj_ptr;
-        const ColorBy& c = obj.color;
-        if (!shown(obj))
-        {
-            continue;
-        }
-        const FieldInfo* info = obj.info.find_field(*c.association == FieldAssociation::Point, c.field);
-        const ColorMap& map = presets[std::min(c.color_map, presets.size() - 1)];
-        const double lo = c.range.valid() ? c.range.min : 0.0, hi = c.range.valid() ? c.range.max : 1.0;
-
-        // Labels: 5 ticks from max (top) to min (bottom).
-        constexpr int ticks = 5;
-        std::string labels[ticks];
-        float label_w = 0.0f;
-        for (int i = 0; i < ticks; ++i)
-        {
-            labels[i] = format_value(hi - (hi - lo) * double(i) / (ticks - 1));
-            label_w = std::max(label_w, ImGui::CalcTextSize(labels[i].c_str()).x);
-        }
-        const std::string title = info ? color_by_title(c, info->components, info->complex) : c.field;
-        const ImVec2 title_size = ImGui::CalcTextSize(title.c_str());
-        const bool has_nan = info && (info->ranges.magnitude.non_finite > 0);
-
-        const float content_w = std::max(bar_w + 6.0f * scale + label_w, title_size.x);
-        const float nan_h = has_nan ? line * 1.3f : 0.0f;
-        const float box_h = bar_h + title_size.y + nan_h + 2.5f * margin;
-        if (column_bottom - box_h < view_min.y + margin && column_bottom < bottom)
-        {
-            right = column_left - margin; // next column
-            column_left = right;
-            column_bottom = bottom;
-        }
-        const ImVec2 box_max(right, column_bottom);
-        const ImVec2 box_min(right - content_w - 2 * margin, column_bottom - box_h);
-        if (box_min.x < view_min.x || box_min.y < view_min.y)
-        {
-            break; // no room for more legends
-        }
-        column_bottom = box_min.y - margin;
-        column_left = std::min(column_left, box_min.x);
-        dl->AddRectFilled(box_min, box_max, IM_COL32(0, 0, 0, 140), 4.0f * scale);
-
-        const ImVec2 title_pos(box_min.x + margin, box_min.y + margin * 0.75f);
-        dl->AddText(title_pos, IM_COL32(235, 235, 235, 255), title.c_str());
-
-        const ImVec2 bar_min(box_min.x + margin, title_pos.y + title_size.y + margin * 0.75f);
-        const ImVec2 bar_max(bar_min.x + bar_w, bar_min.y + bar_h);
-        draw_color_map_gradient(dl, bar_min, bar_max, map, true);
-        dl->AddRect(bar_min, bar_max, IM_COL32(200, 200, 200, 160));
-        for (int i = 0; i < ticks; ++i)
-        {
-            const float y = bar_min.y + bar_h * float(i) / (ticks - 1);
-            dl->AddLine(ImVec2(bar_max.x, y), ImVec2(bar_max.x + 4.0f * scale, y), IM_COL32(220, 220, 220, 255));
-            dl->AddText(ImVec2(bar_max.x + 6.0f * scale, y - line * 0.5f), IM_COL32(220, 220, 220, 255),
-                        labels[i].c_str());
-        }
-        if (has_nan)
-        {
-            const ImVec2 nan_min(bar_min.x, bar_max.y + line * 0.4f);
-            const ImVec2 nan_max(bar_max.x, nan_min.y + line * 0.8f);
-            const Rgb n = map.nan_color;
-            dl->AddRectFilled(nan_min, nan_max, ImGui::ColorConvertFloat4ToU32(ImVec4(n[0], n[1], n[2], 1.0f)));
-            dl->AddText(ImVec2(bar_max.x + 6.0f * scale, nan_min.y + line * 0.4f - line * 0.5f),
-                        IM_COL32(220, 220, 220, 255), "NaN");
-        }
-    }
 }
 
 } // namespace mesh_tools::viewer

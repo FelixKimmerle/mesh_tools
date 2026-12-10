@@ -49,8 +49,8 @@ def test_color_and_legend():
     s.color("z", cmap="viridis")
     colored = fig.render()
     assert not np.array_equal(solid, colored)
-    # the legend sits at the right edge
-    assert background_fraction(colored[40:200, 300:], fig) < background_fraction(solid[40:200, 300:], fig)
+    # the legend sits in a strip at the right edge
+    assert background_fraction(colored[40:200, 230:], fig) < background_fraction(solid[40:200, 230:], fig)
     with pytest.raises(ValueError):
         s.color("no_such_field")
     with pytest.raises(ValueError):
@@ -102,3 +102,26 @@ def test_explode_highlight_and_settings():
     other = mv.Figure(size=(32, 32)).add(sphere_with_z())
     with pytest.raises(ValueError):
         fig.highlight(other)  # not a mesh of this figure
+
+
+def test_title_legend_and_backend():
+    fig = mv.Figure(size=(320, 200), title="A sphere")
+    s = fig.add(sphere_with_z(), color="z")
+    assert fig.title == "A sphere" and fig.legend == "right"
+    with_title = fig.render()
+    fig.title = ""
+    assert not np.array_equal(with_title, fig.render())  # the title band is gone
+    fig.legend = None
+    no_legend = fig.render()
+    fig.legend = "inside"
+    assert not np.array_equal(no_legend, fig.render())
+    with pytest.raises(ValueError):
+        fig.legend = "left"
+    with pytest.raises(TypeError):
+        mv.Figure(no_such_setting=1)
+    assert fig.lighting is True  # the headlight is on by default
+    assert mv.get_backend() == "static"
+    with pytest.raises(NotImplementedError):
+        mv.set_backend("interactive")
+    with pytest.raises(ValueError):
+        mv.set_backend("qt")
