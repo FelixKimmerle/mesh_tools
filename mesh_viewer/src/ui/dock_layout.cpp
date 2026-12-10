@@ -5,42 +5,74 @@
 #include <imgui.h>
 #include <imgui_internal.h> // DockBuilder API
 
+#include <algorithm>
+
 namespace mesh_tools::viewer
 {
 
 namespace
 {
 
-void build_layout(ImGuiID dockspace_id, ImVec2 size, bool reduced)
+// The id part of a window name ("label###id" -> "id"): what ImGui identifies the window by.
+std::string window_id(const std::string& name)
+{
+    const size_t at = name.find("###");
+    return at == std::string::npos ? name : name.substr(at + 3);
+}
+
+// Docks `view` next to the views in `node` (split to the right; the existing panels stay left).
+// Returns the node the next view is split off.
+ImGuiID add_view(ImGuiID node, const std::string& view)
+{
+    ImGuiID left = 0;
+    const ImGuiID right = ImGui::DockBuilderSplitNode(node, ImGuiDir_Right, 0.5f, nullptr, &left);
+    ImGui::DockBuilderDockWindow(view.c_str(), right);
+    return right;
+}
+
+ImGuiID build_layout(ImGuiID dockspace_id, ImVec2 size, bool reduced, const std::vector<std::string>& views)
 {
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, size);
-    if (reduced)
-    {
-        ImGui::DockBuilderDockWindow(panel_names::viewport, dockspace_id);
-        ImGui::DockBuilderFinish(dockspace_id);
-        return;
-    }
 
     ImGuiID main = dockspace_id;
-    const ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.20f, nullptr, &main);
-    const ImGuiID left = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.20f, nullptr, &main);
-    const ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.25f, nullptr, &main);
-
-    ImGui::DockBuilderDockWindow(panel_names::imgui_demo, main);
-    ImGui::DockBuilderDockWindow(panel_names::viewport, main);
-    ImGui::DockBuilderDockWindow(panel_names::scene, left);
-    // Properties and Settings share the right node as tabs; drag a tab to stack them instead.
-    ImGui::DockBuilderDockWindow(panel_names::properties, right);
-    ImGui::DockBuilderDockWindow(panel_names::settings, right);
-    ImGui::DockBuilderDockWindow(panel_names::log, bottom);
+    if (!reduced)
+    {
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.20f, nullptr, &main);
+        const ImGuiID left = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.20f, nullptr, &main);
+        const ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.25f, nullptr, &main);
+        ImGui::DockBuilderDockWindow(panel_names::imgui_demo, main);
+        ImGui::DockBuilderDockWindow(panel_names::scene, left);
+        // Properties and Settings share the right node as tabs; drag a tab to stack them instead.
+        ImGui::DockBuilderDockWindow(panel_names::properties, right);
+        ImGui::DockBuilderDockWindow(panel_names::settings, right);
+        ImGui::DockBuilderDockWindow(panel_names::log, bottom);
+    }
+    // the views side by side, equal widths
+    ImGuiID node = main;
+    for (size_t i = 0; i < views.size(); ++i)
+    {
+        if (i + 1 < views.size())
+        {
+            ImGuiID rest = 0;
+            const float share = 1.0f / float(views.size() - i);
+            const ImGuiID here = ImGui::DockBuilderSplitNode(node, ImGuiDir_Left, share, nullptr, &rest);
+            ImGui::DockBuilderDockWindow(views[i].c_str(), here);
+            node = rest;
+        }
+        else
+        {
+            ImGui::DockBuilderDockWindow(views[i].c_str(), node);
+        }
+    }
     ImGui::DockBuilderFinish(dockspace_id);
+    return node;
 }
 
 } // namespace
 
-void draw_dockspace(DockLayoutState& state, bool reduced)
+void draw_dockspace(DockLayoutState& state, bool reduced, const std::vector<std::string>& views)
 {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -65,12 +97,31 @@ void draw_dockspace(DockLayoutState& state, bool reduced)
         state.built = true;
         state.reduced = reduced;
         state.viewport_focused = false;
-        build_layout(dockspace_id, viewport->Size, reduced);
+        state.views_node = build_layout(dockspace_id, viewport->Size, reduced, views);
     }
+    else
+    {
+        for (const std::string& view : views)
+        {
+            const bool known = std::any_of(state.views.begin(), state.views.end(),
+                                           [&](const std::string& v) { return window_id(v) == window_id(view); });
+            if (!known)
+            {
+                // a new view: beside the views if their node still exists (the user may have
+                // rearranged everything), else it floats
+                if (ImGui::DockBuilderGetNode(state.views_node))
+                {
+                    state.views_node = add_view(state.views_node, view);
+                    ImGui::DockBuilderFinish(dockspace_id);
+                }
+            }
+        }
+    }
+    state.views = views;
     ImGui::End();
 }
 
-void focus_viewport_once(DockLayoutState& state)
+void focus_viewport_once(DockLayoutState& state, const std::string& first_view)
 {
     if (!state.viewport_focused)
     {
@@ -79,7 +130,7 @@ void focus_viewport_once(DockLayoutState& state)
         {
             ImGui::SetWindowFocus(panel_names::properties); // front tab of the right dock node
         }
-        ImGui::SetWindowFocus(panel_names::viewport);
+        ImGui::SetWindowFocus(first_view.c_str());
     }
 }
 

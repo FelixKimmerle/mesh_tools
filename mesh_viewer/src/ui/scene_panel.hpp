@@ -4,10 +4,13 @@
 
 #include <array>
 #include <optional>
+#include <vector>
 #include <string>
 
 namespace mesh_tools::viewer
 {
+
+struct View;
 
 struct ScenePanelActions
 {
@@ -39,8 +42,9 @@ struct ScenePanelActions
 // A selected cell highlights its cell block row (no rows per cell).
 // `reveal`: the selection changed elsewhere (viewport click) - open its tree
 // node and scroll it into view. Selected rows are tinted with `highlight_color`
-// (the color of the selection in the 3D view).
+// (the color of the selection in the 3D view). One eye column per view (`views`): an item's
+// visibility in that view; `active`: the view the context menu's Show / Hide acts on.
 ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std::array<float, 4>& highlight_color,
-                                   bool reveal = false);
+                                   bool reveal, const std::vector<View*>& views, size_t active);
 
 } // namespace mesh_tools::viewer

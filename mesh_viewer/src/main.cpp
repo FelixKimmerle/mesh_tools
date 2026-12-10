@@ -16,6 +16,8 @@
 //   --labels-element         hover shows the whole 3D element (all faces/edges/nodes) instead of only the surface face
 //   --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)
 //   --focus                  frame the selection once loaded (the F key), before --zoom
+//   --compare                one 3D view per file (each shows its file), cameras linked
+//   --screenshot-window      --screenshot saves the whole window, not only the 3D view
 //   --zoom <steps>           zoom in by mouse wheel steps after fitting the view
 //   --mouse <fx>,<fy>        assumed mouse position (fractions of the view), e.g. for screenshots
 //   --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh; repeat to
@@ -108,6 +110,14 @@ int main(int argc, char** argv)
                     config.time_step = static_cast<size_t>(s);
                 }
             }
+            else if (arg == "--compare")
+            {
+                config.compare = true;
+            }
+            else if (arg == "--screenshot-window")
+            {
+                config.screenshot_window = true;
+            }
             else if (arg == "--lock-range")
             {
                 config.lock_color_range = true;
@@ -138,6 +148,8 @@ int main(int argc, char** argv)
                           "  --color <field>          color the first loaded mesh by point or cell field\n"
                           "  --step <k>               switch the first time-series mesh to 0-based step <k>\n"
                           "  --lock-range             keep the color bar min/max fixed across time steps\n"
+                          "  --compare                one 3D view per file (each shows its file), cameras linked\n"
+                          "  --screenshot-window      --screenshot saves the whole window, not only the 3D view\n"
                           "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
                           "  --back-faces             tint surface faces seen from behind (orientation check)\n"
                           "                           (with --step k: show step k, paused)\n"

@@ -120,6 +120,8 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     panels, both objects step together; the *Sync* toggle (off: per-object players).
   - Playback: no colorless frame between steps or at the loop wrap; the Log panel shows
     only the 10 s summaries while playing; no progress bar flicker.
+  - Several views: *View > New view*, closing a view, the eye columns, *Link cameras*,
+    `--compare`, picking and F in the second view.
   - Python `show()` (interactive backend): the "Full app" / "Only the view" button, picking,
     playback and filters in a window on a figure; camera / selection kept after closing.
   - Color legends beside the view (new default): resizing, several colored objects, the
@@ -230,8 +232,9 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
 
 ## 7. Later
 
-- Multiple viewports: see [python_viewer.md](python_viewer.md) (same `View` type as the
-  Python API; visibility per view, docking, camera link).
+- ~~Multiple viewports~~: done ([python_viewer.md](python_viewer.md), milestone 4). Open: block
+  visibility per view (today shared by all views), a shared color range across views for
+  comparisons, the time bar per view in narrow views.
 - Publication screenshots (resolution independent of the window, white /
   transparent background, legends as vector graphics).
 - Formats: Gmsh `.msh`, Exodus II; time steps.

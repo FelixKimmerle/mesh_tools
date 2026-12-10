@@ -35,29 +35,55 @@ bool settle(Scene& scene, const RenderSettings& settings, std::chrono::milliseco
 }
 
 OffscreenRenderer::OffscreenRenderer(const VulkanContext& ctx)
-    : m_frame(ctx), m_imgui(ctx, m_frame.render_pass()), m_renderer(ctx)
+    : m_ctx(ctx), m_frame(ctx), m_imgui(ctx, m_frame.render_pass())
 {
 }
 
 RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& selection, uint32_t width,
                                     uint32_t height, bool fit, const std::string& title)
 {
-    RenderSettings& settings = view.settings;
-    settings.explode.value = settings.explode.enabled ? settings.explode.gap : 0.0f; // no animation
-    settle(scene, settings);
-
-    Camera& camera = view.camera;
-    if (const auto bounds = scene.bounds())
-    {
-        camera.set_scene_bounds(bounds->first, bounds->second);
-    }
     if (fit)
     {
-        camera.fit(false);
+        if (const auto bounds = scene.bounds(&view))
+        {
+            view.camera.set_scene_bounds(bounds->first, bounds->second);
+        }
+        view.camera.fit(false);
     }
-    for (int i = 0; i < 100 && camera.update(1.0f); ++i)
+    View* views[] = {&view};
+    return render(scene, views, 1, selection, width, height, title);
+}
+
+RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, int columns,
+                                    const Selection& selection, uint32_t width, uint32_t height,
+                                    const std::string& title)
+{
+    columns = std::max(columns, 1);
+    const int rows = int((views.size() + size_t(columns) - 1) / size_t(columns));
+    // what the background work must cover: any view exploded / with labels
+    RenderSettings merged = views.front()->settings;
+    for (View* view : views)
     {
-        // finish a camera animation started by the caller
+        RenderSettings& s = view->settings;
+        s.explode.value = s.explode.enabled ? s.explode.gap : 0.0f; // no animation
+        merged.explode.enabled = merged.explode.enabled || s.explode.enabled;
+        merged.explode.value = std::max(merged.explode.value, s.explode.value);
+    }
+    settle(scene, merged);
+    for (View* view : views)
+    {
+        if (const auto bounds = scene.bounds(view) ? scene.bounds(view) : scene.bounds())
+        {
+            view->camera.set_scene_bounds(bounds->first, bounds->second);
+        }
+        for (int i = 0; i < 100 && view->camera.update(1.0f); ++i)
+        {
+            // finish a camera animation started by the caller
+        }
+    }
+    while (m_renderers.size() < views.size())
+    {
+        m_renderers.push_back(std::make_unique<ViewportRenderer>(m_ctx));
     }
 
     const ImVec2 size{float(width), float(height)};
@@ -71,50 +97,79 @@ RgbaImage OffscreenRenderer::render(Scene& scene, View& view, const Selection& s
                      ImGuiWindowFlags_NoInputs);
     ImGui::PopStyleVar(2);
 
-    // Layout (text measuring needs the frame): title band, legend strip, the 3D view.
-    const auto& bg = settings.background;
+    // Layout (text measuring needs the frame): title band, then per tile its 3D view and legend strip.
+    const auto& bg = views.front()->settings.background;
     // dark text on light or (mostly) transparent backgrounds: papers are white
     const bool light = 0.2126f * bg[0] + 0.7152f * bg[1] + 0.0722f * bg[2] > 0.5f || bg[3] < 0.5f;
     const float line = ImGui::GetTextLineHeight();
     const float title_h = title.empty() ? 0.0f : std::floor(line * 2.0f);
-    const float strip = settings.legend == LegendPlacement::Side
-                            ? std::floor(std::min(color_legends_width(scene, size.y - title_h), size.x * 0.5f))
-                            : 0.0f;
-    const ImVec2 view_min(0.0f, title_h);
-    const ImVec2 view_max(size.x - strip, size.y);
-    m_renderer.resize(uint32_t(view_max.x - view_min.x), uint32_t(view_max.y - view_min.y));
-
-    ImDrawList* dl = ImGui::GetWindowDrawList(); // the 3D view itself is copied in (ImageFrame::Underlay)
+    ImDrawList* dl = ImGui::GetWindowDrawList(); // the 3D views themselves are copied in (FrameUnderlay)
     if (!title.empty())
     {
         const ImVec2 t = ImGui::CalcTextSize(title.c_str());
         dl->AddText(ImVec2(std::max(0.0f, (size.x - t.x) * 0.5f), (title_h - t.y) * 0.5f),
                     light ? IM_COL32(20, 20, 20, 255) : IM_COL32(235, 235, 235, 255), title.c_str());
     }
-    if (settings.legend == LegendPlacement::Overlay)
+    const float tile_w = std::floor(size.x / float(columns));
+    const float tile_h = std::floor((size.y - title_h) / float(rows));
+    std::vector<ImVec2> view_mins(views.size());
+    for (size_t i = 0; i < views.size(); ++i)
     {
-        draw_color_legends(scene, view_min, view_max, /*overlay=*/true);
-    }
-    else if (strip > 0.0f)
-    {
-        draw_color_legends(scene, ImVec2(view_max.x, view_min.y), ImVec2(size.x, size.y), /*overlay=*/false, light);
+        const View& view = *views[i];
+        const RenderSettings& settings = view.settings;
+        const ImVec2 tile_min(float(int(i) % columns) * tile_w, title_h + float(int(i) / columns) * tile_h);
+        const ImVec2 tile_max(tile_min.x + tile_w, tile_min.y + tile_h);
+        const float strip =
+            settings.legend == LegendPlacement::Side
+                ? std::floor(std::min(color_legends_width(scene, view, tile_h), tile_w * 0.5f))
+                : 0.0f;
+        const ImVec2 view_min = tile_min;
+        const ImVec2 view_max(tile_max.x - strip, tile_max.y);
+        m_renderers[i]->resize(uint32_t(std::max(1.0f, view_max.x - view_min.x)),
+                               uint32_t(std::max(1.0f, view_max.y - view_min.y)));
+        view_mins[i] = view_min;
+        if (settings.legend == LegendPlacement::Overlay)
+        {
+            draw_color_legends(scene, view, view_min, view_max, /*overlay=*/true);
+        }
+        else if (strip > 0.0f)
+        {
+            draw_color_legends(scene, view, ImVec2(view_max.x, view_min.y), tile_max, /*overlay=*/false, light);
+        }
     }
     ImGui::End();
     ImDrawData* draw_data = m_imgui.end_frame();
 
-    const std::vector<DrawItem> items = scene.draw_items(settings);
-    const std::vector<GlyphDrawItem> glyphs = scene.glyph_draw_items();
-    const std::vector<HighlightItem> highlight = scene.highlight_items(selection, settings);
-    FrameUnderlay view_image;
-    if (m_renderer.ready())
+    struct Lists
     {
-        const Eigen::Vector2f s = m_renderer.size();
-        view_image = {m_renderer.image(), {uint32_t(s.x()), uint32_t(s.y())}, {int32_t(view_min.x), int32_t(view_min.y)}};
+        std::vector<DrawItem> items;
+        std::vector<GlyphDrawItem> glyphs;
+        std::vector<HighlightItem> highlight;
+    };
+    std::vector<Lists> lists;
+    std::vector<FrameUnderlay> underlays;
+    for (size_t i = 0; i < views.size(); ++i)
+    {
+        lists.push_back({scene.draw_items(*views[i]), scene.glyph_draw_items(*views[i]),
+                         scene.highlight_items(selection, *views[i])});
+        if (m_renderers[i]->ready())
+        {
+            const Eigen::Vector2f s = m_renderers[i]->size();
+            underlays.push_back({m_renderers[i]->image(),
+                                 {uint32_t(s.x()), uint32_t(s.y())},
+                                 {int32_t(view_mins[i].x), int32_t(view_mins[i].y)}});
+        }
     }
     return m_frame.render(
         width, height, draw_data,
-        [&](VkCommandBuffer cb) { m_renderer.record(cb, camera, items, glyphs, highlight, settings); },
-        settings.background, view_image);
+        [&](VkCommandBuffer cb) {
+            for (size_t i = 0; i < views.size(); ++i)
+            {
+                m_renderers[i]->record(cb, views[i]->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
+                                       views[i]->settings);
+            }
+        },
+        bg, underlays);
 }
 
 } // namespace mesh_tools::viewer

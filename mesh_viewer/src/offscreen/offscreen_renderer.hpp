@@ -10,6 +10,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
 #include <string>
 
 namespace mesh_tools::viewer
@@ -39,12 +42,19 @@ class OffscreenRenderer
     RgbaImage render(Scene& scene, View& view, const Selection& selection, uint32_t width, uint32_t height,
                      bool fit = false, const std::string& title = {});
 
+    // Several views of the scene in a grid of `columns` (row by row), each tile laid out like a
+    // single view (its 3D view and legend strip), under one `title`. The background is the
+    // first view's.
+    RgbaImage render(Scene& scene, std::span<View* const> views, int columns, const Selection& selection,
+                     uint32_t width, uint32_t height, const std::string& title = {});
+
   private:
-    // Construction order: the render pass, then ImGui (needs it), then the 3D view's target
-    // (registers an ImGui texture).
+    // Construction order: the render pass, then ImGui (needs it); the views' targets are made
+    // on demand (they register ImGui textures).
+    const VulkanContext& m_ctx;
     ImageFrame m_frame;
     ImGuiLayer m_imgui;
-    ViewportRenderer m_renderer;
+    std::vector<std::unique_ptr<ViewportRenderer>> m_renderers; // one per tile
 };
 
 } // namespace mesh_tools::viewer

@@ -1,6 +1,7 @@
 #include "scene_panel.hpp"
 
 #include "panel_names.hpp"
+#include "render/view.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
 
@@ -37,11 +38,38 @@ bool visibility_toggle(const char* id, bool& visible)
     return changed;
 }
 
+// Shows / hides item `id` in view `v`. `visible` is the item's own flag: false hides it in
+// every view (e.g. the input a filter replaces); showing it then shows it in this view only.
+void set_shown(const std::vector<View*>& views, size_t v, uint64_t id, bool& visible, bool show)
+{
+    if (show)
+    {
+        if (!visible)
+        {
+            visible = true;
+            for (size_t i = 0; i < views.size(); ++i)
+            {
+                if (i != v)
+                {
+                    views[i]->hidden.insert(id);
+                }
+            }
+        }
+        views[v]->hidden.erase(id);
+    }
+    else
+    {
+        views[v]->hidden.insert(id);
+    }
+}
+
 class TreeDrawer
 {
   public:
-    TreeDrawer(Scene& scene, Selection& selection, bool reveal, ScenePanelActions& actions)
-        : m_scene(scene), m_selection(selection), m_reveal(reveal), m_actions(actions)
+    TreeDrawer(Scene& scene, Selection& selection, bool reveal, ScenePanelActions& actions,
+               const std::vector<View*>& views, size_t active)
+        : m_scene(scene), m_selection(selection), m_reveal(reveal), m_actions(actions), m_views(views),
+          m_active(active)
     {
     }
 
@@ -54,12 +82,37 @@ class TreeDrawer
     void children_of(ObjectId data);
     void data_context_menu(ObjectId id, DataKind kind, bool* visible);
     void remove_item(ObjectId id);
+    // One eye per view, from table column 2 on.
+    void eyes(ObjectId id, bool& visible, const char* what);
+    bool shown_in_active(ObjectId id, bool visible) const
+    {
+        return m_views[m_active]->shows(id, visible);
+    }
 
     Scene& m_scene;
     Selection& m_selection;
     bool m_reveal;
     ScenePanelActions& m_actions;
+    const std::vector<View*>& m_views;
+    size_t m_active;
 };
+
+void TreeDrawer::eyes(ObjectId id, bool& visible, const char* what)
+{
+    for (size_t v = 0; v < m_views.size(); ++v)
+    {
+        ImGui::TableSetColumnIndex(int(2 + v));
+        ImGui::PushID(int(v));
+        bool shown = m_views[v]->shows(id, visible);
+        if (visibility_toggle("##vis", shown))
+        {
+            set_shown(m_views, v, id, visible, shown);
+        }
+        widgets::item_tooltip(m_views.size() > 1 ? std::format("Show / hide {} in view {}", what, v + 1)
+                                                 : std::format("Show / hide {}", what));
+        ImGui::PopID();
+    }
+}
 
 void TreeDrawer::remove_item(ObjectId id)
 {
@@ -82,9 +135,13 @@ void TreeDrawer::data_context_menu(ObjectId id, DataKind kind, bool* visible)
     {
         m_actions.focus = id;
     }
-    if (visible && ImGui::MenuItem(*visible ? "Hide" : "Show"))
+    if (visible)
     {
-        *visible = !*visible;
+        const bool shown = shown_in_active(id, *visible);
+        if (ImGui::MenuItem(shown ? "Hide" : "Show"))
+        {
+            set_shown(m_views, m_active, id, *visible, !shown);
+        }
     }
     if (ImGui::BeginMenu("Add filter"))
     {
@@ -135,12 +192,13 @@ void TreeDrawer::mesh_row(SceneObject& obj)
     {
         ImGui::SetNextItemOpen(true);
     }
-    if (!obj.visible)
+    const bool dim = !shown_in_active(obj.id, obj.visible);
+    if (dim)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     }
     const bool open = ImGui::TreeNodeEx("##mesh", flags, "%s", obj.name.c_str());
-    if (!obj.visible)
+    if (dim)
     {
         ImGui::PopStyleColor();
     }
@@ -162,9 +220,7 @@ void TreeDrawer::mesh_row(SceneObject& obj)
 
     ImGui::TableSetColumnIndex(1);
     ImGui::TextDisabled("%s", widgets::format_count(obj.info.num_cells).c_str());
-    ImGui::TableSetColumnIndex(2);
-    visibility_toggle("##obj_vis", obj.visible);
-    widgets::item_tooltip("Show / hide mesh");
+    eyes(obj.id, obj.visible, "the mesh");
 
     if (open)
     {
@@ -246,12 +302,13 @@ void TreeDrawer::glyph_row(GlyphObject& g)
     {
         flags |= ImGuiTreeNodeFlags_Selected;
     }
-    if (!g.visible)
+    const bool dim = !shown_in_active(g.id, g.visible);
+    if (dim)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     }
     const bool open = ImGui::TreeNodeEx("##glyphs", flags, "%s", g.name.c_str());
-    if (!g.visible)
+    if (dim)
     {
         ImGui::PopStyleColor();
     }
@@ -265,9 +322,7 @@ void TreeDrawer::glyph_row(GlyphObject& g)
     ImGui::TableSetColumnIndex(1);
     ImGui::TextDisabled("%s", widgets::format_count(g.data ? g.data->size() : 0).c_str());
     widgets::item_tooltip("glyphs");
-    ImGui::TableSetColumnIndex(2);
-    visibility_toggle("##glyph_vis", g.visible);
-    widgets::item_tooltip("Show / hide glyphs");
+    eyes(g.id, g.visible, "the glyphs");
     if (open)
     {
         children_of(g.id);
@@ -350,7 +405,7 @@ void TreeDrawer::filter_row(FilterNode& node)
 } // namespace
 
 ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std::array<float, 4>& highlight_color,
-                                   bool reveal)
+                                   bool reveal, const std::vector<View*>& views, size_t active)
 {
     ScenePanelActions actions;
     ImGui::Begin(panel_names::scene);
@@ -373,17 +428,26 @@ ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std
     // Selected rows in the color of the 3D highlight (the theme's header gray is too subtle).
     const ImVec4 selected_color(highlight_color[0], highlight_color[1], highlight_color[2], 0.45f);
     ImGui::PushStyleColor(ImGuiCol_Header, selected_color);
-    if (ImGui::BeginTable("##entities", 3, table_flags))
+    if (ImGui::BeginTable("##entities", int(2 + views.size()), table_flags))
     {
         const float count_width = ImGui::CalcTextSize("000 000 000").x;
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide);
         ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, count_width);
-        ImGui::TableSetupColumn("##vis", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+        // one eye column per 3D view, headed by its number (with several views)
+        std::vector<std::string> headers;
+        for (size_t v = 0; v < views.size(); ++v)
+        {
+            headers.push_back(views.size() > 1 ? std::format("{}##vis{}", v + 1, v) : std::format("##vis{}", v));
+        }
+        for (const std::string& h : headers)
+        {
+            ImGui::TableSetupColumn(h.c_str(), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+        }
         ImGui::TableHeadersRow();
 
         // Roots: loaded / generated data; derived data appears below the filter that made it.
-        TreeDrawer tree(scene, selection, reveal, actions);
+        TreeDrawer tree(scene, selection, reveal, actions, views, active);
         for (const auto& obj : scene.objects())
         {
             if (!obj->producer)

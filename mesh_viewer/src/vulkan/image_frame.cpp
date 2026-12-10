@@ -118,7 +118,7 @@ void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImag
 
 RgbaImage ImageFrame::render(uint32_t width, uint32_t height, ImDrawData* draw_data,
                              const std::function<void(VkCommandBuffer)>& before, const std::array<float, 4>& clear,
-                             const FrameUnderlay& underlay)
+                             std::span<const FrameUnderlay> underlays)
 {
     resize(width, height);
     m_ctx.immediate_submit([&](VkCommandBuffer cb) {
@@ -133,8 +133,12 @@ RgbaImage ImageFrame::render(uint32_t width, uint32_t height, ImDrawData* draw_d
         const VkClearColorValue clear_value{{clear[0] * clear[3], clear[1] * clear[3], clear[2] * clear[3], clear[3]}};
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         vkCmdClearColorImage(cb, frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_value, 1, &range);
-        if (underlay.image)
+        for (const FrameUnderlay& underlay : underlays)
         {
+            if (!underlay.image)
+            {
+                continue;
+            }
             image_barrier(cb, underlay.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,

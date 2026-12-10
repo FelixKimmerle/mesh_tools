@@ -819,12 +819,13 @@ void Scene::clear()
     m_objects.clear();
 }
 
-std::vector<DrawItem> Scene::draw_items(const RenderSettings& settings) const
+std::vector<DrawItem> Scene::draw_items(const View& view) const
 {
+    const RenderSettings& settings = view.settings;
     std::vector<DrawItem> items;
     for (const auto& obj : m_objects)
     {
-        if (!obj->visible)
+        if (!view.shows(obj->id, obj->visible))
         {
             continue;
         }
@@ -863,12 +864,13 @@ std::vector<DrawItem> Scene::draw_items(const RenderSettings& settings) const
     return items;
 }
 
-std::vector<LabelSource> Scene::label_sources(const RenderSettings& settings) const
+std::vector<LabelSource> Scene::label_sources(const View& view) const
 {
+    const RenderSettings& settings = view.settings;
     std::vector<LabelSource> sources;
     for (const auto& obj : m_objects)
     {
-        if (!obj->visible)
+        if (!view.shows(obj->id, obj->visible))
         {
             continue;
         }
@@ -953,8 +955,9 @@ void update_selection_geometry(const VulkanContext& ctx, const SceneObject& obj,
 
 } // namespace
 
-std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, const RenderSettings& settings)
+std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, const View& view)
 {
+    const RenderSettings& settings = view.settings;
     std::vector<HighlightItem> items;
     for (auto& obj_ptr : m_objects)
     {
@@ -977,7 +980,7 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
                 (item.kind == SelectionItem::Kind::Cell ? cells : blocks).push_back(item);
             }
         }
-        if (!obj.visible)
+        if (!view.shows(obj.id, obj.visible))
         {
             continue;
         }
@@ -1099,14 +1102,14 @@ std::optional<std::pair<Eigen::Vector3f, float>> Scene::selection_bounds(const S
     return std::pair{world.center().cast<float>(), float(world.radius())};
 }
 
-std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds() const
+std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds(const View* view) const
 {
     std::vector<std::pair<Eigen::Vector3f, float>> spheres;
     Eigen::Vector3f lo = Eigen::Vector3f::Constant(std::numeric_limits<float>::infinity());
     Eigen::Vector3f hi = -lo;
     for (const auto& obj : m_objects)
     {
-        if (!obj->visible || !obj->info.bounds.valid())
+        if (!(view ? view->shows(obj->id, obj->visible) : obj->visible) || !obj->info.bounds.valid())
         {
             continue;
         }

@@ -326,29 +326,248 @@ class MeshObject
 // How the camera is set up: applied at render time, when the scene (and its bounds) is final.
 struct CameraSpec
 {
-    std::optional<ViewPreset> preset;
+    std::optional<ViewPreset> preset = ViewPreset::Isometric;
     std::optional<Eigen::Vector3f> direction;
     std::optional<Eigen::Vector3f> up;
     std::vector<SelectionItem> focus;
     float zoom = 1.0f;
+    bool from_window = false; // the camera is where show()'s window left it: keep it
+};
+
+// One view of a Figure: shared with the window of show() (View) and how Python set it up.
+struct FigureView
+{
+    std::shared_ptr<View> view = std::make_shared<View>();
+    CameraSpec camera;
+};
+
+// Meshes, cells or blocks of the figure with `scene` (for focus, highlight, visibility).
+std::vector<SelectionItem> items_of(const nb::object& what, const Scene* scene)
+{
+    std::vector<SelectionItem> items;
+    auto add_one = [&](const nb::handle& h) {
+        const Scene* owner = nullptr;
+        if (nb::isinstance<MeshObject>(h))
+        {
+            const MeshObject& o = nb::cast<const MeshObject&>(h);
+            owner = o.scene();
+            items.push_back(SelectionItem::make_object(o.id()));
+        }
+        else if (nb::isinstance<Cells>(h))
+        {
+            const Cells& c = nb::cast<const Cells&>(h);
+            owner = c.scene;
+            items.insert(items.end(), c.items.begin(), c.items.end());
+        }
+        else
+        {
+            throw std::invalid_argument("expected a mesh of this figure or its cells / blocks");
+        }
+        if (owner != scene)
+        {
+            throw std::invalid_argument("the mesh does not belong to this figure");
+        }
+    };
+    if (nb::isinstance<nb::list>(what) || nb::isinstance<nb::tuple>(what))
+    {
+        for (nb::handle h : what)
+        {
+            add_one(h);
+        }
+    }
+    else
+    {
+        add_one(what);
+    }
+    return items;
+}
+
+// Orientation first (keeps target / distance), then framing (keeps the orientation).
+void apply_camera(const Scene& scene, FigureView& fv)
+{
+    Camera& c = fv.view->camera;
+    const auto bounds = scene.bounds(fv.view.get()) ? scene.bounds(fv.view.get()) : scene.bounds();
+    if (bounds)
+    {
+        c.set_scene_bounds(bounds->first, bounds->second);
+    }
+    const CameraSpec& spec = fv.camera;
+    if (spec.from_window)
+    {
+        return;
+    }
+    if (spec.preset)
+    {
+        c.set_view(*spec.preset, false);
+    }
+    if (spec.direction)
+    {
+        Eigen::Vector3f up = spec.up.value_or(Eigen::Vector3f::UnitZ());
+        if (std::abs(spec.direction->normalized().dot(up.normalized())) > 0.999f)
+        {
+            up = Eigen::Vector3f::UnitY(); // looking along the up axis
+        }
+        c.look_along(*spec.direction, up, false);
+    }
+    else if (spec.up && spec.preset)
+    {
+        c.look_along(c.forward(), *spec.up, false);
+    }
+    Selection focus;
+    focus.items = spec.focus;
+    if (const auto b = scene.selection_bounds(focus); b && !focus.empty())
+    {
+        c.frame(b->first, b->second, false);
+    }
+    else if (bounds)
+    {
+        c.frame(bounds->first, bounds->second, false); // what this view shows
+    }
+    c.distance /= spec.zoom;
+}
+
+// A view of a Figure, for Python (fig[1]): its camera, display settings and which meshes it shows.
+class ViewRef
+{
+  public:
+    ViewRef(std::shared_ptr<Scene> scene, std::shared_ptr<FigureView> view)
+        : m_scene(std::move(scene)), m_view(std::move(view))
+    {
+    }
+
+    RenderSettings& settings()
+    {
+        return m_view->view->settings;
+    }
+
+    void camera(const std::optional<std::string>& view, const std::optional<std::array<double, 3>>& direction,
+                const std::optional<std::array<double, 3>>& up, const nb::object& focus, std::optional<double> zoom)
+    {
+        CameraSpec& spec = m_view->camera;
+        spec.from_window = false; // set up from here again
+        if (view)
+        {
+            spec.preset = parse_view(*view);
+            spec.direction.reset();
+        }
+        if (direction)
+        {
+            spec.direction = vec3(*direction);
+            spec.preset.reset();
+        }
+        if (up)
+        {
+            spec.up = vec3(*up);
+        }
+        if (!focus.is_none())
+        {
+            spec.focus = items_of(focus, m_scene.get());
+        }
+        if (zoom)
+        {
+            if (*zoom <= 0.0)
+            {
+                throw std::invalid_argument("zoom must be positive");
+            }
+            spec.zoom = float(*zoom);
+        }
+    }
+
+    nb::dict camera_state()
+    {
+        {
+            nb::gil_scoped_release release;
+            settle(*m_scene, settings());
+            apply_camera(*m_scene, *m_view);
+        }
+        const Camera& c = m_view->view->camera;
+        nb::dict d;
+        auto list = [](const Eigen::Vector3f& v) { return std::array<double, 3>{v.x(), v.y(), v.z()}; };
+        d["position"] = list(c.position());
+        d["target"] = list(c.target);
+        d["up"] = list(c.up());
+        d["distance"] = double(c.distance);
+        return d;
+    }
+
+    // Shows / hides meshes in this view (they stay as they are in the figure's other views).
+    void set_shown(const nb::object& what, bool show)
+    {
+        for (const SelectionItem& item : items_of(what, m_scene.get()))
+        {
+            if (item.kind != SelectionItem::Kind::Object)
+            {
+                throw std::invalid_argument("show / hide whole meshes (blocks: MeshObject.blocks_visible)");
+            }
+            if (show)
+            {
+                m_view->view->hidden.erase(item.object);
+                if (SceneObject* o = m_scene->find(item.object))
+                {
+                    o->visible = true;
+                }
+            }
+            else
+            {
+                m_view->view->hidden.insert(item.object);
+            }
+        }
+    }
+    bool shows(const MeshObject& obj) const
+    {
+        return m_view->view->shows(obj.id(), obj.obj().visible);
+    }
+
+    bool linked() const
+    {
+        return m_view->view->camera_linked;
+    }
+    void set_linked(bool v)
+    {
+        m_view->view->camera_linked = v;
+    }
+
+  private:
+    std::shared_ptr<Scene> m_scene;
+    std::shared_ptr<FigureView> m_view;
 };
 
 class Figure
 {
   public:
-    Figure(uint32_t width, uint32_t height) : m_width(width), m_height(height)
+    Figure(uint32_t width, uint32_t height, int rows, int columns)
+        : m_width(width), m_height(height), m_columns(columns)
     {
         if (width == 0 || height == 0)
         {
             throw std::invalid_argument("width and height must be positive");
         }
+        if (rows < 1 || columns < 1)
+        {
+            throw std::invalid_argument("shape: at least one row and one column of views");
+        }
         m_scene = std::make_shared<Scene>(Runtime::get().ctx);
-        m_view = std::make_shared<View>();
-        m_camera.preset = ViewPreset::Isometric;
+        for (int i = 0; i < rows * columns; ++i)
+        {
+            m_views.push_back(std::make_shared<FigureView>());
+        }
     }
 
-    MeshObject add(const nb::object& data, const std::optional<std::string>& name)
+    // `views`: indices of the views that show it (None: all).
+    MeshObject add(const nb::object& data, const std::optional<std::string>& name,
+                   const std::optional<std::vector<int>>& views)
     {
+        if (views)
+        {
+            for (int v : *views)
+            {
+                if (v < 0 || size_t(v) >= m_views.size())
+                {
+                    throw std::out_of_range("view " + std::to_string(v) + " (the figure has " +
+                                            std::to_string(m_views.size()) + ")");
+                }
+            }
+        }
         SceneObject* obj = nullptr;
         if (nb::isinstance<nb::str>(data) || nb::hasattr(data, "__fspath__"))
         {
@@ -368,57 +587,40 @@ class Figure
         {
             obj->name = *name;
         }
+        if (views)
+        {
+            for (size_t v = 0; v < m_views.size(); ++v)
+            {
+                if (std::find(views->begin(), views->end(), int(v)) == views->end())
+                {
+                    m_views[v]->view->hidden.insert(obj->id);
+                }
+            }
+        }
         return MeshObject(m_scene, obj->id);
     }
 
-    void camera(const std::optional<std::string>& view, const std::optional<std::array<double, 3>>& direction,
-                const std::optional<std::array<double, 3>>& up, const nb::object& focus, std::optional<double> zoom)
+    ViewRef view(int i)
     {
-        m_camera_from_window = false; // set up from here again
-        if (view)
+        if (i < 0 || size_t(i) >= m_views.size())
         {
-            m_camera.preset = parse_view(*view);
-            m_camera.direction.reset();
+            throw std::out_of_range("view " + std::to_string(i) + " (the figure has " +
+                                    std::to_string(m_views.size()) + ")");
         }
-        if (direction)
-        {
-            m_camera.direction = vec3(*direction);
-            m_camera.preset.reset();
-        }
-        if (up)
-        {
-            m_camera.up = vec3(*up);
-        }
-        if (!focus.is_none())
-        {
-            m_camera.focus = items_of(focus);
-        }
-        if (zoom)
-        {
-            if (*zoom <= 0.0)
-            {
-                throw std::invalid_argument("zoom must be positive");
-            }
-            m_camera.zoom = float(*zoom);
-        }
+        return ViewRef(m_scene, m_views[size_t(i)]);
     }
-
-    nb::dict camera_state()
+    size_t num_views() const
     {
-        apply_camera();
-        const Camera& c = m_view->camera;
-        nb::dict d;
-        auto list = [](const Eigen::Vector3f& v) { return std::array<double, 3>{v.x(), v.y(), v.z()}; };
-        d["position"] = list(c.position());
-        d["target"] = list(c.target);
-        d["up"] = list(c.up());
-        d["distance"] = double(c.distance);
-        return d;
+        return m_views.size();
+    }
+    std::pair<int, int> shape() const
+    {
+        return {int(m_views.size()) / m_columns, m_columns};
     }
 
     void highlight(const nb::object& what)
     {
-        for (const SelectionItem& item : items_of(what))
+        for (const SelectionItem& item : items_of(what, m_scene.get()))
         {
             if (!m_selection.contains(item))
             {
@@ -439,13 +641,18 @@ class Figure
             throw std::invalid_argument("width and height must be positive");
         }
         nb::gil_scoped_release release;
-        settle(*m_scene, m_view->settings);
-        apply_camera();
-        return Runtime::get().renderer.render(*m_scene, *m_view, m_selection, w, h, false, title);
+        prepare_views();
+        std::vector<View*> views;
+        for (const auto& fv : m_views)
+        {
+            views.push_back(fv->view.get());
+        }
+        return Runtime::get().renderer.render(*m_scene, views, m_columns, m_selection, w, h, title);
     }
 
-    // A window on this figure (reduced UI, a button switches to the full app); blocks until it
-    // is closed. Camera, selection and display settings changed there stay in the figure.
+    // A window on this figure (its views side by side; reduced UI, a button switches to the full
+    // app); blocks until it is closed. Cameras, visibility, selection and display settings
+    // changed there stay in the figure.
     // `screenshot` (tests): save the window's 3D view as PNG once everything is drawn, then close.
     void show(const std::string& screenshot = {}, bool full = false)
     {
@@ -455,7 +662,6 @@ class Figure
             throw std::runtime_error(
                 "this Vulkan driver cannot open windows (no window surface extensions); use images");
         }
-        apply_camera();
         ApplicationConfig config;
         config.window.title = title.empty() ? std::string("mesh_viewer") : title;
         config.window.width = int(std::max<uint32_t>(m_width, 960));
@@ -466,108 +672,45 @@ class Figure
         config.screenshot = screenshot;
         {
             nb::gil_scoped_release release;
-            Application app(config, ExternalSession{runtime.ctx, m_scene, m_view, m_selection});
+            prepare_views();
+            std::vector<std::shared_ptr<View>> views;
+            for (const auto& fv : m_views)
+            {
+                views.push_back(fv->view);
+            }
+            Application app(config, ExternalSession{runtime.ctx, m_scene, views, m_selection});
             app.run();
         }
-        m_camera_from_window = true; // keep where the user left the camera
+        for (const auto& fv : m_views)
+        {
+            fv->camera.from_window = true; // keep where the user left the cameras
+        }
     }
 
-    RenderSettings& settings()
-    {
-        return m_view->settings;
-    }
     uint32_t m_width, m_height;
-    std::string title; // drawn centered above the 3D view
+    std::string title; // drawn centered above the views
 
   private:
-    std::vector<SelectionItem> items_of(const nb::object& what) const
+    void prepare_views()
     {
-        std::vector<SelectionItem> items;
-        auto add_one = [&](const nb::handle& h) {
-            const Scene* owner = nullptr;
-            if (nb::isinstance<MeshObject>(h))
-            {
-                const MeshObject& o = nb::cast<const MeshObject&>(h);
-                owner = o.scene();
-                items.push_back(SelectionItem::make_object(o.id()));
-            }
-            else if (nb::isinstance<Cells>(h))
-            {
-                const Cells& c = nb::cast<const Cells&>(h);
-                owner = c.scene;
-                items.insert(items.end(), c.items.begin(), c.items.end());
-            }
-            else
-            {
-                throw std::invalid_argument("expected a mesh of this figure or its cells / blocks");
-            }
-            if (owner != m_scene.get())
-            {
-                throw std::invalid_argument("the mesh does not belong to this figure");
-            }
-        };
-        if (nb::isinstance<nb::list>(what) || nb::isinstance<nb::tuple>(what))
+        RenderSettings merged = m_views.front()->view->settings;
+        for (const auto& fv : m_views)
         {
-            for (nb::handle h : what)
-            {
-                add_one(h);
-            }
+            const RenderSettings& s = fv->view->settings;
+            merged.explode.enabled = merged.explode.enabled || s.explode.enabled;
+            merged.explode.value = std::max(merged.explode.value, s.explode.enabled ? s.explode.gap : 0.0f);
         }
-        else
+        settle(*m_scene, merged);
+        for (const auto& fv : m_views)
         {
-            add_one(what);
+            apply_camera(*m_scene, *fv);
         }
-        return items;
-    }
-
-    // Orientation first (keeps target / distance), then framing (keeps the orientation).
-    void apply_camera()
-    {
-        settle(*m_scene, m_view->settings);
-        Camera& c = m_view->camera;
-        if (const auto bounds = m_scene->bounds())
-        {
-            c.set_scene_bounds(bounds->first, bounds->second);
-        }
-        if (m_camera_from_window)
-        {
-            return;
-        }
-        if (m_camera.preset)
-        {
-            c.set_view(*m_camera.preset, false);
-        }
-        if (m_camera.direction)
-        {
-            Eigen::Vector3f up = m_camera.up.value_or(Eigen::Vector3f::UnitZ());
-            if (std::abs(m_camera.direction->normalized().dot(up.normalized())) > 0.999f)
-            {
-                up = Eigen::Vector3f::UnitY(); // looking along the up axis
-            }
-            c.look_along(*m_camera.direction, up, false);
-        }
-        else if (m_camera.up && m_camera.preset)
-        {
-            c.look_along(c.forward(), *m_camera.up, false);
-        }
-        Selection focus;
-        focus.items = m_camera.focus;
-        if (const auto b = m_scene->selection_bounds(focus); b && !focus.empty())
-        {
-            c.frame(b->first, b->second, false);
-        }
-        else
-        {
-            c.fit(false);
-        }
-        c.distance /= m_camera.zoom;
     }
 
     std::shared_ptr<Scene> m_scene;
-    std::shared_ptr<View> m_view; // shared with the window of show()
+    std::vector<std::shared_ptr<FigureView>> m_views; // row by row
+    int m_columns = 1;
     Selection m_selection;
-    CameraSpec m_camera;
-    bool m_camera_from_window = false; // the camera is where show()'s window left it
     int m_unnamed = 0;
 };
 
@@ -673,40 +816,33 @@ NB_MODULE(_core, m)
         .def("harmonic", &MeshObject::harmonic, "steps_per_period"_a,
              "Shows the complex fields as a time series of real fields over one period (then set step).");
 
-    nb::class_<Figure>(m, "_Figure")
-        .def(nb::init<uint32_t, uint32_t>(), "width"_a, "height"_a)
-        .def_rw("width", &Figure::m_width)
-        .def_rw("height", &Figure::m_height)
-        .def("add", &Figure::add, "data"_a, "name"_a = nb::none())
-        .def("camera", &Figure::camera, "view"_a = nb::none(), "direction"_a = nb::none(), "up"_a = nb::none(),
+    nb::class_<ViewRef>(m, "_View", "One view of a Figure: camera, display settings, which meshes it shows.")
+        .def("camera", &ViewRef::camera, "view"_a = nb::none(), "direction"_a = nb::none(), "up"_a = nb::none(),
              "focus"_a = nb::none(), "zoom"_a = nb::none())
-        .def("camera_state", &Figure::camera_state)
-        .def("highlight", &Figure::highlight, "what"_a)
-        .def("clear_highlight", &Figure::clear_highlight)
-        .def("show", &Figure::show, "screenshot"_a = "", "full"_a = false)
-        .def(
-            "render",
-            [](Figure& f, std::optional<uint32_t> w, std::optional<uint32_t> h) { return to_numpy(f.render(w, h)); },
-            "width"_a = nb::none(), "height"_a = nb::none())
+        .def("camera_state", &ViewRef::camera_state)
+        .def("show_meshes", [](ViewRef& v, const nb::object& what) { v.set_shown(what, true); }, "what"_a)
+        .def("hide_meshes", [](ViewRef& v, const nb::object& what) { v.set_shown(what, false); }, "what"_a)
+        .def("shows", &ViewRef::shows, "mesh"_a)
+        .def_prop_rw("camera_linked", &ViewRef::linked, &ViewRef::set_linked)
         // display settings (RenderSettings)
         .def_prop_rw(
-            "edges", [](Figure& f) { return f.settings().show_edges; },
-            [](Figure& f, bool v) { f.settings().show_edges = v; })
+            "edges", [](ViewRef& f) { return f.settings().show_edges; },
+            [](ViewRef& f, bool v) { f.settings().show_edges = v; })
         .def_prop_rw(
-            "nodes", [](Figure& f) { return f.settings().show_nodes; },
-            [](Figure& f, bool v) { f.settings().show_nodes = v; })
+            "nodes", [](ViewRef& f) { return f.settings().show_nodes; },
+            [](ViewRef& f, bool v) { f.settings().show_nodes = v; })
         .def_prop_rw(
-            "surface", [](Figure& f) { return f.settings().show_surface; },
-            [](Figure& f, bool v) { f.settings().show_surface = v; })
+            "surface", [](ViewRef& f) { return f.settings().show_surface; },
+            [](ViewRef& f, bool v) { f.settings().show_surface = v; })
         .def_prop_rw(
-            "lighting", [](Figure& f) { return f.settings().lighting; },
-            [](Figure& f, bool v) { f.settings().lighting = v; })
+            "lighting", [](ViewRef& f) { return f.settings().lighting; },
+            [](ViewRef& f, bool v) { f.settings().lighting = v; })
         .def_prop_rw(
-            "back_faces", [](Figure& f) { return f.settings().tint_back_faces; },
-            [](Figure& f, bool v) { f.settings().tint_back_faces = v; })
+            "back_faces", [](ViewRef& f) { return f.settings().tint_back_faces; },
+            [](ViewRef& f, bool v) { f.settings().tint_back_faces = v; })
         .def_prop_rw(
-            "explode", [](Figure& f) { return f.settings().explode.enabled ? f.settings().explode.gap : 0.0f; },
-            [](Figure& f, float gap) {
+            "explode", [](ViewRef& f) { return f.settings().explode.enabled ? f.settings().explode.gap : 0.0f; },
+            [](ViewRef& f, float gap) {
                 if (gap < 0.0f || gap > 0.9f)
                 {
                     throw std::invalid_argument("explode: a gap in [0, 0.9] (0: off)");
@@ -718,21 +854,20 @@ NB_MODULE(_core, m)
                 }
             })
         .def_prop_rw(
-            "opacity", [](Figure& f) { return f.settings().surface_opacity; },
-            [](Figure& f, float v) { f.settings().surface_opacity = std::clamp(v, 0.0f, 1.0f); })
+            "opacity", [](ViewRef& f) { return f.settings().surface_opacity; },
+            [](ViewRef& f, float v) { f.settings().surface_opacity = std::clamp(v, 0.0f, 1.0f); })
         .def_prop_rw(
-            "background", [](Figure& f) { return f.settings().background; },
-            [](Figure& f, const std::array<float, 4>& v) { f.settings().background = v; })
+            "background", [](ViewRef& f) { return f.settings().background; },
+            [](ViewRef& f, const std::array<float, 4>& v) { f.settings().background = v; })
         .def_prop_rw(
-            "surface_color", [](Figure& f) { return f.settings().surface_color; },
-            [](Figure& f, const std::array<float, 4>& v) { f.settings().surface_color = v; })
+            "surface_color", [](ViewRef& f) { return f.settings().surface_color; },
+            [](ViewRef& f, const std::array<float, 4>& v) { f.settings().surface_color = v; })
         .def_prop_rw(
-            "edge_color", [](Figure& f) { return f.settings().edge_color; },
-            [](Figure& f, const std::array<float, 4>& v) { f.settings().edge_color = v; })
-        .def_rw("title", &Figure::title)
+            "edge_color", [](ViewRef& f) { return f.settings().edge_color; },
+            [](ViewRef& f, const std::array<float, 4>& v) { f.settings().edge_color = v; })
         .def_prop_rw(
             "legend",
-            [](Figure& f) -> nb::object {
+            [](ViewRef& f) -> nb::object {
                 switch (f.settings().legend)
                 {
                 case LegendPlacement::Side:
@@ -743,7 +878,7 @@ NB_MODULE(_core, m)
                     return nb::none();
                 }
             },
-            [](Figure& f, const std::optional<std::string>& v) {
+            [](ViewRef& f, const std::optional<std::string>& v) {
                 const std::string s = v ? normalized(*v) : std::string("none");
                 if (s == "none")
                 {
@@ -763,6 +898,23 @@ NB_MODULE(_core, m)
                 }
             })
         .def_prop_rw(
-            "highlight_color", [](Figure& f) { return f.settings().highlight.color; },
-            [](Figure& f, const std::array<float, 4>& v) { f.settings().highlight.color = v; });
+            "highlight_color", [](ViewRef& f) { return f.settings().highlight.color; },
+            [](ViewRef& f, const std::array<float, 4>& v) { f.settings().highlight.color = v; });
+
+    nb::class_<Figure>(m, "_Figure")
+        .def(nb::init<uint32_t, uint32_t, int, int>(), "width"_a, "height"_a, "rows"_a = 1, "columns"_a = 1)
+        .def_rw("width", &Figure::m_width)
+        .def_rw("height", &Figure::m_height)
+        .def_rw("title", &Figure::title)
+        .def("add", &Figure::add, "data"_a, "name"_a = nb::none(), "views"_a = nb::none())
+        .def("view", &Figure::view, "index"_a)
+        .def_prop_ro("num_views", &Figure::num_views)
+        .def_prop_ro("shape", &Figure::shape)
+        .def("highlight", &Figure::highlight, "what"_a)
+        .def("clear_highlight", &Figure::clear_highlight)
+        .def("show", &Figure::show, "screenshot"_a = "", "full"_a = false)
+        .def(
+            "render",
+            [](Figure& f, std::optional<uint32_t> w, std::optional<uint32_t> h) { return to_numpy(f.render(w, h)); },
+            "width"_a = nb::none(), "height"_a = nb::none());
 }

@@ -6,6 +6,7 @@
 #include "platform/paths.hpp"
 #include "render/png.hpp"
 #include "ui/dock_layout.hpp"
+#include "ui/panel_names.hpp"
 #include "ui/properties_panel.hpp"
 #include "ui/scene_panel.hpp"
 #include "ui/settings_panel.hpp"
@@ -87,8 +88,7 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     : m_logging(config.log_file), m_window(config.window),
       m_own_vulkan(session ? nullptr : std::make_unique<VulkanContext>(m_window.required_vulkan_extensions())),
       m_vulkan(session ? session->ctx : *m_own_vulkan),
-      m_view(session ? session->view : std::make_shared<View>()), m_camera(m_view->camera),
-      m_settings(m_view->settings), m_selection(session ? session->selection : m_own_selection),
+      m_selection(session ? session->selection : m_own_selection),
       m_reduced_ui(config.reduced_ui)
 {
     if (session)
@@ -112,8 +112,18 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     m_window.show();
 
     m_imgui = std::make_unique<ImGuiLayer>(m_window, m_vulkan, *m_swapchain);
-    m_renderer = std::make_unique<ViewportRenderer>(m_vulkan);
     m_scene = session ? session->scene : std::make_shared<Scene>(m_vulkan);
+    if (session)
+    {
+        for (const auto& view : session->views)
+        {
+            add_view(view);
+        }
+    }
+    if (m_views.empty())
+    {
+        add_view(std::make_shared<View>());
+    }
     m_gpu_picker = std::make_unique<GpuPicker>(m_vulkan);
 
     m_window.set_event_handler([this](const SDL_Event& e) { handle_event(e); });
@@ -128,30 +138,43 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     m_pending_step = config.time_step;
     m_lock_color_range = config.lock_color_range;
     m_pending_harmonic = config.harmonic_steps;
-    m_settings.labels.nodes = config.labels.find("nodes") != std::string::npos;
-    m_settings.labels.edges = config.labels.find("edges") != std::string::npos;
-    m_settings.labels.faces = config.labels.find("faces") != std::string::npos;
-    m_settings.labels.elements =
+    settings().labels.nodes = config.labels.find("nodes") != std::string::npos;
+    settings().labels.edges = config.labels.find("edges") != std::string::npos;
+    settings().labels.faces = config.labels.find("faces") != std::string::npos;
+    settings().labels.elements =
         config.labels.find("cells") != std::string::npos || config.labels.find("elements") != std::string::npos;
     if (config.labels_everywhere)
     {
-        m_settings.labels.scope = IdLabelSettings::Scope::Everywhere;
+        settings().labels.scope = IdLabelSettings::Scope::Everywhere;
     }
     if (config.labels_element)
     {
-        m_settings.labels.hover_target = IdLabelSettings::Target::WholeElement;
+        settings().labels.hover_target = IdLabelSettings::Target::WholeElement;
     }
     m_pending_select_cells = config.select_cells;
     m_batch_mouse = config.mouse;
     m_pending_zoom = config.zoom;
     m_pending_focus = config.focus;
-    m_settings.show_nodes = config.show_nodes;
-    m_settings.tint_back_faces = config.tint_back_faces;
+    settings().show_nodes = config.show_nodes;
+    settings().tint_back_faces = config.tint_back_faces;
     if (config.explode)
     {
-        m_settings.explode.toggle();
+        settings().explode.toggle();
     }
 
+    m_screenshot_window = config.screenshot_window;
+    if (config.compare && config.files_to_open.size() > 1)
+    {
+        m_compare_files = config.files_to_open;
+        for (size_t i = 1; i < m_compare_files.size(); ++i)
+        {
+            add_view(std::make_shared<View>(*m_views.front().view));
+        }
+        for (ViewSlot& slot : m_views)
+        {
+            slot.view->camera_linked = true;
+        }
+    }
     for (const auto& path : config.files_to_open)
     {
         import_file(path);
@@ -225,14 +248,36 @@ void Application::frame()
     end_phase(Benchmark::Events);
 
     // Pick up finished background jobs (imports, exploded geometry).
-    const std::vector<ObjectId> added = m_scene->update(m_settings);
+    const std::vector<ObjectId> added = m_scene->update(merged_settings());
     update_scene_bounds();
     if (!added.empty() && m_fit_pending)
     {
-        m_camera.fit();
+        for (ViewSlot& slot : m_views)
+        {
+            slot.view->camera.fit();
+        }
         m_fit_pending = m_scene->pending_imports() > 0;
     }
     std::erase_if(m_selection.items, [this](const SelectionItem& i) { return !m_scene->contains(i.object); });
+    // --compare: a loaded file shows only in its own view
+    for (ObjectId id : added)
+    {
+        const SceneObject* obj = m_scene->find(id);
+        for (size_t f = 0; obj && f < m_compare_files.size() && f < m_views.size(); ++f)
+        {
+            if (std::filesystem::path(m_compare_files[f]).filename() == obj->source.filename())
+            {
+                for (size_t v = 0; v < m_views.size(); ++v)
+                {
+                    if (v != f)
+                    {
+                        m_views[v].view->hidden.insert(id);
+                    }
+                }
+                break;
+            }
+        }
+    }
     if (!m_first_loaded && !added.empty())
     {
         m_first_loaded = added.front();
@@ -316,24 +361,28 @@ void Application::frame()
 
     // Animations (delta time of the previous frame).
     const float dt = ImGui::GetIO().DeltaTime;
-    if (m_pending_focus && !m_fit_pending && !m_camera.animating() && !m_scene->objects().empty())
+    if (m_pending_focus && !m_fit_pending && !camera().animating() && !m_scene->objects().empty())
     {
         focus_selection();
         m_pending_focus = false;
     }
-    if (m_pending_zoom != 0.0f && !m_pending_focus && !m_fit_pending && !m_camera.animating() &&
+    if (m_pending_zoom != 0.0f && !m_pending_focus && !m_fit_pending && !camera().animating() &&
         !m_scene->objects().empty())
     {
-        m_camera.zoom(m_pending_zoom);
+        camera().zoom(m_pending_zoom);
         m_pending_zoom = 0.0f;
     }
     if (m_benchmark && m_benchmark_running)
     {
-        m_camera.orbit(4.0f, 0.0f); // a different view every frame: nothing can be reused
+        camera().orbit(4.0f, 0.0f); // a different view every frame: nothing can be reused
     }
     const bool ts_playing = m_scene->update_time_series(dt);
-    const bool camera_moving = m_camera.update(dt);
-    const bool animating = m_settings.explode.update(dt) || camera_moving || ts_playing;
+    bool animating = ts_playing;
+    for (ViewSlot& slot : m_views)
+    {
+        animating = slot.view->camera.update(dt) || animating;
+        animating = slot.view->settings.explode.update(dt) || animating;
+    }
     end_phase(Benchmark::SceneJobs);
 
     m_imgui->begin_frame();
@@ -345,14 +394,28 @@ void Application::frame()
 
     if (draw_data)
     {
-        const std::vector<DrawItem> items = m_scene->draw_items(m_settings);
-        const std::vector<GlyphDrawItem> glyphs = m_scene->glyph_draw_items();
-        const std::vector<HighlightItem> highlight = m_scene->highlight_items(m_selection, m_settings);
+        struct Lists
+        {
+            std::vector<DrawItem> items;
+            std::vector<GlyphDrawItem> glyphs;
+            std::vector<HighlightItem> highlight;
+        };
+        std::vector<Lists> lists;
+        for (const ViewSlot& slot : m_views)
+        {
+            lists.push_back({m_scene->draw_items(*slot.view), m_scene->glyph_draw_items(*slot.view),
+                             m_scene->highlight_items(m_selection, *slot.view)});
+        }
         end_phase(Benchmark::DrawLists);
         double record_ms = 0.0;
         m_swapchain->render(draw_data, [&](VkCommandBuffer cb) {
             const clock::time_point start = clock::now();
-            m_renderer->record(cb, m_camera, items, glyphs, highlight, m_settings);
+            for (size_t i = 0; i < m_views.size(); ++i)
+            {
+                const ViewSlot& slot = m_views[i];
+                slot.renderer->record(cb, slot.view->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
+                                      slot.view->settings);
+            }
             record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
         });
         end_phase(Benchmark::Submit);
@@ -393,24 +456,24 @@ void Application::update_benchmark(bool animating, const std::array<double, Benc
         }
         return;
     }
-    m_benchmark->add_frame(phase_ms, frame_ms, m_renderer->gpu_timer());
+    m_benchmark->add_frame(phase_ms, frame_ms, active().renderer->gpu_timer());
     if (!m_benchmark->finished())
     {
         return;
     }
     size_t triangles = 0;
-    for (const DrawItem& item : m_scene->draw_items(m_settings))
+    for (const DrawItem& item : m_scene->draw_items(*active().view))
     {
         if (item.faces)
         {
             triangles += item.faces->triangle_count();
         }
     }
-    const Eigen::Vector2f view = m_renderer->size();
+    const Eigen::Vector2f view = active().renderer->size();
     m_benchmark->report(std::format("{}x{} px, {} triangles{}{}{}", int(view.x()), int(view.y()), triangles,
-                                    m_settings.explode.enabled ? ", exploded" : "",
-                                    m_settings.show_nodes ? ", nodes" : "",
-                                    m_settings.labels.needs_topology() ? ", labels" : ""));
+                                    settings().explode.enabled ? ", exploded" : "",
+                                    settings().show_nodes ? ", nodes" : "",
+                                    settings().labels.needs_topology() ? ", labels" : ""));
     m_benchmark.reset();
     m_window.request_close();
 }
@@ -491,11 +554,20 @@ void Application::save_screenshot(const Swapchain::Capture& capture, const std::
     // The 3D view with its overlays (labels, legends, toolbar): crop the window image to it.
     const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
     const ImVec2 window = ImGui::GetMainViewport()->Pos;
-    const int x0 = std::clamp(int((m_view_origin.x() - window.x) * scale.x), 0, int(capture.width));
-    const int y0 = std::clamp(int((m_view_origin.y() - window.y) * scale.y), 0, int(capture.height));
-    const float width = m_view_size.x() + m_legend_strip; // the 3D view with its legend strip
-    const int x1 = std::clamp(int((m_view_origin.x() + width - window.x) * scale.x), x0, int(capture.width));
-    const int y1 = std::clamp(int((m_view_origin.y() + m_view_size.y() - window.y) * scale.y), y0, int(capture.height));
+    if (m_screenshot_window && path == m_batch_screenshot)
+    {
+        if (write_png(path, capture.width, capture.height, capture.rgba))
+        {
+            viewer_log.info("Screenshot saved: {}", path.string());
+        }
+        return;
+    }
+    const ViewSlot& v = active(); // the 3D view focused last
+    const int x0 = std::clamp(int((v.origin.x() - window.x) * scale.x), 0, int(capture.width));
+    const int y0 = std::clamp(int((v.origin.y() - window.y) * scale.y), 0, int(capture.height));
+    const float width = v.size.x() + v.legend_strip; // the 3D view with its legend strip
+    const int x1 = std::clamp(int((v.origin.x() + width - window.x) * scale.x), x0, int(capture.width));
+    const int y1 = std::clamp(int((v.origin.y() + v.size.y() - window.y) * scale.y), y0, int(capture.height));
     std::vector<uint8_t> pixels;
     pixels.reserve(size_t(x1 - x0) * size_t(y1 - y0) * 4);
     for (int y = y0; y < y1; ++y)
@@ -513,11 +585,48 @@ void Application::save_screenshot(const Swapchain::Capture& capture, const std::
     }
 }
 
+namespace
+{
+
+// The panel of the first view keeps its ImGui id ("3D Viewport": dock layout, window state), shown
+// as "3D View 1" next to others; the others are numbered.
+std::string view_window_name(int number, size_t views)
+{
+    if (number == 1)
+    {
+        return views > 1 ? std::format("3D View 1###{}", panel_names::viewport) : std::string(panel_names::viewport);
+    }
+    return std::format("3D View {}", number);
+}
+
+} // namespace
+
 void Application::draw_ui()
 {
+    // Views closed last frame (their images are no longer drawn): free them now.
+    if (std::any_of(m_views.begin(), m_views.end(), [](const ViewSlot& v) { return !v.open; }))
+    {
+        m_vulkan.wait_idle();
+        std::erase_if(m_views, [](const ViewSlot& v) { return !v.open; });
+        m_active = std::min(m_active, m_views.size() - 1);
+    }
+
     // Reduced: only the 3D view (no menu, no panels); the view's button switches.
+    const bool linked = active().view->camera_linked;
     const MenuActions actions =
-        m_reduced_ui ? MenuActions{} : draw_main_menu(m_menu_state, m_settings.explode.enabled);
+        m_reduced_ui ? MenuActions{} : draw_main_menu(m_menu_state, settings().explode.enabled, linked);
+    if (actions.new_view)
+    {
+        auto view = std::make_shared<View>(*active().view); // same camera and settings, a new panel
+        add_view(std::move(view));
+    }
+    if (actions.toggle_camera_link)
+    {
+        for (ViewSlot& slot : m_views)
+        {
+            slot.view->camera_linked = !linked;
+        }
+    }
     if (actions.open_file)
     {
         m_file_dialog.open();
@@ -537,11 +646,11 @@ void Application::draw_ui()
     }
     if (actions.toggle_explode)
     {
-        m_settings.explode.toggle();
+        settings().explode.toggle();
     }
     if (actions.fit_view)
     {
-        m_camera.fit();
+        camera().fit();
     }
     if (actions.focus_selection)
     {
@@ -549,7 +658,7 @@ void Application::draw_ui()
     }
     if (actions.view_preset)
     {
-        m_camera.set_view(*actions.view_preset);
+        camera().set_view(*actions.view_preset);
     }
 
     if (auto path = m_file_dialog.draw())
@@ -557,58 +666,124 @@ void Application::draw_ui()
         import_file(*path);
     }
 
-    draw_dockspace(m_dock, m_reduced_ui);
+    std::vector<std::string> view_names;
+    std::vector<View*> views;
+    for (const ViewSlot& slot : m_views)
+    {
+        view_names.push_back(view_window_name(slot.number, m_views.size()));
+        views.push_back(slot.view.get());
+    }
+    draw_dockspace(m_dock, m_reduced_ui, view_names);
 
     ScenePanelActions scene_actions;
     if (!m_reduced_ui)
     {
-        scene_actions = draw_scene_panel(*m_scene, m_selection, m_settings.highlight.color, m_reveal_selection);
+        scene_actions =
+            draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, views, m_active);
         m_reveal_selection = false;
         draw_properties_panel(*m_scene, m_selection);
-        draw_settings_panel(m_settings, *m_renderer, m_vulkan);
+        draw_settings_panel(settings(), *active().renderer, m_vulkan);
         m_log_panel.draw(*m_logging.ui);
     }
     // The coloring toolbar acts on the selected object (or the only one).
-    SceneObject* active = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
-    if (!active && m_scene->objects().size() == 1)
+    SceneObject* colored = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
+    if (!colored && m_scene->objects().size() == 1)
     {
-        active = m_scene->objects().front().get();
+        colored = m_scene->objects().front().get();
     }
-    SceneObject* time_object = active && active->has_time_series() ? active : m_scene->first_time_series_object();
-    const ViewportPanelResult viewport =
-        draw_viewport_panel(*m_renderer, m_camera, m_settings,
-                            {m_scene->busy(), m_scene->jobs(), m_scene.get(), active, time_object,
-                             &m_scene->timeline(), &m_labels, &m_reduced_ui});
-    if (const auto& request = viewport.set_time_step)
-    {
-        if (request->first == 0)
+    // The time bar of a view acts on a time series it shows: the colored object's, else the first.
+    auto time_object_of = [&](const View& view) -> SceneObject* {
+        if (colored && colored->has_time_series() && view.shows(colored->id, colored->visible))
         {
-            m_scene->set_timeline_step(request->second);
+            return colored;
         }
-        else
+        for (const auto& obj : m_scene->objects())
         {
-            m_scene->set_time_step(request->first, request->second);
+            if (obj->has_time_series() && view.shows(obj->id, obj->visible))
+            {
+                return obj.get();
+            }
+        }
+        return nullptr;
+    };
+    std::optional<ViewportClick> click;
+    size_t click_view = 0;
+    const bool busy = m_scene->busy();
+    const std::vector<JobProgress::Snapshot> jobs = m_scene->jobs();
+    for (size_t i = 0; i < m_views.size(); ++i)
+    {
+        ViewSlot& slot = m_views[i];
+        const std::string name = view_names[i];
+        ViewportPanelState state{busy,
+                                 i == 0 ? jobs : std::vector<JobProgress::Snapshot>{}, // progress bars once
+                                 m_scene.get(),
+                                 colored,
+                                 time_object_of(*slot.view),
+                                 &m_scene->timeline(),
+                                 &slot.labels,
+                                 &m_reduced_ui};
+        state.window_name = name.c_str();
+        state.open = m_views.size() > 1 ? &slot.open : nullptr; // the last view cannot be closed
+        state.view = slot.view.get();
+        const ViewportPanelResult viewport =
+            draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
+        if (viewport.focused)
+        {
+            m_active = i;
+        }
+        if (const auto& request = viewport.set_time_step)
+        {
+            if (request->first == 0)
+            {
+                m_scene->set_timeline_step(request->second);
+            }
+            else
+            {
+                m_scene->set_time_step(request->first, request->second);
+            }
+        }
+        if (viewport.focus_selection)
+        {
+            m_active = i;
+            focus_selection();
+        }
+        update_id_labels(slot, viewport);
+        slot.origin = viewport.view_origin;
+        slot.size = viewport.view_size;
+        slot.legend_strip = viewport.legend_strip;
+        if (viewport.click)
+        {
+            click = viewport.click;
+            click_view = i;
         }
     }
-    if (viewport.focus_selection)
+    // Linked cameras follow the view the user works in.
+    if (active().view->camera_linked)
     {
-        focus_selection();
+        const Camera& lead = camera();
+        for (ViewSlot& slot : m_views)
+        {
+            Camera& c = slot.view->camera;
+            if (&c != &lead && slot.view->camera_linked)
+            {
+                c.target = lead.target;
+                c.distance = lead.distance;
+                c.orientation = lead.orientation;
+            }
+        }
     }
-    update_id_labels(viewport);
-    m_view_origin = viewport.view_origin;
-    m_view_size = viewport.view_size;
-    m_legend_strip = viewport.legend_strip;
 
     if (m_menu_state.show_imgui_demo)
     {
         ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);
     }
 
-    focus_viewport_once(m_dock);
+    focus_viewport_once(m_dock, view_names.front());
 
-    if (viewport.click)
+    if (click)
     {
-        handle_click(*viewport.click);
+        m_active = click_view;
+        handle_click(m_views[click_view], *click);
     }
 
     if (scene_actions.focus)
@@ -637,59 +812,90 @@ void Application::draw_ui()
     }
 }
 
-void Application::update_id_labels(const ViewportPanelResult& viewport)
+void Application::update_id_labels(ViewSlot& slot, const ViewportPanelResult& viewport)
 {
+    const RenderSettings& settings = slot.view->settings;
     std::optional<Eigen::Vector2f> mouse = viewport.hover;
     if (m_batch_mouse)
     {
         mouse = m_batch_mouse->cwiseProduct(viewport.view_size);
     }
-    const auto scope = m_settings.labels.scope;
+    const auto scope = settings.labels.scope;
     const bool has_selected_cells =
         std::any_of(m_selection.items.begin(), m_selection.items.end(),
                     [](const SelectionItem& i) { return i.kind == SelectionItem::Kind::Cell; });
-    const bool nothing_to_show = !m_settings.labels.any() ||
+    const bool nothing_to_show = !settings.labels.any() ||
                                  (scope == IdLabelSettings::Scope::SelectionOnly && !has_selected_cells) ||
                                  (scope == IdLabelSettings::Scope::SelectionAndHover && !has_selected_cells && !mouse);
     if (nothing_to_show)
     {
-        m_labels = {};
-        m_label_cache = {};
+        slot.labels = {};
+        slot.label_cache = {};
         return;
     }
-    const std::vector<LabelSource> sources = m_scene->label_sources(m_settings);
+    const std::vector<LabelSource> sources = m_scene->label_sources(*slot.view);
     IdLabelRequest request;
-    request.camera = &m_camera;
+    request.camera = &slot.view->camera;
     request.viewport = viewport.view_size;
     request.mouse = mouse;
     request.selection = m_selection.items;
     request.sources = sources;
-    request.shrink = 1.0f - m_settings.explode_value();
-    request.settings = &m_settings.labels;
-    request.transparent = m_settings.surface_opacity < 1.0f || !m_settings.show_surface;
+    request.shrink = 1.0f - settings.explode_value();
+    request.settings = &settings.labels;
+    request.transparent = settings.surface_opacity < 1.0f || !settings.show_surface;
     const ImVec2 glyph = ImGuiLayer::label_font()->CalcTextSizeA(100.0f, FLT_MAX, 0.0f, "0000");
     request.glyph_width = glyph.x / 400.0f;
     request.glyph_height = glyph.y / 100.0f;
-    if (m_label_cache.changed(request))
+    if (slot.label_cache.changed(request))
     {
-        m_labels = compute_id_labels(request);
-        m_labels_ms_this_frame = m_labels.milliseconds;
+        slot.labels = compute_id_labels(request);
+        m_labels_ms_this_frame = slot.labels.milliseconds;
     }
 }
 
 void Application::update_scene_bounds()
 {
-    if (const auto bounds = m_scene->bounds())
+    const auto all = m_scene->bounds();
+    for (ViewSlot& slot : m_views)
     {
-        m_camera.set_scene_bounds(bounds->first, bounds->second);
+        // what the view shows; everything if it shows nothing (near / far planes stay sane)
+        if (const auto bounds = m_scene->bounds(slot.view.get()) ? m_scene->bounds(slot.view.get()) : all)
+        {
+            slot.view->camera.set_scene_bounds(bounds->first, bounds->second);
+        }
     }
+}
+
+RenderSettings Application::merged_settings() const
+{
+    RenderSettings merged = m_views[m_active].view->settings;
+    for (const ViewSlot& slot : m_views)
+    {
+        const RenderSettings& s = slot.view->settings;
+        merged.explode.value = std::max(merged.explode.value, s.explode.value);
+        merged.explode.enabled = merged.explode.enabled || s.explode.enabled;
+        merged.labels.nodes = merged.labels.nodes || s.labels.nodes;
+        merged.labels.edges = merged.labels.edges || s.labels.edges;
+        merged.labels.faces = merged.labels.faces || s.labels.faces;
+        merged.labels.elements = merged.labels.elements || s.labels.elements;
+    }
+    return merged;
+}
+
+void Application::add_view(std::shared_ptr<View> view)
+{
+    ViewSlot slot;
+    slot.view = std::move(view);
+    slot.renderer = std::make_unique<ViewportRenderer>(m_vulkan);
+    slot.number = m_next_view_number++;
+    m_views.push_back(std::move(slot));
 }
 
 void Application::focus_object(ObjectId id)
 {
     if (const SceneObject* obj = m_scene->find(id); obj && obj->info.bounds.valid())
     {
-        m_camera.frame(obj->world_center(), obj->world_radius());
+        camera().frame(obj->world_center(), obj->world_radius());
     }
 }
 
@@ -697,11 +903,11 @@ void Application::focus_selection()
 {
     if (const auto bounds = m_scene->selection_bounds(m_selection))
     {
-        m_camera.frame(bounds->first, bounds->second);
+        camera().frame(bounds->first, bounds->second);
     }
     else
     {
-        m_camera.fit();
+        camera().fit();
     }
 }
 
@@ -711,7 +917,7 @@ void Application::add_uv_sphere()
     proc::Mesh64 sphere = proc::gen::uv_sphere(48, 24);
     m_scene->add_mesh("UV sphere", std::move(sphere));
     update_scene_bounds();
-    m_camera.fit(false);
+    camera().fit(false);
 }
 
 void Application::import_file(const std::filesystem::path& path)
@@ -722,22 +928,22 @@ void Application::import_file(const std::filesystem::path& path)
 
 Picker& Application::active_picker()
 {
-    if (m_settings.pick_method == PickMethod::GpuIdBuffer)
+    if (settings().pick_method == PickMethod::GpuIdBuffer)
     {
         return *m_gpu_picker;
     }
     return m_ray_picker;
 }
 
-void Application::handle_click(const ViewportClick& click)
+void Application::handle_click(ViewSlot& slot, const ViewportClick& click)
 {
-    const std::vector<DrawItem> items = m_scene->draw_items(m_settings);
+    const std::vector<DrawItem> items = m_scene->draw_items(*slot.view);
     PickRequest request;
     request.pixel = click.pixel;
     request.viewport = click.viewport;
-    request.camera = &m_camera;
+    request.camera = &slot.view->camera;
     request.items = items;
-    request.shrink = 1.0f - m_settings.explode_value();
+    request.shrink = 1.0f - slot.view->settings.explode_value();
 
     Picker& picker = active_picker();
     const PickResult result = picker.pick(request);
@@ -755,7 +961,7 @@ void Application::handle_click(const ViewportClick& click)
     viewer_log.info("Pick ({}): {} in {:.3f} ms", picker.name(), describe(result.hit), result.milliseconds);
 
     // Optional cross-check: both methods must agree (educational / debugging aid).
-    if (m_settings.pick_compare)
+    if (settings().pick_compare)
     {
         Picker& other = &picker == &m_ray_picker ? static_cast<Picker&>(*m_gpu_picker) : m_ray_picker;
         const PickResult check = other.pick(request);

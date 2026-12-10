@@ -144,6 +144,11 @@ def test_window(tmp_path):
     assert after.shape == before.shape
     fig._fig.show(str(shot))           # a second window in the same process
     assert fig.render().shape == before.shape
+    two = mv.Figure(size=(640, 300), shape=(1, 2))
+    a = two.add(sphere_with_z(), view=0)
+    two.add(sphere_with_z(), view=1, color="z")
+    two._fig.show(str(shot), True)     # two views, full app
+    assert two[0].shows(a) and not two[1].shows(a)
 
 
 
@@ -163,3 +168,41 @@ def test_background_and_transparency(tmp_path):
     path = tmp_path / "t.png"
     fig.save(path, transparent=True)
     assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_several_views():
+    fig = mv.Figure(size=(400, 200), shape=(1, 2), background=(1, 1, 1))
+    assert fig.shape == (1, 2) and len(fig) == 2 and len(fig.views) == 2
+    a = fig.add(sphere_with_z(), view=0)
+    b = fig.add(sphere_with_z(), view=(0, 1), color="z")
+    assert fig[0].shows(a) and not fig[0].shows(b)
+    assert fig[1].shows(b) and not fig[1].shows(a)
+    img = fig.render()
+    assert img.shape == (200, 400, 4)
+    left, right = img[:, :200], img[:, 200:]
+    assert background_fraction(left, fig) < 0.99 and background_fraction(right, fig) < 0.99
+    assert not np.array_equal(left, right)  # solid vs colored (and a legend)
+
+    # settings: the figure sets all views, a view only itself
+    fig.edges = False
+    assert fig[0].edges is False and fig[1].edges is False
+    fig[1].explode = 0.3
+    assert fig[1].explode == pytest.approx(0.3) and fig[0].explode == 0.0
+    # visibility per view
+    fig[0].hide(a)
+    assert background_fraction(fig.render()[:, :200], fig) > 0.99  # view 0 is empty now
+    fig[0].show(a, b)
+    assert fig[0].shows(b)
+    # cameras per view
+    fig[0].camera(view="+x")
+    fig[1].camera(view="+z")
+    assert fig[0].camera()["position"] != fig[1].camera()["position"]
+    fig.link_cameras = True
+    assert fig.link_cameras and fig[1]._view.camera_linked
+    with pytest.raises(IndexError):
+        fig[2]
+    with pytest.raises(IndexError):
+        fig.add(sphere_with_z(), view=5)
+    grid = mv.Figure(size=(300, 300), shape=(2, 2))
+    grid.add(sphere_with_z())
+    assert grid.render().shape == (300, 300, 4) and grid[1, 1].edges

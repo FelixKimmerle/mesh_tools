@@ -18,6 +18,8 @@ struct MenuActions
     bool exit = false;
     bool fit_view = false;
     bool focus_selection = false;
+    bool new_view = false;           // View > New view: another 3D view beside the active one
+    bool toggle_camera_link = false; // View > Link cameras
     bool toggle_explode = false;
     std::optional<ViewPreset> view_preset;
 };
@@ -28,7 +30,7 @@ struct MenuState
 };
 
 // Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space).
-MenuActions draw_main_menu(MenuState& state, bool explode_enabled);
+MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked);
 
 // "File -> Open" dialog for every format mesh_io can read.
 class MeshFileDialog

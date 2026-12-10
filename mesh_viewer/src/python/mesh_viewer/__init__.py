@@ -26,7 +26,7 @@ _core._set_data_dir(_os.path.dirname(_os.path.abspath(__file__)))
 
 from ._core import Cells, MeshObject, color_maps, set_log_level  # noqa: E402
 
-__all__ = ["Figure", "MeshObject", "Cells", "color_maps", "set_log_level", "set_backend", "get_backend"]
+__all__ = ["Figure", "View", "MeshObject", "Cells", "color_maps", "set_log_level", "set_backend", "get_backend"]
 
 # How figures are shown: a deliberate choice, never guessed from the environment.
 _backends = ("static", "interactive")
@@ -53,42 +53,123 @@ def get_backend():
     return _backend
 
 
-class Figure:
-    """Meshes and one view of them (camera and display settings), rendered to images.
+_view_settings = ("legend", "edges", "nodes", "surface", "lighting", "back_faces", "explode", "opacity",
+                  "background", "surface_color", "edge_color", "highlight_color")
 
-    Display settings are attributes (also keyword arguments of the constructor): ``title``
-    (centered above the view), ``legend`` ('right': beside the view, default; 'inside': over
-    it; None), ``edges``, ``nodes``, ``surface``, ``lighting`` (headlight, default on),
-    ``explode`` (gap 0..0.9, 0: off), ``opacity``, ``back_faces`` (tint faces seen from behind),
-    ``background`` (RGB or RGBA; alpha 0: transparent, see ``save(transparent=True)``),
-    ``surface_color``, ``edge_color`` (default black at 30 % opacity: the mesh
-    shows without darkening the colors), ``highlight_color`` (RGBA in 0..1).
-    """
 
-    _settings = ("title", "legend", "edges", "nodes", "surface", "lighting", "back_faces", "explode",
-                 "opacity", "background", "surface_color", "edge_color", "highlight_color")
+def _setting(name, value):
+    if name.endswith("color") or name == "background":
+        return _rgba(value)
+    if name == "legend" and value is None:
+        return "none"
+    return value
 
-    def __init__(self, size=(800, 500), **settings):
-        object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1])))
-        self.edge_color = (0.0, 0.0, 0.0, 0.3)
-        for key, value in settings.items():
-            if key not in Figure._settings:
-                raise TypeError(f"Figure: unknown setting '{key}'")
-            setattr(self, key, value)
 
-    # display settings live in the C++ figure
+class View:
+    """One view of a Figure (``fig[0]``, ``fig[0, 1]``): its camera, display settings (the same
+    attributes as Figure's) and which of the figure's meshes it shows."""
+
+    def __init__(self, core_view):
+        object.__setattr__(self, "_view", core_view)
+
     def __getattr__(self, name):
-        if name in Figure._settings:
-            return getattr(self._fig, name)
+        if name in _view_settings:
+            return getattr(self._view, name)
         raise AttributeError(name)
 
     def __setattr__(self, name, value):
-        if name in Figure._settings:
-            if name.endswith("color") or name == "background":
-                value = _rgba(value)
-            elif name == "legend" and value is None:
-                value = "none"
-            setattr(self._fig, name, value)
+        if name not in _view_settings:
+            raise AttributeError(f"View: unknown setting '{name}'")
+        setattr(self._view, name, _setting(name, value))
+
+    def camera(self, view=None, *, direction=None, up=None, focus=None, zoom=None):
+        """Like Figure.camera(), for this view only."""
+        if view is None and direction is None and up is None and focus is None and zoom is None:
+            return self._view.camera_state()
+        self._view.camera(view, direction, up, focus, zoom)
+        return None
+
+    def show(self, *meshes):
+        """Shows these meshes in this view."""
+        for m in meshes:
+            self._view.show_meshes(m)
+
+    def hide(self, *meshes):
+        """Hides these meshes in this view (the figure's other views keep them)."""
+        for m in meshes:
+            self._view.hide_meshes(m)
+
+    def shows(self, mesh):
+        return self._view.shows(mesh)
+
+
+class Figure:
+    """Meshes and views of them (camera and display settings), rendered to images.
+
+    ``shape=(rows, columns)``: several views in a grid (``fig[i]`` / ``fig[row, column]`` is a
+    View); each has its own camera, settings and visible meshes (``add(..., view=i)``), the
+    image shows them side by side under one ``title``, ``show()`` in one window.
+
+    Display settings are attributes (also keyword arguments of the constructor), for all views
+    (reading gives the first view's): ``legend`` ('right': beside the view, default; 'inside':
+    over it; None), ``edges``, ``nodes``, ``surface``, ``lighting`` (headlight, default on),
+    ``explode`` (gap 0..0.9, 0: off), ``opacity``, ``back_faces`` (tint faces seen from behind),
+    ``background`` (RGB or RGBA; alpha 0: transparent, see ``save(transparent=True)``),
+    ``surface_color``, ``edge_color`` (default black at 30 % opacity: the mesh shows without
+    darkening the colors), ``highlight_color`` (RGBA in 0..1). ``title`` (centered above the
+    views) belongs to the figure.
+    """
+
+    def __init__(self, size=(800, 500), shape=(1, 1), **settings):
+        rows, columns = (1, int(shape)) if isinstance(shape, int) else (int(shape[0]), int(shape[1]))
+        object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1]), rows, columns))
+        self.edge_color = (0.0, 0.0, 0.0, 0.3)
+        for key, value in settings.items():
+            if key not in _view_settings and key not in ("title", "link_cameras"):
+                raise TypeError(f"Figure: unknown setting '{key}'")
+            setattr(self, key, value)
+
+    @property
+    def views(self):
+        """The views, row by row."""
+        return [View(self._fig.view(i)) for i in range(self._fig.num_views)]
+
+    @property
+    def shape(self):
+        return self._fig.shape
+
+    def __getitem__(self, index):
+        if isinstance(index, tuple):
+            row, column = index
+            rows, columns = self._fig.shape
+            if not (0 <= row < rows and 0 <= column < columns):
+                raise IndexError(f"view {index} of a {rows} x {columns} figure")
+            index = row * columns + column
+        return View(self._fig.view(int(index)))
+
+    def __len__(self):
+        return self._fig.num_views
+
+    # display settings: all views (reading: the first view's)
+    def __getattr__(self, name):
+        if name in _view_settings:
+            return getattr(self._fig.view(0), name)
+        if name == "title":
+            return self._fig.title
+        if name == "link_cameras":
+            return self._fig.view(0).camera_linked
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        if name in _view_settings:
+            value = _setting(name, value)
+            for i in range(self._fig.num_views):
+                setattr(self._fig.view(i), name, value)
+        elif name == "title":
+            self._fig.title = value
+        elif name == "link_cameras":
+            for i in range(self._fig.num_views):
+                self._fig.view(i).camera_linked = bool(value)
         else:
             object.__setattr__(self, name, value)
 
@@ -101,17 +182,22 @@ class Figure:
     def size(self, value):
         self._fig.width, self._fig.height = int(value[0]), int(value[1])
 
-    def add(self, data, name=None, *, color=None, component=None, part=None, cmap=None, range=None,
+    def add(self, data, name=None, *, view=None, color=None, component=None, part=None, cmap=None, range=None,
             legend=True, blocks=False, visible=True, step=None):
         """Adds a mesh: a mesh_io.Mesh or a file (anything mesh_io reads, time series included).
 
+        view: the views that show it (an index, (row, column), or a list of them; default: all);
         color: a point or cell data array to color by (None: solid; ``blocks=True``: one color
         per cell block); component: index, 'x' / 'y' / 'z' or 'magnitude' (default);
         part: complex arrays 'real', 'imag', 'magnitude' (default) or 'phase';
         cmap: a name from color_maps(); range: (min, max), default: the data's range;
         step: time step of a time series. Returns the MeshObject.
         """
-        obj = self._fig.add(data, name)
+        views = None
+        if view is not None:
+            items = view if isinstance(view, list) else [view]
+            views = [self._view_index(v) for v in items]
+        obj = self._fig.add(data, name, views)
         if color is not None or blocks or cmap is not None:
             obj.color(color, component, part, cmap, range, legend, blocks)
         obj.visible = visible
@@ -119,17 +205,25 @@ class Figure:
             obj.step = step
         return obj
 
+    def _view_index(self, v):
+        if isinstance(v, tuple):
+            rows, columns = self._fig.shape
+            return int(v[0]) * columns + int(v[1])
+        return int(v)
+
     def camera(self, view=None, *, direction=None, up=None, focus=None, zoom=None):
-        """Sets up the camera, or returns its state (position, target, up, distance) without arguments.
+        """Sets up the camera of every view, or returns the first view's state (position, target,
+        up, distance) without arguments. Per view: ``fig[i].camera(...)``.
 
         view: 'iso' (default), '+x', '-x', '+y', '-y', '+z', '-z' (looking along that axis);
         direction / up: looking along any direction; focus: meshes, ``mesh.cells([...])`` or
-        ``mesh.blocks([...])`` (or a list) to frame and orbit around (default: everything);
-        zoom: > 1 moves closer.
+        ``mesh.blocks([...])`` (or a list) to frame and orbit around (default: what the view
+        shows); zoom: > 1 moves closer.
         """
         if view is None and direction is None and up is None and focus is None and zoom is None:
-            return self._fig.camera_state()
-        self._fig.camera(view, direction, up, focus, zoom)
+            return self._fig.view(0).camera_state()
+        for i in range(self._fig.num_views):
+            self._fig.view(i).camera(view, direction, up, focus, zoom)
         return None
 
     def highlight(self, *what, color=None):
@@ -163,15 +257,17 @@ class Figure:
         transparent: no background (alpha 0 around the mesh), e.g. for papers; the same as a
         background with alpha 0 (``fig.background = (1, 1, 1, 0)``) for this image only.
         """
-        saved = self._fig.background
+        saved = [self._fig.view(i).background for i in range(self._fig.num_views)]
         if transparent:
-            self._fig.background = [saved[0], saved[1], saved[2], 0.0]
+            for i, b in enumerate(saved):
+                self._fig.view(i).background = [b[0], b[1], b[2], 0.0]
         try:
             if size is None:
                 return self._fig.render()
             return self._fig.render(int(size[0]), int(size[1]))
         finally:
-            self._fig.background = saved
+            for i, b in enumerate(saved):
+                self._fig.view(i).background = b
 
     def save(self, path, size=None, transparent=False):
         """Saves the image as PNG (transparent: no background, see render())."""

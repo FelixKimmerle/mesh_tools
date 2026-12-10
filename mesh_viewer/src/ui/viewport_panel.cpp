@@ -6,6 +6,7 @@
 #include "panel_names.hpp"
 #include "render/camera.hpp"
 #include "render/render_settings.hpp"
+#include "render/view.hpp"
 #include "render/viewport_renderer.hpp"
 #include "scene/scene.hpp"
 #include "settings_panel.hpp"
@@ -583,13 +584,17 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
 {
     ViewportPanelResult result;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::Begin(panel_names::viewport);
+    ImGui::Begin(state.window_name ? state.window_name : panel_names::viewport, state.open);
+    result.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     ImGui::PopStyleVar();
 
+    // What this view shows (legends): its View, or everything visible.
+    static const View everything;
+    const View* shown = state.view ? state.view : &everything;
     // The 3D view, and the legend strip beside it (LegendPlacement::Side).
     const ImVec2 panel = ImGui::GetContentRegionAvail();
     const float strip = settings.legend == LegendPlacement::Side && state.scene
-                            ? std::min(color_legends_width(*state.scene, panel.y), panel.x * 0.5f)
+                            ? std::min(color_legends_width(*state.scene, *shown, panel.y), panel.x * 0.5f)
                             : 0.0f;
     const ImVec2 size(panel.x - strip, panel.y);
     if (size.x > 1.0f && size.y > 1.0f)
@@ -701,12 +706,12 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         }
         if (state.scene && settings.legend == LegendPlacement::Overlay)
         {
-            draw_color_legends(*state.scene, view_min, view_max, /*overlay=*/true);
+            draw_color_legends(*state.scene, *shown, view_min, view_max, /*overlay=*/true);
         }
         else if (state.scene && strip > 0.0f)
         {
-            draw_color_legends(*state.scene, ImVec2(view_max.x, view_min.y), ImVec2(view_max.x + strip, view_max.y),
-                               /*overlay=*/false);
+            draw_color_legends(*state.scene, *shown, ImVec2(view_max.x, view_min.y),
+                               ImVec2(view_max.x + strip, view_max.y), /*overlay=*/false);
         }
         draw_toolbar(settings, state.active, view_min);
         if (Transport* transport = time_transport(state))

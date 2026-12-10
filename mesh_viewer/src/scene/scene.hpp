@@ -7,6 +7,7 @@
 #include "prepared_mesh.hpp"
 #include "render/gpu_mesh.hpp"
 #include "render/mesh_geometry.hpp"
+#include "render/view.hpp"
 #include "render/viewport_renderer.hpp"
 #include "scene_object.hpp"
 #include "selection.hpp"
@@ -116,17 +117,18 @@ class Scene
     std::vector<ObjectId> data_objects(DataKind kind) const;
     std::vector<InputData> filter_inputs(const FilterNode& node) const;
 
-    std::vector<GlyphDrawItem> glyph_draw_items() const;
+    std::vector<GlyphDrawItem> glyph_draw_items(const View& view) const;
 
-    std::vector<DrawItem> draw_items(const RenderSettings& settings) const;
+    std::vector<DrawItem> draw_items(const View& view) const;
     // What the id labels need per drawn object (topology and face ids, once built).
-    std::vector<LabelSource> label_sources(const RenderSettings& settings) const;
+    std::vector<LabelSource> label_sources(const View& view) const;
     // Triangles to highlight for the current selection (builds / caches the
     // highlight geometry of selected cells and blocks).
-    std::vector<HighlightItem> highlight_items(const Selection& selection, const RenderSettings& settings);
+    std::vector<HighlightItem> highlight_items(const Selection& selection, const View& view);
 
-    // World-space bounding sphere of all visible objects (nullopt if empty).
-    std::optional<std::pair<Eigen::Vector3f, float>> bounds() const;
+    // World-space bounding sphere of the visible objects (in `view`, or anywhere without one;
+    // nullopt if empty).
+    std::optional<std::pair<Eigen::Vector3f, float>> bounds(const View* view = nullptr) const;
     // World-space bounding sphere of the selected meshes, cell blocks and cells, hidden ones
     // included (nullopt if nothing selected has a size, e.g. only filters).
     std::optional<std::pair<Eigen::Vector3f, float>> selection_bounds(const Selection& selection) const;

@@ -73,27 +73,27 @@ std::string ellipsized(std::string text, float max_w)
     return text + "...";
 }
 
-bool shown(const SceneObject& obj)
+bool shown(const SceneObject& obj, const View& view)
 {
-    return obj.visible && obj.color.active() && obj.color.show_legend;
+    return view.shows(obj.id, obj.visible) && obj.color.active() && obj.color.show_legend;
 }
 
 // Height of the color bar: shorter when several legends share the height.
-float bar_height(const Scene& scene, float area_h, bool overlay, const Metrics& m)
+float bar_height(const Scene& scene, const View& view, float area_h, bool overlay, const Metrics& m)
 {
-    const auto count = std::max<ptrdiff_t>(
-        1, std::count_if(scene.objects().begin(), scene.objects().end(), [](const auto& o) { return shown(*o); }));
+    const auto count = std::max<ptrdiff_t>(1, std::count_if(scene.objects().begin(), scene.objects().end(),
+                                                             [&](const auto& o) { return shown(*o, view); }));
     const float share = area_h * (overlay ? 0.7f : 0.9f) / float(count) - 4.0f * m.line - 3.0f * m.margin;
     return std::clamp(std::min(area_h * (overlay ? 0.35f : 0.6f), share), 40.0f * m.scale, 260.0f * m.scale);
 }
 
-std::vector<Legend> build_legends(const Scene& scene, float bar_h, const Metrics& m)
+std::vector<Legend> build_legends(const Scene& scene, const View& view, float bar_h, const Metrics& m)
 {
     std::vector<Legend> legends;
     for (const auto& obj_ptr : scene.objects())
     {
         const SceneObject& obj = *obj_ptr;
-        if (!shown(obj))
+        if (!shown(obj, view))
         {
             continue;
         }
@@ -279,11 +279,11 @@ LegendTicks legend_ticks(double lo, double hi, int max_ticks)
     return t;
 }
 
-float color_legends_width(const Scene& scene, float view_height)
+float color_legends_width(const Scene& scene, const View& view, float view_height)
 {
     const Metrics m = metrics();
-    const float bar_h = bar_height(scene, view_height, false, m);
-    std::vector<Legend> legends = build_legends(scene, bar_h, m);
+    const float bar_h = bar_height(scene, view, view_height, false, m);
+    std::vector<Legend> legends = build_legends(scene, view, bar_h, m);
     if (legends.empty())
     {
         return 0.0f;
@@ -292,11 +292,12 @@ float color_legends_width(const Scene& scene, float view_height)
     return -left + 2.0f * m.margin;
 }
 
-void draw_color_legends(const Scene& scene, ImVec2 min, ImVec2 max, bool overlay, bool light_background)
+void draw_color_legends(const Scene& scene, const View& view, ImVec2 min, ImVec2 max, bool overlay,
+                        bool light_background)
 {
     const Metrics m = metrics();
-    const float bar_h = bar_height(scene, max.y - min.y, overlay, m);
-    std::vector<Legend> legends = build_legends(scene, bar_h, m);
+    const float bar_h = bar_height(scene, view, max.y - min.y, overlay, m);
+    std::vector<Legend> legends = build_legends(scene, view, bar_h, m);
     // overlays stay above the status line at the bottom of the view
     const float bottom = overlay ? max.y - m.margin - m.line * 1.6f : max.y - m.margin;
     place(legends, max.x - m.margin, min.y + m.margin, bottom, overlay, m);

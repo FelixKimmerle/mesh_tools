@@ -14,7 +14,7 @@ namespace
 constexpr const char* dialog_key = "ChooseMeshDlgKey";
 }
 
-MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
+MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked)
 {
     MenuActions actions;
 
@@ -95,6 +95,18 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
             {
                 actions.toggle_explode = true;
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("New view"))
+            {
+                actions.new_view = true;
+            }
+            widgets::item_tooltip("Another 3D view of the same scene, with its own camera, settings and "
+                                  "visibility (eye buttons per view in the Scene panel)");
+            if (ImGui::MenuItem("Link cameras", nullptr, cameras_linked))
+            {
+                actions.toggle_camera_link = true;
+            }
+            widgets::item_tooltip("All views follow the camera of the view you move");
             ImGui::EndMenu();
         }
         ImGui::Separator();

@@ -57,6 +57,16 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
 
+## Several views
+
+*View > New view* adds a 3D view of the same scene beside the active one (dockable like every
+panel; close it with its tab's ×). Each view has its own camera, display settings (explode,
+edges, legends, ...) and **visibility**: the Scene panel has one eye column per view (headed
+1, 2, ...), so it is always clear what is visible where; the context menu's Show / Hide acts
+on the view focused last, which the menus and the Settings panel act on too. *View > Link
+cameras* makes all views follow the one you move. `mesh_viewer a.vtu b.vtu --compare` opens
+one view per file, each showing its file, cameras linked.
+
 ## Python
 
 The package `mesh_viewer` (built next to `mesh_io` / `mesh_proc` / `mesh_bem` in
@@ -85,6 +95,12 @@ fig.save("paper.png", transparent=True)              # no background: PNG with a
 mv.set_backend("interactive")
 fig.show()        # a native window: the 3D view, "Full app" switches to all panels; blocks until closed
 fig.camera()      # where the camera was left in the window
+
+two = mv.Figure(size=(1000, 420), shape=(1, 2), title="before / after")   # views side by side
+a = two.add("a.vtu", view=0)
+b = two.add("b.vtu", view=1, color="u")
+two[1].explode = 0.3                                  # per view: settings, camera, show / hide
+two.link_cameras = True                               # in show(): move one, both follow
 ```
 
 Figures draw edges at 30 % opacity by default (`fig.edge_color`), so dense meshes do not turn

@@ -20,6 +20,7 @@ class Scene;
 struct RenderSettings;
 struct SceneObject;
 struct Timeline;
+struct View;
 
 struct ViewportPanelState
 {
@@ -31,6 +32,9 @@ struct ViewportPanelState
     Timeline* timeline = nullptr;            // the shared timeline, used instead when it is on
     const IdLabelResult* labels = nullptr;   // id labels of the lens (computed from the last hover)
     bool* reduced_ui = nullptr;              // the window shows only the 3D view (a button toggles it)
+    const char* window_name = nullptr;       // the panel (several 3D views); null: "3D Viewport"
+    bool* open = nullptr;                    // non-null: the panel has a close button
+    const View* view = nullptr;              // what this view shows (legends); null: everything visible
 };
 
 // A left click into the 3D view (not a drag, not on an overlay widget).
@@ -54,6 +58,7 @@ struct ViewportPanelResult
     // (0, step) for a step of the shared timeline.
     std::optional<std::pair<ObjectId, size_t>> set_time_step;
     bool focus_selection = false; // F: frame the selection (Shift+F fits everything here)
+    bool focused = false;         // the panel has the focus: menus and settings act on this view
 };
 
 // The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,

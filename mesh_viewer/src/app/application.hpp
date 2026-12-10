@@ -59,6 +59,8 @@ struct ApplicationConfig
     int benchmark_frames = 0; // > 0: orbit for that many frames once loaded, log the timings, quit
     bool log_file = true;     // also log into logs/ next to the executable (not for Python)
     bool reduced_ui = false;  // start with only the 3D view (a button switches to all panels)
+    bool compare = false;     // one 3D view per file in files_to_open, each showing its file, cameras linked
+    bool screenshot_window = false; // the batch screenshot is the whole window, not only the 3D view
 };
 
 // What an Application shows when it is not the whole program (Python's Figure.show()): the
@@ -69,7 +71,7 @@ struct ExternalSession
 {
     VulkanContext& ctx;
     std::shared_ptr<Scene> scene;
-    std::shared_ptr<View> view;
+    std::vector<std::shared_ptr<View>> views; // at least one: the window's 3D views
     Selection& selection;
 };
 
@@ -108,14 +110,43 @@ class Application
     void draw_ui();
     void handle_event(const SDL_Event& event);
     void update_scene_bounds();
-    void update_id_labels(const ViewportPanelResult& viewport);
+    // One 3D view of the window: its View (camera, settings, visibility; shared with Python's
+    // Figure), renderer and id labels, and where its panel is.
+    struct ViewSlot
+    {
+        std::shared_ptr<View> view;
+        std::unique_ptr<ViewportRenderer> renderer;
+        int number = 1; // "3D View <number>": the panel's stable name
+        IdLabelResult labels;
+        IdLabelCache label_cache;
+        Eigen::Vector2f origin = Eigen::Vector2f::Zero(); // panel top left, ImGui screen coordinates
+        Eigen::Vector2f size = Eigen::Vector2f::Zero();   // the 3D view in panel units
+        float legend_strip = 0.0f;                        // legend strip right of it (screenshots)
+        bool open = true;                                 // false: closed by the user, removed after the frame
+    };
+    ViewSlot& active()
+    {
+        return m_views[m_active];
+    }
+    Camera& camera()
+    {
+        return active().view->camera;
+    }
+    RenderSettings& settings()
+    {
+        return active().view->settings;
+    }
+    // What the background work needs for all views (exploded geometry, topology for labels).
+    RenderSettings merged_settings() const;
+    void add_view(std::shared_ptr<View> view);
+    void update_id_labels(ViewSlot& slot, const ViewportPanelResult& viewport);
     void focus_object(ObjectId id);
     // Frames the selection and orbits around its center; fits the whole scene without one.
     void focus_selection();
     void add_uv_sphere();
     void import_file(const std::filesystem::path& path);
     // Resolves a viewport click with the configured picker and updates the selection.
-    void handle_click(const ViewportClick& click);
+    void handle_click(ViewSlot& slot, const ViewportClick& click);
     // Saves the 3D view (cropped from a window capture) as PNG (F12: screenshots/ next to the executable).
     void save_screenshot(const Swapchain::Capture& capture, const std::filesystem::path& path);
     bool is_settled(bool animating) const;
@@ -131,23 +162,22 @@ class Application
     VulkanContext& m_vulkan;
     std::unique_ptr<Swapchain> m_swapchain;
     std::unique_ptr<ImGuiLayer> m_imgui;
-    std::unique_ptr<ViewportRenderer> m_renderer;
     std::shared_ptr<Scene> m_scene;
     RayPicker m_ray_picker;
     std::unique_ptr<GpuPicker> m_gpu_picker;
 
-    std::shared_ptr<View> m_view; // camera and display settings (shared with Python's Figure)
-    Camera& m_camera;
-    RenderSettings& m_settings;
-    IdLabelResult m_labels;                       // id labels, computed from selection / hover / camera
+    std::vector<ViewSlot> m_views; // the 3D views (at least one)
+    size_t m_active = 0;           // the one menus, settings and keys act on (focused last)
+    int m_next_view_number = 1;
     std::optional<Eigen::Vector2f> m_batch_mouse; // ApplicationConfig::mouse
     std::vector<uint64_t> m_pending_select_cells;
     float m_pending_zoom = 0.0f; // ApplicationConfig::zoom, until applied
     bool m_pending_focus = false; // ApplicationConfig::focus, until applied
-    IdLabelCache m_label_cache;
     Selection m_own_selection;
     Selection& m_selection; // m_own_selection, or the ExternalSession's
     bool m_reduced_ui = false; // only the 3D view (ApplicationConfig::reduced_ui; a button toggles)
+    std::vector<std::filesystem::path> m_compare_files; // --compare: the file of each view
+    bool m_screenshot_window = false;                    // ApplicationConfig::screenshot_window
     DockLayoutState m_dock;
     MenuState m_menu_state;
     MeshFileDialog m_file_dialog;
@@ -160,9 +190,6 @@ class Application
     bool m_screenshot_requested = false;                     // F12
     std::filesystem::path m_screenshot_path;                 // where the pending capture goes
     bool m_screenshot_quit = false;                          // batch screenshot captured: quit after saving
-    Eigen::Vector2f m_view_origin = Eigen::Vector2f::Zero(); // 3D view panel (screenshots crop to it)
-    Eigen::Vector2f m_view_size = Eigen::Vector2f::Zero();
-    float m_legend_strip = 0.0f; // legend strip right of the 3D view (part of screenshots)
     std::vector<std::string> m_filter_chain; // filters still to add (ApplicationConfig::filters)
     ObjectId m_chain_input = 0;              // input of the next filter in the chain
     ObjectId m_chain_filter = 0;             // last filter added by the chain

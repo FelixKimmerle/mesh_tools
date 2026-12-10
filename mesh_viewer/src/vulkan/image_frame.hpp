@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 struct ImDrawData;
@@ -60,11 +61,11 @@ class ImageFrame
     }
 
     // Records `before` (e.g. the 3D view's own render pass), clears a `width` x `height` image
-    // to `clear` (straight alpha), copies `underlay` in, draws `draw_data` over it, submits,
+    // to `clear` (straight alpha), copies the `underlays` in, draws `draw_data` over them, submits,
     // waits and reads the image back.
     RgbaImage render(uint32_t width, uint32_t height, ImDrawData* draw_data,
                      const std::function<void(VkCommandBuffer)>& before, const std::array<float, 4>& clear,
-                     const FrameUnderlay& underlay = {});
+                     std::span<const FrameUnderlay> underlays = {});
 
   private:
     void resize(uint32_t width, uint32_t height);

@@ -114,7 +114,9 @@ the node sprites; edges as thick lines over the surface. A legend lists the labe
 
 ## Milestones
 
-Status 2026-12-10: 1, 2 and 3 done (3: `Application` on an `ExternalSession`: the figure's
+Status 2026-12-10: 1-4 done (4: `View` with its own hidden set and camera link; the app holds
+one view slot per 3D view panel; Scene panel eye columns per view; `--compare`; Python
+`Figure(shape=...)`, `fig[i]`, `add(view=...)`, images as a grid of views). Before: 1, 2 and 3 done (3: `Application` on an `ExternalSession`: the figure's
 context, scene, `View` and selection; reduced / full dock layouts in one window; the Python
 context is created with the window surface extensions, which need no display; each ImGui layer
 keeps and re-selects its own context). Before: 1 and 2 done (`mesh_viewer/src/offscreen/`, `mesh_viewer/src/python/`,

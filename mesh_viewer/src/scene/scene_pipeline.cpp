@@ -453,12 +453,12 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
     }
 }
 
-std::vector<GlyphDrawItem> Scene::glyph_draw_items() const
+std::vector<GlyphDrawItem> Scene::glyph_draw_items(const View& view) const
 {
     std::vector<GlyphDrawItem> items;
     for (const auto& g : m_glyphs)
     {
-        if (!g->visible || !g->gpu || !g->data || g->gpu->count() == 0)
+        if (!view.shows(g->id, g->visible) || !g->gpu || !g->data || g->gpu->count() == 0)
         {
             continue;
         }
