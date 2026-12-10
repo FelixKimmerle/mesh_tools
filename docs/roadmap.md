@@ -110,6 +110,14 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
 
 ## 6. Viewer for laptops and daily use (S-M each, independent)
 
+- **To check by hand** (December 2026 fixes, only tested by scripted screenshots):
+  - Exploded view: clicking cells still picks the right cell (picking drops faces turned
+    away from the camera now).
+  - Space / Left / Right with two time-series files open: no focus movement in other
+    panels, both objects step together; the *Sync* toggle (off: per-object players).
+  - Playback: no colorless frame between steps or at the loop wrap; the Log panel shows
+    only the 10 s summaries while playing; no progress bar flicker.
+
 - **Rethink the glyph UI.** Today arrows need: right-click the mesh in the Scene
   panel, *Add filter > Glyphs*, select the new filter row, pick the field in the
   Properties panel. That is the pipeline's mechanics showing, not a natural way to
