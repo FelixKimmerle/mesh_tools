@@ -1,5 +1,7 @@
 # lavapipe, Mesa's CPU Vulkan driver (from mesa-dist-win): the viewer renders on Windows runners,
-# which have no GPU, as on Linux (mesa-vulkan-drivers). Sets VK_DRIVER_FILES.
+# which have no GPU, as on Linux (mesa-vulkan-drivers). The driver is registered like an installed
+# one (HKLM\SOFTWARE\Khronos\Vulkan\Drivers): the runners run elevated, and the Vulkan loader ignores
+# VK_DRIVER_FILES in elevated processes.
 name: lavapipe (Windows)
 description: Mesa's CPU Vulkan driver for rendering without a GPU
 runs:
@@ -10,5 +12,10 @@ runs:
         $v = "26.3.1"
         Invoke-WebRequest -Uri "https://github.com/pal1000/mesa-dist-win/releases/download/$v/mesa3d-$v-release-msvc.7z" -OutFile mesa.7z
         7z x mesa.7z -omesa -y | Out-Null
-        $icd = Get-ChildItem mesa/x64 -Filter "lvp_icd*.json" | Select-Object -First 1
-        "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        $icd = (Get-ChildItem mesa/x64 -Filter "lvp_icd*.json" | Select-Object -First 1).FullName
+        $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        New-ItemProperty -Path $key -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+        "VK_DRIVER_FILES=$icd" | Out-File -FilePath $env:GITHUB_ENV -Append
+        # the loader's reasons when a driver does not load
+        "VK_LOADER_DEBUG=error,warn" | Out-File -FilePath $env:GITHUB_ENV -Append
