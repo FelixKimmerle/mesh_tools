@@ -1,0 +1,106 @@
+# Python viewer API and multiple viewports
+
+Design for the `mesh_viewer` Python module (notebooks: static images and an interactive window
+configured from Python) and for multiple viewports in the app. Both need the same change: the
+viewer split into a core that does not need a window, with a *view* (camera + view settings +
+what is shown) as its own type. Goals 3 and 4 of the December 2026 goals.
+
+## What the user gets
+
+```python
+import mesh_io, mesh_viewer as mv
+
+mesh = mesh_io.read("heart.vtu")
+fig = mv.Figure(size=(900, 600))                         # one view; mv.Figure(shape=(1, 2)): two
+obj = fig.add(mesh, color="pressure", cmap="viridis", edges=True, explode=0.3)
+fig.add_glyphs(obj, "grad_pressure", scale=0.5)
+fig.highlight(obj, cells=[12, 40], color="red", label="inflow")       # legend entry
+fig.highlight(obj, nodes=[3, 7, 9], color="yellow", label="sensors")
+fig.highlight(obj, edges=[(3, 7)], color="cyan")
+fig.camera(view="iso", focus=obj.cells([12, 40]), zoom=1.5)
+
+fig                     # notebook: shown as an image (_repr_png_), rendered offscreen
+img = fig.render()      # NumPy (h, w, 4) uint8
+fig.save("heart.png")
+fig.show()              # native window, reduced UI; blocks until closed (like plt.show())
+fig.camera()            # the camera as the user left it in the window
+```
+
+- **Static images** need no window and no display (offscreen Vulkan); same look as the app,
+  legends included.
+- **`show()`** opens a native window in the same process and blocks until it is closed
+  (decided 2026-12-10). It starts **reduced**: the 3D view(s), a slim toolbar, the time bar,
+  legends. A *Full mode* button turns the same window into the complete app (Scene,
+  Properties, Settings, Log panels, filters); *Reduced* goes back. What the user changed
+  (camera, selection, visibility, explode) is in the `Figure` afterwards.
+- Meshes are shared with `mesh_io` / `mesh_proc` / `mesh_bem` objects (`mesh_io.Mesh`, the
+  same C++ type), no files, no copies.
+- The module is `mesh_viewer` (sources in `mesh_viewer/src/python`, like mesh_io / mesh_proc).
+
+## Architecture
+
+```
+mesh_viewer_core (static library)             mesh_viewer (app)      mesh_viewer (Python)
+  Session: VulkanContext, Scene,                main.cpp, CLI          nanobind module:
+    views, ImGui context                        Window frontend        Figure / View / Object,
+  View: Camera, ViewSettings, visibility,                             render() -> NumPy,
+    ViewportRenderer target, labels                                   show() -> Window frontend
+  frontends: Window (interactive, reduced /
+    full UI), Image (offscreen, overlays)
+```
+
+- **Session** (today's `Application` minus the window): Vulkan context, `Scene`, the views,
+  selection, the ImGui context. Created headless (no surface / swapchain extension; the
+  swapchain device extension becomes optional) or with a window.
+- **View** (new): `Camera`, the per-view part of `RenderSettings` (explode, edges / nodes /
+  surface, opacity, lighting, labels, background), which objects / blocks are visible *in this
+  view*, its `ViewportRenderer` target, its id labels. Everything that is data stays in the
+  scene (meshes, filters, time series, coloring for now). The app has one view at first;
+  multiple views are the same type.
+- **Overlays in images**: color legends and id labels are ImGui drawing. The image frontend runs
+  an ImGui frame without a platform window (`io.DisplaySize` = image size), draws the same
+  overlay functions over a full-size view and renders the draw data into an offscreen color
+  image (the ImGui Vulkan backend needs only a render pass and a framebuffer), then reads it
+  back. So images and the app share one code path; nothing is drawn twice.
+- **Reduced / full UI**: one window, two layouts of the same panels. Reduced: the view(s) as
+  the dock space, a slim toolbar; full: today's dock layout. Switching keeps the session.
+- **Blocking `show()`**: runs the window loop on the calling thread and returns on close; the
+  window and its swapchain are created on `show()` and destroyed on return, the session (GPU
+  data) stays, so a second `show()` or `render()` is cheap.
+
+## Multiple viewports (app)
+
+- Each view is a dockable *3D View* panel (ImGui docking): split side by side, tabbed, or
+  floating. *View > New view* adds one (same camera as the active view).
+- **Visibility per view, not "the focused view has authority"** (the ParaView pain point): the
+  Scene tree shows one eye button per view for every object (and block), so it is always clear
+  what is visible where.
+- Optional camera link between views (comparing two files: same camera, side by side).
+- The toolbar, time bar and legends belong to their view; selection and the Properties panel
+  stay global.
+
+## Highlights and legends
+
+`highlight()` creates an entity set: nodes, edges, faces or cells of one object with a color and
+an optional legend label (roadmap phase 3, *Entity sets and layers*, gets its first producer
+from Python). Cells and faces draw like today's selection highlight in their own color; nodes as
+the node sprites; edges as thick lines over the surface. A legend lists the labelled sets.
+
+## Milestones
+
+1. **Core split and headless images** (C++ only): `View` type, headless `VulkanContext`, image
+   frontend with overlays and readback, `mesh_viewer_core` library. Checked by a C++ test that
+   renders an image without a display, and by `--screenshot` using it.
+2. **Python, static images**: `Figure`, `add` (mesh, path, time series; color, colormap,
+   range, edges, explode, opacity, visibility of blocks), `camera` (presets, direction / up,
+   focus on objects / cells, zoom, explicit eye / target), cell highlights through the
+   selection highlight, `render` / `_repr_png_` / `save`. Python tests compare against a
+   reference image tolerance.
+3. **Interactive `show()`**: reduced window, *Full mode* switch, state back into the `Figure`.
+4. **Multiple views**: in the app (docking, per-view visibility in the Scene tree, camera link)
+   and in Python (`Figure(shape=...)`, `fig[0, 1]`).
+5. **Entity highlights and glyphs from Python**: node / edge / face / cell sets with colors
+   and legend, `add_glyphs` with the Glyphs filter's settings.
+
+Out of scope for now: a widget streaming frames into the notebook cell (remote Jupyter), and a
+non-blocking window.

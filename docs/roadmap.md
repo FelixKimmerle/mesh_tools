@@ -89,8 +89,11 @@ The way to *see* topology, and the first teaching feature:
   matrices as scipy-compatible arrays, the generators.
 - mesh_io's remaining meshio gaps: VTK node order in the Python API (quads,
   pyramids, wedges, hexes), `cells_dict` / meshio's `cell_data` layout.
-- `mesh_view.show(mesh, layers=[...])`, first version: write the files, launch
-  mesh_viewer (no shared process).
+- **`mesh_viewer` Python module** (design: [python_viewer.md](python_viewer.md)): static
+  images in notebooks (offscreen, with legends), a blocking native window (reduced UI with a
+  switch to the full app), the view configured from Python (camera, coloring, glyphs,
+  highlighted nodes / edges / cells with a legend). Milestones there; together with multiple
+  viewports (phase 6).
 - **Type stubs (`.pyi`) and IDE docs:** auto-generate `.pyi` stubs (e.g. via nanobind's
   `stubgen`) or equivalent metadata for `mesh_io`, `mesh_proc`, and `mesh_bem` (plus
   `py.typed`) so editors/IDEs get syntax completion, type checking, and inline function
@@ -223,8 +226,8 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
 
 ## 7. Later
 
-- Split the viewer into a library and the app; a real `mesh_view` Python module
-  with an embedded window and offscreen screenshots.
+- Multiple viewports: see [python_viewer.md](python_viewer.md) (same `View` type as the
+  Python API; visibility per view, docking, camera link).
 - Publication screenshots (resolution independent of the window, white /
   transparent background, legends as vector graphics).
 - Formats: Gmsh `.msh`, Exodus II; time steps.
