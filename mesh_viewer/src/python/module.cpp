@@ -720,7 +720,7 @@ class Figure
 
     // Arrows for a vector array of `mesh` (a Glyphs filter on it); `views`: the views that show
     // them (None: those that show the mesh).
-    GlyphsObject add_glyphs(const MeshObject& mesh, const std::optional<std::string>& field,
+    GlyphsObject add_glyphs(const MeshObject& mesh, const std::optional<std::string>& field, double phase,
                             const std::string& thinning, int max_glyphs, int stride, bool surface_only,
                             const std::optional<std::vector<int>>& views)
     {
@@ -755,6 +755,7 @@ class Figure
                      : t == "stride" ? proc::GlyphThinning::Stride
                      : t == "all"    ? proc::GlyphThinning::None
                                      : throw std::invalid_argument("thinning: 'even', 'stride' or 'all'");
+        p.phase = phase;
         p.max_glyphs = std::max(max_glyphs, 1);
         p.stride = std::max(stride, 1);
         p.surface_only = surface_only;
@@ -767,7 +768,9 @@ class Figure
         }
         if (!field)
         {
+            const double chosen_phase = p.phase;
             p.field = glyph_parameters(*node->filter)->field; // the first vector array
+            p.phase = chosen_phase;
             p.location = glyph_parameters(*node->filter)->location;
             if (p.field.empty())
             {
@@ -800,6 +803,30 @@ class Figure
             }
         }
         return GlyphsObject(m_scene, id);
+    }
+
+    // The shared timeline of the figure's time series (all of them, matched by time).
+    std::vector<double> times()
+    {
+        m_scene->sync_timeline();
+        return m_scene->timeline().times;
+    }
+    double time()
+    {
+        m_scene->sync_timeline();
+        return m_scene->timeline().current_time();
+    }
+    // Moves every time series to its last step at or before `t`.
+    void set_time(double t)
+    {
+        m_scene->sync_timeline();
+        const Timeline& timeline = m_scene->timeline();
+        if (timeline.times.empty())
+        {
+            throw std::runtime_error("the figure has no time series");
+        }
+        nb::gil_scoped_release release;
+        m_scene->set_timeline_step(timeline.step_at(t));
     }
 
     ViewRef view(int i)
@@ -856,7 +883,8 @@ class Figure
     // app); blocks until it is closed. Cameras, visibility, selection and display settings
     // changed there stay in the figure.
     // `screenshot` (tests): save the window's 3D view as PNG once everything is drawn, then close.
-    void show(const std::string& screenshot = {}, bool full = false)
+    void show(const std::string& screenshot = {}, bool full = false, bool play = false,
+              std::optional<float> fps = std::nullopt)
     {
         Runtime& runtime = Runtime::get();
         if (!runtime.ctx.swapchain_support())
@@ -872,6 +900,12 @@ class Figure
         config.log_file = false;
         config.reduced_ui = !full;
         config.screenshot = screenshot;
+        m_scene->sync_timeline();
+        if (fps)
+        {
+            m_scene->timeline().fps = std::max(*fps, 0.1f);
+        }
+        m_scene->timeline().playing = play && m_scene->timeline().num_steps() > 1;
         {
             nb::gil_scoped_release release;
             prepare_views();
@@ -883,6 +917,7 @@ class Figure
             Application app(config, ExternalSession{runtime.ctx, m_scene, views, m_selection});
             app.run();
         }
+        m_scene->timeline().playing = false; // images show one step
         for (const auto& fv : m_views)
         {
             fv->camera.from_window = true; // keep where the user left the cameras
@@ -1121,13 +1156,16 @@ NB_MODULE(_core, m)
         .def_rw("title", &Figure::title)
         .def("add", &Figure::add, "data"_a, "name"_a = nb::none(), "views"_a = nb::none())
         .def("view", &Figure::view, "index"_a)
-        .def("add_glyphs", &Figure::add_glyphs, "mesh"_a, "field"_a = nb::none(), "thinning"_a = "even",
+        .def("add_glyphs", &Figure::add_glyphs, "mesh"_a, "field"_a = nb::none(), "phase"_a = 0.0,
+             "thinning"_a = "even",
              "max_glyphs"_a = 20000, "stride"_a = 10, "surface_only"_a = true, "views"_a = nb::none())
         .def_prop_ro("num_views", &Figure::num_views)
         .def_prop_ro("shape", &Figure::shape)
         .def("highlight", &Figure::highlight, "what"_a)
         .def("clear_highlight", &Figure::clear_highlight)
-        .def("show", &Figure::show, "screenshot"_a = "", "full"_a = false)
+        .def("show", &Figure::show, "screenshot"_a = "", "full"_a = false, "play"_a = false, "fps"_a = nb::none())
+        .def_prop_ro("times", &Figure::times)
+        .def_prop_rw("time", &Figure::time, &Figure::set_time)
         .def(
             "render",
             [](Figure& f, std::optional<uint32_t> w, std::optional<uint32_t> h) { return to_numpy(f.render(w, h)); },

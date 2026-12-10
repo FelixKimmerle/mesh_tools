@@ -5,9 +5,11 @@
 #include "core/mesh_types.hpp"
 
 #include <cmath>
+#include <complex>
 #include <format>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <string>
 
 using namespace mesh_tools;
@@ -124,6 +126,21 @@ void test_glyphs()
     o.surface_only = true;
     const std::vector<uint32_t> nodes = {1, 2, 3};
     check(sample_glyphs(mesh, Eigen::Vector3d::Zero(), o, nodes, 1.0f).size() == 3, "surface nodes only");
+
+    // Complex vectors: Re(u exp(i phase)); u = (1, i, 0) turns from x (phase 0) to y (-pi/2).
+    Mesh64 one;
+    one.points = {0.0, 0.0, 0.0};
+    one.point_data["u"] = Field{"u", 3, DataVariant{std::vector<std::complex<double>>{{1, 0}, {0, 1}, {0, 0}}}};
+    GlyphOptions c;
+    c.field = "u";
+    c.thinning = GlyphThinning::None;
+    const GlyphSet real = sample_glyphs(one, Eigen::Vector3d::Zero(), c, {}, 1.0f);
+    check(real.size() == 1 && std::abs(real.vectors[0] - 1.0f) < 1e-6f && std::abs(real.vectors[1]) < 1e-6f,
+          "complex vectors: the real part by default");
+    c.phase = -std::numbers::pi / 2.0;
+    const GlyphSet imag = sample_glyphs(one, Eigen::Vector3d::Zero(), c, {}, 1.0f);
+    check(std::abs(imag.vectors[0]) < 1e-6f && std::abs(imag.vectors[1] - 1.0f) < 1e-6f,
+          "phase -pi/2: the imaginary part");
 }
 
 } // namespace

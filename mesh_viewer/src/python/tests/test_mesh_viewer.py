@@ -256,3 +256,32 @@ def test_glyphs_follow_time_steps(tmp_path):
     m.step = 1
     fig.render()                         # the filter runs again on the new step
     assert g.magnitude_range[1] == pytest.approx(2 * first, rel=1e-3)
+
+
+def test_complex_glyph_parts():
+    s = sphere_with_z()
+    p = np.asarray(s.points)
+    s.point_data["c"] = np.ascontiguousarray(p + 2j * p)          # |Im| = 2 |Re|
+    fig = mv.Figure(size=(160, 120))
+    m = fig.add(s)
+    real = fig.add_glyphs(m, "c")
+    imag = fig.add_glyphs(m, "c", part="imag")
+    assert imag.magnitude_range[1] == pytest.approx(2 * real.magnitude_range[1], rel=1e-3)
+    half = fig.add_glyphs(m, "c", phase=-np.pi / 4)                # Re((1 + 2i) e^{-i pi/4}) = 3 / sqrt(2)
+    assert half.magnitude_range[1] == pytest.approx(3 / np.sqrt(2) * real.magnitude_range[1], rel=1e-3)
+    for part in ("magnitude", "phase"):
+        with pytest.raises(ValueError):
+            fig.add_glyphs(m, "c", part=part)
+
+
+def test_time():
+    fig = mv.Figure(size=(160, 120))
+    with pytest.raises(RuntimeError):
+        fig.time = 0.5                                            # no time series yet
+    assert fig.times == []
+    w = fig.add(os.path.join(RES, "heart_wave.exo"), color="wave")
+    assert len(fig.times) == 8
+    fig.time = 0.4
+    assert w.step == 3 and fig.time == pytest.approx(0.375)       # the last step at or before
+    w.step = 5
+    assert fig.time == pytest.approx(0.625)

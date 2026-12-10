@@ -107,7 +107,12 @@ g = fig.add_glyphs(m, "grad(wave)", max_glyphs=500, scale=1.5,   # arrows of a v
 ```
 
 Glyphs from Python are the Glyphs filter on the mesh (`GlyphParameters`): they are made again when
-the mesh changes (another time step); complex vectors are drawn by their real part.
+the mesh changes (another time step). Complex vectors: `part="real"` (default) or `"imag"`, or
+`phase=φ` for Re(u e^{iφ}), the field at that phase angle (also in the filter's panel); abs and
+phase per component are no vectors (color the mesh by them).
+
+Time series: images show one moment (`mesh.step = k`, or `fig.time = t` for all time series,
+matched by time; `fig.times`); the interactive window plays them (`fig.show(play=True, fps=...)`).
 
 Figures draw edges at 30 % opacity by default (`fig.edge_color`), so dense meshes do not turn
 the colors dark; the headlight (`fig.lighting`) is on.

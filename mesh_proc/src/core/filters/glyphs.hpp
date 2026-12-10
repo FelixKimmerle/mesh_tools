@@ -24,7 +24,10 @@ enum class GlyphThinning
 
 struct GlyphOptions
 {
-    std::string field; // vector array (2 or 3 components; complex: real part)
+    std::string field; // vector array (2 or 3 components)
+    // Complex arrays: the vector Re(u exp(i phase)), the field at the phase angle omega t of the
+    // oscillation (0: the real part, -pi/2: the imaginary part). Real arrays: ignored.
+    double phase = 0.0;
     FieldLocation location = FieldLocation::Point;
     bool surface_only = false; // point data: only nodes on the outer surface
     GlyphThinning thinning = GlyphThinning::Even;

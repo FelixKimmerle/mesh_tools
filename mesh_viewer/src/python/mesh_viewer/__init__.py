@@ -18,6 +18,7 @@ color legends included. In a notebook a Figure shows itself as its image.
 Design and what comes next (interactive window, several views, highlights of nodes / edges):
 docs/python_viewer.md.
 """
+import math as _math
 import os as _os
 
 from . import _core
@@ -206,11 +207,16 @@ class Figure:
             obj.step = step
         return obj
 
-    def add_glyphs(self, mesh, field=None, *, scale=None, length=None, thickness=None, color=None, cmap=None,
-                   range=None, thinning="even", max_glyphs=20000, stride=10, surface_only=True, view=None):
-        """Arrows for a vector array of ``mesh`` (point or cell data, 2 or 3 components; complex:
-        the real part, so ``mesh.harmonic(n)`` and ``mesh.step`` give them at any phase). They
+    def add_glyphs(self, mesh, field=None, *, part="real", phase=None, scale=None, length=None, thickness=None,
+                   color=None, cmap=None, range=None, thinning="even", max_glyphs=20000, stride=10,
+                   surface_only=True, view=None):
+        """Arrows for a vector array of ``mesh`` (point or cell data, 2 or 3 components). They
         follow the mesh: another time step makes them again.
+
+        Complex arrays: part 'real' (default) or 'imag', or phase: the vectors
+        Re(u exp(i phase)) at that phase angle of the oscillation (radians; 0: real part,
+        -pi/2: imaginary part). Abs / phase per component are no vectors: color the mesh by them
+        instead (``mesh.color(field, part="magnitude")``).
 
         field: the array (default: the first vector array); scale: arrow size (1: the longest
         spans about one glyph spacing); length: 'magnitude' (default) or 'uniform' (direction
@@ -225,7 +231,14 @@ class Figure:
         if view is not None:
             items = view if isinstance(view, list) else [view]
             views = [self._view_index(v) for v in items]
-        g = self._fig.add_glyphs(mesh, field, thinning, int(max_glyphs), int(stride), bool(surface_only), views)
+        if phase is None:
+            parts = {"real": 0.0, "re": 0.0, "imag": -_math.pi / 2, "imaginary": -_math.pi / 2, "im": -_math.pi / 2}
+            if part not in parts:
+                raise ValueError("part: 'real' or 'imag' (or phase=...): arrows need vectors; abs and phase per "
+                                 "component are not, color the mesh by them instead")
+            phase = parts[part]
+        g = self._fig.add_glyphs(mesh, field, float(phase), thinning, int(max_glyphs), int(stride),
+                                 bool(surface_only), views)
         g.style(scale, length, thickness, None if color is None else _rgba(color), cmap, range)
         return g
 
@@ -260,14 +273,32 @@ class Figure:
     def clear_highlight(self):
         self._fig.clear_highlight()
 
-    def show(self):
+    @property
+    def times(self):
+        """The times of the figure's time series, merged into one timeline (they play together,
+        matched by time; harmonic animations wrap by their period). Empty without any."""
+        return self._fig.times
+
+    @property
+    def time(self):
+        """The time shown. Setting it moves every time series to its last step at or before it
+        (``mesh.step`` does the same through one mesh's steps)."""
+        return self._fig.time
+
+    @time.setter
+    def time(self, t):
+        self._fig.time = float(t)
+
+    def show(self, play=False, fps=None):
         """Shows the figure with the backend chosen by set_backend().
 
-        'static': as an image (in a notebook: displayed in the cell's output). 'interactive': a
-        native window; blocks until it is closed.
+        'static': as an image (in a notebook: displayed in the cell's output) at ``time``.
+        'interactive': a native window; blocks until it is closed. Its time bar plays the time
+        series (Space / Play; arrow keys step); ``play=True`` starts playing, ``fps`` steps per
+        second. The time shown when closing stays.
         """
         if _backend == "interactive":
-            self._fig.show()
+            self._fig.show("", False, bool(play), None if fps is None else float(fps))
         else:
             try:
                 from IPython.display import display

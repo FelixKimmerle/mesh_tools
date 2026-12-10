@@ -20,7 +20,8 @@ std::unique_ptr<Filter> make_glyph_filter();
 // The parameters of a Glyphs filter, for setting it up without its UI (Python).
 struct GlyphParameters
 {
-    std::string field; // vector array (2 or 3 components; complex: real part)
+    std::string field; // vector array (2 or 3 components)
+    double phase = 0.0; // complex arrays: Re(u exp(i phase)) (0: real part, -pi/2: imaginary part)
     proc::FieldLocation location = proc::FieldLocation::Point;
     bool surface_only = true; // point data: only the outer surface's nodes
     proc::GlyphThinning thinning = proc::GlyphThinning::Even;

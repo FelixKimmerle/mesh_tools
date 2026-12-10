@@ -8,7 +8,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <numbers>
 
 namespace mesh_tools::viewer
 {
@@ -27,6 +29,7 @@ class GlyphFilter : public Filter
 {
   public:
     std::string field;
+    double phase = 0.0; // complex arrays: Re(u exp(i phase))
     proc::FieldLocation location = proc::FieldLocation::Point;
     bool surface_only = true;
     proc::GlyphThinning thinning = proc::GlyphThinning::Even;
@@ -115,6 +118,32 @@ class GlyphFilter : public Filter
         widgets::item_tooltip("Arrays with 2 or 3 components. No vectors? Create some, e.g. with the\n"
                               "Gradient filter, and feed its output into this filter.");
 
+        // complex vectors: which real vector field (the oscillation at a phase angle)
+        const auto& fields = location == proc::FieldLocation::Point ? info.point_fields : info.cell_fields;
+        if (const FieldInfo* f = find_info(fields, field); f && f->complex)
+        {
+            float degrees = float(phase * 180.0 / std::numbers::pi);
+            const char* labels[] = {"Real", "Imag", "Phase angle"};
+            int part = std::abs(phase) < 1e-9 ? 0 : (std::abs(phase + std::numbers::pi / 2.0) < 1e-9 ? 1 : 2);
+            if (ImGui::Combo("Complex", &part, labels, IM_ARRAYSIZE(labels)))
+            {
+                phase = part == 0 ? 0.0 : (part == 1 ? -std::numbers::pi / 2.0 : phase);
+                changed = true;
+            }
+            widgets::item_tooltip("Arrows of Re(u exp(i phi)): the vectors at the phase angle phi of the\n"
+                                  "oscillation (Real: phi = 0, Imag: phi = -90 deg). Abs and phase per\n"
+                                  "component are not vectors: color the mesh by them instead.");
+            if (part == 2)
+            {
+                ImGui::SliderFloat("Phase angle", &degrees, -180.0f, 180.0f, "%.0f deg");
+                if (ImGui::IsItemDeactivatedAfterEdit())
+                {
+                    phase = double(degrees) * std::numbers::pi / 180.0;
+                    changed = true;
+                }
+            }
+        }
+
         ImGui::BeginDisabled(location != proc::FieldLocation::Point);
         changed |= ImGui::Checkbox("Surface nodes only", &surface_only);
         ImGui::EndDisabled();
@@ -168,6 +197,7 @@ class GlyphFilter : public Filter
         const InputData in = inputs[0];
         proc::GlyphOptions options;
         options.field = field;
+        options.phase = phase;
         options.location = location;
         options.surface_only = surface_only;
         options.thinning = thinning;
@@ -209,7 +239,7 @@ std::optional<GlyphParameters> glyph_parameters(const Filter& filter)
     {
         return std::nullopt;
     }
-    return GlyphParameters{g->field, g->location, g->surface_only, g->thinning, g->max_glyphs, g->stride};
+    return GlyphParameters{g->field, g->phase, g->location, g->surface_only, g->thinning, g->max_glyphs, g->stride};
 }
 
 bool set_glyph_parameters(Filter& filter, const GlyphParameters& p)
@@ -220,6 +250,7 @@ bool set_glyph_parameters(Filter& filter, const GlyphParameters& p)
         return false;
     }
     g->field = p.field;
+    g->phase = p.phase;
     g->location = p.location;
     g->surface_only = p.surface_only;
     g->thinning = p.thinning;

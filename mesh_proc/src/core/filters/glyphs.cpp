@@ -16,10 +16,10 @@ namespace mesh_tools::proc
 namespace
 {
 
-// Tuple `i` of a 2 / 3 component array as a 3D vector (complex: real part).
-Eigen::Vector3d vector_value(const Field& field, size_t i)
+// Tuple `i` of a 2 / 3 component array as a 3D vector (complex: Re(u exp(i phase))).
+Eigen::Vector3d vector_value(const Field& field, size_t i, double phase)
 {
-    auto component = [&](int c) { return field_value(field, i, c, ComplexPart::Real); };
+    auto component = [&](int c) { return field_value(field, i, c, ComplexPart::Real, phase); };
     return {component(0), component(1), field.num_components > 2 ? component(2) : 0.0};
 }
 
@@ -98,14 +98,14 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
         {
             for (uint32_t node : surface_nodes)
             {
-                add(point(mesh, node), vector_value(it->second, node));
+                add(point(mesh, node), vector_value(it->second, node, options.phase));
             }
         }
         else
         {
             for (size_t p = 0; p < num_points(mesh); ++p)
             {
-                add(point(mesh, int64_t(p)), vector_value(it->second, p));
+                add(point(mesh, int64_t(p)), vector_value(it->second, p, options.phase));
             }
         }
     }
@@ -124,7 +124,7 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
             check_vector_field(it->second);
             for (size_t c = 0; c < num_cells(block); ++c)
             {
-                add(cell_center(mesh, {uint32_t(b), c}), vector_value(it->second, c));
+                add(cell_center(mesh, {uint32_t(b), c}), vector_value(it->second, c, options.phase));
             }
         }
         if (!found)

@@ -67,6 +67,9 @@ class Scene
         return m_timeline;
     }
     bool set_timeline_step(size_t step);
+    // Rebuilds the shared timeline's times when time-series objects came or went (done by
+    // update_time_series() every frame; call it before reading timeline() outside a frame).
+    void sync_timeline();
     // True if the object's time series plays (by itself or with the shared timeline).
     bool playing(const SceneObject& obj) const;
     // Plays the complex (time-harmonic) fields of an object as a looping time series of
@@ -159,8 +162,6 @@ class Scene
     SceneObject& add_prepared(PreparedMesh&& prepared, bool prefetch_cells = true);
     void start_cell_geometry(SceneObject& obj);
     bool show_step(SceneObject& obj, size_t step);
-    // Rebuilds the shared timeline's times when time-series objects come or go.
-    void sync_timeline();
     bool downstream_busy(ObjectId id) const;
     void upload_scalars(SceneObject& obj);
     void replace_scalars(SceneObject& obj);

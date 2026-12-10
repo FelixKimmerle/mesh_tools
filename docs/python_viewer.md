@@ -96,6 +96,14 @@ composed with premultiplied alpha (3D view cleared premultiplied, copied into th
 ImGui overlays blended on top) and read back as straight alpha, so edges, outlines and text
 keep correct partial alpha; on transparent or light backgrounds legend and title text is dark.
 
+## Time and complex data
+
+Images show one moment: `mesh.step = k` or `fig.time = t` (the shared timeline: every time
+series at its last step at or before t; `fig.times`). The interactive window plays it (time bar,
+`show(play=True, fps=...)`); the time shown when it closes stays. Complex fields: coloring by
+part (real, imag, magnitude, phase); arrows of `part="real" | "imag"` or `phase=φ`
+(Re(u e^{iφ})); `mesh.harmonic(n)` turns them into a time series over one period.
+
 ## Backends
 
 How a figure is shown is chosen explicitly, never guessed from the environment:
