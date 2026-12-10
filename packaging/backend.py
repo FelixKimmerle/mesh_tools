@@ -301,7 +301,7 @@ def _build_extension(root: Path, config_settings: dict | None, kind: str = "mesh
     nobcpp_bin = _ensure_nobcpp_binary(root, build_dir)
     cmd = [str(nobcpp_bin), profile, "--build-dir", str(build_dir), "--python", sys.executable]
     gpu = _resolve_gpu(config_settings)
-    if gpu:
+    if gpu and kind == "mesh-tools":  # (mesh_bem's option)
         cmd.append(f"--gpu={gpu}")
     viewer = kind == "mesh-tools" and _resolve_viewer(config_settings)
     if kind == "mesh-io":

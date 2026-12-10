@@ -52,7 +52,9 @@ jobs:
       - name: Build
         run: |
           $CXX -std=c++20 -O2 -o nobcpp nobcpp.cpp
-          ./nobcpp release --python "$(which python)" --gpu=off
+          # (no GPU toolkit on the runner: mesh_bem's --gpu=auto resolves to off)
+          ./nobcpp release --python "$(which python)"
+          ls -d build/nob/release*
 
       - name: C++ tests
         working-directory: build/nob/release
