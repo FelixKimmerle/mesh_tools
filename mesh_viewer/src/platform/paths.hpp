@@ -19,10 +19,10 @@ std::filesystem::path shader_path(const std::filesystem::path& name);
 // the working directory, else "<repo>/res/<subpath>".
 std::filesystem::path resource_path(const std::filesystem::path& subpath);
 
-// Log files: next to the executable (a build or an unpacked release), or the per-user data
-// directory when installed as the Python package (site-packages is no place for them).
+// Log files: next to the executable (a build or an unpacked release), else (installed as the
+// Python package, or a read-only folder such as /opt) the per-user data directory.
 std::filesystem::path log_dir();
-// F12 screenshots: "screenshots/" next to the executable, or the working directory when installed.
+// F12 screenshots: "screenshots/" next to the executable, else the working directory.
 std::filesystem::path screenshot_dir();
 
 } // namespace mesh_tools::viewer

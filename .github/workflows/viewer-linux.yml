@@ -1,0 +1,64 @@
+# The standalone Linux viewer (mesh_viewer-linux-x86_64.tar.gz: executable, shaders, font,
+# licenses), for running it without Python. Built in the manylinux_2_28 container (glibc 2.28,
+# AlmaLinux 8) like the wheels, so it runs on Ubuntu 20.04+, Debian 10+, RHEL / Rocky 8+, Fedora,
+# Arch, ...: everything is linked statically except glibc; Vulkan, X11 / Wayland are loaded at run
+# time. Then started on several distros (missing libraries, --help). Called by the release;
+# artifact viewer-linux.
+name: Linux viewer
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: build/nob/_deps
+          key: viewer-deps-manylinux-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'packaging/manylinux_before_all.sh') }}
+      - name: Build (manylinux_2_28 container)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src quay.io/pypa/manylinux_2_28_x86_64 sh -c '
+            set -e
+            sh packaging/manylinux_before_all.sh
+            g++ -std=c++20 -O2 -pthread -o nobcpp nobcpp.cpp
+            ./nobcpp release --gpu=off build mesh_viewer'
+          sudo chown -R "$(id -u):$(id -g)" build
+      - name: Package
+        run: |
+          pkg=mesh_viewer-linux-x86_64
+          mkdir -p $pkg/res $pkg/licenses
+          cp build/nob/release/mesh_viewer build/nob/release/*.spv $pkg/
+          cp res/IoskeleyMonoNerdFontMono-Regular.ttf $pkg/res/
+          cp licenses/* LICENSE $pkg/licenses/
+          cp README.md $pkg/
+          tar czf $pkg.tar.gz $pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viewer-linux
+          path: mesh_viewer-linux-x86_64.tar.gz
+
+  # Unpacked on clean images of other distros: no missing shared library, and it starts.
+  test:
+    name: start on other distros
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: viewer-linux
+      - run: |
+          tar xzf mesh_viewer-linux-x86_64.tar.gz
+          for image in ubuntu:20.04 ubuntu:24.04 debian:12 rockylinux:8 fedora:latest archlinux:latest; do
+            echo "::group::$image"
+            docker run --rm -v "$PWD/mesh_viewer-linux-x86_64:/viewer:ro" "$image" sh -c '
+              missing=$(ldd /viewer/mesh_viewer | grep "not found") || true
+              if [ -n "$missing" ]; then echo "missing: $missing"; exit 1; fi
+              /viewer/mesh_viewer --help > /dev/null && echo "starts"'
+            echo "::endgroup::"
+          done

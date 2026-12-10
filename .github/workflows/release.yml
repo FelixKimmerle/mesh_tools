@@ -6,6 +6,7 @@
 #   linux-wheels     wheels-linux.yml: build both packages from the sdists, test them
 #   windows-wheels   wheels-windows.yml: the same on Windows
 #   windows-viewer   build-windows.yml (viewer-only): mesh_viewer-windows-x64.zip
+#   linux-viewer     viewer-linux.yml: mesh_viewer-linux-x86_64.tar.gz, started on several distros
 #   publish-pypi     sdists and wheels to PyPI (trusted publishing, no token) or TestPyPI
 #   github-release   the GitHub release with all files (tags only)
 #
@@ -67,8 +68,12 @@ jobs:
     with:
       viewer-only: true
 
+  linux-viewer:
+    needs: version
+    uses: ./.github/workflows/viewer-linux.yml
+
   publish-pypi:
-    needs: [linux-wheels, windows-wheels, windows-viewer]
+    needs: [linux-wheels, windows-wheels, windows-viewer, linux-viewer]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.testpypi
     runs-on: ubuntu-24.04
     environment:

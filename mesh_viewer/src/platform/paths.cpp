@@ -1,6 +1,7 @@
 #include "paths.hpp"
 
 #include <SDL3/SDL_filesystem.h>
+#include <cstdio>
 #include <SDL3/SDL_stdinc.h>
 
 namespace mesh_tools::viewer
@@ -53,23 +54,56 @@ std::filesystem::path resource_path(const std::filesystem::path& subpath)
     return std::filesystem::path(PROJECT_ROOT_DIR) / "res" / subpath;
 }
 
-std::filesystem::path log_dir()
+namespace
 {
-    if (g_data_dir.empty())
+// Whether files can be created in `dir` (created if missing): not for a read-only install
+// (/opt, Program Files).
+bool writable_dir(const std::filesystem::path& dir)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec)
     {
-        return executable_dir() / "logs";
+        return false;
     }
-    // Installed (pip): the per-user data directory, e.g. ~/.local/share/mesh_viewer/.
+    const std::filesystem::path probe = dir / ".mesh_viewer_write_test";
+    std::FILE* f = std::fopen(probe.string().c_str(), "w");
+    if (!f)
+    {
+        return false;
+    }
+    std::fclose(f);
+    std::filesystem::remove(probe, ec);
+    return true;
+}
+
+std::filesystem::path user_data_dir()
+{
+    // e.g. ~/.local/share/mesh_viewer/ (Linux), %APPDATA%/mesh_viewer (Windows)
     char* pref = SDL_GetPrefPath(nullptr, "mesh_viewer");
     std::filesystem::path dir = pref ? std::filesystem::path(pref) : std::filesystem::temp_directory_path() / "mesh_viewer";
     SDL_free(pref);
-    return dir / "logs";
+    return dir;
+}
+} // namespace
+
+std::filesystem::path log_dir()
+{
+    // a build or an unpacked release: next to the executable, if it may write there
+    if (g_data_dir.empty() && writable_dir(executable_dir() / "logs"))
+    {
+        return executable_dir() / "logs";
+    }
+    return user_data_dir() / "logs"; // installed (pip) or a read-only folder
 }
 
 std::filesystem::path screenshot_dir()
 {
-    // Installed (pip): where the user started it, like other command line tools.
-    return g_data_dir.empty() ? executable_dir() / "screenshots" : std::filesystem::current_path();
+    if (g_data_dir.empty() && writable_dir(executable_dir() / "screenshots"))
+    {
+        return executable_dir() / "screenshots";
+    }
+    return std::filesystem::current_path(); // where the user started it, like other command line tools
 }
 
 } // namespace mesh_tools::viewer

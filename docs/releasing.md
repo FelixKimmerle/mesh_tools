@@ -13,8 +13,10 @@ together. Users still install one thing (`pip install mesh-tools`). The modules 
 `mesh_io.Mesh` through nanobind: both wheels come from the same CI run (same nanobind,
 compiler and source version), and the exact version pin keeps them together.
 
-The GitHub release also carries `mesh_viewer-windows-x64.zip` (the viewer executable, shaders,
-font and licenses). The Linux cross build for Windows (`./nobcpp release --win`, clang-cl + xwin +
+The GitHub release also carries the standalone viewer for use without Python:
+`mesh_viewer-windows-x64.zip` and `mesh_viewer-linux-x86_64.tar.gz` (executable, shaders, font,
+licenses; unpack and run). The Linux one is built in the manylinux_2_28 container like the wheels,
+so it runs on any distro with glibc 2.28 or newer and a Vulkan driver. The Linux cross build for Windows (`./nobcpp release --win`, clang-cl + xwin +
 Wine) stays a local option.
 
 ## Workflows
@@ -26,7 +28,7 @@ release.
 | workflow | runs | jobs (as GitHub shows them) |
 |---|---|---|
 | `ci.yml` (CI) | every push to `main` and every pull request; pushes that only change docs (`*.md`, `docs/`, notebooks, `licenses/`) are skipped | `linux / build and test`, `windows / build and test` |
-| `release.yml` (Release) | a `v*` tag; by hand as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `publish-pypi`, `github-release` |
+| `release.yml` (Release) | a `v*` tag; by hand as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `linux-viewer / build`, `linux-viewer / start on other distros`, `publish-pypi`, `github-release` |
 
 | building block | what it does |
 |---|---|
@@ -34,10 +36,11 @@ release.
 | `build-windows.yml` | Windows, clang-cl with the runner's Visual Studio: the same C++ tests (the viewer's on lavapipe from mesa-dist-win) and the viewer zip; the release calls it with `viewer-only` (just the zip) |
 | `wheels-linux.yml` | jobs `mesh-io`, `mesh-tools`: manylinux_2_28 x86_64 wheels built from the sdists with cibuildwheel; `test (Python 3.12 / 3.14)`: installed on a plain Ubuntu, all Python test suites |
 | `wheels-windows.yml` | the same for Windows (AMD64) |
+| `viewer-linux.yml` | the standalone Linux viewer, built in the manylinux_2_28 container; then started on Ubuntu 20.04 / 24.04, Debian 12, Rocky 8, Fedora and Arch (no missing library, `--help`) |
 
 Shared Windows steps are the local actions `.github/actions/windows-toolchain` (Vulkan SDK, Visual
-Studio's clang-cl, ninja) and `.github/actions/lavapipe-windows`. Each building block can also be
-started on its own from the Actions tab (`build-*`), or is only called (`wheels-*`: they need the
+Studio's clang-cl, ninja) and `.github/actions/lavapipe-windows`. `build-*` and `viewer-linux`
+can also be started on their own from the Actions tab; `wheels-*` are only called (they need the
 sdists of a release run).
 
 Details:
