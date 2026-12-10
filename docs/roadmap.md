@@ -163,8 +163,7 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   useful outside the ecosystem), same version. CI on every push (build, all tests, packages from
   their sdists); a `v*` tag builds manylinux wheels, tests them, uploads to PyPI (trusted
   publishing) and creates the GitHub release with the Windows viewer zip. MIT licensed. Open: the first run of the release workflow (not tried yet: manylinux packages for the
-  viewer, the Windows cross build in CI); macOS / Windows wheels; the stable ABI. The removed
-  5x7 label font is still in the git history (rewrite before publishing, or accept).
+  viewer, the Windows cross build in CI); macOS / Windows wheels; the stable ABI.
 - MSAA setting (1 / 2 / 4x), chosen after the laptop benchmark.
 - **Id labels: performance and settings.** Not good enough yet in daily use.
   - Cost: 4.8-5.9 ms per recompute on heart.vtu (32 threads; expect several times
