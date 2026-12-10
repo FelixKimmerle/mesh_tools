@@ -160,7 +160,11 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
     const bool gcc_like = !b.toolchain().msvc_like();
     const bool target_win = nob::target_windows || !gcc_like;
 
-    const bool openmp = b.flag("openmp", gcc_like, "mesh_bem: parallel assembly / H-matrix with OpenMP");
+    // OpenMP: GCC / Clang, and natively on Windows (clang-cl / cl with the LLVM OpenMP runtime of Visual
+    // Studio, libomp140); not in the Linux cross build for Windows (its sysroot has no OpenMP runtime)
+    const bool clang_cl = b.toolchain().family == nob::Family::ClangCl;
+    const bool openmp =
+        b.flag("openmp", gcc_like || nob::target_windows, "mesh_bem: parallel assembly / H-matrix with OpenMP");
     const std::string blas =
         b.option("blas", "", "mesh_bem: BLAS/LAPACK behind Eigen's dense kernels: openblas, mkl (default: Eigen)");
     std::string gpu = b.option("gpu", target_win ? "off" : "auto", "mesh_bem GPU offload: auto, hip, cuda, off",
@@ -210,10 +214,15 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
     {
         nob::warn_once("unknown --blas=" + blas + " (openblas, mkl): using Eigen's own kernels");
     }
-    if (openmp)
+    if (openmp && gcc_like)
     {
         out.core->public_flags.compile_flags.push_back("-fopenmp");
         out.core->public_flags.link_flags.push_back("-fopenmp");
+    }
+    else if (openmp)
+    {
+        // the object files name the runtime (libomp.lib -> libomp140.x86_64.dll) for the linker
+        out.core->public_flags.compile_flags.push_back(clang_cl ? "-fopenmp" : "/openmp:llvm");
     }
     // the hot loops are templates: unrolling pays off there
     if (gcc_like && b.profile_active("release"))

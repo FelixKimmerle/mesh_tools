@@ -29,7 +29,12 @@ On every push to `main` and every pull request (Ubuntu 24.04, GCC 14):
   CPU Vulkan driver; its images are uploaded when it fails.
 - both sdists, wheels built from them, installed into a fresh venv and tested
 
-Fetched dependencies (`build/nob/_deps`) are cached per `nobcpp.lock` / build headers.
+- natively on Windows (windows.yml): the build with clang-cl, the C++ tests, the viewer's on
+  lavapipe (mesa-dist-win), and the viewer zip
+
+The Python rendering tests skip themselves without a Vulkan device; CI sets
+`MESH_VIEWER_REQUIRE_VULKAN=1`, so a broken driver setup fails instead. Fetched dependencies
+(`build/nob/_deps`) are cached per `nobcpp.lock` / build headers.
 
 ## Making a release
 
@@ -49,9 +54,12 @@ Fetched dependencies (`build/nob/_deps`) are cached per `nobcpp.lock` / build he
    (proves they are complete), mesh-io first; auditwheel bundles libgomp (OpenMP) and leaves the
    Vulkan loader to the system; mesh_bem without GPU offload (GPU users: build from the sdist,
    `MESH_TOOLS_GPU=cuda pip install --no-binary mesh-tools mesh-tools`)
-4. installs the wheels on a plain Ubuntu (Python 3.10, 3.12, 3.14) and runs all Python tests
-5. builds `mesh_viewer.exe` natively on Windows (windows.yml) with the C++ tests that need no GPU
-6. uploads sdists and wheels to PyPI, then creates the GitHub release with all files and
+4. the same for Windows (AMD64): native wheels, delvewheel bundles the C++ / OpenMP runtimes (not
+   the Vulkan loader)
+5. installs the wheels on a plain Ubuntu (3.10, 3.12, 3.14) and Windows (3.10, 3.14) and runs all
+   Python tests, the viewer's on lavapipe
+6. builds `mesh_viewer.exe` natively on Windows (windows.yml) with the C++ tests
+7. uploads sdists and wheels to PyPI, then creates the GitHub release with all files and
    generated release notes
 
 *Actions > Release > Run workflow* runs it without a tag: everything but the uploads, or with
@@ -80,6 +88,5 @@ The project is MIT licensed (`LICENSE`, `license = "MIT"` in both pyproject file
 
 ## Not yet
 
-- macOS (no OpenMP in Apple clang, the viewer needs MoltenVK) and Windows wheels (the cross
-  build already makes the `.pyd` modules), Linux aarch64
+- macOS (not supported: no device to test on; the viewer would need MoltenVK), Linux aarch64
 - the stable Python ABI (one wheel for 3.12+ instead of one per version; nanobind supports it)

@@ -1,5 +1,5 @@
 # Native Windows build (clang-cl and the MSVC libraries of the runner's Visual Studio): the C++
-# tests that need no GPU and the mesh_viewer zip. Run by hand (Actions > Windows > Run workflow);
+# tests (the viewer's on lavapipe, Mesa's CPU Vulkan driver) and the mesh_viewer zip. Run by hand (Actions > Windows > Run workflow);
 # the release workflow calls it for the zip in the GitHub release.
 # (Linux cross builds stay possible locally: ./nobcpp release --win, see README.)
 name: Windows
@@ -57,7 +57,7 @@ jobs:
         run: |
           clang-cl /nologo /std:c++20 /EHsc /O2 nobcpp.cpp /Fe:nobcpp.exe
           .\nobcpp.exe release --python "$((Get-Command python).Source)" build `
-            mesh_common_test mesh_io_test mesh_proc_test mesh_bem_test mesh_viewer mesh_io
+            mesh_common_test mesh_io_test mesh_proc_test mesh_bem_test mesh_viewer mesh_viewer_test mesh_io
           Get-ChildItem build/nob -Directory
 
       - name: Save dependency cache
@@ -66,6 +66,17 @@ jobs:
         with:
           path: build/nob/_deps
           key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      # lavapipe (Mesa's CPU Vulkan driver, mesa-dist-win): the viewer renders without a GPU here too
+      - name: lavapipe
+        shell: pwsh
+        run: |
+          $v = "26.3.1"
+          Invoke-WebRequest -Uri "https://github.com/pal1000/mesa-dist-win/releases/download/$v/mesa3d-$v-release-msvc.7z" -OutFile mesa.7z
+          7z x mesa.7z -omesa -y | Out-Null
+          $icd = Get-ChildItem mesa/x64 -Filter "lvp_icd*.json" | Select-Object -First 1
+          "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "MESH_VIEWER_REQUIRE_VULKAN=1" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Tests
         working-directory: build/nob/release
@@ -79,6 +90,8 @@ jobs:
           .\mesh_bem_test.exe --quick
           if ($LASTEXITCODE -ne 0) { exit 1 }
           .\mesh_viewer.exe --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\mesh_viewer_test.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package

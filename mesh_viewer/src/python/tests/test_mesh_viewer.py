@@ -11,6 +11,23 @@ import mesh_io
 import mesh_proc
 import mesh_viewer as mv
 
+
+def _vulkan_device() -> bool:
+    """Whether images can be rendered here (a Vulkan driver: a GPU, or Mesa's lavapipe on the CPU)."""
+    try:
+        mv.Figure(size=(16, 16)).render()
+        return True
+    except Exception:  # no loader, no device
+        return False
+
+
+# Without a Vulkan device the rendering tests are skipped, unless MESH_VIEWER_REQUIRE_VULKAN=1
+# (CI: a broken driver setup must fail, not skip).
+if not _vulkan_device():
+    if os.environ.get("MESH_VIEWER_REQUIRE_VULKAN") == "1":
+        raise RuntimeError("no Vulkan device, but MESH_VIEWER_REQUIRE_VULKAN=1")
+    pytest.skip("no Vulkan device (install a driver, e.g. Mesa's lavapipe)", allow_module_level=True)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 RES = os.path.join(ROOT, "res")
 

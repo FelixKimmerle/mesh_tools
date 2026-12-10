@@ -1,6 +1,7 @@
 # Release on a version tag (git tag v0.2.0 && git push origin v0.2.0):
 #   - checks that the tag matches the version in pyproject.toml
-#   - sdists of mesh-io and mesh-tools; manylinux wheels (x86_64, CPython 3.10 - 3.14) of both
+#   - sdists of mesh-io and mesh-tools; wheels of both for Linux (manylinux x86_64) and Windows
+#     (AMD64), CPython 3.10 - 3.14
 #   - tests the wheels on a plain Ubuntu (with a CPU Vulkan driver for the viewer)
 #   - the Windows mesh_viewer.exe (native build, windows.yml)
 #   - uploads to PyPI (trusted publishing, no token) and creates the GitHub release
@@ -113,6 +114,70 @@ jobs:
           name: wheels-mesh-tools
           path: wheelhouse/*.whl
 
+  # Windows wheels: native builds (clang-cl and the runner's Visual Studio, as windows.yml).
+  # delvewheel puts the needed DLLs into the wheel (the C++ and OpenMP runtimes) except the
+  # Vulkan loader, which comes with the graphics driver.
+  wheels-windows:
+    needs: sdist
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          "$env:VCINSTALLDIR\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          # the OpenMP runtime DLL (libomp140.x86_64.dll) for delvewheel
+          $omp = Get-ChildItem "$env:VCINSTALLDIR\Redist\MSVC" -Recurse -Filter libomp140.x86_64.dll | Select-Object -First 1
+          if ($omp) { "OMP_DIR=$($omp.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append }
+          New-Item -ItemType Directory -Force staging | Out-Null
+          tar xzf (Get-ChildItem dist/mesh_io-*.tar.gz).FullName -C staging
+          tar xzf (Get-ChildItem dist/mesh_tools-*.tar.gz).FullName -C staging
+          Get-ChildItem staging/mesh_io-* | Rename-Item -NewName mesh_io
+          Get-ChildItem staging/mesh_tools-* | Rename-Item -NewName mesh_tools
+      - name: mesh-io wheels
+        uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_io
+          output-dir: wheelhouse-io
+        env:
+          CIBW_ARCHS_WINDOWS: AMD64
+          CIBW_ENVIRONMENT_WINDOWS: CXX=clang-cl MESH_TOOLS_BUILD_DIR=C:/meshbuild-io
+          CIBW_BEFORE_BUILD_WINDOWS: pip install delvewheel
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair --add-path "%OMP_DIR%" -w {dest_dir} {wheel}
+          CIBW_TEST_COMMAND: python -c "import mesh_io; print(mesh_io.Mesh)"
+      - shell: pwsh
+        run: Copy-Item -Recurse wheelhouse-io C:/wheelhouse-io
+      - name: mesh-tools wheels
+        uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_tools
+          output-dir: wheelhouse
+        env:
+          CIBW_ARCHS_WINDOWS: AMD64
+          CIBW_ENVIRONMENT_WINDOWS: >-
+            CXX=clang-cl MESH_TOOLS_BUILD_DIR=C:/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
+            PIP_FIND_LINKS=C:/wheelhouse-io
+          CIBW_BEFORE_BUILD_WINDOWS: pip install delvewheel
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: >-
+            delvewheel repair --add-path "%OMP_DIR%" --exclude vulkan-1.dll -w {dest_dir} {wheel}
+          CIBW_TEST_COMMAND: >-
+            python -c "import mesh_io, mesh_proc, mesh_bem, mesh_viewer; print('ok')" && mesh-viewer --help
+      - shell: pwsh
+        run: Copy-Item wheelhouse-io/*.whl wheelhouse/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-windows
+          path: wheelhouse/*.whl
+
   # The wheels on a plain Ubuntu, as a user installs them, with the full Python test suites (the
   # viewer renders on lavapipe, a CPU Vulkan driver).
   test-wheels:
@@ -137,12 +202,48 @@ jobs:
           uv pip install -p /tmp/venv pytest meshio scipy netCDF4
           cd /tmp
           /tmp/venv/bin/mesh-viewer --help > /dev/null
-          /tmp/venv/bin/python -m pytest -q \
+          MESH_VIEWER_REQUIRE_VULKAN=1 /tmp/venv/bin/python -m pytest -q \
             $GITHUB_WORKSPACE/mesh_io/src/python/test_mesh_io.py \
             $GITHUB_WORKSPACE/mesh_io/src/python/test_meshio_compat.py \
             $GITHUB_WORKSPACE/mesh_proc/src/python/test_mesh_proc.py \
             $GITHUB_WORKSPACE/mesh_bem/src/python/tests \
             $GITHUB_WORKSPACE/mesh_viewer/src/python/tests
+
+  # The Windows wheels as a user installs them, with the Python test suites (the viewer renders on
+  # lavapipe).
+  test-wheels-windows:
+    needs: wheels-windows
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-windows
+          path: wheels
+      # lavapipe (Mesa's CPU Vulkan driver, mesa-dist-win): the viewer renders without a GPU here too
+      - name: lavapipe
+        shell: pwsh
+        run: |
+          $v = "26.3.1"
+          Invoke-WebRequest -Uri "https://github.com/pal1000/mesa-dist-win/releases/download/$v/mesa3d-$v-release-msvc.7z" -OutFile mesa.7z
+          7z x mesa.7z -omesa -y | Out-Null
+          $icd = Get-ChildItem mesa/x64 -Filter "lvp_icd*.json" | Select-Object -First 1
+          "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "MESH_VIEWER_REQUIRE_VULKAN=1" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - uses: astral-sh/setup-uv@v6
+      - shell: pwsh
+        run: |
+          uv venv -p ${{ matrix.python }} venv
+          uv pip install -p venv --find-links wheels mesh-tools pytest meshio scipy netCDF4
+          venv\Scripts\mesh-viewer.exe --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          venv\Scripts\python.exe -m pytest -q `
+            mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py `
+            mesh_proc/src/python/test_mesh_proc.py mesh_bem/src/python/tests mesh_viewer/src/python/tests
 
   # Windows: the native build with its C++ tests (windows.yml), which also makes the mesh_viewer
   # zip of the GitHub release (artifact windows-viewer). Windows wheels: not yet.
@@ -151,7 +252,7 @@ jobs:
     uses: ./.github/workflows/windows.yml
 
   publish-pypi:
-    needs: [version, test-wheels, windows]
+    needs: [version, test-wheels, test-wheels-windows, windows]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.testpypi
     runs-on: ubuntu-24.04
     environment:
