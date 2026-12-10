@@ -14,7 +14,10 @@ together. Users still install one thing (`pip install mesh-tools`). The modules 
 compiler and source version), and the exact version pin keeps them together.
 
 The GitHub release also carries `mesh_viewer-windows-x64.zip` (the viewer executable, shaders,
-font and licenses; cross-compiled on Linux with clang-cl and xwin).
+font and licenses), built natively on a Windows runner (`.github/workflows/windows.yml`:
+clang-cl with the runner's Visual Studio libraries, the Vulkan SDK; runnable on its own from the
+Actions tab). The Linux cross build (`./nobcpp release --win`, clang-cl + xwin + Wine) stays for
+local use.
 
 ## CI (`.github/workflows/ci.yml`)
 
@@ -47,7 +50,7 @@ Fetched dependencies (`build/nob/_deps`) are cached per `nobcpp.lock` / build he
    Vulkan loader to the system; mesh_bem without GPU offload (GPU users: build from the sdist,
    `MESH_TOOLS_GPU=cuda pip install --no-binary mesh-tools mesh-tools`)
 4. installs the wheels on a plain Ubuntu (Python 3.10, 3.12, 3.14) and runs all Python tests
-5. cross-compiles `mesh_viewer.exe`, starts it once on a Windows runner (`--help`)
+5. builds `mesh_viewer.exe` natively on Windows (windows.yml) with the C++ tests that need no GPU
 6. uploads sdists and wheels to PyPI, then creates the GitHub release with all files and
    generated release notes
 

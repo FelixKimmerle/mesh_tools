@@ -1,0 +1,92 @@
+# Native Windows build (clang-cl and the MSVC libraries of the runner's Visual Studio): the C++
+# tests that need no GPU and the mesh_viewer zip. Run by hand (Actions > Windows > Run workflow);
+# the release workflow calls it for the zip in the GitHub release.
+# (Linux cross builds stay possible locally: ./nobcpp release --win, see README.)
+name: Windows
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Vulkan headers, vulkan-1.lib and glslc (%VULKAN_SDK%, which the build looks for)
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+
+      # cl / clang-cl, the MSVC libraries and the Windows SDK in PATH, INCLUDE and LIB
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Tools
+        run: |
+          python -m pip install ninja
+          clang-cl --version
+          cmake --version
+
+      - name: Dependency cache
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: build/nob/_deps
+          key: windows-deps-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp') }}
+          restore-keys: windows-deps-
+
+      - name: Build
+        env:
+          CXX: clang-cl
+        run: |
+          clang-cl /nologo /std:c++20 /EHsc /O2 nobcpp.cpp /Fe:nobcpp.exe
+          .\nobcpp.exe release --python "$((Get-Command python).Source)" build `
+            mesh_common_test mesh_io_test mesh_proc_test mesh_bem_test mesh_viewer mesh_io
+          Get-ChildItem build/nob -Directory
+
+      - name: Save dependency cache
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/nob/_deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      - name: Tests
+        working-directory: build/nob/release
+        run: |
+          foreach ($t in "mesh_common_test", "mesh_io_test", "mesh_proc_test") {
+            Write-Host "::group::$t"
+            & ".\$t.exe"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            Write-Host "::endgroup::"
+          }
+          .\mesh_bem_test.exe --quick
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\mesh_viewer.exe --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Package
+        run: |
+          $out = "build/nob/release"
+          $pkg = "mesh_viewer-windows-x64"
+          New-Item -ItemType Directory -Force $pkg/res, $pkg/licenses | Out-Null
+          Copy-Item $out/mesh_viewer.exe, $out/*.spv $pkg/
+          Copy-Item res/IoskeleyMonoNerdFontMono-Regular.ttf $pkg/res/
+          Copy-Item licenses/*, LICENSE $pkg/licenses/
+          Copy-Item README.md $pkg/
+          Compress-Archive -Path $pkg -DestinationPath "$pkg.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-viewer
+          path: mesh_viewer-windows-x64.zip

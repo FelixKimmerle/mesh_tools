@@ -2,7 +2,7 @@
 #   - checks that the tag matches the version in pyproject.toml
 #   - sdists of mesh-io and mesh-tools; manylinux wheels (x86_64, CPython 3.10 - 3.14) of both
 #   - tests the wheels on a plain Ubuntu (with a CPU Vulkan driver for the viewer)
-#   - the Windows mesh_viewer.exe (cross-compiled), started once on Windows
+#   - the Windows mesh_viewer.exe (native build, windows.yml)
 #   - uploads to PyPI (trusted publishing, no token) and creates the GitHub release
 # Run by hand (Actions > Release > Run workflow): everything but the uploads, or to TestPyPI.
 name: Release
@@ -148,75 +148,13 @@ jobs:
             $GITHUB_WORKSPACE/mesh_bem/src/python/tests \
             $GITHUB_WORKSPACE/mesh_viewer/src/python/tests
 
-  # mesh_viewer.exe, cross-compiled with clang-cl and the MSVC / Windows SDK files from xwin
-  # (xwin accepts Microsoft's license for them), Wine runs HDF5's build-time generators.
+  # mesh_viewer.exe for the GitHub release: built natively on Windows (windows.yml), tested there
   windows-viewer:
     needs: version
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake git glslc libvulkan-dev wine wine64 g++-14 zip
-          # a recent clang (the MSVC STL from xwin needs Clang 19 or newer)
-          curl -sSfL https://apt.llvm.org/llvm.sh -o llvm.sh && sudo bash llvm.sh 21
-          for t in clang-cl clang lld-link llvm-lib llvm-rc llvm-dlltool llvm-readobj llvm-ar; do
-            sudo ln -sf /usr/lib/llvm-21/bin/$t /usr/local/bin/$t
-          done
-          xwin=xwin-0.10.0-x86_64-unknown-linux-musl
-          curl -sSfLO https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/$xwin.tar.gz
-          curl -sSfLO https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/$xwin.tar.gz.sha256
-          echo "$(cut -d' ' -f1 $xwin.tar.gz.sha256)  $xwin.tar.gz" | sha256sum -c
-          tar xzf $xwin.tar.gz
-          ./$xwin/xwin --accept-license --arch x86_64 splat --use-winsysroot-style --output $HOME/xwin
-      - name: Dependency cache
-        uses: actions/cache@v4
-        with:
-          path: build/nob/_deps
-          key: win-deps-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'nobcpp.cpp') }}
-          restore-keys: win-deps-
-      - name: Build
-        run: |
-          g++-14 -std=c++20 -O2 -pthread -o nobcpp nobcpp.cpp
-          ./nobcpp release --win --xwin=$HOME/xwin --gpu=off build mesh_viewer
-      - name: Package
-        run: |
-          out=build/nob/release-win
-          pkg=mesh_viewer-windows-x64
-          mkdir -p $pkg/res $pkg/licenses
-          cp $out/mesh_viewer.exe $out/*.spv $pkg/
-          cp res/IoskeleyMonoNerdFontMono-Regular.ttf $pkg/res/
-          cp licenses/* $pkg/licenses/
-          cp README.md mesh_viewer/README.md $pkg/ 2>/dev/null || true
-          zip -r $pkg.zip $pkg
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-viewer
-          path: mesh_viewer-windows-x64.zip
-
-  windows-smoke:
-    needs: windows-viewer
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-viewer
-      # vulkan-1.dll (on a user's PC it comes with the graphics driver)
-      - uses: jakoch/install-vulkan-sdk-action@v1
-        with:
-          install_runtime: true
-          cache: true
-      # starts (all DLLs found) and parses its command line; no GPU here to render with
-      - shell: pwsh
-        run: |
-          Expand-Archive mesh_viewer-windows-x64.zip -DestinationPath .
-          .\mesh_viewer-windows-x64\mesh_viewer.exe --help
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+    uses: ./.github/workflows/windows.yml
 
   publish-pypi:
-    needs: [version, test-wheels, windows-smoke]
+    needs: [version, test-wheels, windows-viewer]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.testpypi
     runs-on: ubuntu-24.04
     environment:

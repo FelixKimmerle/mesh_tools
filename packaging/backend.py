@@ -203,7 +203,7 @@ def _resolve_gpu(config_settings: dict | None) -> str | None:
     return _config_str(config_settings, "gpu") or os.environ.get("MESH_TOOLS_GPU") or None
 
 
-TOP_LEVEL = {"mesh-tools": ("mesh_proc", "mesh_bem", "mesh_viewer"), "mesh-io": ("mesh_io",)}
+TOP_LEVEL = {"mesh-tools": ("mesh_proc", "mesh_bem", "mesh_viewer"), "mesh-io": ("mesh_io", "mesh_io-stubs")}
 
 
 def _package(pyproject: dict) -> str:
@@ -334,7 +334,7 @@ def _build_extension(root: Path, config_settings: dict | None, kind: str = "mesh
     return out_dir
 
 
-def _payload(out_dir: Path, kind: str) -> list[tuple[str, Path]]:
+def _payload(out_dir: Path, kind: str) -> list[tuple[str, bytes | Path]]:
     """The files of the wheel: below the Python output directory, the mesh_io module (mesh-io) or
     everything else (mesh-tools)."""
     files = []
@@ -344,7 +344,23 @@ def _payload(out_dir: Path, kind: str) -> list[tuple[str, Path]]:
             continue
         if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}:
             files.append((rel, p))
-    return files
+    return files + _typing_markers(files, kind)
+
+
+def _typing_markers(files: list[tuple[str, Path]], kind: str) -> list[tuple[str, bytes | Path]]:
+    """What type checkers need besides the .pyi files (PEP 561): mypy only reads installed stubs of
+    packages marked with py.typed. mesh_io is a single extension module, which cannot be marked:
+    its stub also goes into the stub-only package mesh_io-stubs. mesh_proc's stubs (a directory
+    next to the extension module) get a py.typed."""
+    names = {rel for rel, _ in files}
+    extra: list[tuple[str, bytes | Path]] = []
+    if kind == "mesh-io":
+        stub = next((p for rel, p in files if rel == "mesh_io.pyi"), None)
+        if stub is not None:
+            extra.append(("mesh_io-stubs/__init__.pyi", stub))
+    elif "mesh_proc/__init__.pyi" in names and "mesh_proc/py.typed" not in names:
+        extra.append(("mesh_proc/py.typed", b""))
+    return extra
 
 
 def _record_entry(arcname: str, data: bytes) -> str:
@@ -414,9 +430,13 @@ def _dist_info_files(root: Path, pyproject: dict, tag: str, editable: bool) -> l
 
 
 def get_requires_for_build_wheel(config_settings: dict | None = None) -> list[str]:
-    # the type stubs of mesh_viewer import the package, which imports numpy
+    # nanobind's stubgen (the .pyi stubs) needs typing_extensions before Python 3.11; the stubs of
+    # mesh_viewer import the package, which imports numpy
+    reqs = ["typing_extensions; python_version < '3.11'"]
     pyproject = _load_pyproject(Path.cwd().resolve())
-    return ["numpy"] if _package(pyproject) == "mesh-tools" and _resolve_viewer(config_settings) else []
+    if _package(pyproject) == "mesh-tools" and _resolve_viewer(config_settings):
+        reqs.append("numpy")
+    return reqs
 
 
 def get_requires_for_build_sdist(config_settings: dict | None = None) -> list[str]:

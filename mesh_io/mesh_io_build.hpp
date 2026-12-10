@@ -52,18 +52,30 @@ inline std::shared_ptr<nob::Target> add_python_stubs(nob::Build& b, const Python
 {
     auto stubs = b.custom("python_stubs");
     const std::filesystem::path py_dir = python_output_dir(b);
+    // stubgen through stubgen_tidy.py: readable NumPy types (NDArray[numpy.int64] instead of nanobind's
+    // Annotated[ArrayLike, dict(...)]); __FILE__ is relative to the working directory of the build
+    const std::filesystem::path tidy =
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path() / "src/python_shared/stubgen_tidy.py");
+    // Every module file as input of every stub: the commands wait for all links, as a module imports others
+    // when it is loaded (mesh_proc imports mesh_io, whose file may still be being written otherwise).
+    std::vector<std::filesystem::path> inputs{tidy};
+    for (const PythonStub& m : modules)
+    {
+        if (m.target)
+        {
+            inputs.push_back(py_dir / (m.file + py.ext_suffix));
+        }
+    }
     for (const PythonStub& m : modules)
     {
         if (!m.target)
         {
             continue;
         }
-        const std::filesystem::path so = py_dir / (m.file + py.ext_suffix);
         const std::filesystem::path pyi = py_dir / (m.stub + ".pyi");
-        // the module file as input: the command waits for its link
-        stubs->add_command(
-            {py.python, py.stubgen.string(), "-q", "-i", py_dir.string(), "-m", m.module, "-o", pyi.string()}, {so},
-            {pyi});
+        stubs->add_command({py.python, tidy.string(), py.stubgen.string(), "-q", "-i", py_dir.string(), "-m", m.module,
+                            "-o", pyi.string()},
+                           inputs, {pyi});
         stubs->link(m.target);
     }
     return stubs;
