@@ -57,6 +57,13 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
 
+## Render on demand
+
+The viewer draws only while something changes (input, animations, playback, loading and
+filters running, typing) and a second after that; otherwise it waits for the next event, so an
+idle window costs no GPU time (battery, heat). *Settings > Performance > Render on demand*
+turns it off (draw every frame). The log shows the frames drawn on exit.
+
 ## Several views
 
 *View > New view* adds a 3D view of the same scene beside the active one (dockable like every

@@ -151,7 +151,17 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
 - ~~One place for the camera controls~~: done. The toolbar and Settings copies are
   gone; the orientation gizmo and *View > Camera* remain (`F` focus selection, `Shift+F` fit all, `T` isometric,
   shown in the menu with the mouse controls).
-- Render on demand: wait for events when nothing changes (battery, heat).
+- ~~Render on demand~~: done (December 2026). The app draws only while something changes:
+  input events, camera / explode animations, playback, background work (imports, filters,
+  topology, per-cell geometry), text input, pending scripted steps (screenshots, benchmark), plus
+  a 1 s grace period (ImGui hover / tooltip delays); otherwise it waits for the next event
+  (*Settings > Performance > Render on demand*, default on). Measured: no frames at all once
+  loaded and idle (before: 60 / s). To check by hand: nothing on screen goes stale (hover
+  highlights, tooltips, progress, the Log panel while idle).
+- **Separate wheels.** Today one wheel `mesh-tools` holds mesh_io, mesh_proc and mesh_bem
+  (mesh_viewer not yet). Shipping them separately: `mesh-io`, then `mesh-proc` / `mesh-bem`
+  depending on it, `mesh-viewer` on both, and `mesh-tools` as the convenient all-in-one;
+  they share `mesh_io.Mesh` through nanobind, so all must use the same nanobind version.
 - MSAA setting (1 / 2 / 4x), chosen after the laptop benchmark.
 - **Id labels: performance and settings.** Not good enough yet in daily use.
   - Cost: 4.8-5.9 ms per recompute on heart.vtu (32 threads; expect several times

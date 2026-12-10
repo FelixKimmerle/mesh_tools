@@ -74,11 +74,18 @@ VkSurfaceKHR Window::create_surface(VkInstance instance) const
     return surface;
 }
 
-void Window::poll_events()
+bool Window::wait_event(int timeout_ms) const
 {
+    return SDL_WaitEventTimeout(nullptr, timeout_ms); // the event stays queued for poll_events()
+}
+
+int Window::poll_events()
+{
+    int count = 0;
     SDL_Event event;
     while (SDL_PollEvent(&event))
     {
+        ++count;
         if (ImGui::GetCurrentContext())
         {
             ImGui_ImplSDL3_ProcessEvent(&event);
@@ -98,6 +105,7 @@ void Window::poll_events()
             m_event_handler(event);
         }
     }
+    return count;
 }
 
 void Window::show()

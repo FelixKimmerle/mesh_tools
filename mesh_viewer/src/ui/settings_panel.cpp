@@ -13,7 +13,8 @@
 namespace mesh_tools::viewer
 {
 
-void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, const VulkanContext& ctx)
+void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, const VulkanContext& ctx,
+                         bool* render_on_demand)
 {
     ImGui::Begin(panel_names::settings);
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.0f); // leave room for labels
@@ -91,6 +92,14 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
         widgets::item_tooltip("Hide labels behind the mesh (off for transparent surfaces).");
     }
     ImGui::Checkbox("Face id background", &l.face_background);
+
+    if (render_on_demand)
+    {
+        ImGui::SeparatorText("Performance");
+        ImGui::Checkbox("Render on demand", render_on_demand);
+        widgets::item_tooltip("Draw only when something changes (input, animations, playback, loading):\n"
+                              "the GPU idles otherwise (battery, heat). Off: draw every frame.");
+    }
 
     ImGui::SeparatorText("Style");
     const float max_width = renderer.max_line_width();

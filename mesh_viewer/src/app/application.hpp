@@ -176,6 +176,12 @@ class Application
     Selection m_own_selection;
     Selection& m_selection; // m_own_selection, or the ExternalSession's
     bool m_reduced_ui = false; // only the 3D view (ApplicationConfig::reduced_ui; a button toggles)
+    // Render on demand: draw only while something changes, wait for events otherwise.
+    bool m_render_on_demand = true;
+    int m_events_this_frame = 0;
+    std::chrono::steady_clock::time_point m_last_active = std::chrono::steady_clock::now();
+    // Nothing happened for a while: run() waits for the next event instead of drawing.
+    bool idle() const;
     std::vector<std::filesystem::path> m_compare_files; // --compare: the file of each view
     bool m_screenshot_window = false;                    // ApplicationConfig::screenshot_window
     DockLayoutState m_dock;

@@ -190,12 +190,30 @@ Application::~Application()
     m_vulkan.wait_idle();
 }
 
+bool Application::idle() const
+{
+    // a grace period after the last activity: ImGui's hover effects and tooltip delays settle
+    constexpr auto grace = std::chrono::milliseconds(1000);
+    return m_render_on_demand && std::chrono::steady_clock::now() - m_last_active > grace;
+}
+
 int Application::run()
 {
+    const auto start = std::chrono::steady_clock::now();
+    size_t frames = 0;
     while (!m_window.should_close())
     {
+        // Idle: nothing on screen would change, so wait for input instead of drawing. The
+        // timeout only rechecks; whatever runs in the background keeps the app active anyway.
+        if (idle() && !m_window.wait_event(250))
+        {
+            continue;
+        }
         frame();
+        ++frames;
     }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    viewer_log.info("Drew {} frames in {:.1f} s{}", frames, seconds, m_render_on_demand ? " (render on demand)" : "");
     viewer_log.info("Shutting down");
     return 0;
 }
@@ -234,7 +252,7 @@ void Application::frame()
         phase_start = now;
     };
 
-    m_window.poll_events();
+    m_events_this_frame = m_window.poll_events();
 
     if (m_window.is_minimized())
     {
@@ -360,7 +378,9 @@ void Application::frame()
     }
 
     // Animations (delta time of the previous frame).
-    const float dt = ImGui::GetIO().DeltaTime;
+    // (clamped: after an idle wait the last frame's delta is the whole wait, and an animation
+    // started now would jump to its end)
+    const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
     if (m_pending_focus && !m_fit_pending && !camera().animating() && !m_scene->objects().empty())
     {
         focus_selection();
@@ -436,6 +456,16 @@ void Application::frame()
     handle_screenshots(animating);
     update_benchmark(animating, phase_ms,
                      std::chrono::duration<double, std::milli>(clock::now() - frame_start).count());
+
+    // Whatever can change the picture next frame keeps drawing (render on demand).
+    const bool active = m_events_this_frame > 0 || animating || m_scene->busy() || m_fit_pending ||
+                        ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() ||
+                        m_screenshot_requested || !m_filter_chain.empty() || m_pending_step.has_value() ||
+                        !m_pending_color.empty() || m_pending_focus || m_pending_zoom != 0.0f;
+    if (active)
+    {
+        m_last_active = clock::now();
+    }
 }
 
 bool Application::is_settled(bool animating) const
@@ -687,7 +717,7 @@ void Application::draw_ui()
             draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, views, m_active);
         m_reveal_selection = false;
         draw_properties_panel(*m_scene, m_selection);
-        draw_settings_panel(settings(), *active().renderer, m_vulkan);
+        draw_settings_panel(settings(), *active().renderer, m_vulkan, &m_render_on_demand);
         m_log_panel.draw(*m_logging.ui);
     }
     // The coloring toolbar acts on the selected object (or the only one).

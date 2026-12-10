@@ -43,8 +43,10 @@ class Window
         m_event_handler = std::move(handler);
     }
 
-    // Processes all pending events. Sets should_close() on quit / close requests.
-    void poll_events();
+    // Processes all pending events (returns how many). Sets should_close() on quit / close requests.
+    int poll_events();
+    // Blocks until an event is pending (left queued) or `timeout_ms` passed: false on the timeout.
+    bool wait_event(int timeout_ms) const;
 
     void show();
     void request_close()
