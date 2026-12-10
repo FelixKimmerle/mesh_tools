@@ -38,7 +38,7 @@ ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
             .descriptor_set_layout(m_color_maps.set_layout());
         if (cells)
         {
-            b.shaders(shader_path("cell_surface.vert.spv"), shader_path("surface.frag.spv"))
+            b.shaders(shader_path("cell_surface.vert.spv"), shader_path("cell_surface.frag.spv"))
                 .descriptor_set_layout(m_cell_layout.handle());
         }
         else

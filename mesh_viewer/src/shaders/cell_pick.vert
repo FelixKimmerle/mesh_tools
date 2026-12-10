@@ -17,7 +17,10 @@ layout(location = 0) flat out uint v_face;
 
 void main()
 {
-    CellVertex v = triangle_vertex(blocks[uint(gl_InstanceIndex)], uint(gl_VertexIndex));
-    gl_Position = pc.mvp * vec4(shrink_to(v.position, v.center, pc.shrink), 1.0);
+    Block b = blocks[uint(gl_InstanceIndex)];
+    CellVertex v = triangle_vertex(b, uint(gl_VertexIndex));
+    // Faces turned away are never the nearest hit (cells are convex): skip them.
+    gl_Position = triangle_faces_away(b, v, pc.mvp, pc.shrink) ? cull_triangle
+                                                               : pc.mvp * vec4(shrink_to(v.position, v.center, pc.shrink), 1.0);
     v_face = v.face;
 }

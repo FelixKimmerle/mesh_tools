@@ -63,12 +63,32 @@ struct CellVertex
     uint node;       // mesh node id
     vec3 position;   // model space, not shrunk
     vec3 center;     // cell center
-    vec3 normal;     // triangles: face normal (not normalized, orientation arbitrary)
     vec3 other;      // edges: position of the other end (not shrunk)
     uint face;       // triangles: face id (picking)
+    uvec3 triangle;  // triangles: local nodes of the triangle
 };
 
-// Vertex `vertex` of the block's triangle list: cell, triangle slot, corner.
+// Local nodes (0..15) of the triangle in table entry `entry`: a triangle face, or one half
+// of a quad face, split like proc::triangulate_loop (quad_split_at_02) so the CPU ray tests
+// agree. Reads the positions of quads only.
+uvec3 triangle_locals(Block b, uint cell, uint entry)
+{
+    uint l[4] = uint[4](entry & 15u, (entry >> 4) & 15u, (entry >> 8) & 15u, (entry >> 12) & 15u);
+    if (l[3] == 15u)
+        return uvec3(l[0], l[1], l[2]);
+    vec3 p[4];
+    for (int k = 0; k < 4; ++k)
+        p[k] = node_position(cell_node(b, cell, l[k]));
+    vec3 d02 = p[2] - p[0], d13 = p[3] - p[1];
+    bool split02 = dot(d02, d02) <= dot(d13, d13);
+    bool second = ((entry >> 16) & 1u) != 0u;
+    uvec3 tri = split02 ? (second ? uvec3(0u, 2u, 3u) : uvec3(0u, 1u, 2u))
+                        : (second ? uvec3(1u, 2u, 3u) : uvec3(0u, 1u, 3u));
+    return uvec3(l[tri.x], l[tri.y], l[tri.z]);
+}
+
+// Vertex `vertex` of the block's triangle list: cell, triangle slot, corner. Reads only the
+// corner's node for triangle faces.
 CellVertex triangle_vertex(Block b, uint vertex)
 {
     uint per_cell = 3u * b.triangles_per_cell;
@@ -78,42 +98,40 @@ CellVertex triangle_vertex(Block b, uint vertex)
     uint corner = r - slot * 3u;
     uint entry = tables[b.table_offset + slot];
 
-    uint l[4] = uint[4](entry & 15u, (entry >> 4) & 15u, (entry >> 8) & 15u, (entry >> 12) & 15u);
-    uint n[4];
-    vec3 p[4];
-    for (int k = 0; k < 3; ++k)
-    {
-        n[k] = cell_node(b, cell, l[k]);
-        p[k] = node_position(n[k]);
-    }
-    uvec3 tri = uvec3(0u, 1u, 2u);
-    vec3 normal;
-    if (l[3] == 15u)
-        normal = cross(p[1] - p[0], p[2] - p[0]);
-    else
-    {
-        n[3] = cell_node(b, cell, l[3]);
-        p[3] = node_position(n[3]);
-        // Same split as proc::triangulate_loop (quad_split_at_02), so the CPU ray tests agree.
-        vec3 d02 = p[2] - p[0], d13 = p[3] - p[1];
-        bool split02 = dot(d02, d02) <= dot(d13, d13);
-        bool second = ((entry >> 16) & 1u) != 0u;
-        tri = split02 ? (second ? uvec3(0u, 2u, 3u) : uvec3(0u, 1u, 2u))
-                      : (second ? uvec3(1u, 2u, 3u) : uvec3(0u, 1u, 3u));
-        normal = cross(d02, d13); // Newell normal of the whole quad (flat shading per face)
-    }
-    uint k = tri[corner];
-
     CellVertex v;
     v.cell = cell;
-    v.node = n[k];
-    v.position = p[k];
+    v.triangle = triangle_locals(b, cell, entry);
+    v.node = cell_node(b, cell, v.triangle[corner]);
+    v.position = node_position(v.node);
     v.center = cell_center(b.first_cell + cell);
-    v.normal = normal;
     v.other = v.position;
     v.face = b.first_face + cell * b.faces_per_cell + (entry >> 24);
     return v;
 }
+
+// True if the triangle `v` belongs to faces away from the camera, so it can be dropped
+// (cull_triangle). Cells are convex: a face is seen from outside only, so seen from the camera
+// its winding is the opposite of its winding seen from the cell center. Works whatever the
+// orientation of the cell (inverted cells included) and gives the same answer in all three
+// vertices of a triangle (same inputs, same arithmetic). Not for triangles crossing the eye plane.
+bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
+{
+    vec3 p0 = node_position(cell_node(b, v.cell, v.triangle.x));
+    vec3 p1 = node_position(cell_node(b, v.cell, v.triangle.y));
+    vec3 p2 = node_position(cell_node(b, v.cell, v.triangle.z));
+    float from_center = dot(cross(p1 - p0, p2 - p0), v.center - p0);
+    vec4 q0 = mvp * vec4(shrink_to(p0, v.center, shrink), 1.0);
+    vec4 q1 = mvp * vec4(shrink_to(p1, v.center, shrink), 1.0);
+    vec4 q2 = mvp * vec4(shrink_to(p2, v.center, shrink), 1.0);
+    if (q0.w <= 0.0 || q1.w <= 0.0 || q2.w <= 0.0)
+        return false;
+    vec2 a0 = q0.xy / q0.w, a1 = q1.xy / q1.w, a2 = q2.xy / q2.w;
+    float on_screen = (a1.x - a0.x) * (a2.y - a0.y) - (a1.y - a0.y) * (a2.x - a0.x);
+    return on_screen * from_center < 0.0;
+}
+
+// Clip position of a dropped triangle: all three corners outside the view volume.
+const vec4 cull_triangle = vec4(2.0, 2.0, 2.0, 1.0);
 
 // Vertex `vertex` of the block's line list (2 per edge).
 CellVertex edge_vertex(Block b, uint vertex)
@@ -130,9 +148,9 @@ CellVertex edge_vertex(Block b, uint vertex)
     v.node = cell_node(b, cell, local);
     v.position = node_position(v.node);
     v.center = cell_center(b.first_cell + cell);
-    v.normal = vec3(0.0);
     v.other = node_position(cell_node(b, cell, other_local));
     v.face = 0u;
+    v.triangle = uvec3(0u);
     return v;
 }
 
@@ -145,8 +163,8 @@ CellVertex node_vertex(Block b, uint vertex)
     v.node = cell_node(b, cell, vertex - cell * b.nodes_per_cell);
     v.position = node_position(v.node);
     v.center = cell_center(b.first_cell + cell);
-    v.normal = vec3(0.0);
     v.other = v.position;
     v.face = 0u;
+    v.triangle = uvec3(0u);
     return v;
 }
