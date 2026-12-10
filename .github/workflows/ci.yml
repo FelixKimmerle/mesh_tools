@@ -1,10 +1,21 @@
 # Build everything and run all tests on Linux: on pushes to main and on pull requests.
 name: CI
 
+# Pushes that only change docs (Markdown, docs/, the notebook) skip CI.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "**.ipynb"
+      - "licenses/**"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "**.ipynb"
+      - "licenses/**"
   workflow_dispatch:
 
 concurrency:
