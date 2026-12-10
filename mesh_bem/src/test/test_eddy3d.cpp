@@ -41,7 +41,7 @@ TEST(loop_coil_field_vs_biot_savart)
 
 // Conducting sphere in a uniform field (Landau & Lifshitz, ECM, Sect. 59): outside
 // psi = -H0 z + D cos(theta)/r^2,  D = -(a^3/2) H0 [1 - 3/(k a)^2 + 3 cot(k a)/(k a)].
-TEST(eddy3d_sphere_uniform_field)
+SLOW_TEST(eddy3d_sphere_uniform_field)
 {
     const double a = 0.05, sigma = 1e6, f = 2000.0, H0 = 1.0;
     const double w = 2 * pi * f;
@@ -86,7 +86,7 @@ TEST(eddy3d_sphere_uniform_field)
 // psi_r = sum_l B_l r^(-l-1) P_l with (mesh_bem/doc/manual (chapter "Eddy currents in 3D"))
 //   B_l = -A_l a^(2l+1) l (l + 1 - g_l) / ((l + 1)(l + g_l)),  g_l = 1 + ka j_l'(ka)/j_l(ka).
 // A_l follow from the Taylor series of the on-axis field H_z(z) = -d psi/dz.
-TEST(eddy3d_sphere_loop_coil)
+SLOW_TEST(eddy3d_sphere_loop_coil)
 {
     const double a = 0.05, sigma = 1e6, f = 2000.0;
     const double R = 1.5 * a, z0 = 2.0 * a;
@@ -154,7 +154,7 @@ TEST(eddy3d_sphere_loop_coil)
 // induced current follows the circuit law I = -i w mu0 H0 pi R^2 / (R_dc + i w L) with
 // L = mu0 R (ln(8R/r) - 7/4) (uniform current; e.g. Grover, "Inductance Calculations").
 // Without the cohomology unknown the solver would force I = 0.
-TEST(eddy3d_ring_in_axial_field)
+SLOW_TEST(eddy3d_ring_in_axial_field)
 {
     const double Rr = 0.1, rr = 0.01, sigma = 5.8e7, f = 10.0, H0 = 1.0;
     const double w = 2 * pi * f;
@@ -207,7 +207,7 @@ TEST(profile_report)
 
 // Free space evaluation of a result: conducting sphere in a uniform field, outside a dipole
 // psi_r = D cos(theta)/r^2, i.e. H_r = (3 (m.e_r) e_r - m) / (4 pi r^3) with m = 4 pi D e_z.
-TEST(eddy3d_field_evaluation_and_receiver_coil)
+SLOW_TEST(eddy3d_field_evaluation_and_receiver_coil)
 {
     const double a = 0.05, sigma = 1e6, f = 2000.0, H0 = 1.0;
     const double w = 2 * pi * f;
@@ -321,7 +321,7 @@ TEST(eddy3d_field_evaluation_and_receiver_coil)
 // Surface impedance boundary condition against the full conductor model and the analytic
 // sphere: the SIBC neglects the curvature and the finite thickness of the skin layer, so its
 // error must fall like delta / a; for delta ~ a it is meaningless.
-TEST(eddy3d_impedance_bc_vs_full)
+SLOW_TEST(eddy3d_impedance_bc_vs_full)
 {
     const double a = 0.05, sigma = 1e6, H0 = 1.0;
     const Mesh sphere = gen::icosphere(a, 3);

@@ -3,13 +3,32 @@
 #include <chrono>
 #include <cstring>
 
+// mesh_bem_test [--quick] [name filter]   --quick: without SLOW_TEST cases (CI runners)
 int main(int argc, char** argv)
 {
-    int run = 0;
+    bool quick = false;
+    const char* filter = nullptr;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--quick") == 0)
+        {
+            quick = true;
+        }
+        else
+        {
+            filter = argv[i];
+        }
+    }
+    int run = 0, skipped = 0;
     for (auto& c : t::registry())
     {
-        if (argc > 1 && !std::strstr(c.name, argv[1]))
+        if (filter && !std::strstr(c.name, filter))
         {
+            continue;
+        }
+        if (quick && c.slow)
+        {
+            ++skipped;
             continue;
         }
         const int before = t::failures();
@@ -27,6 +46,6 @@ int main(int argc, char** argv)
         std::printf("%-6s %-40s %8.3fs\n", t::failures() == before ? "ok" : "FAIL", c.name, s);
         ++run;
     }
-    std::printf("%d tests, %d failed checks\n", run, t::failures());
+    std::printf("%d tests (%d slow ones skipped), %d failed checks\n", run, skipped, t::failures());
     return t::failures() ? 1 : 0;
 }

@@ -1,5 +1,6 @@
 #pragma once
 // Minimal test registry: TEST(name) { CHECK(...); CHECK_NEAR(a, b, tol); }
+// SLOW_TEST(name): seconds of CPU (full solves); skipped by `mesh_bem_test --quick` (CI).
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -12,6 +13,7 @@ struct Case
 {
     const char* name;
     std::function<void()> fn;
+    bool slow = false;
 };
 inline std::vector<Case>& registry()
 {
@@ -25,9 +27,9 @@ inline int& failures()
 }
 struct Reg
 {
-    Reg(const char* n, std::function<void()> f)
+    Reg(const char* n, std::function<void()> f, bool slow = false)
     {
-        registry().push_back({n, std::move(f)});
+        registry().push_back({n, std::move(f), slow});
     }
 };
 } // namespace t
@@ -35,6 +37,11 @@ struct Reg
 #define TEST(name)                                                                                                     \
     static void test_##name();                                                                                         \
     static t::Reg reg_##name(#name, test_##name);                                                                      \
+    static void test_##name()
+
+#define SLOW_TEST(name)                                                                                                \
+    static void test_##name();                                                                                         \
+    static t::Reg reg_##name(#name, test_##name, /*slow=*/true);                                                       \
     static void test_##name()
 
 #define CHECK(cond)                                                                                                    \

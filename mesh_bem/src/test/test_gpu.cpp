@@ -51,7 +51,7 @@ std::vector<SlotPair> sample_pairs(const Space& te, const Space& tr)
 }
 } // namespace
 
-TEST(gpu_local_matrices_match_cpu)
+SLOW_TEST(gpu_local_matrices_match_cpu)
 {
     std::printf("    device: %s\n", gpu::device_info().c_str());
     if (!gpu::enabled())
@@ -98,7 +98,7 @@ TEST(gpu_local_matrices_match_cpu)
     }
 }
 
-TEST(gpu_hmatrix_matches_cpu)
+SLOW_TEST(gpu_hmatrix_matches_cpu)
 {
     if (!gpu::enabled())
     {

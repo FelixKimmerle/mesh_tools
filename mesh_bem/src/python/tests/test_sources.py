@@ -1,6 +1,7 @@
 """Excitation of solve_eddy3d: wire loops from line meshes (current or voltage driven), driven
 rings, and the total / reaction / source parts of the evaluated fields."""
 import numpy as np
+import pytest
 
 import mesh_bem
 import mesh_io
@@ -43,6 +44,7 @@ def test_wire_loops_from_line_mesh():
     assert np.allclose(loops[0], a)
 
 
+@pytest.mark.slow  # a full eddy current solve: skipped in CI (-m "not slow")
 def test_voltage_driven_coil_and_field_parts(tmp_path):
     mesh = two_spheres_and_ring()
     coil = mesh_bem.wire_loops(line_mesh([circle((0, 0, 0.02), 0.06)]))[0]

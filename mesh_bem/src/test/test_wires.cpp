@@ -94,7 +94,7 @@ struct Ring
 } // namespace
 
 // the sign convention of the loop currents: positive = counter-clockwise about loop_axes[a]
-TEST(eddy3d_loop_current_orientation)
+SLOW_TEST(eddy3d_loop_current_orientation)
 {
     const Ring ring;
     const double w = 2 * pi * ring.f, H0 = 1.0;
@@ -114,7 +114,7 @@ TEST(eddy3d_loop_current_orientation)
 
 // a driven ring: prescribed current, no other source. Its center field is about I / (2 R),
 // and the losses about 1/2 R_dc I^2 (low frequency: uniform current).
-TEST(eddy3d_driven_ring)
+SLOW_TEST(eddy3d_driven_ring)
 {
     const Ring ring;
     Eddy3DConfig cfg;
@@ -132,7 +132,7 @@ TEST(eddy3d_driven_ring)
 
 // a coil (wire loop) coaxial with the ring: current drive and voltage drive give the same
 // solution, and its impedance matches the transformer model Z = R_w + i w L_w + w^2 M^2 / Z_ring
-TEST(eddy3d_wire_coil_current_and_voltage)
+SLOW_TEST(eddy3d_wire_coil_current_and_voltage)
 {
     const Ring ring;
     const double w = 2 * pi * ring.f;

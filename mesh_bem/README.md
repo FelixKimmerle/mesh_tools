@@ -75,6 +75,7 @@ dependencies are fetched. From the repository root:
 ```sh
 ./nobcpp release                                   # everything, including mesh_bem
 ./nobcpp release run mesh_bem_test                 # C++ validation tests (about 1 min on 32 threads)
+./nobcpp release run mesh_bem_test -- --quick      # without the long solves (SLOW_TEST; what CI runs)
 PYTHONPATH=build/nob/release/python python3 -m pytest mesh_bem/src/python/tests   # Python tests (numpy, pytest)
 ```
 

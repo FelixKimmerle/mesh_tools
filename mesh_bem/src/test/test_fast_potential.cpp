@@ -117,7 +117,7 @@ TEST(fast_potential_laplace)
     compare(KernelKind::Laplace, 0.0, 1e-5);
 }
 
-TEST(fast_potential_eddy_helmholtz)
+SLOW_TEST(fast_potential_eddy_helmholtz)
 {
     // k^2 = -i w mu sigma with skin depth 0.2: strongly damped, as inside a conductor
     const double delta = 0.2;

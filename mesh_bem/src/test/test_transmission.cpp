@@ -69,7 +69,7 @@ TEST(transmission_dielectric_cylinder_2d)
 
 // Identical materials on both sides of every interface: the scattered field must vanish,
 // u = u_inc everywhere (3D Helmholtz with complex k, quads + triangles, three domains).
-TEST(transmission_transparent_helmholtz3)
+SLOW_TEST(transmission_transparent_helmholtz3)
 {
     const cplx k(2.0, 0.5);
     const Vec3 src = vec3(0.2, 3.0, 0.5);

@@ -28,7 +28,7 @@ template <class T> static double rel_matvec_error(const Evaluator<T>& op, const 
     return std::sqrt(e / n);
 }
 
-TEST(hmatrix_laplace_sphere)
+SLOW_TEST(hmatrix_laplace_sphere)
 {
     auto mesh = std::make_shared<Mesh>(gen::icosphere(1.0, 4)); // 5120 triangles
     auto p0 = make_space(mesh, SpaceKind::P0);

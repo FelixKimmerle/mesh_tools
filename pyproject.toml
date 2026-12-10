@@ -60,3 +60,6 @@ package = "mesh-tools"
 dependencies = [
     "numpy>=1.22",
 ]
+
+[tool.pytest.ini_options]
+markers = ["slow: long solves; CI runs with -m 'not slow', the full suite runs locally"]

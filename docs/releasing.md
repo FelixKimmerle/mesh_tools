@@ -20,8 +20,10 @@ font and licenses; cross-compiled on Linux with clang-cl and xwin).
 
 On every push to `main` and every pull request (Ubuntu 24.04, GCC 14):
 
-- `./nobcpp release`, all C++ tests (`mesh_viewer_test` renders on lavapipe, Mesa's CPU Vulkan
-  driver) and all Python test suites
+- `./nobcpp release` and the quick test suites: the runner has 4 cores, so `mesh_bem_test --quick`
+  and `pytest -m "not slow"` leave out the long solves (`SLOW_TEST`, `@pytest.mark.slow`; run
+  the full suites locally, e.g. before a release). `mesh_viewer_test` renders on lavapipe, Mesa's
+  CPU Vulkan driver; its images are uploaded when it fails.
 - both sdists, wheels built from them, installed into a fresh venv and tested
 
 Fetched dependencies (`build/nob/_deps`) are cached per `nobcpp.lock` / build headers.
