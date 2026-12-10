@@ -162,8 +162,7 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
             {
                 if (ImGui::Selectable(to_string(p), color.complex_part == p))
                 {
-                    color.complex_part = p;
-                    color.range = data_range(*obj.mesh, color);
+                    obj.set_complex_part(p); // phase: cyclic color map, range [-pi, pi]
                     changed = true;
                 }
             }

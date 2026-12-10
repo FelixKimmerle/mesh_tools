@@ -176,6 +176,9 @@ struct SceneObject
     // Colors by a field (or solid with nullopt association) and rescales the
     // range to the data. GPU scalars are updated by Scene::update().
     void set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component);
+    // The complex part shown (complex arrays). Phase: the range [-pi, pi] and, if the default color
+    // map is on, the cyclic one (back to the default when leaving phase).
+    void set_complex_part(ComplexPart part);
     // Solid color (false) or one color per cell block (true), no field.
     void set_solid_coloring(bool block_colors);
 

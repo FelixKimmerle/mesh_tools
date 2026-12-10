@@ -1,9 +1,11 @@
 #include "scene_object.hpp"
 
+#include "render/color_map.hpp"
 #include "render/render_settings.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace mesh_tools::viewer
 {
@@ -23,6 +25,28 @@ void SceneObject::set_color_by(std::optional<FieldAssociation> association, cons
     color.component = component;
     color.complex_part = ComplexPart::Magnitude;
     color.range = association ? data_range(*mesh, color) : ValueRange{};
+}
+
+void SceneObject::set_complex_part(ComplexPart part)
+{
+    const bool was_phase = color.complex_part == ComplexPart::Phase;
+    color.complex_part = part;
+    if (part == ComplexPart::Phase)
+    {
+        color.range = {};
+        color.range.add(-std::numbers::pi);
+        color.range.add(std::numbers::pi);
+        if (color.color_map == 0)
+        {
+            color.color_map = cyclic_color_map();
+        }
+        return;
+    }
+    if (was_phase && color.color_map == cyclic_color_map())
+    {
+        color.color_map = 0;
+    }
+    color.range = color.active() ? data_range(*mesh, color) : ValueRange{};
 }
 
 void SceneObject::set_solid_coloring(bool block_colors)

@@ -218,6 +218,11 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   - Rethink derived-field filters like *Gradient*: today *Gradient* creates a whole new
     mesh with the added field; consider adding derived fields directly to the mesh itself
     instead.
+- **Phase coloring: the branch cut.** Phases use a cyclic color map now (Twilight, range
+  [-pi, pi]), but point values are interpolated across a triangle before the color lookup, so
+  a triangle spanning -3.1 ... 3.1 shows the middle of the map (a thin dark seam along the cut).
+  Fix: for cyclic maps look the color up per vertex (or interpolate (cos, sin) and take atan2 in
+  the fragment shader).
 - **Export / save edited meshes.** Add a way to save/export modified or filter-produced
   meshes directly from the viewer (via `mesh_io`).
 - **Persistent state, layout & Global Settings menu.**

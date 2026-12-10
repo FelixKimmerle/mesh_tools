@@ -223,8 +223,7 @@ class MeshObject
                                                                     : parse_component(component));
             if (part)
             {
-                o.color.complex_part = parse_part(*part);
-                o.color.range = data_range(mesh, o.color);
+                o.set_complex_part(parse_part(*part)); // phase: cyclic color map, range [-pi, pi]
             }
         }
         if (cmap)

@@ -38,5 +38,7 @@ struct ColorMap
 
 // Built-in color maps; index 0 is the default ("Cool to Warm", like ParaView).
 std::span<const ColorMap> color_map_presets();
+// Index of the cyclic preset (phases: -pi and pi get the same color).
+size_t cyclic_color_map();
 
 } // namespace mesh_tools::viewer

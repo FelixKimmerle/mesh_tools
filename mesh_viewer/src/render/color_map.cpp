@@ -123,10 +123,22 @@ std::vector<ColorMap> make_presets()
                     {0.5f, 0.5f, 0.5f}});
 
     maps.push_back({"Grayscale", even({{0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}}), {1.0f, 0.0f, 0.0f}});
+
+    // Cyclic (like matplotlib's "twilight"): both ends the same light gray, so angles of -pi and
+    // pi get one color. For phases.
+    maps.push_back({"Twilight (cyclic)",
+                    even({hex(0xE2D9E2), hex(0x9DACCB), hex(0x6181BF), hex(0x5A46A6), hex(0x3B1F55),
+                          hex(0x6B1E45), hex(0xA34A3F), hex(0xC88E7C), hex(0xE2D9E2)}),
+                    {0.0f, 1.0f, 0.0f}});
     return maps;
 }
 
 } // namespace
+
+size_t cyclic_color_map()
+{
+    return color_map_presets().size() - 1;
+}
 
 std::span<const ColorMap> color_map_presets()
 {
