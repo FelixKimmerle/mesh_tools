@@ -3,7 +3,7 @@
 #include "buffer.hpp"
 #include "image.hpp"
 
-#include <vulkan/vulkan.h>
+#include <volk.h>
 
 #include <array>
 #include <cstdint>

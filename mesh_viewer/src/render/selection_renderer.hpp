@@ -7,7 +7,7 @@
 #include "vulkan/sampled_image_set.hpp"
 
 #include <Eigen/Dense>
-#include <vulkan/vulkan.h>
+#include <volk.h>
 
 #include <array>
 #include <cstdint>

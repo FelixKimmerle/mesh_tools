@@ -15,6 +15,7 @@
 #include "render/png.hpp"
 #include "scene/scene.hpp"
 #include "vulkan/context.hpp"
+#include "vulkan/loader.hpp"
 
 #include <mesh.hpp>
 
@@ -47,6 +48,8 @@ namespace
 // One GPU device and one offscreen renderer (one ImGui context) for the whole process. Never
 // destroyed: Figures may outlive module teardown at interpreter exit, and their scenes need the
 // device.
+bool g_runtime_started = false; // the Vulkan device is chosen: set_device() comes too late
+
 struct Runtime
 {
     // With the window surface extensions when the driver has them (no display needed): images
@@ -56,6 +59,7 @@ struct Runtime
 
     static Runtime& get()
     {
+        g_runtime_started = true;
         static Runtime* runtime = new Runtime();
         return *runtime;
     }
@@ -1082,6 +1086,35 @@ NB_MODULE(_core, m)
     // Notebooks: warnings and errors only, unless asked (set_log_level("info")).
     logging::Logger::instance().set_min_level(logging::Level::Warning);
 
+    m.def(
+        "_devices",
+        [] {
+            std::vector<nb::dict> out;
+            for (const auto& d : list_vulkan_devices())
+            {
+                nb::dict e;
+                e["index"] = d.index;
+                e["name"] = d.name;
+                e["type"] = d.type;
+                e["vulkan"] = std::to_string(VK_API_VERSION_MAJOR(d.api_version)) + "." +
+                              std::to_string(VK_API_VERSION_MINOR(d.api_version));
+                e["can_draw"] = d.graphics;
+                out.push_back(e);
+            }
+            return out;
+        },
+        "The Vulkan devices (see mesh_viewer.devices()).");
+    m.def(
+        "_set_device",
+        [](const std::string& device) {
+            if (g_runtime_started)
+            {
+                throw std::runtime_error("set_device() before the first image or window: the device is chosen then");
+            }
+            set_preferred_vulkan_device(device);
+        },
+        "device"_a, "See mesh_viewer.set_device().");
+    m.def("_vulkan_install_hint", &vulkan_install_hint);
     m.def("_set_data_dir", [](const std::string& dir) { set_data_dir(dir); }, "dir"_a,
           "Where the package's shaders/ and res/ are (called by mesh_viewer/__init__.py).");
     m.def(

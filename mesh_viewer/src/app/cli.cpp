@@ -2,6 +2,7 @@
 
 #include "app/application.hpp"
 #include "log/log.hpp"
+#include "vulkan/loader.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -135,6 +136,26 @@ int run_cli(int argc, const char* const* argv)
             {
                 config.harmonic_steps = std::atoi(argv[++i]);
             }
+            else if (arg == "--device" && i + 1 < argc)
+            {
+                set_preferred_vulkan_device(argv[++i]);
+            }
+            else if (arg == "--list-devices")
+            {
+                const auto devices = list_vulkan_devices();
+                if (devices.empty())
+                {
+                    std::printf("No Vulkan devices. %s\n", vulkan_install_hint().c_str());
+                    return 1;
+                }
+                for (const auto& d : devices)
+                {
+                    std::printf("%u: %s (%s, Vulkan %u.%u%s)\n", d.index, d.name.c_str(), d.type.c_str(),
+                                VK_API_VERSION_MAJOR(d.api_version), VK_API_VERSION_MINOR(d.api_version),
+                                d.graphics ? "" : ", cannot draw");
+                }
+                return 0;
+            }
             else if (arg == "--help" || arg == "-h")
             {
                 std::puts("Usage: mesh_viewer [options] [mesh files...]\n"
@@ -158,7 +179,10 @@ int run_cli(int argc, const char* const* argv)
                           "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
                           "  --back-faces             tint surface faces seen from behind (orientation check)\n"
                           "                           (with --step k: show step k, paused)\n"
-                          "  --benchmark <frames>     orbit the camera for N frames, log timings, then quit");
+                          "  --benchmark <frames>     orbit the camera for N frames, log timings, then quit\n"
+                          "  --device <n|name>        Vulkan device: index or part of the name (default: a discrete GPU,\n"
+                          "                           then integrated, then the CPU); also MESH_VIEWER_DEVICE\n"
+                          "  --list-devices           list the Vulkan devices and quit");
                 return 0;
             }
             else if (arg.starts_with("--"))

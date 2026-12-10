@@ -1,9 +1,11 @@
 #include "context.hpp"
 
 #include "app/viewer_log.hpp"
+#include "loader.hpp"
 #include "vk_check.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -71,6 +73,14 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
 
 std::vector<const char*> VulkanContext::available_surface_extensions()
 {
+    try
+    {
+        load_vulkan();
+    }
+    catch (const std::exception&)
+    {
+        return {}; // the context's constructor says what is missing
+    }
     uint32_t count = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> available(count);
@@ -97,6 +107,7 @@ VulkanContext::VulkanContext(std::span<const char* const> instance_extensions)
     m_swapchain_support = std::any_of(instance_extensions.begin(), instance_extensions.end(), [](const char* e) {
         return std::string_view(e) == VK_KHR_SURFACE_EXTENSION_NAME;
     });
+    load_vulkan();
     create_instance(instance_extensions);
     select_physical_device();
     create_device();
@@ -170,7 +181,14 @@ void VulkanContext::create_instance(std::span<const char* const> instance_extens
     info.pApplicationInfo = &app;
     info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     info.ppEnabledExtensionNames = extensions.data();
-    VK_CHECK(vkCreateInstance(&info, allocator(), &m_instance));
+    const VkResult created = vkCreateInstance(&info, allocator(), &m_instance);
+    if (created == VK_ERROR_INCOMPATIBLE_DRIVER)
+    {
+        throw std::runtime_error("No Vulkan driver found (the loader is there, but no driver for a GPU or the CPU). " +
+                                 vulkan_install_hint());
+    }
+    VK_CHECK(created);
+    volkLoadInstance(m_instance); // instance and device functions through this instance
 
     if (validation)
     {
@@ -211,31 +229,71 @@ void VulkanContext::select_physical_device()
         return UINT32_MAX;
     };
 
-    // Prefer a discrete GPU, otherwise take the first usable one.
-    for (int pass = 0; pass < 2 && !m_physical_device; ++pass)
-    {
-        for (VkPhysicalDevice dev : devices)
+    auto lower = [](std::string t) {
+        for (char& c : t)
         {
-            VkPhysicalDeviceProperties props;
-            vkGetPhysicalDeviceProperties(dev, &props);
-            if (pass == 0 && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+            c = char(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return t;
+    };
+    std::vector<VkPhysicalDeviceProperties> props(devices.size());
+    std::vector<uint32_t> families(devices.size());
+    for (size_t i = 0; i < devices.size(); ++i)
+    {
+        vkGetPhysicalDeviceProperties(devices[i], &props[i]);
+        families[i] = graphics_family(devices[i]);
+    }
+    auto use = [&](size_t i) {
+        m_physical_device = devices[i];
+        m_queue_family = families[i];
+        m_properties = props[i];
+    };
+
+    // Chosen by the user (set_preferred_vulkan_device, MESH_VIEWER_DEVICE): an index or part of a name.
+    const std::string wanted = preferred_vulkan_device();
+    if (!wanted.empty())
+    {
+        const bool is_index = std::all_of(wanted.begin(), wanted.end(), [](char c) { return std::isdigit(c); });
+        for (size_t i = 0; i < devices.size() && !m_physical_device; ++i)
+        {
+            const bool match = is_index ? std::to_string(i) == wanted
+                                        : lower(props[i].deviceName).find(lower(wanted)) != std::string::npos;
+            if (match && families[i] != UINT32_MAX)
             {
-                continue;
+                use(i);
             }
-            const uint32_t family = graphics_family(dev);
-            if (family == UINT32_MAX)
+        }
+        if (!m_physical_device)
+        {
+            std::string list;
+            for (size_t i = 0; i < devices.size(); ++i)
             {
-                continue;
+                list += "\n  " + std::to_string(i) + ": " + props[i].deviceName;
             }
-            m_physical_device = dev;
-            m_queue_family = family;
-            m_properties = props;
-            break;
+            throw std::runtime_error("No Vulkan device matches '" + wanted + "' (MESH_VIEWER_DEVICE / --device). Devices:" +
+                                     (list.empty() ? std::string(" none") : list));
+        }
+    }
+    // Automatic: a discrete GPU first, then integrated, virtual, the CPU (lavapipe), anything else.
+    for (VkPhysicalDeviceType type : {VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
+                                      VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU, VK_PHYSICAL_DEVICE_TYPE_CPU,
+                                      VK_PHYSICAL_DEVICE_TYPE_OTHER})
+    {
+        for (size_t i = 0; i < devices.size() && !m_physical_device; ++i)
+        {
+            if (props[i].deviceType == type && families[i] != UINT32_MAX)
+            {
+                use(i);
+            }
         }
     }
     if (!m_physical_device)
     {
-        throw std::runtime_error("No Vulkan device with a graphics queue found.");
+        throw std::runtime_error(devices.empty() ? "No Vulkan device found (the loader is there, but no driver). " +
+                                                       vulkan_install_hint()
+                                                 : "No Vulkan device found that can draw (none of the " +
+                                                       std::to_string(devices.size()) + " has a graphics queue). " +
+                                                       vulkan_install_hint());
     }
 
     vulkan_log.info("Using device: {} (Vulkan {}.{}.{})", m_properties.deviceName,

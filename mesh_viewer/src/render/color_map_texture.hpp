@@ -3,7 +3,7 @@
 #include "vulkan/image.hpp"
 #include "vulkan/sampled_image_set.hpp"
 
-#include <vulkan/vulkan.h>
+#include <volk.h>
 
 #include <cstdint>
 

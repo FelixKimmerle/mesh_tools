@@ -40,6 +40,31 @@ _backends = ("static", "interactive")
 _backend = "static"
 
 
+def devices() -> list[dict[str, Any]]:
+    """The Vulkan devices that can render: index, name, type ('discrete', 'integrated', 'virtual',
+    'cpu'), vulkan (version) and can_draw.
+
+    Empty without a Vulkan driver: then install one (``mesh_viewer.vulkan_install_hint()``), e.g.
+    Mesa's lavapipe for rendering on the CPU on a server.
+    """
+    return list(_core._devices())
+
+
+def set_device(device: int | str | None) -> None:
+    """Chooses the Vulkan device, before the first image or window.
+
+    ``device``: an index of devices(), or a case-insensitive part of a device name (``"nvidia"``,
+    ``"llvmpipe"`` for the CPU); None: automatic (a discrete GPU, then integrated, then the CPU).
+    The environment variable MESH_VIEWER_DEVICE does the same without code.
+    """
+    _core._set_device("" if device is None else str(device))
+
+
+def vulkan_install_hint() -> str:
+    """What to install for rendering on this platform (a GPU driver, or lavapipe for the CPU)."""
+    return str(_core._vulkan_install_hint())
+
+
 def set_backend(name: str) -> None:
     """How ``Figure.show()`` shows figures (like matplotlib's backends, but always chosen explicitly).
 

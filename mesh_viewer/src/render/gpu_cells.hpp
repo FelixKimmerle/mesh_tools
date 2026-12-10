@@ -3,7 +3,7 @@
 #include "per_cell_geometry.hpp"
 #include "vulkan/buffer.hpp"
 
-#include <vulkan/vulkan.h>
+#include <volk.h>
 
 #include <cstdint>
 #include <span>

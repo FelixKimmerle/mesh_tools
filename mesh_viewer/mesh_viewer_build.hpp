@@ -49,15 +49,14 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     auto sdl = b.cmake(b.fetch("SDL3", {.git = "https://github.com/libsdl-org/SDL", .ref = "release-3.2.0"}),
                        {.targets = {"SDL3::SDL3-static"}, .options = std::move(sdl_opts), .build_type = "Release"});
 
+    // Vulkan: only the headers. The loader (libvulkan.so.1 / vulkan-1.dll) is opened at run time
+    // by volk, so the programs and the Python module load without a Vulkan driver and say what is
+    // missing when they need one (vulkan/loader.hpp).
     std::shared_ptr<nob::Target> vulkan;
     std::string glslc_exe = "glslc";
     if (!opts.vulkan_include.empty())
     {
         vulkan = b.header_lib("vulkan", opts.vulkan_include, /*system=*/true);
-        if (fs::exists(opts.vulkan_lib))
-        {
-            vulkan->add_object(opts.vulkan_lib);
-        }
     }
     else if (nob::target_windows)
     {
@@ -66,7 +65,6 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
         {
             const fs::path sdk(sdk_env);
             vulkan = b.header_lib("vulkan", sdk / "Include", /*system=*/true);
-            vulkan->add_object(sdk / "Lib" / "vulkan-1.lib");
             if (fs::exists(sdk / "Bin" / "glslc.exe"))
             {
                 glslc_exe = (sdk / "Bin" / "glslc.exe").string();
@@ -79,7 +77,17 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     }
     else
     {
-        vulkan = b.pkg_config("vulkan");
+        vulkan = b.header_lib("vulkan"); // /usr/include/vulkan
+    }
+    auto volk_src = b.fetch("volk", {.git = "https://github.com/zeux/volk", .ref = "vulkan-sdk-1.4.363.0"});
+    auto volk = b.static_lib("volk");
+    volk->add_source(s.path("third_party/volk_impl.cpp")).system_include_dir(volk_src->dir(), /*public=*/true);
+    volk->define("VK_NO_PROTOTYPES", /*public=*/true);
+    volk->flags.warnings = nob::Warnings::Off;
+    volk->link(vulkan);
+    if (!target_win)
+    {
+        volk->link_lib("dl"); // dlopen (part of libc only since glibc 2.34)
     }
 
     auto imgui_src = b.fetch("imgui", {.git = "https://github.com/ocornut/imgui", .ref = "docking"});
@@ -101,7 +109,8 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
         .define("NDEBUG");
     out.imgui->flags.opt = nob::Opt::O3;
     out.imgui->flags.warnings = nob::Warnings::Off;
-    out.imgui->link(sdl).link(vulkan);
+    out.imgui->define("IMGUI_IMPL_VULKAN_USE_VOLK"); // the backend calls Vulkan through volk too
+    out.imgui->link(sdl).link(volk);
 
     // ImPlot instantiates every plot function for each numeric type (10 by default:
     // implot_items.cpp alone took ~2 min at -O3). The viewer plots doubles; int is kept for

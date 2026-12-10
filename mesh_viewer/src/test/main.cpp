@@ -67,7 +67,7 @@ double coverage(const RgbaImage& img, uint32_t x0, uint32_t y0, uint32_t x1, uin
 
 } // namespace
 
-int main(int argc, char** argv)
+int run_tests(int argc, char** argv)
 {
     const std::filesystem::path out_dir = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path();
     auto save = [&](const RgbaImage& img, const std::string& name) {
@@ -177,4 +177,17 @@ int main(int argc, char** argv)
         std::cout << "All offscreen rendering tests passed.\n";
     }
     return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        return run_tests(argc, argv);
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "FAILED: " << e.what() << "\n"; // e.g. no Vulkan driver: say so instead of aborting silently
+        return EXIT_FAILURE;
+    }
 }
