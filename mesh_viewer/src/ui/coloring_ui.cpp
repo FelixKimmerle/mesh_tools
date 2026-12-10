@@ -291,18 +291,29 @@ void draw_color_legends(const Scene& scene, ImVec2 view_min, ImVec2 view_max)
     const float scale = ImGui::GetFontSize() / 13.0f;
     const float line = ImGui::GetTextLineHeight();
     const float bar_w = 12.0f * scale;
-    const float bar_h = std::clamp((view_max.y - view_min.y) * 0.35f, 60.0f * scale, 220.0f * scale);
     const float margin = 10.0f * scale;
     const auto presets = color_map_presets();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
+    auto shown = [](const SceneObject& obj) { return obj.visible && obj.color.active() && obj.color.show_legend; };
+    const auto count = std::count_if(scene.objects().begin(), scene.objects().end(),
+                                     [&](const auto& o) { return shown(*o); });
+    // Legends stack upwards at the right edge (shorter bars when there are several), then in
+    // further columns to the left when the height runs out.
+    const float view_h = view_max.y - view_min.y;
+    const float per_legend = view_h * 0.7f / float(std::max<ptrdiff_t>(count, 1));
+    const float bar_h = std::clamp(std::min(view_h * 0.35f, per_legend - 2.0f * line - 3.0f * margin), 40.0f * scale,
+                                   220.0f * scale);
+
     float right = view_max.x - margin;
     const float bottom = view_max.y - margin - line * 1.6f; // above the status line
+    float column_bottom = bottom;
+    float column_left = right;
     for (const auto& obj_ptr : scene.objects())
     {
         const SceneObject& obj = *obj_ptr;
         const ColorBy& c = obj.color;
-        if (!obj.visible || !c.active() || !c.show_legend)
+        if (!shown(obj))
         {
             continue;
         }
@@ -325,12 +336,21 @@ void draw_color_legends(const Scene& scene, ImVec2 view_min, ImVec2 view_max)
 
         const float content_w = std::max(bar_w + 6.0f * scale + label_w, title_size.x);
         const float nan_h = has_nan ? line * 1.3f : 0.0f;
-        const ImVec2 box_max(right, bottom);
-        const ImVec2 box_min(right - content_w - 2 * margin, bottom - bar_h - title_size.y - nan_h - 2.5f * margin);
+        const float box_h = bar_h + title_size.y + nan_h + 2.5f * margin;
+        if (column_bottom - box_h < view_min.y + margin && column_bottom < bottom)
+        {
+            right = column_left - margin; // next column
+            column_left = right;
+            column_bottom = bottom;
+        }
+        const ImVec2 box_max(right, column_bottom);
+        const ImVec2 box_min(right - content_w - 2 * margin, column_bottom - box_h);
         if (box_min.x < view_min.x || box_min.y < view_min.y)
         {
             break; // no room for more legends
         }
+        column_bottom = box_min.y - margin;
+        column_left = std::min(column_left, box_min.x);
         dl->AddRectFilled(box_min, box_max, IM_COL32(0, 0, 0, 140), 4.0f * scale);
 
         const ImVec2 title_pos(box_min.x + margin, box_min.y + margin * 0.75f);
@@ -356,7 +376,6 @@ void draw_color_legends(const Scene& scene, ImVec2 view_min, ImVec2 view_max)
             dl->AddText(ImVec2(bar_max.x + 6.0f * scale, nan_min.y + line * 0.4f - line * 0.5f),
                         IM_COL32(220, 220, 220, 255), "NaN");
         }
-        right = box_min.x - margin;
     }
 }
 
