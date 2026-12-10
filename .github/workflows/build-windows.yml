@@ -30,6 +30,11 @@ jobs:
 
       - uses: ./.github/actions/windows-toolchain
 
+      # the type stubs import the modules (mesh_viewer imports numpy)
+      - name: Python packages
+        if: ${{ !inputs.viewer-only }}
+        run: python -m pip install numpy
+
       - name: Dependency cache
         id: deps
         uses: actions/cache/restore@v4
