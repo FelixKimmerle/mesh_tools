@@ -38,11 +38,20 @@ class JobProgress
         return {m_name, m_stage, m_fraction};
     }
 
+    // Jobs younger than this are not shown: a bar that appears for a frame or two only flickers
+    // (e.g. filters rerunning on every step of a playing time series).
+    static constexpr double show_after_seconds = 0.1;
+    bool visible() const
+    {
+        return std::chrono::steady_clock::now() - m_start >= std::chrono::duration<double>(show_after_seconds);
+    }
+
   private:
     mutable std::mutex m_mutex;
     std::string m_name;
     std::string m_stage = "Waiting";
     float m_fraction = -1.0f;
+    std::chrono::steady_clock::time_point m_start = std::chrono::steady_clock::now();
 };
 
 // True once a background job (std::async) has its result; false for an empty future.

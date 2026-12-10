@@ -320,8 +320,21 @@ bool Scene::set_time_step(ObjectId id, size_t step)
 
     ts.current_step = step;
     ++obj->version;
-    viewer_log.info("{}: step {}/{} (t = {:.4g}){} in {:.1f} ms", obj->name, step + 1, ts.num_steps(),
-                    ts.current_time(), from_cache ? " [cached]" : "", ms_since(start));
+    const double ms = ms_since(start);
+    if (ts.playing)
+    {
+        auto& stats = ts.playback_stats;
+        ++stats.steps;
+        stats.loads += from_cache ? 0 : 1;
+        stats.ms += ms;
+        viewer_log.debug("{}: step {}/{} (t = {:.4g}){} in {:.1f} ms", obj->name, step + 1, ts.num_steps(),
+                         ts.current_time(), from_cache ? " [cached]" : "", ms);
+    }
+    else
+    {
+        viewer_log.info("{}: step {}/{} (t = {:.4g}){} in {:.1f} ms", obj->name, step + 1, ts.num_steps(),
+                        ts.current_time(), from_cache ? " [cached]" : "", ms);
+    }
     return true;
 }
 
@@ -384,14 +397,33 @@ void Scene::stop_harmonic(ObjectId id)
     ++obj->version;
 }
 
+bool Scene::time_series_playing() const
+{
+    return std::any_of(m_objects.begin(), m_objects.end(),
+                       [](const auto& o) { return o->time_series && o->time_series->playing; });
+}
+
 bool Scene::update_time_series(float dt)
 {
     bool any_playing = false;
     for (auto& obj_ptr : m_objects)
     {
         SceneObject& obj = *obj_ptr;
-        if (!obj.has_time_series() || !obj.time_series->playing)
+        if (!obj.has_time_series())
         {
+            continue;
+        }
+        auto& stats = obj.time_series->playback_stats;
+        stats.seconds += obj.time_series->playing ? double(dt) : 0.0;
+        if (stats.steps > 0 && (!obj.time_series->playing || stats.seconds >= 10.0))
+        {
+            viewer_log.info("{}: played {} steps in {:.1f} s ({} read from disk, {:.1f} ms per step)", obj.name,
+                            stats.steps, stats.seconds, stats.loads, stats.ms / double(stats.steps));
+            stats = {};
+        }
+        if (!obj.time_series->playing)
+        {
+            stats = {};
             continue;
         }
         any_playing = true;
@@ -517,26 +549,32 @@ void Scene::update_topology(SceneObject& obj, const RenderSettings& settings)
 std::vector<JobProgress::Snapshot> Scene::jobs() const
 {
     std::vector<JobProgress::Snapshot> result;
+    const auto add = [&](const JobProgress& progress) {
+        if (progress.visible())
+        {
+            result.push_back(progress.snapshot());
+        }
+    };
     for (const auto& job : m_imports)
     {
-        result.push_back(job.progress->snapshot());
+        add(*job.progress);
     }
     for (const auto& obj : m_objects)
     {
         if (obj->pending_cells.valid() && obj->cells_progress)
         {
-            result.push_back(obj->cells_progress->snapshot());
+            add(*obj->cells_progress);
         }
         if (obj->pending_topology.valid() && obj->topology_progress)
         {
-            result.push_back(obj->topology_progress->snapshot());
+            add(*obj->topology_progress);
         }
     }
     for (const auto& node : m_filters)
     {
         if (node->running() && node->progress)
         {
-            result.push_back(node->progress->snapshot());
+            add(*node->progress);
         }
     }
     return result;
@@ -604,6 +642,15 @@ void Scene::remove(ObjectId id)
     std::erase_if(m_objects, [&](const auto& obj) { return is_doomed(obj->id); });
     std::erase_if(m_glyphs, [&](const auto& g) { return is_doomed(g->id); });
     std::erase_if(m_filters, [&](const auto& f) { return is_doomed(f->id); });
+    // A removed output leaves an empty slot in its (surviving) filter, so dependents() does not
+    // count it again when the filter is removed later. A rerun of the filter recreates it.
+    for (auto& node : m_filters)
+    {
+        for (ObjectId& out : node->outputs)
+        {
+            out = is_doomed(out) ? 0 : out;
+        }
+    }
 }
 
 void Scene::clear()

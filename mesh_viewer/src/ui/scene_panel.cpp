@@ -315,7 +315,7 @@ void TreeDrawer::filter_row(FilterNode& node)
     ImGui::TextDisabled("<- %s", inputs.c_str());
 
     ImGui::TableSetColumnIndex(1);
-    if (node.running())
+    if (node.running() && (!node.progress || node.progress->visible()))
     {
         const auto p = node.progress ? node.progress->snapshot() : JobProgress::Snapshot{};
         ImGui::TextDisabled(p.fraction >= 0.0f ? "%3.0f %%" : "...", 100.0f * p.fraction);

@@ -162,30 +162,29 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     is unpleasant even when steps are cached. Keep displaying the previous timestep's data
     until the new step's data is ready and uploaded, and make the loop wrap as smooth as any
     other step.
-  - *Arrow keys:* `Left` / `Right` currently step time **and** move the selected UI element
-    at the same time; arrow keys should only step time when time-stepping, without also
-    changing UI selection/focus.
-  - *Progress bar flicker (100 ms threshold):* the progress bar appears and disappears every
-    frame during fast loads / playback. Only display progress indicators if a task takes
-    longer than 100 ms — both in the Scene panel (entity explorer) and in the status area
-    above the FPS counter.
-  - *Log spam during animation:* playback spams the log with per-step load messages. Log
-    only the first load (suppress cached loads) or print a periodic summary (e.g. every
-    10 s).
+  - ~~*Arrow keys*~~: done. The viewport claims `Left` / `Right` / `Space` from ImGui's
+    keyboard navigation while they step / play the time series, so they no longer also move
+    the UI focus or press the focused widget.
+  - ~~*Progress bar flicker (100 ms threshold)*~~: done. Jobs younger than 100 ms
+    (`JobProgress::show_after_seconds`) are not shown in the Scene panel or above the FPS
+    counter.
+  - ~~*Log spam during animation*~~: done. During playback the per-step messages (step
+    loads, filter reruns, glyph counts) go to the debug log; an info summary is printed every
+    10 s and when playback stops.
   - *Global timeline by default:* currently every object has its own timeline. Per-object
     timelines can still be useful as an option, but the default should be one shared global
     timeline. Needs design thought for complex -> time-domain playback (*Animate one
     period*), where the time discretization (steps per period) is currently chosen per
     object — e.g. synchronizing by physical time / phase or sharing a common discretization
     across objects.
-  - *Playback FPS control:* remove the arbitrary upper FPS limit on timeline playback and
-    make it a number input so any FPS value can be typed directly.
+  - ~~*Playback FPS control*~~: done. A number input without an upper limit (at most one
+    step per frame is shown).
 - **Exploded view GPU performance on `heart.vtu`.** Exploded mode currently tanks the GPU
   on `heart.vtu`; profile and investigate the bottleneck (e.g. vertex pulling / cell draw
   cost, overdraw, edge pass, or picking pass) and fix / optimize it.
 - **Scene tree (entity explorer) & filter pipeline UX.**
-  - Fix delete dependency reporting: deleting an item still reports deleting a dependency
-    even when that dependency was already deleted first.
+  - ~~Fix delete dependency reporting~~: done. Removing a filter output clears it from the
+    filter, so removing the filter later no longer counts it.
   - Consolidate glyph settings instead of spreading them awkwardly across both the filter
     node and the glyph output node (ties into rethinking the glyph UI above).
   - Expose many more `mesh_proc` operations as filters in the viewer UI.

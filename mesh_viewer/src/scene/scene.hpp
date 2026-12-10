@@ -61,6 +61,8 @@ class Scene
     void stop_harmonic(ObjectId id);
     // Advances playing time-series objects by `dt` seconds. Returns true if any object is playing.
     bool update_time_series(float dt);
+    // True while any time series plays (per-step messages then go to the debug log).
+    bool time_series_playing() const;
     // First scene object that has a multi-step time series (nullptr if none).
     SceneObject* first_time_series_object();
     const SceneObject* first_time_series_object() const;
@@ -127,7 +129,8 @@ class Scene
         return m_imports.size();
     }
     bool busy() const;
-    // Running background jobs (imports, exploded geometry) for progress display.
+    // Running background jobs (imports, exploded geometry) for progress display; jobs
+    // younger than JobProgress::show_after_seconds are left out.
     std::vector<JobProgress::Snapshot> jobs() const;
 
   private:

@@ -12,6 +12,7 @@
 #include "widgets.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <array>
@@ -491,8 +492,11 @@ std::optional<size_t> draw_time_bar(SceneObject& obj, ImVec2 view_min)
     toggle_button("Loop##ts_loop", ts.loop, "Loop playback back to step 1 after the last step");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(5.5f * em);
-    ImGui::DragFloat("##ts_fps", &ts.fps, 0.25f, 0.5f, 60.0f, "%.1f fps");
-    widgets::item_tooltip("Playback speed in steps per second");
+    if (ImGui::InputFloat("##ts_fps", &ts.fps, 0.0f, 0.0f, "%.4g fps"))
+    {
+        ts.fps = std::max(ts.fps, 0.1f);
+    }
+    widgets::item_tooltip("Playback speed in steps per second (at most one step per frame)");
     ImGui::SameLine();
     toggle_button("Lock range##ts_lock", ts.lock_color_range,
                   "Keep the color bar min/max fixed when switching time steps");
@@ -624,6 +628,14 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         {
             auto& ts = *state.time_object->time_series;
             const size_t n = ts.num_steps();
+            // Claim the keys for the viewport so ImGui's keyboard navigation does not also move
+            // the focus (arrows) or press the focused widget (Space). Ownership set now takes
+            // effect for next frame's navigation update, so it is claimed every frame.
+            const ImGuiID keys_owner = ImGui::GetID("##time_series_keys");
+            for (const ImGuiKey key : {ImGuiKey_Space, ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
+            {
+                ImGui::SetKeyOwner(key, keys_owner);
+            }
             if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
             {
                 ts.playing = !ts.playing;

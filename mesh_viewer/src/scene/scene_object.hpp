@@ -119,6 +119,16 @@ struct SceneObject
         bool harmonic = false; // steps computed from complex fields (HarmonicSeriesReader)
         std::unordered_map<size_t, TimeStep> cache;
 
+        // Playback log summary: steps shown during playback are logged at debug level and
+        // summarized at info level every few seconds and when playback stops.
+        struct PlaybackStats
+        {
+            size_t steps = 0;
+            size_t loads = 0; // steps read from disk (not cached)
+            double ms = 0.0;
+            double seconds = 0.0;
+        } playback_stats;
+
         size_t num_steps() const
         {
             return times.size();

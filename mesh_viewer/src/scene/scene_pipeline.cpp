@@ -327,15 +327,24 @@ void Scene::update_filters()
             continue;
         }
         node.progress = std::make_shared<JobProgress>(node.name);
-        node.job = std::async(
-            std::launch::async, [job = node.filter->make_job(inputs), progress = node.progress, name = node.name] {
-                const auto start = std::chrono::steady_clock::now();
-                auto outputs = job(*progress);
-                viewer_log.info(
-                    "{}: done in {:.0f} ms", name,
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-                return outputs;
-            });
+        // During time series playback filters rerun on every step: keep those out of the info log.
+        const bool playback = time_series_playing();
+        node.job = std::async(std::launch::async, [job = node.filter->make_job(inputs), progress = node.progress,
+                                                   name = node.name, playback] {
+            const auto start = std::chrono::steady_clock::now();
+            auto outputs = job(*progress);
+            const double ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (playback)
+            {
+                viewer_log.debug("{}: done in {:.0f} ms", name, ms);
+            }
+            else
+            {
+                viewer_log.info("{}: done in {:.0f} ms", name, ms);
+            }
+            return outputs;
+        });
     }
 }
 
@@ -430,8 +439,16 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
             g->style.range.add(g->data->min_magnitude);
             g->style.range.add(g->data->max_magnitude);
             ++g->version;
-            viewer_log.info("{}: {} glyphs (of {} anchors), |v| in [{:.4g}, {:.4g}]", g->name, g->data->size(),
-                            g->data->candidates, g->data->min_magnitude, g->data->max_magnitude);
+            if (time_series_playing())
+            {
+                viewer_log.debug("{}: {} glyphs (of {} anchors), |v| in [{:.4g}, {:.4g}]", g->name, g->data->size(),
+                                 g->data->candidates, g->data->min_magnitude, g->data->max_magnitude);
+            }
+            else
+            {
+                viewer_log.info("{}: {} glyphs (of {} anchors), |v| in [{:.4g}, {:.4g}]", g->name, g->data->size(),
+                                g->data->candidates, g->data->min_magnitude, g->data->max_magnitude);
+            }
         }
     }
 }
