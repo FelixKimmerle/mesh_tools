@@ -4,6 +4,9 @@ A walk through the whole project: building it, reading and writing meshes, looki
 computing on them, and solving a physics problem on them, from Python and from C++. Work
 through it top to bottom the first time; later, jump to the part you need.
 
+**[TUTORIAL.ipynb](TUTORIAL.ipynb) is this tutorial as a Jupyter notebook, run, with the pictures**
+(mesh_viewer figures of every step). This file keeps the text for now.
+
 Who it is for:
 
 - **you, the user**: every command and snippet here runs as written (from the repository root,
@@ -226,6 +229,22 @@ Things that matter for simulation results:
 For scripts and reports: `--screenshot out.png` renders once everything is loaded and quits,
 e.g. `mesh_viewer res/heart_wave.exo --color wave --step 3 --screenshot tmp/tutorial/wave.png`.
 All options: `mesh_viewer --help` and [mesh_viewer/README.md](mesh_viewer/README.md).
+
+From Python and notebooks, the viewer renders images offscreen (no window or display needed):
+
+```python
+import mesh_viewer as mv
+
+fig = mv.Figure(size=(720, 420))
+heart = fig.add("res/heart_wave.exo", color="wave", cmap="viridis", step=3)
+fig.explode = 0.3
+fig.highlight(heart.cells([3000, 9000, 15000]))
+fig.camera(view="-y", focus=heart.cells([3000, 9000, 15000]), zoom=1.2)
+fig.save("tmp/tutorial/heart_wave.png")       # in a notebook: just `fig`
+```
+
+See the notebook for the pictures and [docs/python_viewer.md](docs/python_viewer.md) for what
+comes next (an interactive window, several views, highlighted nodes / edges).
 
 ## 5. mesh_proc: geometry, topology, fields
 
