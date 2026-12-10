@@ -50,7 +50,8 @@ struct ApplicationConfig
     std::string labels;
     bool labels_everywhere = false;
     bool labels_element = false;         // hover shows whole 3D element instead of only surface face
-    std::optional<uint64_t> select_cell; // select cell index in block 0 of first loaded mesh
+    std::vector<uint64_t> select_cells; // select these cells of block 0 of the first loaded mesh
+    bool focus = false;                  // frame the selection once loaded (like the F key)
     std::optional<Eigen::Vector2f> mouse;
     float zoom = 0.0f;        // mouse wheel steps applied once the view is fitted (screenshots)
     int benchmark_frames = 0; // > 0: orbit for that many frames once loaded, log the timings, quit
@@ -90,6 +91,8 @@ class Application
     void update_scene_bounds();
     void update_id_labels(const ViewportPanelResult& viewport);
     void focus_object(ObjectId id);
+    // Frames the selection and orbits around its center; fits the whole scene without one.
+    void focus_selection();
     void add_uv_sphere();
     void import_file(const std::filesystem::path& path);
     // Resolves a viewport click with the configured picker and updates the selection.
@@ -117,8 +120,9 @@ class Application
     RenderSettings m_settings;
     IdLabelResult m_labels;                       // id labels, computed from selection / hover / camera
     std::optional<Eigen::Vector2f> m_batch_mouse; // ApplicationConfig::mouse
-    std::optional<uint64_t> m_pending_select_cell;
+    std::vector<uint64_t> m_pending_select_cells;
     float m_pending_zoom = 0.0f; // ApplicationConfig::zoom, until applied
+    bool m_pending_focus = false; // ApplicationConfig::focus, until applied
     IdLabelCache m_label_cache;
     Selection m_selection;
     MenuState m_menu_state;

@@ -47,6 +47,12 @@ inline Eigen::Vector3d point(const Mesh64& mesh, int64_t node)
 
 // Bounding box of all mesh points.
 Aabb compute_bounds(const Mesh64& mesh);
+// Bounding box of the nodes of the given cells (empty for none). Throws std::out_of_range for
+// a block or cell that does not exist.
+Aabb compute_bounds(const Mesh64& mesh, std::span<const CellRef> cells);
+// Bounding box of the nodes of all cells of one cell block (empty for an empty block).
+// Parallel. Throws std::out_of_range for a block that does not exist.
+Aabb compute_bounds(const Mesh64& mesh, size_t block);
 
 // Vertex average of one cell.
 Eigen::Vector3d cell_center(const Mesh64& mesh, CellRef cell);

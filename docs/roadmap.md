@@ -117,6 +117,8 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     panels, both objects step together; the *Sync* toggle (off: per-object players).
   - Playback: no colorless frame between steps or at the loop wrap; the Log panel shows
     only the 10 s summaries while playing; no progress bar flicker.
+  - `F` with a cell, a block, a whole mesh and a mixed selection over two meshes
+    (Shift+click); then orbiting turns around the selection. `Shift+F` fits all.
 
 - **Rethink the glyph UI.** Today arrows need: right-click the mesh in the Scene
   panel, *Add filter > Glyphs*, select the new filter row, pick the field in the
@@ -134,7 +136,7 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   (the benchmark meshes of phase 1 could carry one, e.g. a rotation field on the
   torus).
 - ~~One place for the camera controls~~: done. The toolbar and Settings copies are
-  gone; the orientation gizmo and *View > Camera* remain (`F` fit, `T` isometric,
+  gone; the orientation gizmo and *View > Camera* remain (`F` focus selection, `Shift+F` fit all, `T` isometric,
   shown in the menu with the mouse controls).
 - Render on demand: wait for events when nothing changes (battery, heat).
 - MSAA setting (1 / 2 / 4x), chosen after the laptop benchmark.
@@ -158,12 +160,12 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     The empty views (~1 in 20 batch screenshots, the mesh still coming into view)
     are fixed: `--screenshot` now waits for 150 ms of settled frames and for the
     face id table.
-- **Focus on the selection (keyboard shortcut, e.g. `F`).** Moves the camera to the
-  selected element (cell, face, edge or node), frames it, and makes it the rotation origin
-  (`Camera::target`), so orbiting turns around it. Today only whole objects can be framed
-  (Scene panel, `Application::focus_object` -> `Camera::frame`); the selection's center /
-  radius come from the picking. With several elements selected: their bounding sphere.
-  Later also reachable from the Python viewer API (`focus=` in goal 3 of the next goals).
+- ~~**Focus on the selection**~~: done. `F` (*View > Focus selection*, `--focus`,
+  double-click on a block row) frames the bounding box of everything selected (meshes, cell
+  blocks, cells, across meshes; `Scene::selection_bounds` with `proc::compute_bounds` for
+  cells / blocks) and orbits around its center; nothing selected: fit all, as `Shift+F`
+  always does. Open: faces / edges / nodes once they can be picked (*Selection* in 7), the
+  Python viewer API (`focus=` in goal 3 of the next goals).
 - **Time series player: flicker and animation UX.**
   - ~~*Keep last frame until the next is ready*~~: done. A step change reset the GPU scalars
     after that frame's upload, so one frame drew the mesh without its colors (every step,

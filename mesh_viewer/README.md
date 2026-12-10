@@ -14,7 +14,8 @@ Controls (3D viewport):
 | right mouse drag | rotate (free trackball rotation, no pole lock) |
 | middle mouse drag | pan |
 | wheel | zoom |
-| `F` | fit view |
+| `F` | focus the selection: frame the selected meshes, blocks and cells and orbit around their center (nothing selected: fit all) |
+| `Shift+F` | fit all |
 | `T` | isometric view (space diagonal) |
 | `Ctrl+Space` | toggle the exploded view (animated) |
 | `Ctrl+O` | open a mesh file |

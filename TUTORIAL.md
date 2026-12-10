@@ -205,7 +205,7 @@ Or *File > Open* (`Ctrl+O`). The essentials:
 
 | input | action |
 |---|---|
-| right / middle mouse drag, wheel | rotate / pan / zoom; `F` fit, `T` isometric |
+| right / middle mouse drag, wheel | rotate / pan / zoom; `F` focus the selection, `Shift+F` fit all, `T` isometric |
 | `Ctrl+Space` | exploded view: every cell shrunk towards its center, to see inside a volume mesh |
 | left click | select the object, click again for the cell under the cursor |
 | `N` / `E` / `G` / `C` | node / edge / face / cell id labels |

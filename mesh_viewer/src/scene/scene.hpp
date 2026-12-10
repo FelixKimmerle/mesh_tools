@@ -125,6 +125,9 @@ class Scene
 
     // World-space bounding sphere of all visible objects (nullopt if empty).
     std::optional<std::pair<Eigen::Vector3f, float>> bounds() const;
+    // World-space bounding sphere of the selected meshes, cell blocks and cells, hidden ones
+    // included (nullopt if nothing selected has a size, e.g. only filters).
+    std::optional<std::pair<Eigen::Vector3f, float>> selection_bounds(const Selection& selection) const;
 
     const std::vector<std::unique_ptr<SceneObject>>& objects() const
     {

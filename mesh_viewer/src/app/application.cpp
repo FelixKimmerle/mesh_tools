@@ -104,9 +104,10 @@ Application::Application(const ApplicationConfig& config)
     {
         m_settings.labels.hover_target = IdLabelSettings::Target::WholeElement;
     }
-    m_pending_select_cell = config.select_cell;
+    m_pending_select_cells = config.select_cells;
     m_batch_mouse = config.mouse;
     m_pending_zoom = config.zoom;
+    m_pending_focus = config.focus;
     m_settings.show_nodes = config.show_nodes;
     m_settings.tint_back_faces = config.tint_back_faces;
     if (config.explode)
@@ -204,14 +205,12 @@ void Application::frame()
             {
                 obj->time_series->lock_color_range = true;
             }
-            if (m_pending_select_cell)
+            for (const uint64_t cell_id : std::exchange(m_pending_select_cells, {}))
             {
-                const uint64_t cell_id = *m_pending_select_cell;
-                m_pending_select_cell.reset();
                 if (obj->mesh && !obj->mesh->cell_blocks.empty() &&
                     cell_id < proc::num_cells(obj->mesh->cell_blocks[0]))
                 {
-                    m_selection.set(SelectionItem::make_cell(m_first_loaded, 0, cell_id));
+                    m_selection.items.push_back(SelectionItem::make_cell(m_first_loaded, 0, cell_id));
                 }
                 else
                 {
@@ -280,7 +279,13 @@ void Application::frame()
 
     // Animations (delta time of the previous frame).
     const float dt = ImGui::GetIO().DeltaTime;
-    if (m_pending_zoom != 0.0f && !m_fit_pending && !m_camera.animating() && !m_scene->objects().empty())
+    if (m_pending_focus && !m_fit_pending && !m_camera.animating() && !m_scene->objects().empty())
+    {
+        focus_selection();
+        m_pending_focus = false;
+    }
+    if (m_pending_zoom != 0.0f && !m_pending_focus && !m_fit_pending && !m_camera.animating() &&
+        !m_scene->objects().empty())
     {
         m_camera.zoom(m_pending_zoom);
         m_pending_zoom = 0.0f;
@@ -330,7 +335,7 @@ void Application::frame()
 
 bool Application::is_settled(bool animating) const
 {
-    return !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f &&
+    return !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus &&
            !m_pending_step.has_value() && m_pending_color.empty();
 }
 
@@ -498,6 +503,10 @@ void Application::draw_ui()
     {
         m_camera.fit();
     }
+    if (actions.focus_selection)
+    {
+        focus_selection();
+    }
     if (actions.view_preset)
     {
         m_camera.set_view(*actions.view_preset);
@@ -538,6 +547,10 @@ void Application::draw_ui()
             m_scene->set_time_step(request->first, request->second);
         }
     }
+    if (viewport.focus_selection)
+    {
+        focus_selection();
+    }
     update_id_labels(viewport);
     m_view_origin = viewport.view_origin;
     m_view_size = viewport.view_size;
@@ -557,6 +570,10 @@ void Application::draw_ui()
     if (scene_actions.focus)
     {
         focus_object(*scene_actions.focus);
+    }
+    if (scene_actions.focus_selection)
+    {
+        focus_selection();
     }
     if (scene_actions.remove)
     {
@@ -629,6 +646,18 @@ void Application::focus_object(ObjectId id)
     if (const SceneObject* obj = m_scene->find(id); obj && obj->info.bounds.valid())
     {
         m_camera.frame(obj->world_center(), obj->world_radius());
+    }
+}
+
+void Application::focus_selection()
+{
+    if (const auto bounds = m_scene->selection_bounds(m_selection))
+    {
+        m_camera.frame(bounds->first, bounds->second);
+    }
+    else
+    {
+        m_camera.fit();
     }
 }
 

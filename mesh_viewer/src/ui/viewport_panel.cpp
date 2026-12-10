@@ -623,7 +623,14 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         const bool keys = (hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && !io.KeyCtrl;
         if (keys && ImGui::IsKeyPressed(ImGuiKey_F, false))
         {
-            camera.fit();
+            if (io.KeyShift)
+            {
+                camera.fit();
+            }
+            else
+            {
+                result.focus_selection = true;
+            }
         }
         if (keys && ImGui::IsKeyPressed(ImGuiKey_T, false))
         {

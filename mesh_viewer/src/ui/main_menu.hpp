@@ -17,6 +17,7 @@ struct MenuActions
     bool close_all = false;
     bool exit = false;
     bool fit_view = false;
+    bool focus_selection = false;
     bool toggle_explode = false;
     std::optional<ViewPreset> view_preset;
 };

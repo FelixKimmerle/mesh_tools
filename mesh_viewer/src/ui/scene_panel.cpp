@@ -201,6 +201,10 @@ void TreeDrawer::mesh_row(SceneObject& obj)
             {
                 click_select(m_selection, SelectionItem::make_block(obj.id, static_cast<uint32_t>(b)));
             }
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            {
+                m_actions.focus_selection = true; // the first click selected the block
+            }
             widgets::item_tooltip(std::format("{}: {} {} cells{}", block.name, block.num_cells, block.element_type,
                                               block.supported ? "" : " (not supported, not shown)"));
 

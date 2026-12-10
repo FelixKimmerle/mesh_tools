@@ -3,6 +3,7 @@
 #include "harmonic_series.hpp"
 
 #include "app/viewer_log.hpp"
+#include "core/cell_geometry.hpp"
 #include "core/subset.hpp"
 #include "mesh_loader.hpp"
 #include "render/render_settings.hpp"
@@ -1030,6 +1031,55 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         }
     }
     return items;
+}
+
+std::optional<std::pair<Eigen::Vector3f, float>> Scene::selection_bounds(const Selection& selection) const
+{
+    proc::Aabb world;
+    auto add_box = [&](const SceneObject& obj, const proc::Aabb& box) {
+        if (!box.valid())
+        {
+            return;
+        }
+        for (int corner = 0; corner < 8; ++corner)
+        {
+            const Eigen::Vector3d p((corner & 1) ? box.max.x() : box.min.x(), (corner & 2) ? box.max.y() : box.min.y(),
+                                    (corner & 4) ? box.max.z() : box.min.z());
+            const Eigen::Vector3f local = (p - obj.origin).cast<float>();
+            world.extend((obj.model * local.homogeneous()).head<3>().cast<double>());
+        }
+    };
+    for (const SelectionItem& item : selection.items)
+    {
+        const SceneObject* obj = find(item.object);
+        if (!obj || !obj->mesh)
+        {
+            continue; // glyph sets and filters have no bounds of their own
+        }
+        if (item.kind == SelectionItem::Kind::Object)
+        {
+            add_box(*obj, obj->info.bounds);
+            continue;
+        }
+        if (item.block >= obj->mesh->cell_blocks.size())
+        {
+            continue;
+        }
+        if (item.kind == SelectionItem::Kind::Block)
+        {
+            add_box(*obj, proc::compute_bounds(*obj->mesh, size_t{item.block}));
+        }
+        else if (item.cell < proc::num_cells(obj->mesh->cell_blocks[item.block]))
+        {
+            const proc::CellRef cell{item.block, item.cell};
+            add_box(*obj, proc::compute_bounds(*obj->mesh, std::span(&cell, 1)));
+        }
+    }
+    if (!world.valid())
+    {
+        return std::nullopt;
+    }
+    return std::pair{world.center().cast<float>(), float(world.radius())};
 }
 
 std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds() const

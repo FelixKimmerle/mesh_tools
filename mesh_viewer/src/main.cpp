@@ -14,7 +14,8 @@
 //   --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)
 //   --labels-everywhere      camera-only zoomed-in id labels across the view
 //   --labels-element         hover shows the whole 3D element (all faces/edges/nodes) instead of only the surface face
-//   --select-cell <id>       select cell <id> (block 0) of the first loaded mesh
+//   --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)
+//   --focus                  frame the selection once loaded (the F key), before --zoom
 //   --zoom <steps>           zoom in by mouse wheel steps after fitting the view
 //   --mouse <fx>,<fy>        assumed mouse position (fractions of the view), e.g. for screenshots
 //   --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh; repeat to
@@ -71,9 +72,13 @@ int main(int argc, char** argv)
             {
                 config.labels_element = true;
             }
+            else if (arg == "--focus")
+            {
+                config.focus = true;
+            }
             else if (arg == "--select-cell" && i + 1 < argc)
             {
-                config.select_cell = static_cast<uint64_t>(std::strtoull(argv[++i], nullptr, 10));
+                config.select_cells.push_back(static_cast<uint64_t>(std::strtoull(argv[++i], nullptr, 10)));
             }
             else if (arg == "--mouse" && i + 1 < argc)
             {
@@ -125,7 +130,8 @@ int main(int argc, char** argv)
                           "  --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)\n"
                           "  --labels-everywhere      camera-only zoomed-in id labels across the view\n"
                           "  --labels-element         hover shows the whole element instead of only the surface face\n"
-                          "  --select-cell <id>       select cell <id> (block 0) of the first loaded mesh\n"
+                          "  --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)\n"
+                          "  --focus                  frame the selection once loaded (the F key), before --zoom\n"
                           "  --zoom <steps>           zoom in by mouse wheel steps after fitting the view\n"
                           "  --mouse <fx>,<fy>        assumed mouse position (fractions of the view)\n"
                           "  --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh\n"

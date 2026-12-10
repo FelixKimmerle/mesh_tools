@@ -250,6 +250,30 @@ void test_bounds()
     check(box.valid(), "bounds valid");
     check(box.max.isApprox(Eigen::Vector3d(2, 3, 4)), "bounds max");
     check(Aabb{}.valid() == false, "empty bounds invalid");
+
+    // Cells and blocks: unit hexes of the 2 x 3 x 4 grid.
+    const CellRef first{0, 0};
+    const Aabb one = compute_bounds(mesh, std::span(&first, 1));
+    check(one.valid() && one.min.isApprox(Eigen::Vector3d::Zero()) && one.max.isApprox(Eigen::Vector3d::Ones()),
+          "bounds of one cell");
+    const CellRef last{0, num_cells(mesh.cell_blocks[0]) - 1};
+    const std::vector<CellRef> two{first, last};
+    const Aabb both = compute_bounds(mesh, two);
+    check(both.min.isApprox(box.min) && both.max.isApprox(box.max), "bounds of the first and last cell");
+    check(!compute_bounds(mesh, std::span<const CellRef>{}).valid(), "bounds of no cells invalid");
+    const Aabb block = compute_bounds(mesh, size_t{0});
+    check(block.min.isApprox(box.min) && block.max.isApprox(box.max), "bounds of a block");
+    bool threw = false;
+    try
+    {
+        const CellRef bad{0, num_cells(mesh.cell_blocks[0])};
+        compute_bounds(mesh, std::span(&bad, 1));
+    }
+    catch (const std::out_of_range&)
+    {
+        threw = true;
+    }
+    check(threw, "bounds of a missing cell throw");
 }
 
 // Random tets in a jittered grid plus a triangle block on part of the boundary.

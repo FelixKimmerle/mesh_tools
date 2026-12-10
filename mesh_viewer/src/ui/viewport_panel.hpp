@@ -51,6 +51,7 @@ struct ViewportPanelResult
     // Time step change requested from the timeline bar or keyboard shortcuts: (object, step), or
     // (0, step) for a step of the shared timeline.
     std::optional<std::pair<ObjectId, size_t>> set_time_step;
+    bool focus_selection = false; // F: frame the selection (Shift+F fits everything here)
 };
 
 // The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,

@@ -4,6 +4,8 @@
 #include "parallel/parallel.hpp"
 
 #include <cmath>
+#include <stdexcept>
+#include <string>
 
 namespace mesh_tools::proc
 {
@@ -15,6 +17,50 @@ Aabb compute_bounds(const Mesh64& mesh)
         for (size_t i = begin; i < end; ++i)
         {
             partial[c].extend(point(mesh, static_cast<int64_t>(i)));
+        }
+    });
+    Aabb box;
+    for (const Aabb& p : partial)
+    {
+        if (p.valid())
+        {
+            box.extend(p.min);
+            box.extend(p.max);
+        }
+    }
+    return box;
+}
+
+Aabb compute_bounds(const Mesh64& mesh, std::span<const CellRef> cells)
+{
+    Aabb box;
+    for (const CellRef& ref : cells)
+    {
+        const auto& block = mesh.cell_blocks.at(ref.block);
+        if (ref.cell >= num_cells(block))
+        {
+            throw std::out_of_range("compute_bounds: cell " + std::to_string(ref.cell) + " of block " +
+                                    std::to_string(ref.block) + " does not exist");
+        }
+        for (int64_t node : cell_nodes(block, ref.cell))
+        {
+            box.extend(point(mesh, node));
+        }
+    }
+    return box;
+}
+
+Aabb compute_bounds(const Mesh64& mesh, size_t block_index)
+{
+    const auto& block = mesh.cell_blocks.at(block_index);
+    std::vector<Aabb> partial(parallel::thread_count());
+    parallel::for_chunks(num_cells(block), [&](size_t begin, size_t end, size_t c) {
+        for (size_t cell = begin; cell < end; ++cell)
+        {
+            for (int64_t node : cell_nodes(block, cell))
+            {
+                partial[c].extend(point(mesh, node));
+            }
         }
     });
     Aabb box;

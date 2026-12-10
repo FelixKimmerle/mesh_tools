@@ -1,6 +1,7 @@
 #include "main_menu.hpp"
 
 #include "scene/mesh_loader.hpp"
+#include "widgets.hpp"
 
 #include <ImGuiFileDialog.h>
 #include <imgui.h>
@@ -54,7 +55,13 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled)
 
         if (ImGui::BeginMenu("View"))
         {
-            if (ImGui::MenuItem("Fit view", "F"))
+            if (ImGui::MenuItem("Focus selection", "F"))
+            {
+                actions.focus_selection = true;
+            }
+            widgets::item_tooltip("Frame the selected meshes, blocks and cells and orbit around their center "
+                                  "(nothing selected: fit everything)");
+            if (ImGui::MenuItem("Fit all", "Shift+F"))
             {
                 actions.fit_view = true;
             }

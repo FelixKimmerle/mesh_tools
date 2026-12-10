@@ -13,6 +13,7 @@ struct ScenePanelActions
 {
     std::optional<ObjectId> remove; // with everything depending on it
     std::optional<ObjectId> focus;  // frame this object in the viewport
+    bool focus_selection = false;   // frame the selection (double-click on a block)
     struct AddFilter
     {
         std::string type;
