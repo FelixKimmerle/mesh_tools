@@ -31,9 +31,14 @@ jobs:
       # cl / clang-cl, the MSVC libraries and the Windows SDK in PATH, INCLUDE and LIB
       - uses: ilammy/msvc-dev-cmd@v1
 
+      # Visual Studio's own clang-cl first: its C++ library requires a matching (recent) clang, which
+      # the runner's separately installed LLVM (C:\Program Files\LLVM, earlier in PATH) may not be
       - name: Tools
         run: |
+          "$env:VCINSTALLDIR\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          $env:PATH = "$env:VCINSTALLDIR\Tools\Llvm\x64\bin;$env:PATH"
           python -m pip install ninja
+          (Get-Command clang-cl).Source
           clang-cl --version
           cmake --version
 

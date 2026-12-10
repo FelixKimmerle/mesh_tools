@@ -101,11 +101,7 @@ jobs:
           package-dir: staging/mesh_tools
           output-dir: wheelhouse
         env:
-          CIBW_BEFORE_ALL_LINUX: >-
-            dnf install -y --enablerepo=powertools
-            vulkan-headers vulkan-loader-devel glslang
-            libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXi-devel libXScrnSaver-devel
-            libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols-devel mesa-libEGL-devel
+          CIBW_BEFORE_ALL_LINUX: sh /project/packaging/manylinux_before_all.sh
           # MESH_TOOLS_VIEWER=on: fail instead of quietly leaving the viewer out
           CIBW_ENVIRONMENT: >-
             MESH_TOOLS_BUILD_DIR=/tmp/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
