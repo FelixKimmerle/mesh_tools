@@ -24,9 +24,10 @@ from . import _core
 
 _core._set_data_dir(_os.path.dirname(_os.path.abspath(__file__)))
 
-from ._core import Cells, MeshObject, color_maps, set_log_level  # noqa: E402
+from ._core import Cells, GlyphsObject, MeshObject, color_maps, set_log_level  # noqa: E402
 
-__all__ = ["Figure", "View", "MeshObject", "Cells", "color_maps", "set_log_level", "set_backend", "get_backend"]
+__all__ = ["Figure", "View", "MeshObject", "GlyphsObject", "Cells", "color_maps", "set_log_level", "set_backend",
+           "get_backend"]
 
 # How figures are shown: a deliberate choice, never guessed from the environment.
 _backends = ("static", "interactive")
@@ -204,6 +205,29 @@ class Figure:
         if step is not None:
             obj.step = step
         return obj
+
+    def add_glyphs(self, mesh, field=None, *, scale=None, length=None, thickness=None, color=None, cmap=None,
+                   range=None, thinning="even", max_glyphs=20000, stride=10, surface_only=True, view=None):
+        """Arrows for a vector array of ``mesh`` (point or cell data, 2 or 3 components; complex:
+        the real part, so ``mesh.harmonic(n)`` and ``mesh.step`` give them at any phase). They
+        follow the mesh: another time step makes them again.
+
+        field: the array (default: the first vector array); scale: arrow size (1: the longest
+        spans about one glyph spacing); length: 'magnitude' (default) or 'uniform' (direction
+        only); thickness: relative shaft radius; color: one RGB(A) color, or cmap (a name from
+        color_maps(), by |v|) with an optional range (min, max); thinning: 'even' (about
+        max_glyphs, spread evenly in space; default), 'stride' (every n-th) or 'all';
+        surface_only: point data on the outer surface only (inner arrows are hidden by an
+        opaque surface anyway); view: the views that show them (default: those showing the
+        mesh). Returns the GlyphsObject.
+        """
+        views = None
+        if view is not None:
+            items = view if isinstance(view, list) else [view]
+            views = [self._view_index(v) for v in items]
+        g = self._fig.add_glyphs(mesh, field, thinning, int(max_glyphs), int(stride), bool(surface_only), views)
+        g.style(scale, length, thickness, None if color is None else _rgba(color), cmap, range)
+        return g
 
     def _view_index(self, v):
         if isinstance(v, tuple):

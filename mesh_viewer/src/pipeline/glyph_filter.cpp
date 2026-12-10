@@ -202,4 +202,30 @@ std::unique_ptr<Filter> make_glyph_filter()
     return std::make_unique<GlyphFilter>();
 }
 
+std::optional<GlyphParameters> glyph_parameters(const Filter& filter)
+{
+    const auto* g = dynamic_cast<const GlyphFilter*>(&filter);
+    if (!g)
+    {
+        return std::nullopt;
+    }
+    return GlyphParameters{g->field, g->location, g->surface_only, g->thinning, g->max_glyphs, g->stride};
+}
+
+bool set_glyph_parameters(Filter& filter, const GlyphParameters& p)
+{
+    auto* g = dynamic_cast<GlyphFilter*>(&filter);
+    if (!g)
+    {
+        return false;
+    }
+    g->field = p.field;
+    g->location = p.location;
+    g->surface_only = p.surface_only;
+    g->thinning = p.thinning;
+    g->max_glyphs = p.max_glyphs;
+    g->stride = p.stride;
+    return true;
+}
+
 } // namespace mesh_tools::viewer

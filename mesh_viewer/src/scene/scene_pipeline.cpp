@@ -435,9 +435,12 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
             g->origin = out.origin;
             g->model = out.model;
             g->gpu = std::make_unique<GpuGlyphs>(m_ctx, *g->data);
-            g->style.range = {};
-            g->style.range.add(g->data->min_magnitude);
-            g->style.range.add(g->data->max_magnitude);
+            if (!g->style.fixed_range)
+            {
+                g->style.range = {};
+                g->style.range.add(g->data->min_magnitude);
+                g->style.range.add(g->data->max_magnitude);
+            }
             ++g->version;
             if (time_series_playing())
             {

@@ -101,7 +101,13 @@ a = two.add("a.vtu", view=0)
 b = two.add("b.vtu", view=1, color="u")
 two[1].explode = 0.3                                  # per view: settings, camera, show / hide
 two.link_cameras = True                               # in show(): move one, both follow
+
+g = fig.add_glyphs(m, "grad(wave)", max_glyphs=500, scale=1.5,   # arrows of a vector array
+                   cmap="viridis")                    # or color=(r, g, b); length="uniform"; view=...
 ```
+
+Glyphs from Python are the Glyphs filter on the mesh (`GlyphParameters`): they are made again when
+the mesh changes (another time step); complex vectors are drawn by their real part.
 
 Figures draw edges at 30 % opacity by default (`fig.edge_color`), so dense meshes do not turn
 the colors dark; the headlight (`fig.lighting`) is on.

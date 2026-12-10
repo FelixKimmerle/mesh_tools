@@ -8,6 +8,7 @@
 #include "core/cell_geometry.hpp"
 #include "log/log.hpp"
 #include "offscreen/offscreen_renderer.hpp"
+#include "pipeline/filters.hpp"
 #include "platform/paths.hpp"
 #include "render/color_map.hpp"
 #include "render/png.hpp"
@@ -323,6 +324,107 @@ class MeshObject
     ObjectId m_id;
 };
 
+// Arrows of a vector array of a mesh in a Figure (the output of a Glyphs filter on it; made again
+// when the mesh changes, e.g. another time step).
+class GlyphsObject
+{
+  public:
+    GlyphsObject(std::shared_ptr<Scene> scene, ObjectId filter) : m_scene(std::move(scene)), m_filter(filter)
+    {
+    }
+
+    GlyphObject& glyphs() const
+    {
+        const FilterNode* node = m_scene->find_filter(m_filter);
+        GlyphObject* g = node && !node->outputs.empty() ? m_scene->find_glyphs(node->outputs[0]) : nullptr;
+        if (!g)
+        {
+            throw std::runtime_error("the glyphs were removed from their figure");
+        }
+        return *g;
+    }
+    ObjectId id() const
+    {
+        return glyphs().id;
+    }
+
+    void style(std::optional<float> size, const std::optional<std::string>& length, std::optional<float> thickness,
+               const std::optional<std::array<float, 4>>& color, const std::optional<std::string>& cmap,
+               const std::optional<std::pair<double, double>>& range)
+    {
+        GlyphStyle& s = glyphs().style;
+        if (size)
+        {
+            if (*size <= 0.0f)
+            {
+                throw std::invalid_argument("scale must be positive");
+            }
+            s.size = *size;
+        }
+        if (length)
+        {
+            const std::string l = normalized(*length);
+            if (l == "magnitude")
+            {
+                s.length = GlyphStyle::Length::Magnitude;
+            }
+            else if (l == "uniform")
+            {
+                s.length = GlyphStyle::Length::Uniform;
+            }
+            else
+            {
+                throw std::invalid_argument("length: 'magnitude' (proportional to |v|) or 'uniform'");
+            }
+        }
+        if (thickness)
+        {
+            if (*thickness <= 0.0f)
+            {
+                throw std::invalid_argument("thickness must be positive");
+            }
+            s.thickness = *thickness;
+        }
+        if (color)
+        {
+            s.color = *color;
+            s.color_by_magnitude = false;
+        }
+        if (cmap)
+        {
+            s.color_map = parse_color_map(*cmap);
+            s.color_by_magnitude = true;
+        }
+        if (range)
+        {
+            s.range = {};
+            s.range.add(range->first);
+            s.range.add(range->second);
+            s.fixed_range = true;
+        }
+    }
+
+    size_t count() const
+    {
+        const GlyphObject& g = glyphs();
+        return g.data ? g.data->size() : 0;
+    }
+    std::pair<double, double> magnitude_range() const
+    {
+        const GlyphObject& g = glyphs();
+        return g.data ? std::pair{double(g.data->min_magnitude), double(g.data->max_magnitude)}
+                      : std::pair{0.0, 0.0};
+    }
+    const Scene* scene() const
+    {
+        return m_scene.get();
+    }
+
+  private:
+    std::shared_ptr<Scene> m_scene;
+    ObjectId m_filter;
+};
+
 // How the camera is set up: applied at render time, when the scene (and its bounds) is final.
 struct CameraSpec
 {
@@ -352,6 +454,12 @@ std::vector<SelectionItem> items_of(const nb::object& what, const Scene* scene)
             const MeshObject& o = nb::cast<const MeshObject&>(h);
             owner = o.scene();
             items.push_back(SelectionItem::make_object(o.id()));
+        }
+        else if (nb::isinstance<GlyphsObject>(h))
+        {
+            const GlyphsObject& g = nb::cast<const GlyphsObject&>(h);
+            owner = g.scene();
+            items.push_back(SelectionItem::make_object(g.id()));
         }
         else if (nb::isinstance<Cells>(h))
         {
@@ -506,6 +614,10 @@ class ViewRef
                 {
                     o->visible = true;
                 }
+                else if (GlyphObject* g = m_scene->find_glyphs(item.object))
+                {
+                    g->visible = true;
+                }
             }
             else
             {
@@ -513,8 +625,14 @@ class ViewRef
             }
         }
     }
-    bool shows(const MeshObject& obj) const
+    bool shows(const nb::object& what) const
     {
+        if (nb::isinstance<GlyphsObject>(what))
+        {
+            const GlyphsObject& g = nb::cast<const GlyphsObject&>(what);
+            return m_view->view->shows(g.id(), g.glyphs().visible);
+        }
+        const MeshObject& obj = nb::cast<const MeshObject&>(what);
         return m_view->view->shows(obj.id(), obj.obj().visible);
     }
 
@@ -598,6 +716,90 @@ class Figure
             }
         }
         return MeshObject(m_scene, obj->id);
+    }
+
+    // Arrows for a vector array of `mesh` (a Glyphs filter on it); `views`: the views that show
+    // them (None: those that show the mesh).
+    GlyphsObject add_glyphs(const MeshObject& mesh, const std::optional<std::string>& field,
+                            const std::string& thinning, int max_glyphs, int stride, bool surface_only,
+                            const std::optional<std::vector<int>>& views)
+    {
+        if (mesh.scene() != m_scene.get())
+        {
+            throw std::invalid_argument("the mesh does not belong to this figure");
+        }
+        const SceneObject& obj = mesh.obj();
+        GlyphParameters p;
+        if (field)
+        {
+            const FieldInfo* f = obj.info.find_field(true, *field);
+            p.location = proc::FieldLocation::Point;
+            if (!f)
+            {
+                f = obj.info.find_field(false, *field);
+                p.location = proc::FieldLocation::Cell;
+            }
+            if (!f)
+            {
+                throw std::invalid_argument("no point or cell data '" + *field + "' on " + obj.name);
+            }
+            if (f->components != 2 && f->components != 3)
+            {
+                throw std::invalid_argument("'" + *field + "' is not a vector array (" +
+                                            std::to_string(f->components) + " components; 2 or 3 needed)");
+            }
+            p.field = *field;
+        }
+        const std::string t = normalized(thinning);
+        p.thinning = t == "even"     ? proc::GlyphThinning::Even
+                     : t == "stride" ? proc::GlyphThinning::Stride
+                     : t == "all"    ? proc::GlyphThinning::None
+                                     : throw std::invalid_argument("thinning: 'even', 'stride' or 'all'");
+        p.max_glyphs = std::max(max_glyphs, 1);
+        p.stride = std::max(stride, 1);
+        p.surface_only = surface_only;
+
+        const ObjectId id = m_scene->add_filter("Glyphs", mesh.id());
+        FilterNode* node = m_scene->find_filter(id);
+        if (!node)
+        {
+            throw std::runtime_error("could not add the Glyphs filter");
+        }
+        if (!field)
+        {
+            p.field = glyph_parameters(*node->filter)->field; // the first vector array
+            p.location = glyph_parameters(*node->filter)->location;
+            if (p.field.empty())
+            {
+                m_scene->remove(id);
+                throw std::invalid_argument(obj.name + " has no vector arrays (2 or 3 components)");
+            }
+        }
+        set_glyph_parameters(*node->filter, p);
+        ++node->params_version;
+        {
+            nb::gil_scoped_release release;
+            prepare_views(); // runs the filter: the glyph set exists afterwards
+        }
+        node = m_scene->find_filter(id);
+        if (!node->error.empty() || node->outputs.empty() || !m_scene->find_glyphs(node->outputs[0]))
+        {
+            const std::string error = node->error.empty() ? std::string("no glyphs") : node->error;
+            m_scene->remove(id);
+            throw std::runtime_error("glyphs of " + obj.name + ": " + error);
+        }
+        const ObjectId glyphs = node->outputs[0];
+        for (size_t v = 0; v < m_views.size(); ++v)
+        {
+            View& view = *m_views[v]->view;
+            const bool wanted = views ? std::find(views->begin(), views->end(), int(v)) != views->end()
+                                      : !view.hidden.contains(mesh.id());
+            if (!wanted)
+            {
+                view.hidden.insert(glyphs);
+            }
+        }
+        return GlyphsObject(m_scene, id);
     }
 
     ViewRef view(int i)
@@ -816,6 +1018,17 @@ NB_MODULE(_core, m)
         .def("harmonic", &MeshObject::harmonic, "steps_per_period"_a,
              "Shows the complex fields as a time series of real fields over one period (then set step).");
 
+    nb::class_<GlyphsObject>(m, "GlyphsObject", "Arrows of a vector array of a mesh in a Figure.")
+        .def("style", &GlyphsObject::style, "scale"_a = nb::none(), "length"_a = nb::none(),
+             "thickness"_a = nb::none(), "color"_a = nb::none(), "cmap"_a = nb::none(), "range"_a = nb::none(),
+             "Display: scale (1: the longest arrow spans about one glyph spacing), length ('magnitude' or "
+             "'uniform'), thickness, a solid color (RGBA) or a color map by magnitude with an optional range.")
+        .def_prop_ro("count", &GlyphsObject::count, "Number of arrows.")
+        .def_prop_ro("magnitude_range", &GlyphsObject::magnitude_range, "(min, max) of |v| over the arrows.")
+        .def_prop_rw(
+            "visible", [](const GlyphsObject& g) { return g.glyphs().visible; },
+            [](GlyphsObject& g, bool v) { g.glyphs().visible = v; });
+
     nb::class_<ViewRef>(m, "_View", "One view of a Figure: camera, display settings, which meshes it shows.")
         .def("camera", &ViewRef::camera, "view"_a = nb::none(), "direction"_a = nb::none(), "up"_a = nb::none(),
              "focus"_a = nb::none(), "zoom"_a = nb::none())
@@ -908,6 +1121,8 @@ NB_MODULE(_core, m)
         .def_rw("title", &Figure::title)
         .def("add", &Figure::add, "data"_a, "name"_a = nb::none(), "views"_a = nb::none())
         .def("view", &Figure::view, "index"_a)
+        .def("add_glyphs", &Figure::add_glyphs, "mesh"_a, "field"_a = nb::none(), "thinning"_a = "even",
+             "max_glyphs"_a = 20000, "stride"_a = 10, "surface_only"_a = true, "views"_a = nb::none())
         .def_prop_ro("num_views", &Figure::num_views)
         .def_prop_ro("shape", &Figure::shape)
         .def("highlight", &Figure::highlight, "what"_a)

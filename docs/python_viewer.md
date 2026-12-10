@@ -142,7 +142,9 @@ keeps and re-selects its own context). Before: 1 and 2 done (`mesh_viewer/src/of
 3. **Interactive `show()`**: reduced window, *Full mode* switch, state back into the `Figure`.
 4. **Multiple views**: in the app (docking, per-view visibility in the Scene tree, camera link)
    and in Python (`Figure(shape=...)`, `fig[0, 1]`).
-5. **Entity highlights and glyphs from Python**: node / edge / face / cell sets with colors
+5. **Entity highlights and glyphs from Python** (glyphs done 2026-12-10: `Figure.add_glyphs`,
+   the Glyphs filter set up through `GlyphParameters`, style on the `GlyphsObject`; open: the
+   highlights, a legend for glyph colors): node / edge / face / cell sets with colors
    and legend, `add_glyphs` with the Glyphs filter's settings.
 
 Out of scope for now: a widget streaming frames into the notebook cell (remote Jupyter), and a

@@ -206,3 +206,53 @@ def test_several_views():
     grid = mv.Figure(size=(300, 300), shape=(2, 2))
     grid.add(sphere_with_z())
     assert grid.render().shape == (300, 300, 4) and grid[1, 1].edges
+
+
+def test_glyphs():
+    s = sphere_with_z()
+    s.point_data["n"] = np.ascontiguousarray(np.asarray(s.points), dtype=float)   # outward vectors
+    fig = mv.Figure(size=(320, 240), shape=(1, 2), background=(1, 1, 1))
+    m = fig.add(s, color="z")
+    plain = fig.render()
+    g = fig.add_glyphs(m, "n", color=(1, 0, 0), max_glyphs=200, scale=2.0, view=1)
+    assert isinstance(g, mv.GlyphsObject) and 0 < g.count <= 400
+    lo, hi = g.magnitude_range
+    assert lo == pytest.approx(1.0, rel=1e-3) and hi == pytest.approx(1.0, rel=1e-3)   # unit sphere
+    arrows = fig.render()
+    assert np.array_equal(arrows[:, :160], plain[:, :160])        # view 0 does not show them
+    assert not np.array_equal(arrows[:, 160:], plain[:, 160:])    # view 1 does
+    assert fig[1].shows(g) and not fig[0].shows(g)
+    fig[0].show(g)
+    assert fig[0].shows(g)
+    g.style(cmap="viridis", range=(0, 2), length="uniform", thickness=2.0)
+    g.visible = False
+    assert np.array_equal(fig.render(), plain)
+    # the first vector array by default; errors
+    assert fig.add_glyphs(m).count > 0
+    with pytest.raises(ValueError):
+        fig.add_glyphs(m, "z")          # a scalar
+    with pytest.raises(ValueError):
+        fig.add_glyphs(m, "nothing")
+    with pytest.raises(ValueError):
+        fig.add_glyphs(m, "n", thinning="random")
+    plain_mesh = mv.Figure(size=(64, 64))
+    with pytest.raises(ValueError):
+        plain_mesh.add_glyphs(plain_mesh.add(sphere_with_z()))     # no vector arrays
+
+
+def test_glyphs_follow_time_steps(tmp_path):
+    s = sphere_with_z()
+    path = tmp_path / "rot.exo"
+    pts = np.asarray(s.points)
+    with mesh_io.TimeSeriesWriter(str(path)) as w:
+        w.write_points_cells(s.points, s.cells)
+        for t in (0.0, 1.0):
+            v = np.c_[-pts[:, 1], pts[:, 0], 0 * pts[:, 0]] * (1 + t)   # rotation, twice as fast at t = 1
+            w.write_data(t, point_data={"v": v})
+    fig = mv.Figure(size=(160, 120))
+    m = fig.add(str(path), step=0)
+    g = fig.add_glyphs(m, "v")
+    first = g.magnitude_range[1]
+    m.step = 1
+    fig.render()                         # the filter runs again on the new step
+    assert g.magnitude_range[1] == pytest.approx(2 * first, rel=1e-3)

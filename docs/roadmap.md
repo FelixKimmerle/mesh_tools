@@ -93,7 +93,8 @@ The way to *see* topology, and the first teaching feature:
   images in notebooks (offscreen, with legends, any or no background) and the blocking native
   window (`set_backend("interactive")`, reduced UI with a switch to the full app) **done**
   (milestones 1-3, [TUTORIAL.ipynb](../TUTORIAL.ipynb)); next: several views (milestone 4),
-  glyphs and highlighted nodes / edges with a legend from Python, the module in the pip wheel. Together with multiple viewports (phase 6).
+  highlighted nodes / edges with a legend from Python, the module in the pip wheel. Glyphs from Python: done
+  (`Figure.add_glyphs`). Together with multiple viewports (phase 6).
 - **Type stubs (`.pyi`) and IDE docs:** auto-generate `.pyi` stubs (e.g. via nanobind's
   `stubgen`) or equivalent metadata for `mesh_io`, `mesh_proc`, and `mesh_bem` (plus
   `py.typed`) so editors/IDEs get syntax completion, type checking, and inline function
