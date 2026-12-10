@@ -284,6 +284,7 @@ def _ensure_nobcpp_binary(root: Path, build_dir: Path) -> Path:
                 cxx,
                 "-std=c++20",
                 "-O2",
+                "-pthread",  # glibc < 2.34 (manylinux_2_28): std::thread needs libpthread
                 "-DNOBCPP_NO_SELF_REBUILD",
                 "-o",
                 str(nobcpp_bin),

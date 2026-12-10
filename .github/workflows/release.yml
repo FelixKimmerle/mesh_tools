@@ -164,8 +164,12 @@ jobs:
           for t in clang-cl clang lld-link llvm-lib llvm-rc llvm-dlltool llvm-readobj llvm-ar; do
             sudo ln -sf /usr/lib/llvm-21/bin/$t /usr/local/bin/$t
           done
-          curl -sSfL https://github.com/Jake-Shadle/xwin/releases/download/0.6.5/xwin-0.6.5-x86_64-unknown-linux-musl.tar.gz | tar xz
-          ./xwin-0.6.5-x86_64-unknown-linux-musl/xwin --accept-license --arch x86_64 splat --use-winsysroot-style --output $HOME/xwin
+          xwin=xwin-0.10.0-x86_64-unknown-linux-musl
+          curl -sSfLO https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/$xwin.tar.gz
+          curl -sSfLO https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/$xwin.tar.gz.sha256
+          echo "$(cut -d' ' -f1 $xwin.tar.gz.sha256)  $xwin.tar.gz" | sha256sum -c
+          tar xzf $xwin.tar.gz
+          ./$xwin/xwin --accept-license --arch x86_64 splat --use-winsysroot-style --output $HOME/xwin
       - name: Dependency cache
         uses: actions/cache@v4
         with:
@@ -174,7 +178,7 @@ jobs:
           restore-keys: win-deps-
       - name: Build
         run: |
-          g++-14 -std=c++20 -O2 -o nobcpp nobcpp.cpp
+          g++-14 -std=c++20 -O2 -pthread -o nobcpp nobcpp.cpp
           ./nobcpp release --win --xwin=$HOME/xwin --gpu=off build mesh_viewer
       - name: Package
         run: |
