@@ -67,6 +67,13 @@ jobs:
           # MESH_TOOLS_VIEWER=on: fail instead of quietly leaving the viewer out
           CIBW_ENVIRONMENT: MESH_TOOLS_BUILD_DIR=/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
       - run: sudo chown -R "$(id -u):$(id -g)" ~/meshbuild
+      # SDL (show(), the mesh-viewer command) must have been built with libdecor: window decorations on
+      # GNOME / Wayland
+      - name: Check SDL features
+        run: |
+          grep -h "SDL_VIDEO_DRIVER_WAYLAND_DYNAMIC_LIBDECOR" \
+            ~/meshbuild/_deps/SDL3-*/build/include-config-*/build_config/SDL_build_config.h \
+            || { echo "::error::SDL built without libdecor"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-linux-mesh-tools
