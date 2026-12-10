@@ -19,6 +19,7 @@ class Camera;
 class Scene;
 struct RenderSettings;
 struct SceneObject;
+struct Timeline;
 
 struct ViewportPanelState
 {
@@ -27,6 +28,7 @@ struct ViewportPanelState
     const Scene* scene = nullptr;            // for the color legends
     SceneObject* active = nullptr;           // object the coloring toolbar acts on (may be null)
     SceneObject* time_object = nullptr;      // object the timeline transport bar acts on (may be null)
+    Timeline* timeline = nullptr;            // the shared timeline, used instead when it is on
     const IdLabelResult* labels = nullptr;   // id labels of the lens (computed from the last hover)
 };
 
@@ -46,7 +48,8 @@ struct ViewportPanelResult
     std::optional<Eigen::Vector2f> hover;
     Eigen::Vector2f view_size = Eigen::Vector2f::Zero();
     Eigen::Vector2f view_origin = Eigen::Vector2f::Zero(); // top left in ImGui screen coordinates
-    // Time step change requested from the timeline bar or keyboard shortcuts.
+    // Time step change requested from the timeline bar or keyboard shortcuts: (object, step), or
+    // (0, step) for a step of the shared timeline.
     std::optional<std::pair<ObjectId, size_t>> set_time_step;
 };
 

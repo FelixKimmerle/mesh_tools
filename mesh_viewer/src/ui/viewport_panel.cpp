@@ -409,15 +409,31 @@ void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min
     ImGui::PopStyleColor();
 }
 
-// Compact timeline transport bar below the top toolbar when a multi-step dataset is loaded.
-std::optional<size_t> draw_time_bar(SceneObject& obj, ImVec2 view_min)
+// What the transport bar and the playback keys act on: the shared timeline when it is on,
+// else the time object's own steps (null: no multi-step object).
+Transport* time_transport(const ViewportPanelState& state)
 {
-    if (!obj.has_time_series())
+    if (!state.time_object || !state.time_object->has_time_series())
+    {
+        return nullptr;
+    }
+    if (state.timeline && state.timeline->sync && state.timeline->num_steps() > 1)
+    {
+        return state.timeline;
+    }
+    return &*state.time_object->time_series;
+}
+
+// Compact timeline transport bar below the top toolbar when a multi-step dataset is loaded.
+// `ts` is the shared timeline or one object's steps; `lock` is the color range lock of the object
+// the bar is shown for; `sync` switches between the two (null: no switch).
+std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, ImVec2 view_min)
+{
+    const size_t n = ts.num_steps();
+    if (n < 2)
     {
         return std::nullopt;
     }
-    auto& ts = *obj.time_series;
-    const size_t n = ts.num_steps();
     std::optional<size_t> requested;
 
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -498,8 +514,14 @@ std::optional<size_t> draw_time_bar(SceneObject& obj, ImVec2 view_min)
     }
     widgets::item_tooltip("Playback speed in steps per second (at most one step per frame)");
     ImGui::SameLine();
-    toggle_button("Lock range##ts_lock", ts.lock_color_range,
-                  "Keep the color bar min/max fixed when switching time steps");
+    toggle_button("Lock range##ts_lock", lock, "Keep the color bar min/max fixed when switching time steps");
+    if (sync)
+    {
+        ImGui::SameLine();
+        toggle_button("Sync##ts_sync", *sync,
+                      "One timeline for all time series, matched by time (harmonic animations wrap by their "
+                      "period). Off: every object has its own player, for the selected object");
+    }
     ImGui::EndGroup();
 
     ImGui::PopStyleColor(2);
@@ -624,10 +646,11 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             settings.labels.elements = !settings.labels.elements;
         }
         // Time-series playback shortcuts: Space play/pause, Left/Right or [/] step.
-        if (keys && state.time_object && state.time_object->has_time_series())
+        if (Transport* transport = time_transport(state); keys && transport)
         {
-            auto& ts = *state.time_object->time_series;
+            auto& ts = *transport;
             const size_t n = ts.num_steps();
+            const ObjectId target = transport == state.timeline ? ObjectId{0} : state.time_object->id;
             // Claim the keys for the viewport so ImGui's keyboard navigation does not also move
             // the focus (arrows) or press the focused widget (Space). Ownership set now takes
             // effect for next frame's navigation update, so it is claimed every frame.
@@ -645,13 +668,13 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             {
                 ts.playing = false;
                 const size_t prev = ts.current_step > 0 ? ts.current_step - 1 : (ts.loop ? n - 1 : 0);
-                result.set_time_step = {state.time_object->id, prev};
+                result.set_time_step = {target, prev};
             }
             if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true) || ImGui::IsKeyPressed(ImGuiKey_RightBracket, true))
             {
                 ts.playing = false;
                 const size_t next = ts.current_step + 1 < n ? ts.current_step + 1 : (ts.loop ? 0 : n - 1);
-                result.set_time_step = {state.time_object->id, next};
+                result.set_time_step = {target, next};
             }
         }
 
@@ -668,11 +691,13 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             draw_color_legends(*state.scene, view_min, view_max);
         }
         draw_toolbar(settings, state.active, view_min);
-        if (state.time_object && state.time_object->has_time_series())
+        if (Transport* transport = time_transport(state))
         {
-            if (auto req = draw_time_bar(*state.time_object, view_min))
+            Timeline* timeline = state.timeline;
+            if (auto req = draw_time_bar(*transport, state.time_object->time_series->lock_color_range,
+                                         timeline ? &timeline->sync : nullptr, view_min))
             {
-                result.set_time_step = {state.time_object->id, *req};
+                result.set_time_step = {transport == timeline ? ObjectId{0} : state.time_object->id, *req};
             }
         }
         const bool over_triad = draw_axis_triad(camera, view_min, view_max);

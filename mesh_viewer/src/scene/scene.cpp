@@ -206,21 +206,7 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
 
     for (auto& obj : m_objects)
     {
-        // Scalars for color mapping, per geometry, whenever the colored values change.
-        if (obj->boundary && obj->color.active() &&
-            !(obj->boundary.scalars_for && obj->boundary.scalars_for->same_values(obj->color)))
-        {
-            obj->boundary.gpu->set_scalars(m_ctx, vertex_scalars(*obj->mesh, *obj->boundary.cpu, obj->color));
-            obj->boundary.scalars_for = obj->color;
-        }
-        if (obj->cells && obj->color.active() &&
-            !(obj->cells.scalars_for && obj->cells.scalars_for->same_values(obj->color)))
-        {
-            const auto mode = *obj->color.association == FieldAssociation::Point ? GpuCells::ScalarMode::Point
-                                                                                 : GpuCells::ScalarMode::Cell;
-            obj->cells.gpu->set_scalars(mode, mesh_scalars(*obj->mesh, obj->color));
-            obj->cells.scalars_for = obj->color;
-        }
+        upload_scalars(*obj);
 
         // Per-cell geometry for the exploded view (normally already prefetched after the import).
         if (settings.explode.active())
@@ -249,10 +235,53 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
     return added;
 }
 
+// Scalars for color mapping, per geometry, whenever the colored values change.
+void Scene::upload_scalars(SceneObject& obj)
+{
+    if (obj.boundary && obj.color.active() &&
+        !(obj.boundary.scalars_for && obj.boundary.scalars_for->same_values(obj.color)))
+    {
+        obj.boundary.gpu->set_scalars(m_ctx, vertex_scalars(*obj.mesh, *obj.boundary.cpu, obj.color));
+        obj.boundary.scalars_for = obj.color;
+    }
+    if (obj.cells && obj.color.active() && !(obj.cells.scalars_for && obj.cells.scalars_for->same_values(obj.color)))
+    {
+        const auto mode = *obj.color.association == FieldAssociation::Point ? GpuCells::ScalarMode::Point
+                                                                            : GpuCells::ScalarMode::Cell;
+        obj.cells.gpu->set_scalars(mode, mesh_scalars(*obj.mesh, obj.color));
+        obj.cells.scalars_for = obj.color;
+    }
+}
+
+// New field values under the same geometry (a time step, harmonic on / off): the GPU scalars
+// are replaced right away, so the frame drawn next never shows the mesh without its colors.
+void Scene::replace_scalars(SceneObject& obj)
+{
+    obj.boundary.scalars_for.reset();
+    obj.cells.scalars_for.reset();
+    upload_scalars(obj);
+}
+
 bool Scene::set_time_step(ObjectId id, size_t step)
 {
     SceneObject* obj = find(id);
     if (!obj || !obj->time_series || step >= obj->time_series->num_steps())
+    {
+        return false;
+    }
+    if (m_timeline.sync && obj->has_time_series())
+    {
+        // The whole scene moves to that step's time.
+        sync_timeline();
+        return set_timeline_step(m_timeline.step_at(obj->time_series->times[step]));
+    }
+    return show_step(*obj, step);
+}
+
+bool Scene::show_step(SceneObject& object, size_t step)
+{
+    SceneObject* obj = &object;
+    if (!obj->time_series || step >= obj->time_series->num_steps())
     {
         return false;
     }
@@ -306,10 +335,6 @@ bool Scene::set_time_step(ObjectId id, size_t step)
     obj->mesh = std::move(next_mesh);
     update_mesh_fields_info(obj->info, *obj->mesh);
 
-    // Geometry, topology, and BVH are unchanged: invalidate only the GPU scalar buffers.
-    obj->boundary.scalars_for.reset();
-    obj->cells.scalars_for.reset();
-
     if (obj->color.active() && !ts.lock_color_range)
     {
         if (!find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
@@ -317,11 +342,13 @@ bool Scene::set_time_step(ObjectId id, size_t step)
             obj->color.range = data_range(*obj->mesh, obj->color);
         }
     }
+    // Geometry, topology, and BVH are unchanged: replace only the GPU scalars.
+    replace_scalars(*obj);
 
     ts.current_step = step;
     ++obj->version;
     const double ms = ms_since(start);
-    if (ts.playing)
+    if (playing(*obj))
     {
         auto& stats = ts.playback_stats;
         ++stats.steps;
@@ -365,8 +392,8 @@ bool Scene::animate_harmonic(ObjectId id, int steps_per_period)
     SceneObject::TimeSeriesState ts;
     ts.reader = reader;
     ts.times = reader->times();
-    ts.current_step = ts.times.size(); // none yet: set_time_step(0) applies step 0
-    ts.playing = true;
+    ts.current_step = ts.times.size(); // none yet: show_step(0) applies step 0
+    ts.playing = !m_timeline.sync;
     ts.loop = true;
     ts.fps = float(steps_per_period) / 2.0f; // one period in 2 s
     ts.lock_color_range = true;
@@ -374,7 +401,19 @@ bool Scene::animate_harmonic(ObjectId id, int steps_per_period)
     obj->time_series = std::move(ts);
     viewer_log.info("{}: complex fields as {} time steps per period (f = {:.4g} Hz{})", obj->name, steps_per_period,
                     reader->frequency(), harmonic_frequency(*obj->mesh) > 0 ? "" : ", none given: t in periods");
-    return set_time_step(id, 0);
+    if (m_timeline.sync)
+    {
+        // Joins the shared timeline (at its time) on the next update_time_series(); plays at
+        // its own pace if it is the only time series.
+        if (!std::any_of(m_objects.begin(), m_objects.end(),
+                         [&](const auto& o) { return o.get() != obj && o->has_time_series(); }))
+        {
+            m_timeline.fps = obj->time_series->fps;
+            m_timeline.loop = true;
+        }
+        m_timeline.playing = true;
+    }
+    return show_step(*obj, 0);
 }
 
 void Scene::stop_harmonic(ObjectId id)
@@ -388,23 +427,132 @@ void Scene::stop_harmonic(ObjectId id)
     obj->mesh = reader->source();
     obj->time_series.reset();
     update_mesh_fields_info(obj->info, *obj->mesh);
-    obj->boundary.scalars_for.reset();
-    obj->cells.scalars_for.reset();
     if (obj->color.active() && !find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
     {
         obj->color.range = data_range(*obj->mesh, obj->color);
     }
+    replace_scalars(*obj);
     ++obj->version;
+}
+
+bool Scene::playing(const SceneObject& obj) const
+{
+    return obj.has_time_series() && (m_timeline.sync ? m_timeline.playing : obj.time_series->playing);
 }
 
 bool Scene::time_series_playing() const
 {
-    return std::any_of(m_objects.begin(), m_objects.end(),
-                       [](const auto& o) { return o->time_series && o->time_series->playing; });
+    return std::any_of(m_objects.begin(), m_objects.end(), [this](const auto& o) { return playing(*o); });
 }
+
+bool Scene::set_timeline_step(size_t step)
+{
+    if (step >= m_timeline.num_steps())
+    {
+        return false;
+    }
+    m_timeline.current_step = step;
+    const double t = m_timeline.current_time();
+    bool ok = true;
+    for (auto& obj : m_objects)
+    {
+        if (obj->has_time_series())
+        {
+            ok &= show_step(*obj, obj->time_series->step_at(t));
+        }
+    }
+    return ok;
+}
+
+void Scene::sync_timeline()
+{
+    if (!m_timeline.sync)
+    {
+        m_timeline_key.clear(); // rebuilt (and the objects moved to its time) once sync is back on
+        m_timeline.playing = false;
+        return;
+    }
+    std::vector<std::pair<ObjectId, size_t>> key;
+    for (const auto& obj : m_objects)
+    {
+        if (obj->has_time_series())
+        {
+            key.emplace_back(obj->id, obj->time_series->num_steps());
+        }
+    }
+    if (key == m_timeline_key)
+    {
+        return;
+    }
+    m_timeline_key = std::move(key);
+
+    const bool had_times = !m_timeline.times.empty();
+    const double t = m_timeline.current_time();
+    std::vector<double> times;
+    for (const auto& obj : m_objects)
+    {
+        if (obj->has_time_series())
+        {
+            times.insert(times.end(), obj->time_series->times.begin(), obj->time_series->times.end());
+        }
+    }
+    std::sort(times.begin(), times.end());
+    const double eps = times.empty() ? 0.0 : 1e-9 * std::max(1.0, std::abs(times.back() - times.front()));
+    times.erase(std::unique(times.begin(), times.end(), [eps](double a, double b) { return b - a <= eps; }),
+                times.end());
+    m_timeline.times = std::move(times);
+    if (m_timeline.times.empty())
+    {
+        m_timeline.current_step = 0;
+        m_timeline.playing = false;
+        return;
+    }
+    set_timeline_step(had_times ? m_timeline.step_at(t) : 0);
+}
+
+bool Scene::downstream_busy(ObjectId id) const
+{
+    for (ObjectId dep : dependents(id))
+    {
+        if (const FilterNode* f = find_filter(dep); f && f->running())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace
+{
+
+// The step a playing transport moves to after `dt` more seconds, if one is due. Stops playback
+// at the end unless it loops.
+std::optional<size_t> advance(Transport& t, float dt)
+{
+    const double period = 1.0 / double(std::max(t.fps, 0.1f));
+    t.accumulator += double(dt);
+    if (t.accumulator < period)
+    {
+        return std::nullopt;
+    }
+    t.accumulator = std::fmod(t.accumulator, period);
+    if (t.current_step + 1 < t.num_steps())
+    {
+        return t.current_step + 1;
+    }
+    if (t.loop)
+    {
+        return 0;
+    }
+    t.playing = false;
+    return std::nullopt;
+}
+
+} // namespace
 
 bool Scene::update_time_series(float dt)
 {
+    sync_timeline();
     bool any_playing = false;
     for (auto& obj_ptr : m_objects)
     {
@@ -413,58 +561,43 @@ bool Scene::update_time_series(float dt)
         {
             continue;
         }
+        const bool obj_playing = playing(obj);
         auto& stats = obj.time_series->playback_stats;
-        stats.seconds += obj.time_series->playing ? double(dt) : 0.0;
-        if (stats.steps > 0 && (!obj.time_series->playing || stats.seconds >= 10.0))
+        stats.seconds += obj_playing ? double(dt) : 0.0;
+        if (stats.steps > 0 && stats.seconds > 0.0 && (!obj_playing || stats.seconds >= 10.0))
         {
             viewer_log.info("{}: played {} steps in {:.1f} s ({} read from disk, {:.1f} ms per step)", obj.name,
                             stats.steps, stats.seconds, stats.loads, stats.ms / double(stats.steps));
             stats = {};
         }
-        if (!obj.time_series->playing)
+        if (!obj_playing)
         {
             stats = {};
             continue;
         }
         any_playing = true;
-
         // Pause advancing while a downstream filter is still busy computing the current step.
-        bool downstream_busy = false;
-        for (ObjectId dep : dependents(obj.id))
-        {
-            if (const FilterNode* f = find_filter(dep); f && f->running())
-            {
-                downstream_busy = true;
-                break;
-            }
-        }
-        if (downstream_busy)
+        if (m_timeline.sync || downstream_busy(obj.id))
         {
             continue;
         }
-
-        auto& ts = *obj.time_series;
-        const double period = 1.0 / double(std::max(ts.fps, 0.1f));
-        ts.accumulator += double(dt);
-        if (ts.accumulator < period)
+        if (const auto next = advance(*obj.time_series, dt))
         {
-            continue;
+            show_step(obj, *next);
         }
-        ts.accumulator = std::fmod(ts.accumulator, period);
-        size_t next = ts.current_step + 1;
-        if (next >= ts.num_steps())
+    }
+    if (m_timeline.sync && any_playing)
+    {
+        const bool busy = std::any_of(m_objects.begin(), m_objects.end(), [this](const auto& o) {
+            return o->has_time_series() && downstream_busy(o->id);
+        });
+        if (!busy)
         {
-            if (ts.loop)
+            if (const auto next = advance(m_timeline, dt))
             {
-                next = 0;
-            }
-            else
-            {
-                ts.playing = false;
-                continue;
+                set_timeline_step(*next);
             }
         }
-        set_time_step(obj.id, next);
     }
     return any_playing;
 }

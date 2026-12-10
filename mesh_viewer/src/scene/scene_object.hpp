@@ -27,6 +27,37 @@ namespace mesh_tools::viewer
 
 struct RenderSettings;
 
+// Playback state of one time axis: the steps of one object (SceneObject::TimeSeriesState) or the
+// scene's shared timeline (Timeline). The viewport's transport bar works on either.
+struct Transport
+{
+    std::vector<double> times;
+    size_t current_step = 0;
+    bool playing = false;
+    bool loop = true;
+    float fps = 8.0f;
+    double accumulator = 0.0;
+
+    size_t num_steps() const
+    {
+        return times.size();
+    }
+    double current_time() const
+    {
+        return current_step < times.size() ? times[current_step] : 0.0;
+    }
+    // The last step at or before time `t` (the first one before the start).
+    size_t step_at(double t) const;
+};
+
+// One timeline for all time-series objects (the default): its times are the union of the
+// objects' step times, and every object shows its last step at or before the timeline's time
+// (harmonic animations wrap by their period). With `sync` off every object has its own player.
+struct Timeline : Transport
+{
+    bool sync = true;
+};
+
 // CPU and GPU copy of one explicit geometry. The CPU copy is kept for
 // picking (ray tracing) and for looking up cells / faces.
 struct GeometrySet
@@ -106,15 +137,9 @@ struct SceneObject
 
     // Optional time-series state when loaded from a multi-step dataset (Exodus II / PVD).
     // Geometry / topology / BVH / GPU mesh stay fixed; switching steps replaces only field data.
-    struct TimeSeriesState
+    struct TimeSeriesState : Transport
     {
         std::shared_ptr<io::TimeSeriesReader> reader;
-        std::vector<double> times;
-        size_t current_step = 0;
-        bool playing = false;
-        bool loop = true;
-        float fps = 8.0f;
-        double accumulator = 0.0;
         bool lock_color_range = false;
         bool harmonic = false; // steps computed from complex fields (HarmonicSeriesReader)
         std::unordered_map<size_t, TimeStep> cache;
@@ -129,14 +154,9 @@ struct SceneObject
             double seconds = 0.0;
         } playback_stats;
 
-        size_t num_steps() const
-        {
-            return times.size();
-        }
-        double current_time() const
-        {
-            return current_step < times.size() ? times[current_step] : 0.0;
-        }
+        // The step to show at time `t` of the shared timeline: the last one at or before `t`
+        // (the first before the start); harmonic steps wrap by their period.
+        size_t step_at(double t) const;
     };
     std::optional<TimeSeriesState> time_series;
 

@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -51,7 +52,20 @@ class Scene
 
     // Switches a time-series object to 0-based `step`, replacing only its field data
     // without rebuilding geometry/topology/BVH. Downstream filters re-run automatically.
+    // With the shared timeline on, every time-series object moves to that step's time.
     bool set_time_step(ObjectId id, size_t step);
+    // The shared timeline (Timeline::sync) and moving it to one of its steps.
+    Timeline& timeline()
+    {
+        return m_timeline;
+    }
+    const Timeline& timeline() const
+    {
+        return m_timeline;
+    }
+    bool set_timeline_step(size_t step);
+    // True if the object's time series plays (by itself or with the shared timeline).
+    bool playing(const SceneObject& obj) const;
     // Plays the complex (time-harmonic) fields of an object as a looping time series of
     // `steps_per_period` steps (u(t) = Re(u_hat exp(i omega t)), mesh_proc::harmonic_time_step),
     // with the color range fixed over the whole period. False if the object has no complex
@@ -137,6 +151,12 @@ class Scene
     std::unique_ptr<SceneObject> make_object(PreparedMesh&& prepared);
     SceneObject& add_prepared(PreparedMesh&& prepared, bool prefetch_cells = true);
     void start_cell_geometry(SceneObject& obj);
+    bool show_step(SceneObject& obj, size_t step);
+    // Rebuilds the shared timeline's times when time-series objects come or go.
+    void sync_timeline();
+    bool downstream_busy(ObjectId id) const;
+    void upload_scalars(SceneObject& obj);
+    void replace_scalars(SceneObject& obj);
     void update_topology(SceneObject& obj, const RenderSettings& settings);
     void update_filters();
     void apply_outputs(FilterNode& node, std::vector<OutputData> outputs);
@@ -154,6 +174,8 @@ class Scene
     std::vector<std::unique_ptr<FilterNode>> m_filters;
     std::vector<ImportJob> m_imports;
     ObjectId m_next_id = 1;
+    Timeline m_timeline;
+    std::vector<std::pair<ObjectId, size_t>> m_timeline_key; // (object, steps) it was built for
 };
 
 } // namespace mesh_tools::viewer

@@ -251,6 +251,7 @@ void Application::frame()
             else if (m_pending_step || !m_batch_screenshot.empty())
             {
                 obj->time_series->playing = false; // a scripted step / screenshot shows one step
+                m_scene->timeline().playing = false;
             }
         }
         m_pending_harmonic = 0;
@@ -524,10 +525,18 @@ void Application::draw_ui()
     SceneObject* time_object = active && active->has_time_series() ? active : m_scene->first_time_series_object();
     const ViewportPanelResult viewport =
         draw_viewport_panel(*m_renderer, m_camera, m_settings,
-                            {m_scene->busy(), m_scene->jobs(), m_scene.get(), active, time_object, &m_labels});
-    if (viewport.set_time_step)
+                            {m_scene->busy(), m_scene->jobs(), m_scene.get(), active, time_object,
+                             &m_scene->timeline(), &m_labels});
+    if (const auto& request = viewport.set_time_step)
     {
-        m_scene->set_time_step(viewport.set_time_step->first, viewport.set_time_step->second);
+        if (request->first == 0)
+        {
+            m_scene->set_timeline_step(request->second);
+        }
+        else
+        {
+            m_scene->set_time_step(request->first, request->second);
+        }
     }
     update_id_labels(viewport);
     m_view_origin = viewport.view_origin;

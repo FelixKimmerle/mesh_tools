@@ -157,11 +157,9 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   radius come from the picking. With several elements selected: their bounding sphere.
   Later also reachable from the Python viewer API (`focus=` in goal 3 of the next goals).
 - **Time series player: flicker and animation UX.**
-  - *Keep last frame until the next is ready:* today the view wipes clean before loading the
-    next timestep (and also flickers when wrapping from the last to the first frame), which
-    is unpleasant even when steps are cached. Keep displaying the previous timestep's data
-    until the new step's data is ready and uploaded, and make the loop wrap as smooth as any
-    other step.
+  - ~~*Keep last frame until the next is ready*~~: done. A step change reset the GPU scalars
+    after that frame's upload, so one frame drew the mesh without its colors (every step,
+    the loop wrap included); the scalars are now replaced when the step changes.
   - ~~*Arrow keys*~~: done. The viewport claims `Left` / `Right` / `Space` from ImGui's
     keyboard navigation while they step / play the time series, so they no longer also move
     the UI focus or press the focused widget.
@@ -171,17 +169,26 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   - ~~*Log spam during animation*~~: done. During playback the per-step messages (step
     loads, filter reruns, glyph counts) go to the debug log; an info summary is printed every
     10 s and when playback stops.
-  - *Global timeline by default:* currently every object has its own timeline. Per-object
-    timelines can still be useful as an option, but the default should be one shared global
-    timeline. Needs design thought for complex -> time-domain playback (*Animate one
-    period*), where the time discretization (steps per period) is currently chosen per
-    object — e.g. synchronizing by physical time / phase or sharing a common discretization
-    across objects.
+  - ~~*Global timeline by default*~~: done (`Timeline` in `scene_object.hpp`). One timeline
+    over the union of all objects' step times; every object shows its last step at or before
+    the timeline's time, harmonic animations wrap by their period (so different frequencies
+    keep their phase relation). *Sync* in the time bar switches back to per-object players.
+    Open: the time bar is wider than a narrow viewport (*Lock range* / *Sync* cut off).
   - ~~*Playback FPS control*~~: done. A number input without an upper limit (at most one
     step per frame is shown).
-- **Exploded view GPU performance on `heart.vtu`.** Exploded mode currently tanks the GPU
-  on `heart.vtu`; profile and investigate the bottleneck (e.g. vertex pulling / cell draw
-  cost, overdraw, edge pass, or picking pass) and fix / optimize it.
+- **Exploded view GPU performance on `heart.vtu`.** Profiled (RX 9070 XT, 10.1 M triangles):
+  the surface pass was bound by the triangle count, not by fill (4.3 ms at 300x270 and at
+  1600x1000 px) nor by the storage buffer reads (reading one node per vertex instead of three
+  changed nothing). Hardware back-face culling is not usable (the heart has inverted cells),
+  so faces turned away from the camera are dropped in the vertex shader by comparing their
+  winding on screen with their winding seen from the cell center (`triangle_faces_away`,
+  opaque surfaces and picking): surfaces 4.3 -> 2.7-3.0 ms, the viewport 6.5 -> 3.9-5.3 ms.
+  Face normals come from screen-space derivatives (`cell_surface.frag`). Still open:
+  - The edge pass (1.2-2.2 ms, grows with the resolution): hidden edges of a cell could be
+    dropped the same way if the edge table knew its two faces.
+  - Vertex reuse: non-indexed vertex pulling shades 12 vertices per tet; an index buffer of
+    one repeated batch of cells (cell = batch * K + index / corners) would shade 4.
+  - Render on demand (above) matters most here: today these ms are spent every frame.
 - **Scene tree (entity explorer) & filter pipeline UX.**
   - ~~Fix delete dependency reporting~~: done. Removing a filter output clears it from the
     filter, so removing the filter later no longer counts it.
