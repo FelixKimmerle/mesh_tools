@@ -138,7 +138,7 @@ jobs:
       - run: |
           uv venv -p ${{ matrix.python }} /tmp/venv
           uv pip install -p /tmp/venv --find-links wheels mesh-tools
-          uv pip install -p /tmp/venv pytest meshio scipy
+          uv pip install -p /tmp/venv pytest meshio scipy netCDF4
           cd /tmp
           /tmp/venv/bin/mesh-viewer --help > /dev/null
           /tmp/venv/bin/python -m pytest -q \

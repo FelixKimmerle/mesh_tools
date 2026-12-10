@@ -126,9 +126,31 @@ int main(int argc, char** argv)
     obj.set_color_by(FieldAssociation::Point, "z", 0);
     const RgbaImage colored = renderer.render(scene, view, {}, 320, 240);
     save(colored, "colored.png");
-    const uint8_t* top = pixel(colored, 160, 70);
-    const uint8_t* bottom = pixel(colored, 160, 170);
-    check(top[0] != bottom[0] || top[1] != bottom[1] || top[2] != bottom[2], "colors change along z");
+    // Mean colors of patches above and below the equator (single pixels may hit edge lines; where
+    // the sphere is exactly differs a little between drivers): warmer at the top (high z).
+    auto mean_rgb = [&](uint32_t cx, uint32_t cy) {
+        std::array<double, 3> m{};
+        int n = 0;
+        for (uint32_t y = cy - 5; y <= cy + 5; ++y)
+        {
+            for (uint32_t x = cx - 8; x <= cx + 8; ++x, ++n)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    m[size_t(c)] += pixel(colored, x, y)[c];
+                }
+            }
+        }
+        for (double& v : m)
+        {
+            v /= n;
+        }
+        return m;
+    };
+    const auto top = mean_rgb(160, 95), bottom = mean_rgb(160, 150);
+    check(top[0] - top[2] > bottom[0] - bottom[2] + 30.0,
+          std::format("colors change along z (red - blue: top {:.0f}, bottom {:.0f})", top[0] - top[2],
+                      bottom[0] - bottom[2]));
     // The legend is drawn at the right edge; without it this strip is background.
     check(coverage(colored, 300, 40, 320, 200, bg) > coverage(solid, 300, 40, 320, 200, bg) + 0.02,
           "the color legend is drawn");

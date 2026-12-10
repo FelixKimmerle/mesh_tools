@@ -50,7 +50,7 @@ jobs:
           python-version: "3.12"
 
       - name: Python packages
-        run: python -m pip install numpy pytest meshio scipy
+        run: python -m pip install numpy pytest meshio scipy netCDF4
 
       # Fetched and built dependencies (HDF5, netCDF, SEACAS, SDL3, ...): minutes to build. Saved
       # right after the build, so a failing test does not lose it.
