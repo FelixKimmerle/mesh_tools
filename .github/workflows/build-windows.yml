@@ -1,0 +1,96 @@
+# Windows: the native build (clang-cl with the runner's Visual Studio) with the C++ tests (the
+# viewer's on lavapipe) and the viewer zip (artifact viewer-windows). Called by CI on every push
+# (build and tests) and by the release (viewer-only: just the zip); runnable on its own.
+# (The Linux cross build for Windows stays a local option: ./nobcpp release --win, see README.)
+name: Windows build
+
+on:
+  workflow_call:
+    inputs:
+      viewer-only:
+        description: "Only build mesh_viewer.exe for the zip (no tests: CI ran them on this commit)"
+        type: boolean
+        default: false
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build and test
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: ./.github/actions/windows-toolchain
+
+      - name: Dependency cache
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: build/nob/_deps
+          key: windows-deps-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp') }}
+          restore-keys: windows-deps-
+
+      - name: Build
+        env:
+          CXX: clang-cl
+        run: |
+          clang-cl /nologo /std:c++20 /EHsc /O2 nobcpp.cpp /Fe:nobcpp.exe
+          if ("${{ inputs.viewer-only }}" -eq "true") {
+            .\nobcpp.exe release build mesh_viewer
+          } else {
+            .\nobcpp.exe release --python "$((Get-Command python).Source)" build `
+              mesh_common_test mesh_io_test mesh_proc_test mesh_bem_test mesh_viewer mesh_viewer_test mesh_io
+          }
+          Get-ChildItem build/nob -Directory
+
+      - name: Save dependency cache
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/nob/_deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      - if: ${{ !inputs.viewer-only }}
+        uses: ./.github/actions/lavapipe-windows
+
+      - name: Tests
+        if: ${{ !inputs.viewer-only }}
+        working-directory: build/nob/release
+        run: |
+          foreach ($t in "mesh_common_test", "mesh_io_test", "mesh_proc_test") {
+            Write-Host "::group::$t"
+            & ".\$t.exe"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            Write-Host "::endgroup::"
+          }
+          .\mesh_bem_test.exe --quick
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\mesh_viewer.exe --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\mesh_viewer_test.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # the viewer for the GitHub release: exe, shaders, font, licenses
+      - name: Viewer zip
+        run: |
+          $out = "build/nob/release"
+          $pkg = "mesh_viewer-windows-x64"
+          New-Item -ItemType Directory -Force $pkg/res, $pkg/licenses | Out-Null
+          Copy-Item $out/mesh_viewer.exe, $out/*.spv $pkg/
+          Copy-Item res/IoskeleyMonoNerdFontMono-Regular.ttf $pkg/res/
+          Copy-Item licenses/*, LICENSE $pkg/licenses/
+          Copy-Item README.md $pkg/
+          Compress-Archive -Path $pkg -DestinationPath "$pkg.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viewer-windows
+          path: mesh_viewer-windows-x64.zip

@@ -1,0 +1,104 @@
+# Linux wheels of mesh-io and mesh-tools (manylinux_2_28 x86_64, the stable ABI: one wheel per
+# package for every CPython from 3.12 on), built from the sdists (artifact sdist) and tested as a
+# user installs them. Called by the release; artifacts wheels-linux-mesh-io, wheels-linux-mesh-tools.
+name: Linux wheels
+
+on:
+  workflow_call:
+
+env:
+  CIBW_BUILD: "cp312-*"
+  CIBW_SKIP: "*-musllinux_* cp3??t-*"
+  CIBW_ARCHS_LINUX: x86_64
+  CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+  # the Vulkan loader comes from the user's system (its drivers), never from the wheel
+  CIBW_REPAIR_WHEEL_COMMAND_LINUX: auditwheel repair --exclude libvulkan.so.1 -w {dest_dir} {wheel}
+  # the container builds into a host directory, so the fetched / built dependencies can be cached
+  CIBW_CONTAINER_ENGINE: "docker; create_args: --volume=/home/runner/meshbuild:/meshbuild"
+
+jobs:
+  mesh-io:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - run: mkdir staging && tar xzf dist/mesh_io-*.tar.gz -C staging && mv staging/mesh_io-* staging/mesh_io
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: ~/meshbuild/_deps
+          key: wheel-deps-linux-io-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp') }}
+      - uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_io
+          output-dir: wheelhouse
+        env:
+          CIBW_ENVIRONMENT: MESH_TOOLS_BUILD_DIR=/meshbuild
+      - run: sudo chown -R "$(id -u):$(id -g)" ~/meshbuild # written as root in the container
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-mesh-io
+          path: wheelhouse/*.whl
+
+  mesh-tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - run: mkdir staging && tar xzf dist/mesh_tools-*.tar.gz -C staging && mv staging/mesh_tools-* staging/mesh_tools
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: ~/meshbuild/_deps
+          key: wheel-deps-linux-tools-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'packaging/manylinux_before_all.sh') }}
+      - uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_tools
+          output-dir: wheelhouse
+        env:
+          # the viewer's system packages (Vulkan headers, X11 / Wayland, glslang)
+          CIBW_BEFORE_ALL_LINUX: sh /project/packaging/manylinux_before_all.sh
+          # MESH_TOOLS_VIEWER=on: fail instead of quietly leaving the viewer out
+          CIBW_ENVIRONMENT: MESH_TOOLS_BUILD_DIR=/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
+      - run: sudo chown -R "$(id -u):$(id -g)" ~/meshbuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-mesh-tools
+          path: wheelhouse/*.whl
+
+  # The wheels on a plain Ubuntu as a user installs them, with the Python test suites (the viewer
+  # renders on lavapipe). The lowest and the newest Python: the same abi3 binaries.
+  test:
+    name: test (Python ${{ matrix.python }})
+    needs: [mesh-io, mesh-tools]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-linux-*
+          path: wheels
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv venv -p ${{ matrix.python }} /tmp/venv
+          uv pip install -p /tmp/venv --find-links wheels mesh-tools pytest meshio scipy netCDF4
+          cd /tmp
+          /tmp/venv/bin/mesh-viewer --help > /dev/null
+          /tmp/venv/bin/python -m pytest -q \
+            $GITHUB_WORKSPACE/mesh_io/src/python/test_mesh_io.py \
+            $GITHUB_WORKSPACE/mesh_io/src/python/test_meshio_compat.py \
+            $GITHUB_WORKSPACE/mesh_proc/src/python/test_mesh_proc.py \
+            $GITHUB_WORKSPACE/mesh_bem/src/python/tests \
+            $GITHUB_WORKSPACE/mesh_viewer/src/python/tests

@@ -1,7 +1,8 @@
-# Build everything and run all tests on Linux: on pushes to main and on pull requests.
+# CI: build and test on Linux and Windows, on every push to main and every pull request (pushes
+# that only change docs are skipped). The packages are built and tested by the release workflow
+# (run it by hand for a dry run).
 name: CI
 
-# Pushes that only change docs (Markdown, docs/, the notebook) skip CI.
 on:
   push:
     branches: [main]
@@ -24,133 +25,7 @@ concurrency:
 
 jobs:
   linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      CXX: g++-14
-      CC: gcc-14
-    steps:
-      - uses: actions/checkout@v4
+    uses: ./.github/workflows/build-linux.yml
 
-      - name: System packages
-        run: |
-          sudo apt-get update
-          # compiler, cmake / git for the fetched dependencies, Vulkan (headers, loader, glslc,
-          # lavapipe: a CPU Vulkan driver for the offscreen viewer tests), SDL3's X11 / Wayland
-          # headers, OpenMP (libgomp comes with GCC)
-          sudo apt-get install -y --no-install-recommends \
-            g++-14 cmake ninja-build git pkg-config \
-            libvulkan-dev glslc mesa-vulkan-drivers \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
-            libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev \
-            python3-dev python3-venv
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Python packages
-        run: python -m pip install numpy pytest meshio scipy netCDF4
-
-      # Fetched and built dependencies (HDF5, netCDF, SEACAS, SDL3, ...): minutes to build. Saved
-      # right after the build, so a failing test does not lose it.
-      - name: Dependency cache
-        id: deps
-        uses: actions/cache/restore@v4
-        with:
-          path: build/nob/_deps
-          key: deps-${{ runner.os }}-gcc14-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp') }}
-          restore-keys: deps-${{ runner.os }}-gcc14-
-
-      - name: Build
-        run: |
-          $CXX -std=c++20 -O2 -o nobcpp nobcpp.cpp
-          # (no GPU toolkit on the runner: mesh_bem's --gpu=auto resolves to off)
-          ./nobcpp release --python "$(which python)"
-          ls -d build/nob/release*
-
-      - name: Save dependency cache
-        if: steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: build/nob/_deps
-          key: ${{ steps.deps.outputs.cache-primary-key }}
-
-      # The quick suites (the runner has 4 cores): mesh_bem_test --quick and pytest -m "not slow"
-      # leave out the long solves; run everything locally before a release.
-      - name: C++ tests
-        working-directory: build/nob/release
-        run: |
-          for t in mesh_common_test mesh_io_test mesh_proc_test "mesh_bem_test --quick"; do
-            echo "::group::$t"
-            ./$t
-            echo "::endgroup::"
-          done
-
-      - name: Viewer tests (lavapipe)
-        run: build/nob/release/mesh_viewer_test viewer-images
-
-      - name: Viewer test images
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: viewer-test-images
-          path: viewer-images
-
-      - name: Python tests
-        env:
-          PYTHONPATH: ${{ github.workspace }}/build/nob/release/python
-        run: |
-          python -m pytest -q -m "not slow" \
-            mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py \
-            mesh_proc/src/python/test_mesh_proc.py \
-            mesh_bem/src/python/tests \
-            mesh_viewer/src/python/tests
-
-  # The Python packages as users get them: both sdists, wheels built from them, installed and tested.
-  packages:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      CXX: g++-14
-      CC: gcc-14
-    steps:
-      - uses: actions/checkout@v4
-      - name: System packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            g++-14 cmake ninja-build git pkg-config libvulkan-dev glslc mesa-vulkan-drivers \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols libdecor-0-dev libegl-dev
-      - uses: astral-sh/setup-uv@v6
-      - name: Dependency cache
-        uses: actions/cache@v4
-        with:
-          path: build/pkg/_deps
-          key: pkg-deps-${{ runner.os }}-gcc14-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp') }}
-          restore-keys: pkg-deps-${{ runner.os }}-gcc14-
-      - name: sdists and wheels
-        env:
-          MESH_TOOLS_BUILD_DIR: ${{ github.workspace }}/build/pkg
-          MESH_TOOLS_GPU: "off"
-        run: |
-          python3 packaging/backend.py sdist mesh-io dist
-          uv build --sdist -o dist
-          uv build --wheel -p 3.12 -o dist dist/mesh_io-*.tar.gz
-          uv build --wheel -p 3.12 -o dist dist/mesh_tools-*.tar.gz
-          ls -la dist
-      - name: Install and test
-        run: |
-          uv venv -p 3.12 /tmp/venv
-          uv pip install -p /tmp/venv --find-links dist mesh-tools pytest meshio scipy
-          cd /tmp
-          /tmp/venv/bin/mesh-viewer --help
-          /tmp/venv/bin/python -m pytest -q \
-            $GITHUB_WORKSPACE/mesh_io/src/python/test_mesh_io.py \
-            $GITHUB_WORKSPACE/mesh_proc/src/python/test_mesh_proc.py \
-            $GITHUB_WORKSPACE/mesh_viewer/src/python/tests
-
-  # Native Windows: build, the C++ tests without GPU, the viewer zip (windows.yml)
   windows:
-    uses: ./.github/workflows/windows.yml
+    uses: ./.github/workflows/build-windows.yml

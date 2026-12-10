@@ -1,0 +1,27 @@
+# The native Windows toolchain: Visual Studio's clang-cl with its MSVC libraries and Windows SDK,
+# the Vulkan SDK (headers, glslc) and ninja. Used by build-windows.yml and wheels-windows.yml.
+name: Windows toolchain
+description: clang-cl (Visual Studio), Vulkan SDK, ninja
+runs:
+  using: composite
+  steps:
+    # Vulkan headers and glslc (%VULKAN_SDK%, which the build looks for); the runtime only for the
+    # loader DLL the programs open at run time
+    - uses: jakoch/install-vulkan-sdk-action@v1
+      with:
+        install_runtime: true
+        cache: true
+    # cl / clang-cl, the MSVC libraries and the Windows SDK in PATH, INCLUDE and LIB
+    - uses: ilammy/msvc-dev-cmd@v1
+    # Visual Studio's own clang-cl first: its C++ library requires a matching (recent) clang, which
+    # the runner's separately installed LLVM (C:\Program Files\LLVM, earlier in PATH) may not be.
+    # OMP_DIR: the OpenMP runtime (libomp140.x86_64.dll), for delvewheel.
+    - shell: pwsh
+      run: |
+        "$env:VCINSTALLDIR\Tools\Llvm\x64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+        $env:PATH = "$env:VCINSTALLDIR\Tools\Llvm\x64\bin;$env:PATH"
+        $omp = Get-ChildItem "$env:VCINSTALLDIR\Redist\MSVC" -Recurse -Filter libomp140.x86_64.dll | Select-Object -First 1
+        if ($omp) { "OMP_DIR=$($omp.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append }
+        python -m pip install ninja
+        (Get-Command clang-cl).Source
+        clang-cl --version

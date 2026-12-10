@@ -1,0 +1,108 @@
+# Windows wheels of mesh-io and mesh-tools (AMD64, the stable ABI: one wheel per package for every
+# CPython from 3.12 on), native builds (clang-cl, as build-windows.yml) from the sdists (artifact
+# sdist), tested as a user installs them. delvewheel bundles the C++ and OpenMP runtimes, not the
+# Vulkan loader (it comes with the graphics driver). Called by the release; artifacts
+# wheels-windows-mesh-io, wheels-windows-mesh-tools.
+name: Windows wheels
+
+on:
+  workflow_call:
+
+env:
+  CIBW_BUILD: "cp312-*"
+  CIBW_SKIP: "cp3??t-*"
+  CIBW_ARCHS_WINDOWS: AMD64
+  CIBW_BEFORE_BUILD_WINDOWS: pip install delvewheel
+
+jobs:
+  mesh-io:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: ./.github/actions/windows-toolchain
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force staging | Out-Null
+          tar xzf (Get-ChildItem dist/mesh_io-*.tar.gz).FullName -C staging
+          Get-ChildItem staging/mesh_io-* | Rename-Item -NewName mesh_io
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: C:/meshbuild/_deps
+          key: wheel-deps-windows-io-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp') }}
+      - uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_io
+          output-dir: wheelhouse
+        env:
+          CIBW_ENVIRONMENT_WINDOWS: CXX=clang-cl MESH_TOOLS_BUILD_DIR=C:/meshbuild
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair --add-path "%OMP_DIR%" -w {dest_dir} {wheel}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-windows-mesh-io
+          path: wheelhouse/*.whl
+
+  mesh-tools:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: ./.github/actions/windows-toolchain
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force staging | Out-Null
+          tar xzf (Get-ChildItem dist/mesh_tools-*.tar.gz).FullName -C staging
+          Get-ChildItem staging/mesh_tools-* | Rename-Item -NewName mesh_tools
+      - name: Dependency cache
+        uses: actions/cache@v4
+        with:
+          path: C:/meshbuild/_deps
+          key: wheel-deps-windows-tools-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp') }}
+      - uses: pypa/cibuildwheel@v3.1.4
+        with:
+          package-dir: staging/mesh_tools
+          output-dir: wheelhouse
+        env:
+          CIBW_ENVIRONMENT_WINDOWS: CXX=clang-cl MESH_TOOLS_BUILD_DIR=C:/meshbuild MESH_TOOLS_GPU=off MESH_TOOLS_VIEWER=on
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: >-
+            delvewheel repair --add-path "%OMP_DIR%" --exclude vulkan-1.dll -w {dest_dir} {wheel}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-windows-mesh-tools
+          path: wheelhouse/*.whl
+
+  # The wheels on Windows as a user installs them, with the Python test suites (the viewer renders
+  # on lavapipe). The lowest and the newest Python: the same abi3 binaries.
+  test:
+    name: test (Python ${{ matrix.python }})
+    needs: [mesh-io, mesh-tools]
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-windows-*
+          path: wheels
+          merge-multiple: true
+      - uses: ./.github/actions/lavapipe-windows
+      - uses: astral-sh/setup-uv@v6
+      - shell: pwsh
+        run: |
+          uv venv -p ${{ matrix.python }} venv
+          uv pip install -p venv --find-links wheels mesh-tools pytest meshio scipy netCDF4
+          venv\Scripts\mesh-viewer.exe --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          venv\Scripts\python.exe -m pytest -q `
+            mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py `
+            mesh_proc/src/python/test_mesh_proc.py mesh_bem/src/python/tests mesh_viewer/src/python/tests

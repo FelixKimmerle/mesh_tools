@@ -14,56 +14,64 @@ together. Users still install one thing (`pip install mesh-tools`). The modules 
 compiler and source version), and the exact version pin keeps them together.
 
 The GitHub release also carries `mesh_viewer-windows-x64.zip` (the viewer executable, shaders,
-font and licenses), built natively on a Windows runner (`.github/workflows/windows.yml`:
-clang-cl with the runner's Visual Studio libraries, the Vulkan SDK; runnable on its own from the
-Actions tab). The Linux cross build (`./nobcpp release --win`, clang-cl + xwin + Wine) stays for
-local use.
+font and licenses). The Linux cross build for Windows (`./nobcpp release --win`, clang-cl + xwin +
+Wine) stays a local option.
 
-## CI (`.github/workflows/ci.yml`)
+## Workflows
 
-On every push to `main` and every pull request (Ubuntu 24.04, GCC 14):
+Two workflows start on events; four building blocks do the work, one per operating system and
+task. Every build and every test runs once per commit: the C++ tests in CI, the packages in the
+release.
 
-- `./nobcpp release` and the quick test suites: the runner has 4 cores, so `mesh_bem_test --quick`
-  and `pytest -m "not slow"` leave out the long solves (`SLOW_TEST`, `@pytest.mark.slow`; run
-  the full suites locally, e.g. before a release). `mesh_viewer_test` renders on lavapipe, Mesa's
-  CPU Vulkan driver; its images are uploaded when it fails.
-- both sdists, wheels built from them, installed into a fresh venv and tested
+| workflow | runs | jobs (as GitHub shows them) |
+|---|---|---|
+| `ci.yml` (CI) | every push to `main` and every pull request; pushes that only change docs (`*.md`, `docs/`, notebooks, `licenses/`) are skipped | `linux / build and test`, `windows / build and test` |
+| `release.yml` (Release) | a `v*` tag; by hand as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `publish-pypi`, `github-release` |
 
-- natively on Windows (windows.yml): the build with clang-cl, the C++ tests, the viewer's on
-  lavapipe (mesa-dist-win), and the viewer zip
+| building block | what it does |
+|---|---|
+| `build-linux.yml` | Ubuntu 24.04, GCC 14: `./nobcpp release`, the C++ tests, the viewer test on lavapipe (images uploaded when it fails), the Python tests against the build |
+| `build-windows.yml` | Windows, clang-cl with the runner's Visual Studio: the same C++ tests (the viewer's on lavapipe from mesa-dist-win) and the viewer zip; the release calls it with `viewer-only` (just the zip) |
+| `wheels-linux.yml` | jobs `mesh-io`, `mesh-tools`: manylinux_2_28 x86_64 wheels built from the sdists with cibuildwheel; `test (Python 3.12 / 3.14)`: installed on a plain Ubuntu, all Python test suites |
+| `wheels-windows.yml` | the same for Windows (AMD64) |
 
-The rendering tests need a Vulkan driver (CI: lavapipe on Linux and Windows). Fetched dependencies
-(`build/nob/_deps`) are cached per `nobcpp.lock` / build headers.
+Shared Windows steps are the local actions `.github/actions/windows-toolchain` (Vulkan SDK, Visual
+Studio's clang-cl, ninja) and `.github/actions/lavapipe-windows`. Each building block can also be
+started on its own from the Actions tab (`build-*`), or is only called (`wheels-*`: they need the
+sdists of a release run).
+
+Details:
+
+- **Quick test suites:** the runners have 4 cores, so `mesh_bem_test --quick` and
+  `pytest -m "not slow"` leave out the long solves (`SLOW_TEST`, `@pytest.mark.slow`). Run the full
+  suites locally before a release.
+- **Rendering:** the viewer tests need a Vulkan driver; CI uses lavapipe (Mesa's CPU driver) on
+  Linux and Windows.
+- **One wheel per package and platform:** the stable ABI (`cp312-abi3`) runs on every CPython from
+  3.12 on, so the wheels are tested on the lowest and the newest version only.
+- **Wheels from the sdists:** proves the sdists are complete. auditwheel (Linux) and delvewheel
+  (Windows) bundle the C++ / OpenMP runtimes and leave the Vulkan loader to the system. mesh_bem
+  without GPU offload (GPU users build from the sdist:
+  `MESH_TOOLS_GPU=cuda pip install --no-binary mesh-tools mesh-tools`).
+- **Caches:** the fetched and built dependencies (HDF5, netCDF, SEACAS, SDL, ...) per job, keyed on
+  `nobcpp.lock` and the build headers.
 
 ## Making a release
 
-1. Set the version in `pyproject.toml` (`[project] version`), commit, push; CI green.
-2. Tag and push the tag:
+1. Set the version in `pyproject.toml` (`[project] version`; mesh-io gets the same), commit, push,
+   and wait for CI to be green.
+2. Optional, after changes to packaging or the workflows: a dry run (*Actions > Release > Run
+   workflow*), with *Upload to TestPyPI* to try the upload too.
+3. Tag and push the tag:
 
    ```sh
    git tag v0.2.0
    git push origin v0.2.0
    ```
 
-`.github/workflows/release.yml` then:
-
-1. checks that the tag is `v` + the version in `pyproject.toml`
-2. builds both sdists
-3. builds manylinux_2_28 x86_64 wheels with cibuildwheel: one per package (the stable ABI, `cp312-abi3`,
-   runs on every CPython from 3.12 on), from the sdists
-   (proves they are complete), mesh-io first; auditwheel bundles libgomp (OpenMP) and leaves the
-   Vulkan loader to the system; mesh_bem without GPU offload (GPU users: build from the sdist,
-   `MESH_TOOLS_GPU=cuda pip install --no-binary mesh-tools mesh-tools`)
-4. the same for Windows (AMD64): native wheels, delvewheel bundles the C++ / OpenMP runtimes (not
-   the Vulkan loader)
-5. installs the wheels on a plain Ubuntu (3.12, 3.13, 3.14) and Windows (3.12, 3.14) and runs all
-   Python tests, the viewer's on lavapipe
-6. builds `mesh_viewer.exe` natively on Windows (windows.yml) with the C++ tests
-7. uploads sdists and wheels to PyPI, then creates the GitHub release with all files and
-   generated release notes
-
-*Actions > Release > Run workflow* runs it without a tag: everything but the uploads, or with
-*Upload to TestPyPI* checked, to test.pypi.org.
+The release workflow then builds and tests the sdists and wheels, uploads them to PyPI and creates
+the GitHub release (all files, generated release notes). A tag that does not match the version in
+`pyproject.toml` stops it in the first job.
 
 ## One-time setup
 
@@ -75,7 +83,7 @@ token is stored anywhere.
    Add a new pending publisher* (works before the project exists):
    - PyPI project name: `mesh-tools` (then again for `mesh-io`)
    - Owner: `FelixKimmerle`, repository: `mesh_tools`
-   - Workflow name: `release.yml`
+   - Workflow name: `release.yml` (the upload job is in it; the building blocks only build)
    - Environment name: `pypi` (on test.pypi.org: `testpypi`)
 3. On GitHub: *Settings > Environments*: create `pypi` and `testpypi`; for `pypi` optionally
    *Required reviewers* (yourself), so every upload waits for a click.
