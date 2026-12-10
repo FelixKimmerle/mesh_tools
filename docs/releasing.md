@@ -39,9 +39,8 @@ release.
 | `viewer-linux.yml` | the standalone Linux viewer, built in the manylinux_2_28 container; then started on Ubuntu 20.04 / 24.04, Debian 12, Rocky 8, Fedora and Arch (no missing library, `--help`) |
 
 Shared Windows steps are the local actions `.github/actions/windows-toolchain` (Vulkan SDK, Visual
-Studio's clang-cl, ninja) and `.github/actions/lavapipe-windows`. `build-*` and `viewer-linux`
-can also be started on their own from the Actions tab; `wheels-*` are only called (they need the
-sdists of a release run).
+Studio's clang-cl, ninja) and `.github/actions/lavapipe-windows`. `build-*` can also be started
+on their own from the Actions tab; `wheels-*` and `viewer-linux` are only called by the release.
 
 Details:
 
