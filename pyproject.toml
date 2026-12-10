@@ -9,6 +9,8 @@ version = "0.1.0"
 description = "Unstructured meshes in C++ and Python: mesh_io (meshio drop-in: VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ), mesh_proc (geometry, topology, filters), mesh_bem (boundary element solvers, optional GPU offload) and mesh_viewer (a fast Vulkan mesh viewer, images in notebooks)"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "licenses/*"]
 # dependencies: [tool.mesh_tools] below (wheels add mesh-io of the same version)
 dynamic = ["dependencies"]
 keywords = [

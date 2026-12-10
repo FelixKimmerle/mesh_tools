@@ -11,6 +11,8 @@ version = "0.0.0"
 description = "Fast mesh I/O for C++ and Python, a meshio drop-in: VTU, Exodus II with time series, Gmsh, Legacy VTK, PVD, STL, OBJ"
 readme = "mesh_io/README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "licenses/*"]
 dependencies = [
     "numpy>=1.22",
 ]

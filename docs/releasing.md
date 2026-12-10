@@ -73,8 +73,7 @@ token is stored anywhere.
 
 `licenses/` holds the license texts of everything linked into the binaries (see
 `licenses/README.md`); they go into every wheel (`*.dist-info/licenses/`) and the Windows zip.
-The project's own `LICENSE` file is picked up automatically once it exists (also add
-`license = "<SPDX expression>"` to both pyproject files).
+The project is MIT licensed (`LICENSE`, `license = "MIT"` in both pyproject files).
 
 ## Not yet
 

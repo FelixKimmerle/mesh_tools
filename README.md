@@ -235,3 +235,9 @@ PYTHONPATH=build/nob/release/python python3 -m pytest mesh_proc/src/python mesh_
 ```
 
 Scratch test outputs are written to `tmp/` in the repository (gitignored).
+
+## License
+
+MIT ([LICENSE](LICENSE)). Third-party code that is built in or shipped (pugixml, base64, zlib,
+HDF5, netCDF-c, SEACAS, Eigen, nanobind, SDL3, Dear ImGui, ImPlot, ImGuiFileDialog, the Ioskeley
+Mono font) keeps its own license: [licenses/](licenses/README.md).
