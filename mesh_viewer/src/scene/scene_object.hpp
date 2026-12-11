@@ -50,12 +50,15 @@ struct Transport
     size_t step_at(double t) const;
 };
 
-// One timeline for all time-series objects (the default): its times are the union of the
-// objects' step times, and every object shows its last step at or before the timeline's time
-// (harmonic animations wrap by their period). With `sync` off every object has its own player.
+// One timeline for all time-series objects (the default). With only harmonic animations its times
+// are phases (the union of their steps over one period): all show the same point of the period,
+// each its step at or before it, whatever their frequencies and step counts. With time series of
+// real times its times are theirs (the union), and harmonic animations follow at phase t * f (or,
+// without a frequency, at the timeline's progress). With `sync` off every object has its own player.
 struct Timeline : Transport
 {
     bool sync = true;
+    bool phases = false; // only harmonic animations: the times are phases in periods
 };
 
 // CPU and GPU copy of one explicit geometry. The CPU copy is kept for
@@ -141,7 +144,8 @@ struct SceneObject
     {
         std::shared_ptr<io::TimeSeriesReader> reader;
         bool lock_color_range = false;
-        bool harmonic = false; // steps computed from complex fields (HarmonicSeriesReader)
+        bool harmonic = false;  // steps computed from complex fields (HarmonicSeriesReader); times: phases
+        double frequency = 0.0; // harmonic: the fields' frequency (0: none given)
         std::unordered_map<size_t, TimeStep> cache;
 
         // Playback log summary: steps shown during playback are logged at debug level and
@@ -155,7 +159,7 @@ struct SceneObject
         } playback_stats;
 
         // The step to show at time `t` of the shared timeline: the last one at or before `t`
-        // (the first before the start); harmonic steps wrap by their period.
+        // (the first before the start). Harmonic animations: `t` is a phase in periods (wraps).
         size_t step_at(double t) const;
     };
     std::optional<TimeSeriesState> time_series;

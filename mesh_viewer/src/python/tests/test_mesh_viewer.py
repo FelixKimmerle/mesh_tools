@@ -289,6 +289,32 @@ def test_time():
     assert fig.time == pytest.approx(0.625)
 
 
+def test_harmonic_animations_share_the_phase():
+    """Complex fields of different frequencies and step counts animate in phase: the shared timeline
+    runs over the phase (0 to 1 period), each mesh shows its step at or before it."""
+    def complex_mesh(frequency):
+        m = mesh_proc.generate.icosphere(1.0, 1)
+        z = m.points[:, 2]
+        m.point_data["u"] = (z + 1j * z).astype(np.complex128)
+        if frequency:
+            m.field_data["frequency"] = np.array([frequency])
+        return m
+
+    fig = mv.Figure(size=(160, 120))
+    a = fig.add(complex_mesh(50.0), color="u")      # 50 Hz
+    b = fig.add(complex_mesh(None), color="u")      # no frequency given
+    a.harmonic(24)
+    b.harmonic(16)
+    times = fig.times
+    assert times[0] == 0.0 and times[-1] < 1.0      # phases in periods, not seconds
+    assert len(times) == 32                         # union of k/24 and k/16 (8 shared: k/48 * 6)
+    for phase, step_a, step_b in [(0.0, 0, 0), (0.25, 6, 4), (0.5, 12, 8), (0.75, 18, 12)]:
+        fig.time = phase
+        assert (a.step, b.step) == (step_a, step_b)
+    fig.time = 0.1                                  # best effort: each its last step at or before
+    assert (a.step, b.step) == (2, 1)
+
+
 def test_glyph_reference_scale():
     s = sphere_with_z()
     p = np.asarray(s.points)

@@ -17,7 +17,9 @@ namespace mesh_tools::viewer
 class HarmonicSeriesReader : public io::TimeSeriesReader
 {
   public:
-    // One period in `steps` steps at the given frequency (<= 0: 1, times in periods).
+    // One period in `steps` steps. The times are phases in periods (0, 1/steps, ...), whatever the
+    // frequency, so animations of different frequencies or step counts line up on the shared
+    // timeline; the frequency (<= 0: 1) gives the physical time t = phase / frequency.
     HarmonicSeriesReader(std::shared_ptr<const proc::Mesh64> source, int steps, double frequency);
 
     const DynamicMesh& mesh() const override

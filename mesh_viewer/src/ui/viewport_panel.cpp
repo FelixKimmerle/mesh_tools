@@ -429,7 +429,7 @@ Transport* time_transport(const ViewportPanelState& state)
 // Compact timeline transport bar below the top toolbar when a multi-step dataset is loaded.
 // `ts` is the shared timeline or one object's steps; `lock` is the color range lock of the object
 // the bar is shown for; `sync` switches between the two (null: no switch).
-std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, ImVec2 view_min)
+std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, bool phase, ImVec2 view_min)
 {
     const size_t n = ts.num_steps();
     if (n < 2)
@@ -497,7 +497,9 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, ImVec
 
     ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
     int step_1based = static_cast<int>(ts.current_step) + 1;
-    const std::string fmt = std::format("Step {}/{}  (t = {:.4g})", step_1based, n, ts.current_time());
+    // harmonic animations: the phase in the period instead of a time
+    const std::string fmt = phase ? std::format("Step {}/{}  ({:.4g}°)", step_1based, n, 360.0 * ts.current_time())
+                                  : std::format("Step {}/{}  (t = {:.4g})", step_1based, n, ts.current_time());
     ImGui::SetNextItemWidth(16.0f * em);
     if (ImGui::SliderInt("##ts_slider", &step_1based, 1, static_cast<int>(n), fmt.c_str()))
     {
@@ -717,8 +719,9 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         if (Transport* transport = time_transport(state))
         {
             Timeline* timeline = state.timeline;
+            const bool phase = transport == timeline ? timeline->phases : state.time_object->time_series->harmonic;
             if (auto req = draw_time_bar(*transport, state.time_object->time_series->lock_color_range,
-                                         timeline ? &timeline->sync : nullptr, view_min))
+                                         timeline ? &timeline->sync : nullptr, phase, view_min))
             {
                 result.set_time_step = {transport == timeline ? ObjectId{0} : state.time_object->id, *req};
             }

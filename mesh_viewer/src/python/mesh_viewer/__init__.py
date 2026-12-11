@@ -385,14 +385,21 @@ class Figure:
 
     @property
     def times(self) -> list[float]:
-        """The times of the figure's time series, merged into one timeline (they play together,
-        matched by time; harmonic animations wrap by their period). Empty without any."""
+        """The steps of the figure's shared timeline (all its time series play together). Empty
+        without any time series.
+
+        Only harmonic animations (``mesh.harmonic(n)``): phases in periods, 0 <= t < 1, the union of
+        their steps; all show the same point of the period, whatever their frequencies and step
+        counts (each its last step at or before it). With time series of real times: their times;
+        harmonic animations follow at the phase t * frequency, or at the timeline's progress when
+        their mesh has no ``frequency`` field data."""
         return self._fig.times
 
     @property
     def time(self) -> float:
-        """The time shown. Setting it moves every time series to its last step at or before it
-        (``mesh.step`` does the same through one mesh's steps)."""
+        """The time shown (a phase in periods with harmonic animations only, see ``times``). Setting
+        it moves every time series to its last step at or before it (``mesh.step`` does the same
+        through one mesh's steps)."""
         return self._fig.time
 
     @time.setter

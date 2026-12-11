@@ -79,18 +79,13 @@ size_t Transport::step_at(double t) const
 
 size_t SceneObject::TimeSeriesState::step_at(double t) const
 {
-    if (harmonic && times.size() > 1)
+    if (harmonic)
     {
-        // Evenly spaced over one period, starting at 0.
-        const double period = double(times.size()) * (times[1] - times[0]);
-        if (period > 0.0)
+        // a phase in periods: wraps to [0, 1)
+        t -= std::floor(t);
+        if (t > 1.0 - 1e-9)
         {
-            t = std::fmod(t, period);
-            t += t < 0.0 ? period : 0.0;
-            if (const double eps = 1e-9 * period; t > period - eps)
-            {
-                t = 0.0; // a hair below a whole period is the start of the next one
-            }
+            t = 0.0; // a hair below a whole period is the start of the next one
         }
     }
     return Transport::step_at(t);

@@ -416,9 +416,10 @@ bool Scene::animate_harmonic(ObjectId id, int steps_per_period)
     ts.fps = float(steps_per_period) / 2.0f; // one period in 2 s
     ts.lock_color_range = true;
     ts.harmonic = true;
+    ts.frequency = harmonic_frequency(*obj->mesh);
     obj->time_series = std::move(ts);
     viewer_log.info("{}: complex fields as {} time steps per period (f = {:.4g} Hz{})", obj->name, steps_per_period,
-                    reader->frequency(), harmonic_frequency(*obj->mesh) > 0 ? "" : ", none given: t in periods");
+                    reader->frequency(), harmonic_frequency(*obj->mesh) > 0 ? "" : ", none given");
     if (m_timeline.sync)
     {
         // Joins the shared timeline (at its time) on the next update_time_series(); plays at
@@ -470,16 +471,31 @@ bool Scene::set_timeline_step(size_t step)
         return false;
     }
     m_timeline.current_step = step;
-    const double t = m_timeline.current_time();
     bool ok = true;
     for (auto& obj : m_objects)
     {
         if (obj->has_time_series())
         {
-            ok &= show_step(*obj, obj->time_series->step_at(t));
+            ok &= show_step(*obj, obj->time_series->step_at(timeline_time_for(*obj)));
         }
     }
     return ok;
+}
+
+double Scene::timeline_time_for(const SceneObject& obj) const
+{
+    const double t = m_timeline.current_time();
+    if (!obj.time_series->harmonic || m_timeline.phases)
+    {
+        return t; // real times, or phases among harmonic animations only
+    }
+    // a harmonic animation on a timeline of real times: its phase at t, or without a frequency the
+    // timeline's progress
+    if (obj.time_series->frequency > 0.0)
+    {
+        return t * obj.time_series->frequency;
+    }
+    return m_timeline.num_steps() > 0 ? double(m_timeline.current_step) / double(m_timeline.num_steps()) : 0.0;
 }
 
 void Scene::sync_timeline()
@@ -505,11 +521,18 @@ void Scene::sync_timeline()
     m_timeline_key = std::move(key);
 
     const bool had_times = !m_timeline.times.empty();
+    const bool had_phases = m_timeline.phases;
     const double t = m_timeline.current_time();
+    // Only harmonic animations: the timeline runs over the phase (their steps' union). Otherwise
+    // over the real times of the other time series (harmonic animations follow, see
+    // timeline_time_for()).
+    m_timeline.phases = std::all_of(m_objects.begin(), m_objects.end(), [](const auto& o) {
+        return !o->has_time_series() || o->time_series->harmonic;
+    });
     std::vector<double> times;
     for (const auto& obj : m_objects)
     {
-        if (obj->has_time_series())
+        if (obj->has_time_series() && obj->time_series->harmonic == m_timeline.phases)
         {
             times.insert(times.end(), obj->time_series->times.begin(), obj->time_series->times.end());
         }
@@ -525,7 +548,7 @@ void Scene::sync_timeline()
         m_timeline.playing = false;
         return;
     }
-    set_timeline_step(had_times ? m_timeline.step_at(t) : 0);
+    set_timeline_step(had_times && had_phases == m_timeline.phases ? m_timeline.step_at(t) : 0);
 }
 
 bool Scene::downstream_busy(ObjectId id) const

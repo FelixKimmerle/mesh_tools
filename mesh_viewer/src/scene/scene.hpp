@@ -68,6 +68,9 @@ class Scene
         return m_timeline;
     }
     bool set_timeline_step(size_t step);
+    // Where on its own axis `obj` (a time series) is at the shared timeline's current step: the
+    // timeline's time, or for a harmonic animation among real times its phase there.
+    double timeline_time_for(const SceneObject& obj) const;
     // Rebuilds the shared timeline's times when time-series objects came or went (done by
     // update_time_series() every frame; call it before reading timeline() outside a frame).
     void sync_timeline();

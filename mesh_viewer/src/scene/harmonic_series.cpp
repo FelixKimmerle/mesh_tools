@@ -12,13 +12,13 @@ HarmonicSeriesReader::HarmonicSeriesReader(std::shared_ptr<const proc::Mesh64> s
     m_geometry = m_source->without_data().to_dynamic();
     for (int k = 0; k < steps; ++k)
     {
-        m_times.push_back(double(k) / (steps * m_frequency));
+        m_times.push_back(double(k) / steps); // the phase, in periods
     }
 }
 
 TimeStep HarmonicSeriesReader::read_step(size_t step) const
 {
-    return proc::harmonic_time_step(*m_source, m_times.at(step), m_frequency);
+    return proc::harmonic_time_step(*m_source, m_times.at(step) / m_frequency, m_frequency);
 }
 
 bool has_complex_fields(const proc::Mesh64& mesh)
