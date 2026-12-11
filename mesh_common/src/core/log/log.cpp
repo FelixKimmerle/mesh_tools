@@ -63,9 +63,13 @@ std::string relative_file_name(const std::source_location& location)
         if (!ec)
         {
             const std::filesystem::path rel = std::filesystem::relative(p, cwd, ec);
-            if (!ec && !rel.empty() && rel.native().rfind("..", 0) != 0)
+            if (!ec)
             {
-                return rel.generic_string();
+                const std::string rel_str = rel.generic_string();
+                if (!rel_str.empty() && rel_str.rfind("..", 0) != 0)
+                {
+                    return rel_str;
+                }
             }
         }
     }
