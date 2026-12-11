@@ -13,6 +13,7 @@
 layout(location = 0) out vec3 v_position; // model space, shrunk
 layout(location = 1) out vec3 v_color;
 layout(location = 2) out float v_scalar;
+layout(location = 3) flat out uint v_inward; // see cell_surface.frag
 
 void main()
 {
@@ -27,4 +28,5 @@ void main()
         gl_Position = cull_triangle;
     v_color = block_palette[block % 8u];
     v_scalar = cell_scalar(b, v.cell, v.node);
+    v_inward = triangle_winds_inward(b, v) ? 1u : 0u;
 }

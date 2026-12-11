@@ -3,6 +3,7 @@
 #include <imgui.h>
 
 #include <cstddef>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
@@ -23,6 +24,28 @@ void help_marker(const char* text);
 
 // Tooltip with `text` when the previous item is hovered.
 void item_tooltip(std::string_view text);
+
+// Rows of checkboxes / buttons that wrap: call before the next one instead of ImGui::SameLine();
+// it stays on this line only if it fits into the window (else it starts the next line).
+void same_line_if_fits(float next_width);
+float checkbox_width(const char* label);
+float button_width(const char* label, bool small = false);
+
+// The item width that leaves room right of the widgets for the longest of these labels (use with
+// ImGui::PushItemWidth): panels with "widget  label" rows never cut a label off.
+float item_width_for_labels(std::initializer_list<const char*> labels);
+
+// The camera shortcuts about the selection, for panels that show it (3D view, Scene, Properties;
+// not Settings or Log): F frames it, Ctrl+F orbits around it without zooming, Shift+F fits all.
+// Only while the current window has the keyboard focus and no text is being typed.
+enum class CameraKey
+{
+    None,
+    Focus,
+    Center,
+    FitAll,
+};
+CameraKey camera_key();
 
 // Progress bar of a background job: "<name>: <stage>" on the bar; a negative
 // fraction (unknown progress) shows an animated bar.

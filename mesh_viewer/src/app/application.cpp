@@ -838,13 +838,15 @@ void Application::draw_ui()
     draw_dockspace(m_dock, m_reduced_ui, view_names);
 
     ScenePanelActions scene_actions;
+    widgets::CameraKey properties_key = widgets::CameraKey::None;
     if (!m_reduced_ui)
     {
         scene_actions =
             draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, views, m_active);
         m_reveal_selection = false;
-        draw_properties_panel(*m_scene, m_selection);
+        // Settings before Properties: their tab order (and the front tab of a new layout)
         draw_settings_panel(settings(), *active().renderer, m_vulkan, &m_app);
+        properties_key = draw_properties_panel(*m_scene, m_selection);
         m_log_panel.draw(*m_logging.ui);
     }
     // The coloring toolbar acts on the selected object (or the only one).
@@ -971,6 +973,22 @@ void Application::draw_ui()
     if (scene_actions.focus_selection)
     {
         focus_selection();
+    }
+    // F / Ctrl+F / Shift+F in the Scene or Properties panel: the active view's camera
+    for (const widgets::CameraKey key : {scene_actions.camera_key, properties_key})
+    {
+        if (key == widgets::CameraKey::Focus)
+        {
+            focus_selection();
+        }
+        else if (key == widgets::CameraKey::Center)
+        {
+            center_on_selection();
+        }
+        else if (key == widgets::CameraKey::FitAll)
+        {
+            camera().fit();
+        }
     }
     if (scene_actions.remove)
     {

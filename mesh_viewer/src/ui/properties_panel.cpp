@@ -401,7 +401,7 @@ void draw_selection_list(const Scene& scene, const Selection& selection)
 
 } // namespace
 
-void draw_properties_panel(Scene& scene, Selection& selection)
+widgets::CameraKey draw_properties_panel(Scene& scene, Selection& selection)
 {
     ImGui::Begin(panel_names::properties);
     const SelectionItem* item = selection.primary();
@@ -444,7 +444,9 @@ void draw_properties_panel(Scene& scene, Selection& selection)
             draw_cell(*obj, item->block, item->cell);
         }
     }
+    const widgets::CameraKey key = widgets::camera_key();
     ImGui::End();
+    return key;
 }
 
 } // namespace mesh_tools::viewer

@@ -1,5 +1,6 @@
 #include "widgets.hpp"
 
+#include <algorithm>
 #include <format>
 
 namespace mesh_tools::viewer::widgets
@@ -57,6 +58,52 @@ void item_tooltip(std::string_view text)
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
+}
+
+CameraKey camera_key()
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || io.WantTextInput ||
+        !ImGui::IsKeyPressed(ImGuiKey_F, false))
+    {
+        return CameraKey::None;
+    }
+    if (io.KeyCtrl)
+    {
+        return io.KeyShift ? CameraKey::None : CameraKey::Center;
+    }
+    return io.KeyShift ? CameraKey::FitAll : CameraKey::Focus;
+}
+
+void same_line_if_fits(float next_width)
+{
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + next_width <= right)
+    {
+        ImGui::SameLine();
+    }
+}
+
+float checkbox_width(const char* label)
+{
+    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+}
+
+float button_width(const char* label, bool small)
+{
+    const float padding = small ? 0.0f : 2.0f * ImGui::GetStyle().FramePadding.x;
+    return ImGui::CalcTextSize(label, nullptr, true).x + padding;
+}
+
+float item_width_for_labels(std::initializer_list<const char*> labels)
+{
+    float widest = 0.0f;
+    for (const char* label : labels)
+    {
+        widest = std::max(widest, ImGui::CalcTextSize(label, nullptr, true).x);
+    }
+    return -(widest + ImGui::GetStyle().ItemInnerSpacing.x + 1.0f);
 }
 
 std::string format_count(size_t value)

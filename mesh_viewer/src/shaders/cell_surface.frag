@@ -6,6 +6,9 @@
 layout(location = 0) in vec3 v_position; // model space, shrunk
 layout(location = 1) in vec3 v_color;
 layout(location = 2) in float v_scalar;
+// 1: the triangle's winding points into its (volume) cell, so its front side is the back of the
+// winding (cell_surface.vert); 0: the winding decides (flat cells: triangles, quads of a surface).
+layout(location = 3) flat in uint v_inward;
 
 #include "draw_push.glsl"
 
@@ -13,5 +16,7 @@ layout(location = 2) in float v_scalar;
 
 void main()
 {
-    shade_surface(cross(dFdx(v_position), dFdy(v_position)), v_color, v_scalar);
+    // faces of volume cells: front = outward (from the cell center), as on the boundary surface
+    // without the exploded view (the element types' face tables have no fixed orientation)
+    shade_surface(cross(dFdx(v_position), dFdy(v_position)), v_color, v_scalar, gl_FrontFacing != (v_inward != 0u));
 }

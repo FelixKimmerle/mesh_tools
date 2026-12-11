@@ -32,15 +32,17 @@ vec3 map_scalar(float value)
     return texture(color_maps, vec2(u, v)).rgb;
 }
 
-// `normal` in model space, any length and orientation (zero: no lighting).
-void shade_surface(vec3 normal, vec3 block_color, float scalar)
+// `normal` in model space, any length and orientation (zero: no lighting). `front`: the face is
+// seen from its front side (gl_FrontFacing, or outward for faces of volume cells in the exploded
+// view: cell_surface.frag); back faces get the tint and are pushed back in depth.
+void shade_surface(vec3 normal, vec3 block_color, float scalar, bool front)
 {
     vec3 color = pc.params.w >= 0.0   ? map_scalar(scalar)
                  : pc.params.w > -1.5 ? v_color      // block colors
                                       : pc.color.rgb; // solid color
     const bool lighting = mod(pc.params.z, 2.0) > 0.5;
     const bool tint_back = pc.params.z > 1.5;
-    if (tint_back && !gl_FrontFacing)
+    if (tint_back && !front)
     {
         // seen from behind: a flipped cell on a closed, outward oriented surface
         color = mix(color, vec3(1.0, 0.0, 0.85), 0.65);
@@ -53,7 +55,7 @@ void shade_surface(vec3 normal, vec3 block_color, float scalar)
     }
     out_color = vec4(color, pc.light_dir.w);
     gl_FragDepth = gl_FragCoord.z;
-    if (!gl_FrontFacing)
+    if (!front)
     {
         // eye depth w -> s * w; in depth (perspective, depth.x = P[3][2], gl_FragCoord.w = 1 / w):
         // z' = z - P[3][2] / w * (1 - 1 / s)

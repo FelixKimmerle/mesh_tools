@@ -136,6 +136,19 @@ bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
     return on_screen * from_center < 0.0;
 }
 
+// The triangle's winding normal points towards its cell's center: the face tables have no fixed
+// orientation, so faces of volume cells are oriented by the center (outward = front), like the
+// boundary surface. Flat cells (their center in the face's plane): false, the winding counts.
+bool triangle_winds_inward(Block b, CellVertex v)
+{
+    vec3 p0 = node_position(cell_node(b, v.cell, v.triangle.x));
+    vec3 p1 = node_position(cell_node(b, v.cell, v.triangle.y));
+    vec3 p2 = node_position(cell_node(b, v.cell, v.triangle.z));
+    vec3 n = cross(p1 - p0, p2 - p0);
+    float from_center = dot(n, v.center - p0);
+    return from_center > 1e-4 * length(n) * length(v.center - p0);
+}
+
 // Clip position of a dropped triangle: all three corners outside the view volume.
 const vec4 cull_triangle = vec4(2.0, 2.0, 2.0, 1.0);
 

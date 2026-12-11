@@ -39,16 +39,23 @@ ImGuiID build_layout(ImGuiID dockspace_id, ImVec2 size, bool reduced, const std:
     ImGuiID main = dockspace_id;
     if (!reduced)
     {
-        const ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.20f, nullptr, &main);
-        // Scene and Properties / Settings 26.7 % of the width each (a third more than 20 %)
-        constexpr float side = 0.267f;
-        const ImGuiID left = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, side, nullptr, &main);
-        const ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, side / (1.0f - side), nullptr, &main);
+        // Fixed sizes in font heights (they scale with the display), not shares of the window: the
+        // panels hold text, and ImGui keeps their sizes when the window is resized (the 3D views
+        // take the difference). In the initial 1280 x 800 window: 26.7 % of the width each, 20 %
+        // of the height for the Log. In a small window at most a third each, so the views stay.
+        const float em = ImGui::GetFontSize();
+        const float side_px = std::min(17.0f * em, size.x / 3.0f);
+        const float log_px = std::min(8.0f * em, size.y / 3.0f);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, log_px / size.y, nullptr, &main);
+        const ImGuiID left = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, side_px / size.x, nullptr, &main);
+        const ImGuiID right =
+            ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, side_px / (size.x - side_px), nullptr, &main);
         ImGui::DockBuilderDockWindow(panel_names::imgui_demo, main);
         ImGui::DockBuilderDockWindow(panel_names::scene, left);
-        // Properties and Settings share the right node as tabs; drag a tab to stack them instead.
-        ImGui::DockBuilderDockWindow(panel_names::properties, right);
+        // Settings and Properties share the right node as tabs, Settings first and in front; drag a
+        // tab to stack them instead.
         ImGui::DockBuilderDockWindow(panel_names::settings, right);
+        ImGui::DockBuilderDockWindow(panel_names::properties, right);
         ImGui::DockBuilderDockWindow(panel_names::log, bottom);
     }
     // the views side by side, equal widths
@@ -130,7 +137,7 @@ void focus_viewport_once(DockLayoutState& state, const std::string& first_view)
         state.viewport_focused = true;
         if (!state.reduced)
         {
-            ImGui::SetWindowFocus(panel_names::properties); // front tab of the right dock node
+            ImGui::SetWindowFocus(panel_names::settings); // front tab of the right dock node
         }
         ImGui::SetWindowFocus(first_view.c_str());
     }

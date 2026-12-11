@@ -18,14 +18,15 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
                          AppSettings* app)
 {
     ImGui::Begin(panel_names::settings);
-    ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.0f); // leave room for labels
+    // room right of the widgets for the longest label
+    ImGui::PushItemWidth(widgets::item_width_for_labels({"Hide nodes below", "Hide edges below"}));
 
     ImGui::SeparatorText("Display");
     ImGui::Checkbox("Surface", &s.show_surface);
     ImGui::Checkbox("Edges", &s.show_edges);
     ImGui::Checkbox("Nodes", &s.show_nodes);
     ImGui::Checkbox("Lighting", &s.lighting);
-    ImGui::SameLine();
+    widgets::same_line_if_fits(widgets::checkbox_width("Tint back faces"));
     ImGui::Checkbox("Tint back faces", &s.tint_back_faces);
     {
         const char* placements[] = {"Beside the view", "Over the view", "Hidden"};
@@ -51,13 +52,13 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     IdLabelSettings& l = s.labels;
     ImGui::Checkbox("Nodes##ids", &l.nodes);
     widgets::item_tooltip("Node ids inside node circles (N)");
-    ImGui::SameLine();
+    widgets::same_line_if_fits(widgets::checkbox_width("Edges##ids"));
     ImGui::Checkbox("Edges##ids", &l.edges);
     widgets::item_tooltip("Edge ids at edge midpoints (E)");
-    ImGui::SameLine();
+    widgets::same_line_if_fits(widgets::checkbox_width("Faces##ids"));
     ImGui::Checkbox("Faces##ids", &l.faces);
     widgets::item_tooltip("Face ids at face centers (G)");
-    ImGui::SameLine();
+    widgets::same_line_if_fits(widgets::checkbox_width("Cells##ids"));
     ImGui::Checkbox("Cells##ids", &l.elements);
     widgets::item_tooltip("Element / cell ids at cell centroids (C)");
 
@@ -140,7 +141,7 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
         widgets::item_tooltip("On: closing the viewer saves the window layout (panel sizes, docking) and\n"
                               "these application settings, and the next start restores them.\n"
                               "Off: the next start uses the default layout and settings.");
-        ImGui::SameLine();
+        widgets::same_line_if_fits(widgets::button_width("Reset layout", true));
         if (ImGui::SmallButton("Reset layout"))
         {
             app->reset_layout = true;

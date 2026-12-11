@@ -30,12 +30,19 @@ Controls (3D viewport):
 | `F12` | save a cropped PNG screenshot to `screenshots/` |
 | `Esc` | clear the selection (a second `Esc` quits) |
 | axis triad (top right) | click an axis to look along it |
+
+`F`, `Ctrl+F` and `Shift+F` also work in the Scene and Properties panels (they are about the
+selection), not in Settings or Log.
+
+*Reset layout* (Settings > Application) gives Scene and Settings / Properties a fixed width of 17
+font heights each and the Log 8 lines, at most a third of the window each, whatever the window
+size: ImGui keeps panel sizes when the window is resized, and the 3D views take the difference.
 | *View > Camera* | look along ±X/±Y/±Z (ParaView conventions), isometric; lists the mouse controls |
 | toolbar (top left) | Explode, ID labels (`N`/`E`/`G`/`C`), hover mode (*Face* / *Element*), coloring of the selected object |
 
 Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per mesh / block),
 **Properties** (coloring; details of the selected mesh, block or cell incl. data ranges), **Settings** (display, explode, style, id labels, selection),
-**Log**. Properties and Settings start as tabs of one dock node; drag a tab to stack them.
+**Log**. Settings and Properties start as tabs of one dock node (Settings in front); drag a tab to stack them.
 
 ## Source layout
 
@@ -327,6 +334,10 @@ amplitudes* goes back to the complex arrays.
 *Tint back faces* (Settings > Display; `--back-faces`) colors surface faces seen from behind
 magenta (`gl_FrontFacing` in `surface.frag`): on a closed surface with outward normals none is
 visible from outside, so tinted faces are flipped cells, the usual input error of boundary meshes.
+Faces of volume cells are oriented outward from their cell (the boundary of a volume mesh, and every
+cell face in the exploded view), so they show the tint only where they are seen from inside; the
+exploded view keeps the winding of flat cells (surface meshes). Inverted volume cells are not
+detected this way (that needs their reference orientation).
 Domains (`dom_minus` / `dom_plus`) are colored like any cell data array.
 
 Planned: tensors, log scale, custom color maps; phase animation in the shader (today each step is

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "widgets.hpp"
+
 #include "scene/scene.hpp"
 
 #include <array>
@@ -17,6 +19,7 @@ struct ScenePanelActions
     std::optional<ObjectId> remove; // with everything depending on it
     std::optional<ObjectId> focus;  // frame this object in the viewport
     bool focus_selection = false;   // frame the selection (double-click on a block)
+    widgets::CameraKey camera_key = widgets::CameraKey::None; // F / Ctrl+F / Shift+F in the panel
     struct AddFilter
     {
         std::string type;

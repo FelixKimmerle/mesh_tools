@@ -518,6 +518,7 @@ ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std
     }
     ImGui::PopStyleColor();
 
+    actions.camera_key = widgets::camera_key();
     ImGui::End();
     return actions;
 }
