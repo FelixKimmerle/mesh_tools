@@ -42,7 +42,7 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
 
     ImGui::SeparatorText("Explode");
     ImGui::Checkbox("Exploded view", &s.explode.enabled); // animated in ExplodeControl::update()
-    widgets::item_tooltip("Shrink every cell towards its center to look inside the mesh (Ctrl+Space)");
+    widgets::item_tooltip("Shrink every cell towards its center to look inside the mesh (Shift+Space)");
     if (ImGui::SliderFloat("Gap", &s.explode.gap, 0.05f, 0.9f, "%.2f") && s.explode.enabled)
     {
         s.explode.value = s.explode.gap; // follow the slider directly while dragging

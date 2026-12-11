@@ -15,6 +15,7 @@
 #include "ui/imgui_layer.hpp"
 #include "ui/log_panel.hpp"
 #include "ui/main_menu.hpp"
+#include "ui/quick_launcher.hpp"
 #include "ui/scene_panel.hpp"
 #include "ui/viewport_panel.hpp"
 #include "vulkan/context.hpp"
@@ -34,7 +35,7 @@ struct ApplicationConfig
 {
     WindowConfig window;
     std::vector<std::filesystem::path> files_to_open; // e.g. from the command line
-    bool startup_sphere = true;                       // show a UV sphere when nothing is opened
+    bool startup_sphere = false;                      // start empty (Option 1: HUD prompt in viewport)
 
     // Batch screenshot: once everything is loaded (and filters ran), save the 3D view
     // to this PNG and quit. Empty: interactive.
@@ -206,6 +207,7 @@ class Application
     DockLayoutState m_dock;
     MenuState m_menu_state;
     MeshFileDialog m_file_dialog;
+    QuickLauncher m_launcher;
     LogPanel m_log_panel;
     bool m_fit_pending = false;               // re-frame once newly imported meshes arrive
     bool m_reveal_selection = false;          // selection changed in the viewport: show it in the entity browser

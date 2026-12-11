@@ -798,6 +798,58 @@ void Application::draw_ui()
         import_file(path);
     }
 
+    // Quick Launcher (Ctrl+Space works even in reduced UI mode; Shift+Space toggles explode).
+    if (m_reduced_ui)
+    {
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal))
+        {
+            m_launcher.open();
+        }
+        if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal))
+        {
+            settings().explode.toggle();
+        }
+    }
+    {
+        ObjectId target_id = 0;
+        std::string target_name;
+        if (const SelectionItem* primary = m_selection.primary())
+        {
+            if (const SceneObject* obj = m_scene->find(primary->object))
+            {
+                target_id = obj->id;
+                target_name = obj->name;
+            }
+        }
+        if (target_id == 0 && !m_scene->objects().empty())
+        {
+            const SceneObject& last = *m_scene->objects().back();
+            target_id = last.id;
+            target_name = last.name;
+        }
+        const LauncherResult launched = m_launcher.draw(target_id, target_name);
+        if (launched.generated_mesh)
+        {
+            const bool was_empty = m_scene->objects().empty();
+            const ObjectId id =
+                m_scene->add_mesh(launched.generated_mesh->first, std::move(launched.generated_mesh->second)).id;
+            m_selection.set(SelectionItem::make_object(id));
+            update_scene_bounds();
+            if (was_empty)
+            {
+                camera().fit(false);
+            }
+        }
+        else if (!launched.filter_type.empty() && launched.filter_input != 0)
+        {
+            const ObjectId fid = m_scene->add_filter(launched.filter_type, launched.filter_input);
+            if (fid != 0)
+            {
+                m_selection.set(SelectionItem::make_object(fid));
+            }
+        }
+    }
+
     std::vector<std::string> view_names;
     std::vector<View*> views;
     for (const ViewSlot& slot : m_views)
@@ -899,6 +951,14 @@ void Application::draw_ui()
         {
             m_active = i;
         }
+        if (viewport.open_file)
+        {
+            m_file_dialog.open();
+        }
+        if (viewport.open_launcher)
+        {
+            m_launcher.open();
+        }
         if (const auto& request = viewport.set_time_step)
         {
             if (request->first == 0)
@@ -963,9 +1023,9 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     {
         m_file_dialog.open();
     }
-    if (actions.add_uv_sphere)
+    if (actions.open_launcher)
     {
-        add_uv_sphere();
+        m_launcher.open();
     }
     if (actions.close_all)
     {

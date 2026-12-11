@@ -61,6 +61,8 @@ struct ViewportPanelResult
     std::optional<std::pair<ObjectId, size_t>> set_time_step;
     widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete (hovered / focused)
     bool focused = false;         // the panel has the focus: menus and settings act on this view
+    bool open_file = false;       // empty-scene HUD: "Open..." clicked
+    bool open_launcher = false;   // empty-scene HUD: "Quick Launch" clicked
 };
 
 // The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,

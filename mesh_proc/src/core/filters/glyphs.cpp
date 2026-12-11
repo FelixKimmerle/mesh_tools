@@ -2,6 +2,7 @@
 
 #include "core/cell_geometry.hpp"
 #include "core/field_values.hpp"
+#include "core/surface.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +73,107 @@ bool exceeds_occupied_cells(const std::vector<Candidate>& c, const Eigen::Vector
     return false;
 }
 
+GlyphSet thin_and_pack_glyphs(std::vector<Candidate> candidates, const Eigen::Vector3d& origin,
+                              GlyphThinning thinning, size_t max_glyphs, size_t stride, float fallback_spacing,
+                              const ProgressFn& progress)
+{
+    GlyphSet result;
+    result.candidates = candidates.size();
+    result.spacing = fallback_spacing;
+
+    if (thinning == GlyphThinning::Stride && stride > 1)
+    {
+        std::vector<Candidate> thinned;
+        thinned.reserve(candidates.size() / stride + 1);
+        for (size_t i = 0; i < candidates.size(); i += stride)
+        {
+            thinned.push_back(candidates[i]);
+        }
+        candidates = std::move(thinned);
+        result.spacing = fallback_spacing * std::pow(float(stride), 1.0f / 2.5f);
+    }
+    else if (thinning == GlyphThinning::Even && max_glyphs > 0 && candidates.size() > max_glyphs)
+    {
+        Aabb box;
+        for (const auto& c : candidates)
+        {
+            box.extend(c.position);
+        }
+        const Eigen::Vector3d lo = box.min;
+        double h_small = std::max(box.extent().maxCoeff(), 1e-12) * 1e-6;
+        double h_large = std::max(box.extent().maxCoeff(), 1e-12) * 2.0;
+        for (int iteration = 0; iteration < 24; ++iteration)
+        {
+            report(progress, "Thinning out", 0.1f + 0.7f * float(iteration) / 24.0f);
+            const double h = std::sqrt(h_small * h_large);
+            if (exceeds_occupied_cells(candidates, lo, h, max_glyphs))
+            {
+                h_small = h;
+            }
+            else
+            {
+                h_large = h;
+            }
+            if (h_large / h_small < 1.02)
+            {
+                break;
+            }
+        }
+        const double h = h_large;
+
+        report(progress, "Picking anchors", 0.85f);
+        std::unordered_map<CellKey, size_t, CellKeyHash> best;
+        best.reserve(max_glyphs * 2);
+        for (size_t i = 0; i < candidates.size(); ++i)
+        {
+            const CellKey k = key_of(candidates[i].position, lo, h);
+            const Eigen::Vector3d center =
+                lo + h * Eigen::Vector3d(double(k.x) + 0.5, double(k.y) + 0.5, double(k.z) + 0.5);
+            auto [it, inserted] = best.emplace(k, i);
+            if (!inserted && (candidates[i].position - center).squaredNorm() <
+                                 (candidates[it->second].position - center).squaredNorm())
+            {
+                it->second = i;
+            }
+        }
+        std::vector<size_t> keep;
+        keep.reserve(best.size());
+        for (const auto& [k, i] : best)
+        {
+            keep.push_back(i);
+        }
+        std::sort(keep.begin(), keep.end());
+        std::vector<Candidate> thinned;
+        thinned.reserve(keep.size());
+        for (size_t i : keep)
+        {
+            thinned.push_back(candidates[i]);
+        }
+        candidates = std::move(thinned);
+        result.spacing = float(h);
+    }
+
+    result.positions.reserve(3 * candidates.size());
+    result.vectors.reserve(3 * candidates.size());
+    float lo_mag = std::numeric_limits<float>::infinity(), hi_mag = 0.0f;
+    for (const auto& c : candidates)
+    {
+        const Eigen::Vector3d p = c.position - origin;
+        for (int k = 0; k < 3; ++k)
+        {
+            result.positions.push_back(float(p[k]));
+            result.vectors.push_back(float(c.vector[k]));
+        }
+        const float m = float(c.vector.norm());
+        lo_mag = std::min(lo_mag, m);
+        hi_mag = std::max(hi_mag, m);
+    }
+    result.min_magnitude = candidates.empty() ? 0.0f : lo_mag;
+    result.max_magnitude = hi_mag;
+    report(progress, "Done", 1.0f);
+    return result;
+}
+
 } // namespace
 
 GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const GlyphOptions& options,
@@ -133,105 +235,97 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
         }
     }
 
-    GlyphSet result;
-    result.candidates = candidates.size();
-    result.spacing = fallback_spacing;
+    return thin_and_pack_glyphs(std::move(candidates), origin, options.thinning, options.max_glyphs, options.stride,
+                                fallback_spacing, progress);
+}
 
-    if (options.thinning == GlyphThinning::Stride && options.stride > 1)
-    {
-        std::vector<Candidate> thinned;
-        thinned.reserve(candidates.size() / options.stride + 1);
-        for (size_t i = 0; i < candidates.size(); i += options.stride)
-        {
-            thinned.push_back(candidates[i]);
-        }
-        candidates = std::move(thinned);
-        // Spacing grows roughly with the cube root (volume) .. square root (surface) of the stride.
-        result.spacing = fallback_spacing * std::pow(float(options.stride), 1.0f / 2.5f);
-    }
-    else if (options.thinning == GlyphThinning::Even && options.max_glyphs > 0 &&
-             candidates.size() > options.max_glyphs)
-    {
-        // Bisection (in log space) on the cube size so that ~max_glyphs cubes are occupied.
-        Aabb box;
-        for (const auto& c : candidates)
-        {
-            box.extend(c.position);
-        }
-        const Eigen::Vector3d lo = box.min;
-        double h_small = std::max(box.extent().maxCoeff(), 1e-12) * 1e-6;
-        double h_large = std::max(box.extent().maxCoeff(), 1e-12) * 2.0;
-        for (int iteration = 0; iteration < 24; ++iteration)
-        {
-            report(progress, "Thinning out", 0.1f + 0.7f * float(iteration) / 24.0f);
-            const double h = std::sqrt(h_small * h_large);
-            if (exceeds_occupied_cells(candidates, lo, h, options.max_glyphs))
-            {
-                h_small = h;
-            }
-            else
-            {
-                h_large = h;
-            }
-            if (h_large / h_small < 1.02)
-            {
-                break;
-            }
-        }
-        const double h = h_large; // at most max_glyphs cubes
+GlyphSet sample_normal_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const NormalGlyphOptions& options,
+                              float fallback_spacing, const ProgressFn& progress)
+{
+    report(progress, "Extracting surface", 0.0f);
+    const Mesh64 surface = extract_surface(mesh);
+    const double sign = options.flip ? -1.0 : 1.0;
 
-        // Per cube the anchor closest to the cube center.
-        report(progress, "Picking anchors", 0.85f);
-        std::unordered_map<CellKey, size_t, CellKeyHash> best;
-        best.reserve(options.max_glyphs * 2);
-        for (size_t i = 0; i < candidates.size(); ++i)
+    std::vector<Candidate> candidates;
+    if (options.location == FieldLocation::Cell)
+    {
+        for (size_t b = 0; b < surface.cell_blocks.size(); ++b)
         {
-            const CellKey k = key_of(candidates[i].position, lo, h);
-            const Eigen::Vector3d center =
-                lo + h * Eigen::Vector3d(double(k.x) + 0.5, double(k.y) + 0.5, double(k.z) + 0.5);
-            auto [it, inserted] = best.emplace(k, i);
-            if (!inserted && (candidates[i].position - center).squaredNorm() <
-                                 (candidates[it->second].position - center).squaredNorm())
+            const auto& block = surface.cell_blocks[b];
+            for (size_t c = 0; c < num_cells(block); ++c)
             {
-                it->second = i;
+                const auto nodes = cell_nodes(block, c);
+                if (nodes.size() < 3)
+                {
+                    continue;
+                }
+                const Eigen::Vector3d p0 = point(surface, nodes[0]);
+                const Eigen::Vector3d p1 = point(surface, nodes[1]);
+                const Eigen::Vector3d p2 = point(surface, nodes[2]);
+                Eigen::Vector3d n = (p1 - p0).cross(p2 - p0);
+                if (nodes.size() >= 4)
+                {
+                    const Eigen::Vector3d p3 = point(surface, nodes[3]);
+                    n += (p2 - p0).cross(p3 - p0);
+                }
+                const double len = n.norm();
+                if (len > 0.0 && std::isfinite(len))
+                {
+                    candidates.push_back({cell_center(surface, {uint32_t(b), c}), (sign / len) * n});
+                }
             }
         }
-        std::vector<size_t> keep;
-        keep.reserve(best.size());
-        for (const auto& [k, i] : best)
+    }
+    else
+    {
+        const size_t np = num_points(surface);
+        std::vector<Eigen::Vector3d> accum(np, Eigen::Vector3d::Zero());
+        std::vector<uint8_t> used(np, 0);
+        for (const auto& block : surface.cell_blocks)
         {
-            keep.push_back(i);
+            for (size_t c = 0; c < num_cells(block); ++c)
+            {
+                const auto nodes = cell_nodes(block, c);
+                if (nodes.size() < 3)
+                {
+                    continue;
+                }
+                const Eigen::Vector3d p0 = point(surface, nodes[0]);
+                const Eigen::Vector3d p1 = point(surface, nodes[1]);
+                const Eigen::Vector3d p2 = point(surface, nodes[2]);
+                Eigen::Vector3d n = (p1 - p0).cross(p2 - p0);
+                if (nodes.size() >= 4)
+                {
+                    const Eigen::Vector3d p3 = point(surface, nodes[3]);
+                    n += (p2 - p0).cross(p3 - p0);
+                }
+                if (!n.allFinite())
+                {
+                    continue;
+                }
+                for (int64_t node : nodes)
+                {
+                    accum[size_t(node)] += n;
+                    used[size_t(node)] = 1;
+                }
+            }
         }
-        std::sort(keep.begin(), keep.end()); // deterministic order
-        std::vector<Candidate> thinned;
-        thinned.reserve(keep.size());
-        for (size_t i : keep)
+        for (size_t p = 0; p < np; ++p)
         {
-            thinned.push_back(candidates[i]);
+            if (!used[p])
+            {
+                continue;
+            }
+            const double len = accum[p].norm();
+            if (len > 0.0 && std::isfinite(len))
+            {
+                candidates.push_back({point(surface, int64_t(p)), (sign / len) * accum[p]});
+            }
         }
-        candidates = std::move(thinned);
-        result.spacing = float(h);
     }
 
-    result.positions.reserve(3 * candidates.size());
-    result.vectors.reserve(3 * candidates.size());
-    float lo_mag = std::numeric_limits<float>::infinity(), hi_mag = 0.0f;
-    for (const auto& c : candidates)
-    {
-        const Eigen::Vector3d p = c.position - origin;
-        for (int k = 0; k < 3; ++k)
-        {
-            result.positions.push_back(float(p[k]));
-            result.vectors.push_back(float(c.vector[k]));
-        }
-        const float m = float(c.vector.norm());
-        lo_mag = std::min(lo_mag, m);
-        hi_mag = std::max(hi_mag, m);
-    }
-    result.min_magnitude = candidates.empty() ? 0.0f : lo_mag;
-    result.max_magnitude = hi_mag;
-    report(progress, "Done", 1.0f);
-    return result;
+    return thin_and_pack_glyphs(std::move(candidates), origin, options.thinning, options.max_glyphs, options.stride,
+                                fallback_spacing, progress);
 }
 
 } // namespace mesh_tools::proc

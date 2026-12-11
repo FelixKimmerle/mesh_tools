@@ -14,7 +14,7 @@ namespace mesh_tools::viewer
 struct MenuActions
 {
     bool open_file = false;
-    bool add_uv_sphere = false;
+    bool open_launcher = false;
     bool close_all = false;
     bool exit = false;
     bool fit_view = false;
@@ -32,7 +32,7 @@ struct MenuState
     bool show_imgui_demo = false;
 };
 
-// Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space).
+// Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space).
 MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked);
 
 // "File -> Open" dialog for every format mesh_io can read.

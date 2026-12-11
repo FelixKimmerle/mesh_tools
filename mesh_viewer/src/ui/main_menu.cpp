@@ -24,6 +24,10 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
     }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal))
     {
+        actions.open_launcher = true;
+    }
+    if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal))
+    {
         actions.toggle_explode = true;
     }
 
@@ -35,10 +39,11 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
             {
                 actions.open_file = true;
             }
-            if (ImGui::MenuItem("Add UV sphere"))
+            if (ImGui::MenuItem("Quick launch...", "Ctrl+Space"))
             {
-                actions.add_uv_sphere = true;
+                actions.open_launcher = true;
             }
+            widgets::item_tooltip("Search and create any mesh generator or apply any filter (Ctrl+Space)");
             ImGui::Separator();
             if (ImGui::MenuItem("Close all"))
             {
@@ -103,7 +108,7 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
                 ImGui::EndMenu();
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Exploded view", "Ctrl+Space", explode_enabled))
+            if (ImGui::MenuItem("Exploded view", "Shift+Space", explode_enabled))
             {
                 actions.toggle_explode = true;
             }

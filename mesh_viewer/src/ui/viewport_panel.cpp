@@ -394,7 +394,7 @@ float draw_toolbar(RenderSettings& settings, SceneObject* active, View* view, Im
     {
         ImGui::PopStyleColor();
     }
-    widgets::item_tooltip("Toggle the exploded view (Ctrl+Space)");
+    widgets::item_tooltip("Toggle the exploded view (Shift+Space)");
     row.next(ImGui::CalcTextSize("IDs").x, style.ItemSpacing.x * 3.0f);
     ImGui::TextUnformatted("IDs");
     row.next(button_width("Nodes"));
@@ -828,6 +828,54 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         const ViewportInputState input = handle_viewport_input(camera, settings, state, size, result);
         const bool over_triad =
             draw_viewport_overlays(camera, settings, state, *shown, view_min, view_max, strip, result);
+
+        // Quiet centered Glasscockpit prompt when the scene is empty.
+        if (state.scene && state.scene->objects().empty() && !state.busy)
+        {
+            const char* title = "NO MESH LOADED";
+            const char* open_lbl = "Open...  (Ctrl+O)";
+            const char* launch_lbl = "Quick Launch  (Ctrl+Space)";
+            const char* drop_hint = "or drop a mesh file onto the window";
+
+            const ImGuiStyle& st = ImGui::GetStyle();
+            const float pad_x = st.FramePadding.x * 2.0f + 12.0f;
+            const float w_open = ImGui::CalcTextSize(open_lbl).x + pad_x;
+            const float w_launch = ImGui::CalcTextSize(launch_lbl).x + pad_x;
+            const float btn_gap = 10.0f;
+            const float row_w = w_open + btn_gap + w_launch;
+            const float box_w = std::max({row_w, ImGui::CalcTextSize(title).x, ImGui::CalcTextSize(drop_hint).x});
+            const float line_h = ImGui::GetTextLineHeightWithSpacing();
+            const float btn_h = ImGui::GetFrameHeight();
+            const float box_h = line_h + 6.0f + btn_h + 8.0f + line_h;
+
+            const float cx = view_min.x + 0.5f * size.x;
+            const float top_y = view_min.y + 0.5f * (size.y - box_h);
+
+            ImGui::SetCursorScreenPos(ImVec2(cx - 0.5f * ImGui::CalcTextSize(title).x, top_y));
+            ImGui::TextDisabled("%s", title);
+
+            ImGui::SetCursorScreenPos(ImVec2(cx - 0.5f * row_w, top_y + line_h + 6.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.16f, 0.18f, 0.85f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.25f, 0.28f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.36f, 0.40f, 0.80f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            if (ImGui::Button(open_lbl, ImVec2(w_open, 0.0f)))
+            {
+                result.open_file = true;
+            }
+            ImGui::SameLine(0.0f, btn_gap);
+            if (ImGui::Button(launch_lbl, ImVec2(w_launch, 0.0f)))
+            {
+                result.open_launcher = true;
+            }
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(3);
+
+            ImGui::SetCursorScreenPos(
+                ImVec2(cx - 0.5f * ImGui::CalcTextSize(drop_hint).x, top_y + line_h + 6.0f + btn_h + 8.0f));
+            ImGui::TextDisabled("%s", drop_hint);
+            (void)box_w;
+        }
 
         result.view_size = {size.x, size.y};
         result.view_origin = {view_min.x, view_min.y};

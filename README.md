@@ -152,7 +152,8 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 |-------|--------|
 | left mouse drag / middle mouse drag / wheel | rotate / pan / zoom |
 | `F` / `Ctrl+F` / `Shift+F` / `T` | focus the selection (orbit around it; nothing selected: fit all) / center on it without zooming / fit all / isometric view |
-| `Ctrl+Space` or *Explode* | toggle the exploded view (gap in *Settings*) |
+| `Ctrl+Space` | quick launcher: search and create generators or apply filters |
+| `Shift+Space` or *Explode* | toggle the exploded view (gap in *Settings*) |
 | right click | select the object, click again for the cell under the cursor |
 | `B` + right click, `Shift` + right click, `Ctrl` + right click | select a cell block, add / remove, one level up |
 | `Ctrl+A` / `Delete` | select all on the current level / remove the selected meshes |

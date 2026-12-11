@@ -1,7 +1,11 @@
 #include "tests.hpp"
 
+#include "core/cell_geometry.hpp"
+#include "core/field_values.hpp"
 #include "core/filters/glyphs.hpp"
 #include "core/filters/gradient.hpp"
+#include "core/filters/vector_calculus.hpp"
+#include "core/generators/surface_generators.hpp"
 #include "core/mesh_types.hpp"
 
 #include <cmath>
@@ -143,6 +147,76 @@ void test_glyphs()
           "phase -pi/2: the imaginary part");
 }
 
+void test_vector_calculus_and_normals()
+{
+    std::cout << "vector calculus & normal glyphs\n";
+    // Hex grid on [0,2]^3: F(x,y,z) = (x - y, x + 2y, 3z)
+    // => curl(F) = (0, 0, 2), div(F) = 1 + 2 + 3 = 6.
+    Mesh64 mesh;
+    for (int k = 0; k <= 2; ++k)
+        for (int j = 0; j <= 2; ++j)
+            for (int i = 0; i <= 2; ++i)
+                mesh.points.insert(mesh.points.end(), {double(i), double(j), double(k)});
+    auto& hexes = mesh.cell_blocks.emplace_back();
+    hexes.name = "hexes";
+    hexes.element_type = elements::Hex;
+    auto nid = [](int i, int j, int k) -> int64_t { return k * 9 + j * 3 + i; };
+    for (int k = 0; k < 2; ++k)
+        for (int j = 0; j < 2; ++j)
+            for (int i = 0; i < 2; ++i)
+                hexes.connectivity.insert(hexes.connectivity.end(),
+                                          {nid(i, j, k), nid(i + 1, j, k), nid(i + 1, j + 1, k), nid(i, j + 1, k),
+                                           nid(i, j, k + 1), nid(i + 1, j, k + 1), nid(i + 1, j + 1, k + 1),
+                                           nid(i, j + 1, k + 1)});
+
+    const size_t np = num_points(mesh);
+    std::vector<double> F(3 * np);
+    for (size_t p = 0; p < np; ++p)
+    {
+        const Eigen::Vector3d x = point(mesh, int64_t(p));
+        F[3 * p + 0] = x.x() - x.y();
+        F[3 * p + 1] = x.x() + 2.0 * x.y();
+        F[3 * p + 2] = 3.0 * x.z();
+    }
+    mesh.point_data["F"] = Field{"F", 3, DataVariant{std::move(F)}};
+
+    const std::string curl_name = add_curl(mesh, {.field = "F", .output = FieldLocation::Point});
+    const std::string div_name = add_divergence(mesh, {.field = "F", .output = FieldLocation::Point});
+    const auto& curl_f = mesh.point_data.at(curl_name);
+    const auto& div_f = mesh.point_data.at(div_name);
+    for (size_t p = 0; p < np; ++p)
+    {
+        check(std::abs(field_value(curl_f, p, 0)) < 1e-10 && std::abs(field_value(curl_f, p, 1)) < 1e-10 &&
+                  std::abs(field_value(curl_f, p, 2) - 2.0) < 1e-10,
+              "curl(F) == (0, 0, 2)");
+        check(std::abs(field_value(div_f, p, 0) - 6.0) < 1e-10, "div(F) == 6");
+    }
+
+    const std::string mag_name = add_magnitude(mesh, {.field = curl_name, .location = FieldLocation::Point});
+    check(std::abs(field_value(mesh.point_data.at(mag_name), 0, 0) - 2.0) < 1e-10, "|curl(F)| == 2");
+
+    add_point_to_cell(mesh, {.field = div_name});
+    add_cell_to_point(mesh, {.field = div_name, .output_name = "div_roundtrip"});
+    check(std::abs(field_value(mesh.point_data.at("div_roundtrip"), 0, 0) - 6.0) < 1e-10, "point->cell->point");
+
+    warp_by_vector(mesh, {.field = curl_name, .scale = 0.5});
+    check(std::abs(mesh.points[2] - 1.0) < 1e-10, "warp_by_vector shifts z by 0.5 * 2 = 1");
+
+    // Normal glyphs on an octasphere: every normal is unit length and points outward (p . n > 0).
+    const Mesh64 sphere = gen::octasphere(1.0, 2);
+    NormalGlyphOptions no;
+    no.location = FieldLocation::Cell;
+    no.thinning = GlyphThinning::None;
+    const GlyphSet ng = sample_normal_glyphs(sphere, Eigen::Vector3d::Zero(), no, 0.1f);
+    check(ng.size() == 128, "octasphere L2 has 128 face normal glyphs");
+    for (size_t i = 0; i < ng.size(); ++i)
+    {
+        const Eigen::Vector3f p(ng.positions[3 * i], ng.positions[3 * i + 1], ng.positions[3 * i + 2]);
+        const Eigen::Vector3f n(ng.vectors[3 * i], ng.vectors[3 * i + 1], ng.vectors[3 * i + 2]);
+        check(std::abs(n.norm() - 1.0f) < 1e-5f && p.dot(n) > 0.0f, "unit outward face normal");
+    }
+}
+
 } // namespace
 
 namespace mesh_tools::test
@@ -152,6 +226,7 @@ int run_filter_tests()
     g_failures = 0;
     test_gradient();
     test_glyphs();
+    test_vector_calculus_and_normals();
     if (g_failures == 0)
     {
         std::cout << "All filter tests passed.\n";

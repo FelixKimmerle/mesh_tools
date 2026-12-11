@@ -67,4 +67,18 @@ GlyphSet sample_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const 
                        std::span<const uint32_t> surface_nodes, float fallback_spacing,
                        const ProgressFn& progress = {});
 
+struct NormalGlyphOptions
+{
+    FieldLocation location = FieldLocation::Cell; // Cell: face normals; Point: area-weighted vertex normals
+    bool flip = false;                            // reverse normal direction
+    GlyphThinning thinning = GlyphThinning::Even;
+    size_t max_glyphs = 10000;
+    size_t stride = 10;
+};
+
+// Unit outward normals of the mesh's boundary surface as a GlyphSet (works on both
+// surface meshes and 3D volume meshes via extract_surface()).
+GlyphSet sample_normal_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin, const NormalGlyphOptions& options,
+                              float fallback_spacing, const ProgressFn& progress = {});
+
 } // namespace mesh_tools::proc

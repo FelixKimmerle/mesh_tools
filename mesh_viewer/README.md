@@ -18,7 +18,8 @@ Controls (3D viewport):
 | `Ctrl+F` | center on the selection: orbit around its center without zooming (only the target moves) |
 | `Shift+F` | fit all |
 | `T` | isometric view (space diagonal) |
-| `Ctrl+Space` | toggle the exploded view (animated) |
+| `Ctrl+Space` | quick launcher: search and create generators or apply filters |
+| `Shift+Space` | toggle the exploded view (animated) |
 | `Ctrl+O` | open a mesh file |
 | `Ctrl+H` | only the 3D view <-> the full app (like the button at the bottom right of the view) |
 | right click | select: object, click again: cell (see Selection) |
@@ -219,7 +220,7 @@ meshes far from the origin keep float precision.
 
 ## Exploded view
 
-`Ctrl+Space` (or the toolbar / Settings) toggles it; the gap animates from 0 to the configured value.
+`Shift+Space` (or the toolbar / Settings) toggles it; the gap animates from 0 to the configured value.
 The vertex shaders shrink each cell towards its center (`params.x` push constant), so changing the
 gap is free (no rebuild).
 
