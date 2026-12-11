@@ -3,7 +3,7 @@
 > **Pre-alpha software** (`0.0.0.x`; the first alpha will be `v0.0.1`): APIs, file layouts, CLI flags, and UI are actively evolving and subject to change.
 > This project uses an experimental single-header C++ build system, [nobcpp](https://github.com/FelixKimmerle/nobcpp).
 
-C++23 tools for unstructured volume meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), **`mesh_bem`** (boundary element solvers: eddy currents in 2D / 3D, transmission problems, H-matrices, optional HIP / CUDA offload), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
+C++23 tools for unstructured meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), **`mesh_bem`** (boundary element solvers: eddy currents in 2D / 3D, transmission problems, H-matrices, optional HIP / CUDA offload), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
 
 **New here? Start with the [tutorial notebook](TUTORIAL.ipynb)**: building, Python and C++ usage of every module, from reading a file to a full simulation with rendered figures.
 
