@@ -259,7 +259,8 @@ class Figure:
                    phase: float | None = None, scale: float | None = None,
                    reference: float | GlyphsObject | None = None, length: str | None = None,
                    thickness: float | None = None, color: Sequence[float] | None = None, cmap: str | None = None,
-                   range: tuple[float, float] | None = None, thinning: str = "even", max_glyphs: int = 20000,
+                   range: tuple[float, float] | None = None, legend: bool = True, thinning: str = "even",
+                   max_glyphs: int = 20000,
                    stride: int = 10, surface_only: bool = True, view: Any = None) -> GlyphsObject:
         """Arrows for a vector array of ``mesh`` (point or cell data, 2 or 3 components). They
         follow the mesh: another time step makes them again.
@@ -279,7 +280,8 @@ class Figure:
         field: the array (default: the first vector array); scale: arrow size (1: the longest
         spans about one glyph spacing); length: 'magnitude' (default) or 'uniform' (direction
         only); thickness: relative shaft radius; color: one RGB(A) color, or cmap (a name from
-        color_maps(), by |v|) with an optional range (min, max); thinning: 'even' (about
+        color_maps(), by |v|) with an optional range (min, max); legend: the color legend of |v|
+        (with a color map; default on); thinning: 'even' (about
         max_glyphs, spread evenly in space; default), 'stride' (every n-th) or 'all';
         surface_only: point data on the outer surface only (inner arrows are hidden by an
         opaque surface anyway); view: the views that show them (default: those showing the
@@ -300,7 +302,7 @@ class Figure:
         if isinstance(reference, GlyphsObject):
             reference = reference.reference
         g.style(scale, length, thickness, None if color is None else _rgba(color), cmap, range,
-                None if reference is None else float(reference))
+                None if reference is None else float(reference), bool(legend))
         return g
 
     def mark(self, mesh: MeshObject, *, nodes: Any = None, edges: Any = None, faces: Any = None,
@@ -388,16 +390,21 @@ class Figure:
         """The steps of the figure's shared timeline (all its time series play together). Empty
         without any time series.
 
-        Only harmonic animations (``mesh.harmonic(n)``): phases in periods, 0 <= t < 1, the union of
-        their steps; all show the same point of the period, whatever their frequencies and step
-        counts (each its last step at or before it). With time series of real times: their times;
-        harmonic animations follow at the phase t * frequency, or at the timeline's progress when
-        their mesh has no ``frequency`` field data."""
+        Each time series shows its last step at or before the timeline's position, on one of three
+        axes:
+
+        - time series of real times covering the same range (or just one): their times; harmonic
+          animations follow at the phase t * frequency (without ``frequency`` field data: at the
+          timeline's progress)
+        - only harmonic animations (``mesh.harmonic(n)``): the phase in periods, 0 <= t < 1; all
+          show the same point of the period, whatever their frequencies and step counts
+        - time series of different time ranges (other simulations, other units): the progress,
+          0..1, each running from its first to its last step, so they start and end together"""
         return self._fig.times
 
     @property
     def time(self) -> float:
-        """The time shown (a phase in periods with harmonic animations only, see ``times``). Setting
+        """The timeline's position (a time, a phase or the progress, see ``times``). Setting
         it moves every time series to its last step at or before it (``mesh.step`` does the same
         through one mesh's steps)."""
         return self._fig.time

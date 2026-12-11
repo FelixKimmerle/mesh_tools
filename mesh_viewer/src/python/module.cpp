@@ -354,9 +354,14 @@ class GlyphsObject
 
     void style(std::optional<float> size, const std::optional<std::string>& length, std::optional<float> thickness,
                const std::optional<std::array<float, 4>>& color, const std::optional<std::string>& cmap,
-               const std::optional<std::pair<double, double>>& range, std::optional<float> reference)
+               const std::optional<std::pair<double, double>>& range, std::optional<float> reference,
+               std::optional<bool> legend)
     {
         GlyphStyle& s = glyphs().style;
+        if (legend)
+        {
+            s.show_legend = *legend;
+        }
         if (reference)
         {
             if (*reference < 0.0f)
@@ -1247,9 +1252,10 @@ blocks : bool, default False
     nb::class_<GlyphsObject>(m, "GlyphsObject", "Arrows of a vector array of a mesh in a Figure.")
         .def("style", &GlyphsObject::style, "scale"_a = nb::none(), "length"_a = nb::none(),
              "thickness"_a = nb::none(), "color"_a = nb::none(), "cmap"_a = nb::none(), "range"_a = nb::none(),
-             "reference"_a = nb::none(),
+             "reference"_a = nb::none(), "legend"_a = nb::none(),
              "Display: scale (1: the longest arrow spans about one glyph spacing), length ('magnitude' or "
-             "'uniform'), thickness, a solid color (RGBA) or a color map by magnitude with an optional range.")
+             "'uniform'), thickness, a solid color (RGBA) or a color map by magnitude with an optional range, "
+             "and whether that color map gets a legend.")
         .def_prop_ro("count", &GlyphsObject::count, "Number of arrows.")
         .def_prop_ro("reference", &GlyphsObject::reference,
                      "The magnitude drawn one glyph spacing long (at scale 1): fixed, or the longest arrow's.")

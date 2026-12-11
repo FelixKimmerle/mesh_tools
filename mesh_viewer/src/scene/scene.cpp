@@ -485,18 +485,43 @@ bool Scene::set_timeline_step(size_t step)
 double Scene::timeline_time_for(const SceneObject& obj) const
 {
     const double t = m_timeline.current_time();
-    if (!obj.time_series->harmonic || m_timeline.phases)
+    const auto& ts = *obj.time_series;
+    switch (m_timeline.axis)
     {
-        return t; // real times, or phases among harmonic animations only
+    case TimelineAxis::Phase:
+        return t;
+    case TimelineAxis::Progress:
+        if (ts.harmonic || ts.times.size() < 2)
+        {
+            return t; // one period over the timeline
+        }
+        return ts.times.front() + t * (ts.times.back() - ts.times.front());
+    case TimelineAxis::Time:
+        break;
     }
-    // a harmonic animation on a timeline of real times: its phase at t, or without a frequency the
-    // timeline's progress
-    if (obj.time_series->frequency > 0.0)
+    if (!ts.harmonic)
     {
-        return t * obj.time_series->frequency;
+        return t;
+    }
+    // a harmonic animation among real times: its phase at t, or without a frequency the timeline's
+    // progress
+    if (ts.frequency > 0.0)
+    {
+        return t * ts.frequency;
     }
     return m_timeline.num_steps() > 0 ? double(m_timeline.current_step) / double(m_timeline.num_steps()) : 0.0;
 }
+
+namespace
+{
+// Whether time ranges [a0, a1] and [b0, b1] are the same, up to 1 % of their extent (step times of
+// two results of one simulation, written with a little rounding).
+bool same_range(double a0, double a1, double b0, double b1)
+{
+    const double tol = 0.01 * std::max({std::abs(a1 - a0), std::abs(b1 - b0), 1e-300});
+    return std::abs(a0 - b0) <= tol && std::abs(a1 - b1) <= tol;
+}
+} // namespace
 
 void Scene::sync_timeline()
 {
@@ -521,20 +546,52 @@ void Scene::sync_timeline()
     m_timeline_key = std::move(key);
 
     const bool had_times = !m_timeline.times.empty();
-    const bool had_phases = m_timeline.phases;
+    const TimelineAxis old_axis = m_timeline.axis;
     const double t = m_timeline.current_time();
-    // Only harmonic animations: the timeline runs over the phase (their steps' union). Otherwise
-    // over the real times of the other time series (harmonic animations follow, see
-    // timeline_time_for()).
-    m_timeline.phases = std::all_of(m_objects.begin(), m_objects.end(), [](const auto& o) {
-        return !o->has_time_series() || o->time_series->harmonic;
-    });
-    std::vector<double> times;
+
+    // Which axis (TimelineAxis): real times if the series of real times share their range,
+    // the phase with harmonic animations only, else the progress.
+    std::vector<const SceneObject::TimeSeriesState*> real, harmonic;
     for (const auto& obj : m_objects)
     {
-        if (obj->has_time_series() && obj->time_series->harmonic == m_timeline.phases)
+        if (obj->has_time_series())
         {
-            times.insert(times.end(), obj->time_series->times.begin(), obj->time_series->times.end());
+            (obj->time_series->harmonic ? harmonic : real).push_back(&*obj->time_series);
+        }
+    }
+    if (real.empty())
+    {
+        m_timeline.axis = TimelineAxis::Phase;
+    }
+    else
+    {
+        const bool shared = std::all_of(real.begin(), real.end(), [&](const auto* s) {
+            return same_range(s->times.front(), s->times.back(), real[0]->times.front(), real[0]->times.back());
+        });
+        m_timeline.axis = shared ? TimelineAxis::Time : TimelineAxis::Progress;
+    }
+
+    std::vector<double> times;
+    for (const auto* s : real)
+    {
+        if (m_timeline.axis == TimelineAxis::Time)
+        {
+            times.insert(times.end(), s->times.begin(), s->times.end());
+        }
+        else // progress: first step 0, last step 1
+        {
+            const double t0 = s->times.front(), span = s->times.back() - s->times.front();
+            for (double st : s->times)
+            {
+                times.push_back(span > 0.0 ? (st - t0) / span : 0.0);
+            }
+        }
+    }
+    if (m_timeline.axis != TimelineAxis::Time)
+    {
+        for (const auto* s : harmonic)
+        {
+            times.insert(times.end(), s->times.begin(), s->times.end()); // phases 0 <= t < 1
         }
     }
     std::sort(times.begin(), times.end());
@@ -548,7 +605,7 @@ void Scene::sync_timeline()
         m_timeline.playing = false;
         return;
     }
-    set_timeline_step(had_times && had_phases == m_timeline.phases ? m_timeline.step_at(t) : 0);
+    set_timeline_step(had_times && old_axis == m_timeline.axis ? m_timeline.step_at(t) : 0);
 }
 
 bool Scene::downstream_busy(ObjectId id) const

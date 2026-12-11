@@ -429,7 +429,7 @@ Transport* time_transport(const ViewportPanelState& state)
 // Compact timeline transport bar below the top toolbar when a multi-step dataset is loaded.
 // `ts` is the shared timeline or one object's steps; `lock` is the color range lock of the object
 // the bar is shown for; `sync` switches between the two (null: no switch).
-std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, bool phase, ImVec2 view_min)
+std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, TimelineAxis axis, ImVec2 view_min)
 {
     const size_t n = ts.num_steps();
     if (n < 2)
@@ -497,9 +497,24 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, bool 
 
     ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
     int step_1based = static_cast<int>(ts.current_step) + 1;
-    // harmonic animations: the phase in the period instead of a time
-    const std::string fmt = phase ? std::format("Step {}/{}  ({:.4g}°)", step_1based, n, 360.0 * ts.current_time())
-                                  : std::format("Step {}/{}  (t = {:.4g})", step_1based, n, ts.current_time());
+    // Fixed width (the step padded to the digits of the count, the value with a fixed number of
+    // digits): the text does not jump while playing.
+    const int digits = int(std::to_string(n).size());
+    const double v = ts.current_time();
+    std::string where;
+    switch (axis)
+    {
+    case TimelineAxis::Phase:
+        where = std::format("{:6.1f}°", 360.0 * v); // harmonic animations: the phase in the period
+        break;
+    case TimelineAxis::Progress:
+        where = std::format("{:5.1f} %", 100.0 * v); // time series of different time ranges
+        break;
+    case TimelineAxis::Time:
+        where = std::format("t = {:<10.4g}", v);
+        break;
+    }
+    const std::string fmt = std::format("Step {:>{}}/{}  {}", step_1based, digits, n, where);
     ImGui::SetNextItemWidth(16.0f * em);
     if (ImGui::SliderInt("##ts_slider", &step_1based, 1, static_cast<int>(n), fmt.c_str()))
     {
@@ -511,12 +526,14 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, bool 
     ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
     toggle_button("Loop##ts_loop", ts.loop, "Loop playback back to step 1 after the last step");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(5.5f * em);
-    if (ImGui::InputFloat("##ts_fps", &ts.fps, 0.0f, 0.0f, "%.4g fps"))
+    ImGui::SetNextItemWidth(4.0f * em);
+    if (ImGui::InputFloat("##ts_fps", &ts.fps, 0.0f, 0.0f, "%.4g"))
     {
         ts.fps = std::max(ts.fps, 0.1f);
     }
     widgets::item_tooltip("Playback speed in steps per second (at most one step per frame)");
+    ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+    ImGui::TextUnformatted("fps");
     ImGui::SameLine();
     toggle_button("Lock range##ts_lock", lock, "Keep the color bar min/max fixed when switching time steps");
     if (sync)
@@ -719,9 +736,12 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         if (Transport* transport = time_transport(state))
         {
             Timeline* timeline = state.timeline;
-            const bool phase = transport == timeline ? timeline->phases : state.time_object->time_series->harmonic;
+            // a single object's player: its own times (harmonic: phases)
+            const TimelineAxis axis = transport == timeline ? timeline->axis
+                                      : state.time_object->time_series->harmonic ? TimelineAxis::Phase
+                                                                                 : TimelineAxis::Time;
             if (auto req = draw_time_bar(*transport, state.time_object->time_series->lock_color_range,
-                                         timeline ? &timeline->sync : nullptr, phase, view_min))
+                                         timeline ? &timeline->sync : nullptr, axis, view_min))
             {
                 result.set_time_step = {transport == timeline ? ObjectId{0} : state.time_object->id, *req};
             }

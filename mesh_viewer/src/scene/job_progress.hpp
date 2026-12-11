@@ -38,9 +38,9 @@ class JobProgress
         return {m_name, m_stage, m_fraction};
     }
 
-    // Jobs younger than this are not shown: a bar that appears for a frame or two only flickers
-    // (e.g. filters rerunning on every step of a playing time series).
-    static constexpr double show_after_seconds = 0.1;
+    // Jobs younger than this are not shown: a bar that appears for a few frames only flickers
+    // (e.g. filters rerunning and steps loading on every step of a playing time series).
+    static constexpr double show_after_seconds = 0.5;
     bool visible() const
     {
         return std::chrono::steady_clock::now() - m_start >= std::chrono::duration<double>(show_after_seconds);

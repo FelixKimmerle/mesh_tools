@@ -92,7 +92,8 @@ void draw_filter_properties(Scene& scene, Selection& selection, FilterNode& node
         ImGui::TableSetColumnIndex(0);
         ImGui::TextUnformatted("Status");
         ImGui::TableSetColumnIndex(1);
-        if (node.running())
+        // (a short rerun, e.g. on every step of a playing time series, keeps "up to date": no flicker)
+        if (node.running() && (!node.progress || node.progress->visible()))
         {
             const auto p = node.progress ? node.progress->snapshot() : JobProgress::Snapshot{};
             widgets::job_progress_bar("Running", p.stage, p.fraction, -FLT_MIN);
@@ -259,6 +260,8 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
         draw_color_map_gradient(ImGui::GetWindowDrawList(), pos, ImVec2(pos.x + w, pos.y + h), presets[s.color_map],
                                 false);
         ImGui::Dummy(ImVec2(w, h));
+        ImGui::Checkbox("Legend", &s.show_legend);
+        widgets::item_tooltip("A color legend of the magnitude in the view");
         double lo = s.range.valid() ? s.range.min : 0.0, hi = s.range.valid() ? s.range.max : 1.0;
         bool edited = ImGui::InputDouble("Min", &lo, 0.0, 0.0, "%.6g");
         edited |= ImGui::InputDouble("Max", &hi, 0.0, 0.0, "%.6g");

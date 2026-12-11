@@ -743,7 +743,18 @@ void Application::draw_ui()
     };
     std::optional<ViewportClick> click;
     size_t click_view = 0;
-    const bool busy = m_scene->busy();
+    // "working ..." in the views only once the scene has been busy for a while: short jobs (a step
+    // loading, a filter rerunning during playback) would make it flicker
+    const auto now = std::chrono::steady_clock::now();
+    if (!m_scene->busy())
+    {
+        m_busy_since.reset();
+    }
+    else if (!m_busy_since)
+    {
+        m_busy_since = now;
+    }
+    const bool busy = m_busy_since && now - *m_busy_since >= std::chrono::duration<double>(JobProgress::show_after_seconds);
     const std::vector<JobProgress::Snapshot> jobs = m_scene->jobs();
     for (size_t i = 0; i < m_views.size(); ++i)
     {

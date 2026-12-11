@@ -50,15 +50,28 @@ struct Transport
     size_t step_at(double t) const;
 };
 
-// One timeline for all time-series objects (the default). With only harmonic animations its times
-// are phases (the union of their steps over one period): all show the same point of the period,
-// each its step at or before it, whatever their frequencies and step counts. With time series of
-// real times its times are theirs (the union), and harmonic animations follow at phase t * f (or,
-// without a frequency, at the timeline's progress). With `sync` off every object has its own player.
+// One timeline for all time-series objects (the default): they play together, each showing its
+// last step at or before the timeline's position, on one of three axes (TimelineAxis). With `sync`
+// off every object has its own player.
+enum class TimelineAxis
+{
+    // Time series of real times that cover the same range (or just one): their times, the union
+    // of their steps. Harmonic animations follow at the phase t * f (without a frequency: at the
+    // timeline's progress).
+    Time,
+    // Only harmonic animations: the phase in periods (0 <= t < 1), the union of their steps. All
+    // show the same point of the period, whatever their frequencies and step counts.
+    Phase,
+    // Time series of different time ranges (other simulations, other units): each runs from its
+    // first to its last step over 0..1, so all start and end together; harmonic animations run one
+    // period over it.
+    Progress,
+};
+
 struct Timeline : Transport
 {
     bool sync = true;
-    bool phases = false; // only harmonic animations: the times are phases in periods
+    TimelineAxis axis = TimelineAxis::Time;
 };
 
 // CPU and GPU copy of one explicit geometry. The CPU copy is kept for

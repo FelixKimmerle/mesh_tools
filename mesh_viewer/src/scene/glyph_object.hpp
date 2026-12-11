@@ -33,6 +33,7 @@ struct GlyphStyle
     size_t color_map = 0; // index into color_map_presets()
     ValueRange range;     // magnitudes mapped to the ends of the color map
     bool fixed_range = false; // keep `range` when the glyphs are made again (else: their magnitudes)
+    bool show_legend = true;  // a color legend of the magnitude (color_by_magnitude)
     std::array<float, 4> color = {0.92f, 0.92f, 0.92f, 1.0f};
 };
 

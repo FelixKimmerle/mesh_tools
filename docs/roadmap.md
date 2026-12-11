@@ -211,9 +211,9 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
     10 s and when playback stops.
   - ~~*Global timeline by default*~~: done (`Timeline` in `scene_object.hpp`). One timeline
     over the union of all objects' step times; every object shows its last step at or before
-    the timeline's time, harmonic animations run over the phase (so animations of different frequencies
-    and step counts show the same point of the period; with real time series too, they follow at
-    phase t * f). *Sync* in the time bar switches back to per-object players.
+    the timeline's position, on one of three axes: real times (series of the same time range),
+    the phase (harmonic animations only: different frequencies and step counts show the same point
+    of the period) or the progress (series of different ranges: all start and end together). *Sync* in the time bar switches back to per-object players.
     Open: the time bar is wider than a narrow viewport (*Lock range* / *Sync* cut off).
   - ~~*Playback FPS control*~~: done. A number input without an upper limit (at most one
     step per frame is shown).
@@ -268,6 +268,6 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
 - Selection: node data of the selected element, rectangle selection, picking of
   edges / nodes, hover highlight.
 - Pipeline: more filters (divergence, curl, normals, basis functions), multi-input
-  filters, a Filters menu, glyph legends, scripting.
+  filters, a Filters menu, scripting (glyph legends: done, December 2026).
 - Field data plot: overlay UX, caching, own panel, export.
 - `shrink_cells()` (the exploded view as a real mesh) when a solver needs it.

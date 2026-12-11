@@ -158,6 +158,7 @@ class Application
 
     LoggingSetup m_logging;
     Window m_window;
+    std::optional<std::chrono::steady_clock::time_point> m_busy_since; // the scene busy since (Scene::busy)
     std::unique_ptr<VulkanContext> m_own_vulkan; // null with an ExternalSession
     VulkanContext& m_vulkan;
     std::unique_ptr<Swapchain> m_swapchain;

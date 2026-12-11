@@ -315,6 +315,38 @@ def test_harmonic_animations_share_the_phase():
     assert (a.step, b.step) == (2, 1)
 
 
+def test_time_series_of_different_ranges_play_together(tmp_path):
+    """Time series of different time ranges (other simulations, units) play together on a progress
+    axis: each runs from its first to its last step over 0..1."""
+    m = mesh_proc.generate.icosphere(1.0, 1)
+    short = str(tmp_path / "short.exo")
+    with mesh_io.TimeSeriesWriter(short) as w:          # 24 steps over 0 .. 0.0192 s
+        w.write_mesh(m)
+        for k in range(24):
+            w.write_data(k * 0.02 / 24, point_data={"u": m.points[:, 2] * k})
+    fig = mv.Figure(size=(160, 120))
+    a = fig.add(os.path.join(RES, "heart_wave.exo"), color="wave")   # 8 steps over 0 .. 0.875
+    b = fig.add(short, color="u")
+    assert fig.times[0] == 0.0 and fig.times[-1] == pytest.approx(1.0)
+    for progress, step_a, step_b in [(0.0, 0, 0), (0.5, 3, 11), (1.0, 7, 23)]:
+        fig.time = progress
+        assert (a.step, b.step) == (step_a, step_b)
+
+
+def test_glyph_legend():
+    """Arrows colored by magnitude get a color legend (beside the view by default), legend=False not."""
+    def strip_pixels(legend):
+        m = mesh_proc.generate.icosphere(1.0, 2)
+        m.point_data["v"] = m.points * np.linspace(1.0, 2.0, len(m.points))[:, None]
+        fig = mv.Figure(size=(320, 200))
+        fig.add_glyphs(fig.add(m), "v", cmap="viridis", legend=legend)
+        img = fig.render()
+        bg = img[2, 2, :3].astype(int)
+        return int((np.abs(img[:, -60:, :3].astype(int) - bg).sum(axis=2) > 30).sum())
+
+    assert strip_pixels(True) > 10 * max(1, strip_pixels(False))
+
+
 def test_glyph_reference_scale():
     s = sphere_with_z()
     p = np.asarray(s.points)

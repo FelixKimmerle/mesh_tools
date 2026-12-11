@@ -1,6 +1,7 @@
 #include "color_legend.hpp"
 
 #include "coloring_ui.hpp"
+#include "pipeline/filters.hpp"
 #include "render/color_map.hpp"
 #include "scene/scene.hpp"
 
@@ -31,7 +32,7 @@ struct Legend
 {
     // a box of marked sets instead (color swatch + label each), when not empty
     std::vector<std::pair<std::array<float, 4>, std::string>> entries;
-    const SceneObject* obj = nullptr;
+    size_t color_map = 0;  // index into color_map_presets()
     std::string name;      // the field
     std::string qualifier; // "(Real, Magnitude)", may be empty
     LegendTicks ticks;
@@ -80,11 +81,19 @@ bool shown(const SceneObject& obj, const View& view)
     return view.shows(obj.id, obj.visible) && obj.color.active() && obj.color.show_legend;
 }
 
+// Arrows colored by their magnitude get a legend too.
+bool shown(const GlyphObject& g, const View& view)
+{
+    return view.shows(g.id, g.visible) && g.data && g.style.color_by_magnitude && g.style.show_legend;
+}
+
 // Height of the color bar: shorter when several legends share the height.
 float bar_height(const Scene& scene, const View& view, float area_h, bool overlay, const Metrics& m)
 {
-    const auto count = std::max<ptrdiff_t>(1, std::count_if(scene.objects().begin(), scene.objects().end(),
-                                                             [&](const auto& o) { return shown(*o, view); }));
+    const auto count = std::max<ptrdiff_t>(
+        1, std::count_if(scene.objects().begin(), scene.objects().end(), [&](const auto& o) { return shown(*o, view); }) +
+               std::count_if(scene.glyph_objects().begin(), scene.glyph_objects().end(),
+                             [&](const auto& g) { return shown(*g, view); }));
     const float share = area_h * (overlay ? 0.7f : 0.9f) / float(count) - 4.0f * m.line - 3.0f * m.margin;
     return std::clamp(std::min(area_h * (overlay ? 0.35f : 0.6f), share), 40.0f * m.scale, 260.0f * m.scale);
 }
@@ -102,7 +111,7 @@ std::vector<Legend> build_legends(const Scene& scene, const View& view, float ba
         const ColorBy& c = obj.color;
         const FieldInfo* info = obj.info.find_field(*c.association == FieldAssociation::Point, c.field);
         Legend l;
-        l.obj = &obj;
+        l.color_map = c.color_map;
         l.lo = c.range.valid() ? c.range.min : 0.0;
         l.hi = c.range.valid() ? c.range.max : 1.0;
         l.ticks = legend_ticks(l.lo, l.hi, std::clamp(int(bar_h / (2.2f * m.line)) + 1, 2, 6));
@@ -130,6 +139,48 @@ std::vector<Legend> build_legends(const Scene& scene, const View& view, float ba
         }
         const float nan_h = l.nan ? m.line * 1.3f : 0.0f;
         l.size = ImVec2(content_w + 2.0f * m.margin, text_h + 0.6f * m.line + bar_h + nan_h + 2.0f * m.margin);
+        legends.push_back(std::move(l));
+    }
+    // arrows colored by magnitude: "|field|", their color map and range
+    for (const auto& g_ptr : scene.glyph_objects())
+    {
+        const GlyphObject& g = *g_ptr;
+        if (!shown(g, view))
+        {
+            continue;
+        }
+        std::string field = g.name;
+        if (const FilterNode* f = scene.find_filter(g.producer))
+        {
+            if (const auto p = glyph_parameters(*f->filter); p && !p->field.empty())
+            {
+                field = p->field;
+            }
+        }
+        Legend l;
+        l.color_map = g.style.color_map;
+        const ValueRange r = g.style.range.valid() ? g.style.range : ValueRange{};
+        l.lo = r.valid() ? r.min : double(g.data->min_magnitude);
+        l.hi = r.valid() ? r.max : double(g.data->max_magnitude);
+        l.ticks = legend_ticks(l.lo, l.hi, std::clamp(int(bar_h / (2.2f * m.line)) + 1, 2, 6));
+        float labels_w = 0.0f;
+        for (const auto& label : l.ticks.labels)
+        {
+            labels_w = std::max(labels_w, ImGui::CalcTextSize(label.c_str()).x);
+        }
+        const float bar_and_labels = m.bar_w + m.gap + labels_w;
+        const float text_w = std::max(bar_and_labels, m.max_text);
+        l.name = ellipsized("|" + field + "|", text_w);
+        l.qualifier = ellipsized("(arrows)", text_w);
+        float content_w = std::max({bar_and_labels, ImGui::CalcTextSize(l.name.c_str()).x,
+                                    ImGui::CalcTextSize(l.qualifier.c_str()).x});
+        float text_h = 2.0f * m.line;
+        if (!l.ticks.exponent.empty())
+        {
+            content_w = std::max(content_w, ImGui::CalcTextSize(l.ticks.exponent.c_str()).x);
+            text_h += m.line;
+        }
+        l.size = ImVec2(content_w + 2.0f * m.margin, text_h + 0.6f * m.line + bar_h + 2.0f * m.margin);
         legends.push_back(std::move(l));
     }
     // labelled marked nodes / edges / cells shown in this view: one box with an entry each
@@ -224,7 +275,7 @@ void draw_legend(ImDrawList* dl, const Legend& l, float bar_h, bool box, bool li
     y += 0.6f * m.line;
 
     const auto presets = color_map_presets();
-    const ColorMap& map = presets[std::min(l.obj->color.color_map, presets.size() - 1)];
+    const ColorMap& map = presets[std::min(l.color_map, presets.size() - 1)];
     const ImVec2 bar_min(x, y);
     const ImVec2 bar_max(x + m.bar_w, y + bar_h);
     draw_color_map_gradient(dl, bar_min, bar_max, map, true);
