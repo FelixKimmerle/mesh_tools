@@ -20,6 +20,7 @@ struct MenuActions
     bool fit_view = false;
     bool focus_selection = false;
     bool center_selection = false;
+    bool only_view = false; // hide all panels but the 3D views (Ctrl+H)
     bool new_view = false;           // View > New view: another 3D view beside the active one
     bool toggle_camera_link = false; // View > Link cameras
     bool toggle_explode = false;

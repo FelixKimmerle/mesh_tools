@@ -126,6 +126,11 @@ bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
     // from their center: never dropped.
     if (abs(from_center) <= 1e-4 * length(n) * length(v.center - p0))
         return false;
+    // The camera inside (or close to) the cell: its faces are seen from inside and must stay
+    // (drawn as back faces). Eye depth of the center against the corners' distance from it.
+    float radius = max(max(length(p0 - v.center), length(p1 - v.center)), length(p2 - v.center));
+    if ((mvp * vec4(v.center, 1.0)).w < 2.0 * radius)
+        return false;
     vec4 q0 = mvp * vec4(shrink_to(p0, v.center, shrink), 1.0);
     vec4 q1 = mvp * vec4(shrink_to(p1, v.center, shrink), 1.0);
     vec4 q2 = mvp * vec4(shrink_to(p2, v.center, shrink), 1.0);

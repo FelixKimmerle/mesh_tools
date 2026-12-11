@@ -20,6 +20,7 @@ Controls (3D viewport):
 | `T` | isometric view (space diagonal) |
 | `Ctrl+Space` | toggle the exploded view (animated) |
 | `Ctrl+O` | open a mesh file |
+| `Ctrl+H` | only the 3D view <-> the full app (like the button at the bottom right of the view) |
 | right click | select: object, click again: cell (see Selection) |
 | `B` + right click | select the whole cell block |
 | `Shift` + right click | add / remove (multi-selection) |

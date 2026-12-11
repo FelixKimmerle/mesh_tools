@@ -818,6 +818,10 @@ void Application::draw_ui()
     {
         center_on_selection();
     }
+    if (actions.only_view)
+    {
+        m_reduced_ui = true;
+    }
     if (actions.view_preset)
     {
         camera().set_view(*actions.view_preset);
@@ -834,6 +838,11 @@ void Application::draw_ui()
     {
         view_names.push_back(view_window_name(slot.number, m_views.size()));
         views.push_back(slot.view.get());
+    }
+    // Ctrl+H: only the 3D view <-> the full app (also the button in the view), from anywhere
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_H, ImGuiInputFlags_RouteGlobal))
+    {
+        m_reduced_ui = !m_reduced_ui;
     }
     draw_dockspace(m_dock, m_reduced_ui, view_names);
 

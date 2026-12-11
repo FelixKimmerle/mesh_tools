@@ -822,8 +822,8 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             {
                 *state.reduced_ui = !*state.reduced_ui;
             }
-            widgets::item_tooltip(*state.reduced_ui ? "Show all panels: scene, properties, settings, log, menu"
-                                                    : "Show only the 3D view");
+            widgets::item_tooltip(*state.reduced_ui ? "Show all panels: scene, properties, settings, log, menu (Ctrl+H)"
+                                                    : "Show only the 3D view (Ctrl+H)");
         }
         draw_status(view_min, view_max, state);
         draw_jobs(view_min, view_max, state);

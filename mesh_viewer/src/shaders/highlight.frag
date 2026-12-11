@@ -7,14 +7,15 @@
 layout(location = 0) out vec4 out_color;
 
 // The surface shader writes its depth (surface_shading.glsl: back faces pushed back), which gives
-// every sample of a pixel the depth at the pixel center. The fill lies exactly on the surface
-// (LESS_OR_EQUAL), so it must do the same: with its own per-sample depths it would win some samples
-// and lose others (moire rings with multisampling). Back faces are not pushed here: the fill stays
-// in front of them.
-layout(depth_unchanged) out float gl_FragDepth;
+// every sample of a pixel the depth at the pixel center. The fill lies on the surface, so it writes
+// the pixel center's depth too (with per-sample depths it would win some samples and lose others:
+// moire rings with multisampling), a few float steps closer: the two pipelines' depths (slope-scaled
+// bias, a different shader) can differ in the last bits, and an exact tie lost stripes or whole
+// faces of selected cells. Back faces are not pushed here: the fill stays in front of them.
+layout(depth_less) out float gl_FragDepth;
 
 void main()
 {
     out_color = pc.color;
-    gl_FragDepth = gl_FragCoord.z;
+    gl_FragDepth = gl_FragCoord.z * (1.0 - 4.0e-6); // ~32 float steps near 1
 }

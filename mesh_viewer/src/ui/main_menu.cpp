@@ -67,6 +67,12 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
             }
             widgets::item_tooltip("Orbit around the center of the selection without zooming: only the camera's "
                                   "target moves (nothing selected: the center of everything)");
+            if (ImGui::MenuItem("Only the view", "Ctrl+H"))
+            {
+                actions.only_view = true;
+            }
+            widgets::item_tooltip("Hide the menu and all panels but the 3D views; Ctrl+H or the button at the "
+                                  "bottom right of the view brings them back");
             if (ImGui::MenuItem("Fit all", "Shift+F"))
             {
                 actions.fit_view = true;
