@@ -10,9 +10,9 @@
 //        gradients), and the cohomology fields of a torus (closed, not gradients).
 //
 // Why it matters
-//   Custom boundary element formulations are block systems of exactly these pieces:
-//   single / double layers with the Laplace and the conductor kernel, Maxwell operators on RWG,
-//   gradient / divergence matrices and handle fields. Python: mesh_bem.Surface, assemble, ...
+//   Custom boundary element formulations (potential, wave, or eddy-current block systems) can be
+//   assembled directly from these pieces: single / double layers with Laplace or Helmholtz kernels,
+//   Maxwell operators on RWG, gradient / divergence matrices and handle fields. Python: mesh_bem.Surface, assemble, ...
 #include <mesh_bem/api/eigen.hpp>
 #include <mesh_bem/mesh/generators.hpp>
 

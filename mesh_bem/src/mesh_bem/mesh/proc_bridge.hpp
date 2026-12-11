@@ -1,8 +1,7 @@
 #pragma once
 // The bridge between mesh_bem's solver mesh (bem::Mesh: flat cells in cyclic node order, the
 // form the quadrature loops want) and mesh_proc's Mesh64, where the mesh math lives
-// (generators, surface operations, oriented topology, cohomology; see
-// docs/mesh_bem_integration.md). Conversions are exact and deterministic:
+// (generators, surface operations, oriented topology, cohomology). Conversions are exact and deterministic:
 //   to_mesh64:   one block per cell type (line, triangle, quad), cells of a type in mesh order,
 //                quads in mesh_io prism order, the domains as int32 cell data dom_minus / dom_plus;
 //   from_mesh64: the reverse (dim 2 for line meshes in the z = 0 plane, else 3).

@@ -1,8 +1,7 @@
 # mesh_proc vs. mesh_viewer: where the boundary is
 
-*Status December 2026: still how the code is split. Since then mesh_proc also gained the
-surface meshes, surface topology / cohomology, generators and time-harmonic functions that came
-with mesh_bem; see [mesh_bem_integration.md](mesh_bem_integration.md) (steps 5 and 6) and
+*Status December 2026: still how the code is split. `mesh_proc` also holds the surface meshes,
+surface topology / cohomology, generators and time-harmonic functions used by `mesh_bem`; see
 [mesh_proc/README.md](../mesh_proc/README.md).*
 
 The trigger was the exploded view (see [performance.md](performance.md)): the

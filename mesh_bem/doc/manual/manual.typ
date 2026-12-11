@@ -28,9 +28,10 @@
 
 = Introduction
 
-mesh_bem is a C++ library for boundary element methods (BEM), written in C++23. Its first application is the simulation of *eddy currents in the frequency domain*
-with pure boundary element methods: only the surfaces of the conductors are meshed, the air is
-represented exactly by integral operators. The library handles
+mesh_bem is a C++23 library for boundary element methods (BEM). Its first application is the
+simulation of *eddy currents in the frequency domain* with pure boundary element methods: only the
+surfaces of the conductors are meshed, the air is represented exactly by integral operators. The
+library handles
 
 - 2D problems (curves in the plane; currents along $z$) and 3D problems (triangle and quadrilateral
   surface meshes, also mixed),
@@ -471,8 +472,9 @@ within 1.3 %. Without the cohomology unknown the ring current would be forced to
 
 == Where templates stop
 
-Heavy template metaprogramming across an entire BEM library leads to very long compile times. Here templates are used only where they pay; previously templates were used for everything, at a cost of very long compile times. mesh_bem uses templates where
-they pay: in the innermost loops, which must inline completely. That layer is
+Heavy template metaprogramming across an entire BEM library leads to very long compile times.
+mesh_bem uses templates only where they pay: in the innermost loops, which must inline completely.
+That layer is
 #block(inset: (left: 1em))[`integrate_pair<Form, TestCell, TrialCell>` — form (kernel × bilinear form), and the *pair*
 of cell types (triangle/triangle, triangle/quad, quad/triangle, quad/quad, segment/segment).]
 Everything above it is not a template on the form: `Evaluator<T>` is an abstract interface

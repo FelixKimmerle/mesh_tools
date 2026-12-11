@@ -10,7 +10,8 @@
 // n x RWG; the twisted mass matrix pairs the two.
 //
 // Kernels: k = 0 is Laplace, G = 1 / (4 pi r); otherwise Helmholtz, G = exp(i k r) / (4 pi r)
-// with Im k >= 0. For a conductor (kappa^2 = i w sigma mu, G = exp(-kappa r) / (4 pi r)) use k = wavenumber_from_k2(-i w sigma mu), i.e. k = i kappa.
+// with Im k >= 0. For a conductor with skin depth (kappa^2 = i w sigma mu, G = exp(-kappa r) / (4 pi r)),
+// use k = wavenumber_from_k2(-i w sigma mu), i.e. k = i kappa.
 //
 // Operators (op names: operator_kind_from_string), with G = G_k:
 //   single_layer (V)            <G phi, psi>                         P0 / P1
@@ -20,7 +21,7 @@
 //   vector_single_layer         <G phi . psi>                        RWG
 //   maxwell_efie                <G (k^2 phi . psi - div phi div psi)>  RWG
 //   maxwell_mfie                <grad_x G . (psi(y) x phi(x))>        RWG
-// #include <mesh_bem/assembly/evaluator.hpp>
+#include <mesh_bem/assembly/evaluator.hpp>
 #include <mesh_bem/hmatrix/hmatrix.hpp>
 #include <mesh_bem/sources/field_sources.hpp>
 #include <mesh_bem/topology/cohomology.hpp>

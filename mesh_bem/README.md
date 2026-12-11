@@ -4,15 +4,14 @@ A C++23 boundary element library for **eddy currents in the frequency domain** a
 potential / wave problems, with **pure BEM** (only surfaces are meshed), several subdomains,
 conductors with holes (cohomology), 2D and 3D, H-matrix compression and OpenMP parallelism.
 Part of mesh_tools: meshes come in and results go out through `mesh_io`, results are viewed in
-`mesh_viewer`. Templates are
-kept where they pay off (innermost quadrature loops) and stopped there (explicit instantiation,
-one translation unit per kernel family) so builds stay fast and incremental.
+`mesh_viewer`. Templates are kept where they pay off (innermost quadrature loops) and stopped
+there (explicit instantiation, one translation unit per kernel family) so builds stay fast and
+incremental.
 
 | | |
 |---|---|
 | **Manual** (math foundations, derivations, references) | [`doc/manual/manual.pdf`](doc/manual/manual.pdf) (source: [`manual.typ`](doc/manual/manual.typ), Typst) |
-| **Examples** (8, from easy to hard, each explains the physics and the PDE) | [`examples/`](examples) |
-| **Integration into mesh_tools** (what moves to mesh_proc, Python pipeline, viewer) | [`docs/mesh_bem_integration.md`](../docs/mesh_bem_integration.md) |
+| **Examples** (from easy to hard, each explains the physics and the PDE) | [`examples/`](examples) |
 
 ## What it can do
 
