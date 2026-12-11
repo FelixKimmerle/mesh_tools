@@ -146,6 +146,13 @@ sets on one length scale (a magnitude, or another GlyphsObject; *Reference |v|* 
 real and imaginary parts drawn together show the phase offset (parallel: in phase,
 perpendicular: 90 degrees).
 
+On a time series or an animated complex field (`mesh.harmonic(n)`), arrow lengths and colors use
+the largest and smallest |v| of *all* steps (*Same scale for all steps* in the glyph properties,
+`same_scale=` in Python; on by default), so a field that grows linearly also looks like it instead
+of every step being stretched to its own longest arrow. Animated complex fields: exact over all
+phases (per vector the extremes of |Re(u e^{iφ})| over φ, `proc::magnitude_range_over_phases`).
+Series read from a file: the steps shown so far (complete after one pass of playback).
+
 Marks: `fig.mark(mesh, nodes=... | edges=... | faces=... | cells=..., color=, label=, size=, view=)`
 draws node, edge, face or cell sets in their own colors with a legend entry each (a scene item:
 eye buttons per view, a row under its mesh in the Scene panel; click it and `F`, or
@@ -298,7 +305,9 @@ has every face of a block, so the block is drawn again with `GpuCells`). The hig
 Color legends sit in a strip beside the 3D view by default, so they never cover the mesh
 (*Settings > Display > Color legends*: beside the view / over the view / hidden; screenshots
 include the strip). Ticks are nice values with a shared power of ten (`×10⁵`), titles the field
-plus a second line with the part / component, cut with "..." when long.
+plus a second line with the part / component, cut with "..." when long. Everything is right-aligned:
+the bars of all legends line up at the right edge with their numbers to the left, so neither the
+length of a title nor of the numbers moves a bar; legends stacked in a column share one width.
 
 Like ParaView's coloring toolbar: the combo in the viewport toolbar (and Properties > Coloring) colors the
 selected object (or the only one) by "Solid Color" (Settings > Style > Surface color), "Block Colors"

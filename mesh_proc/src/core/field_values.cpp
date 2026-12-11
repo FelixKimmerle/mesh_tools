@@ -2,6 +2,7 @@
 
 #include <limits>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -162,6 +163,39 @@ ValueRange field_range_over_phases(const Field& field, int component, ComplexPar
     r.add(signed_values ? -abs.max : 0.0);
     r.add(abs.max);
     r.non_finite = abs.non_finite;
+    return r;
+}
+
+ValueRange magnitude_range_over_phases(const Field& field)
+{
+    if (!is_complex(field))
+    {
+        return field_range(field, magnitude_component);
+    }
+    ValueRange r;
+    const size_t n = num_tuples(field);
+    const int components = static_cast<int>(field.num_components);
+    for (size_t t = 0; t < n; ++t)
+    {
+        double aa = 0.0, bb = 0.0, ab = 0.0;
+        for (int c = 0; c < components; ++c)
+        {
+            const double a = field_value(field, t, c, ComplexPart::Real);
+            const double b = field_value(field, t, c, ComplexPart::Imaginary);
+            aa += a * a;
+            bb += b * b;
+            ab += a * b;
+        }
+        if (!std::isfinite(aa + bb + ab))
+        {
+            ++r.non_finite;
+            continue;
+        }
+        const double mean = 0.5 * (aa + bb);
+        const double radius = std::hypot(0.5 * (aa - bb), ab);
+        r.add(std::sqrt(mean + radius));
+        r.add(std::sqrt(std::max(mean - radius, 0.0)));
+    }
     return r;
 }
 

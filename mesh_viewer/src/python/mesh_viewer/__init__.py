@@ -263,7 +263,8 @@ class Figure:
                    phase: float | None = None, scale: float | None = None,
                    reference: float | GlyphsObject | None = None, length: str | None = None,
                    thickness: float | None = None, color: Sequence[float] | None = None, cmap: str | None = None,
-                   range: tuple[float, float] | None = None, legend: bool = True, thinning: str = "even",
+                   range: tuple[float, float] | None = None, legend: bool = True, same_scale: bool = True,
+                   thinning: str = "even",
                    max_glyphs: int = 20000,
                    stride: int = 10, surface_only: bool = True, view: Any = None) -> GlyphsObject:
         """Arrows for a vector array of ``mesh`` (point or cell data, 2 or 3 components). They
@@ -285,7 +286,11 @@ class Figure:
         spans about one glyph spacing); length: 'magnitude' (default) or 'uniform' (direction
         only); thickness: relative shaft radius; color: one RGB(A) color, or cmap (a name from
         color_maps(), by |v|) with an optional range (min, max); legend: the color legend of |v|
-        (with a color map; default on); thinning: 'even' (about
+        (with a color map; default on); same_scale: on a time series or an animated complex field
+        (``mesh.harmonic(n)``), lengths and colors use the largest / smallest magnitude of all steps
+        (animated complex fields: exact over all phases; series from a file: the steps shown so far),
+        so the arrows of a linearly growing field also grow linearly (default on; off: every step
+        scaled to its own longest arrow); thinning: 'even' (about
         max_glyphs, spread evenly in space; default), 'stride' (every n-th) or 'all';
         surface_only: point data on the outer surface only (inner arrows are hidden by an
         opaque surface anyway); view: the views that show them (default: those showing the
@@ -306,7 +311,7 @@ class Figure:
         if isinstance(reference, GlyphsObject):
             reference = reference.reference
         g.style(scale, length, thickness, None if color is None else _rgba(color), cmap, range,
-                None if reference is None else float(reference), bool(legend))
+                None if reference is None else float(reference), bool(legend), bool(same_scale))
         return g
 
     def mark(self, mesh: MeshObject, *, nodes: Any = None, edges: Any = None, faces: Any = None,

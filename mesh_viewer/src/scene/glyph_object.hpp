@@ -34,6 +34,10 @@ struct GlyphStyle
     ValueRange range;     // magnitudes mapped to the ends of the color map
     bool fixed_range = false; // keep `range` when the glyphs are made again (else: their magnitudes)
     bool show_legend = true;  // a color legend of the magnitude (color_by_magnitude)
+    // On a time series (or an animated complex field): the length scale (reference 0) and the
+    // color range come from the largest / smallest |v| of all steps, not of the step shown, so a
+    // vector that grows linearly also looks like it (GlyphObject::series_range).
+    bool series_scale = true;
     std::array<float, 4> color = {0.92f, 0.92f, 0.92f, 1.0f};
 };
 
@@ -51,6 +55,24 @@ struct GlyphObject
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
     std::unique_ptr<GpuGlyphs> gpu;
     GlyphStyle style;
+
+    // |v| over the whole time series of the input (GlyphStyle::series_scale): exact over all phases
+    // for animated complex fields; for a series read from a file it grows with every step shown
+    // (complete after one pass). Invalid without a time series. Reset when the parameters, the
+    // input or its series change (series_key).
+    ValueRange series_range;
+    bool series_range_exact = false;
+    uint64_t series_key = 0;
+
+    // The magnitude drawn one glyph spacing long (style.size 1) when style.reference is 0.
+    float auto_reference() const
+    {
+        if (style.series_scale && series_range.valid())
+        {
+            return static_cast<float>(series_range.max);
+        }
+        return data ? data->max_magnitude : 0.0f;
+    }
 };
 
 } // namespace mesh_tools::viewer

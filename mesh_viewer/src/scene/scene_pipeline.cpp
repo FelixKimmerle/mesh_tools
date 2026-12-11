@@ -4,6 +4,9 @@
 #include "scene.hpp"
 
 #include "app/viewer_log.hpp"
+#include "core/field_values.hpp"
+#include "harmonic_series.hpp"
+#include "pipeline/filters.hpp"
 #include "vulkan/context.hpp"
 
 #include <algorithm>
@@ -355,6 +358,67 @@ void Scene::update_filters()
     }
 }
 
+void Scene::update_series_range(const FilterNode& node, GlyphObject& g)
+{
+    // the time series upstream: the input itself, or the input of the filters before it
+    const SceneObject* input = node.inputs.empty() ? nullptr : find(node.inputs.front());
+    const SceneObject* root = input;
+    while (root && !root->time_series && root->producer)
+    {
+        const FilterNode* producer = find_filter(root->producer);
+        root = producer && !producer->inputs.empty() ? find(producer->inputs.front()) : nullptr;
+    }
+    const auto params = glyph_parameters(*node.filter);
+    if (!root || !root->time_series || !params || !g.data)
+    {
+        g.series_range = {};
+        g.series_range_exact = false;
+        g.series_key = 0;
+        return;
+    }
+    // new parameters, input or series: start over
+    const uint64_t key = std::hash<uint64_t>{}(node.params_version) ^ (std::hash<uint64_t>{}(root->id) << 1) ^
+                         (std::hash<const void*>{}(root->time_series->reader.get()) << 2) ^
+                         (std::hash<uint64_t>{}(input->id) << 3);
+    if (key != g.series_key)
+    {
+        g.series_key = key;
+        g.series_range = {};
+        g.series_range_exact = false;
+        // an animated complex field read directly: exact over all phases from the complex array
+        const auto* harmonic = dynamic_cast<const HarmonicSeriesReader*>(root->time_series->reader.get());
+        if (harmonic && input == root)
+        {
+            const proc::Mesh64& source = *harmonic->source();
+            auto add = [&](const auto& fields) {
+                if (const auto it = fields.find(params->field); it != fields.end())
+                {
+                    g.series_range.merge(proc::magnitude_range_over_phases(it->second));
+                    g.series_range_exact = true;
+                }
+            };
+            if (params->location == proc::FieldLocation::Point)
+            {
+                add(source.point_data);
+            }
+            else
+            {
+                for (const auto& b : source.cell_blocks)
+                {
+                    add(b.cell_data);
+                }
+            }
+        }
+    }
+    if (!g.series_range_exact)
+    {
+        // a series from a file: the steps seen so far (reading all of them up front would cost a
+        // pass over the file; one pass of playback completes it)
+        g.series_range.add(g.data->min_magnitude);
+        g.series_range.add(g.data->max_magnitude);
+    }
+}
+
 void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
 {
     for (size_t i = 0; i < outputs.size() && i < node.outputs.size(); ++i)
@@ -439,14 +503,22 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
             }
             g->name = output_name(node, i);
             g->data = std::move(out.glyphs);
+            update_series_range(node, *g);
             g->origin = out.origin;
             g->model = out.model;
             g->gpu = std::make_unique<GpuGlyphs>(m_ctx, *g->data);
             if (!g->style.fixed_range)
             {
                 g->style.range = {};
-                g->style.range.add(g->data->min_magnitude);
-                g->style.range.add(g->data->max_magnitude);
+                if (g->style.series_scale && g->series_range.valid())
+                {
+                    g->style.range = g->series_range;
+                }
+                else
+                {
+                    g->style.range.add(g->data->min_magnitude);
+                    g->style.range.add(g->data->max_magnitude);
+                }
             }
             ++g->version;
             if (time_series_playing())
@@ -484,7 +556,7 @@ std::vector<GlyphDrawItem> Scene::glyph_draw_items(const View& view) const
         item.model = g->model;
         item.uniform_length = s.length == GlyphStyle::Length::Uniform;
         const float length = s.size * 0.9f * spacing;
-        const float reference = s.reference > 0.0f ? s.reference : g->data->max_magnitude;
+        const float reference = s.reference > 0.0f ? s.reference : g->auto_reference();
         item.length_scale = item.uniform_length ? length : reference > 0.0f ? length / reference : 0.0f;
         item.shaft_radius = s.thickness * 0.05f * spacing;
         item.color_map = s.color_by_magnitude ? static_cast<int>(s.color_map) : -1;

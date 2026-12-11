@@ -204,6 +204,11 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
                                                         widgets::format_count(g.data->candidates)));
             widgets::property_row("|v| range",
                                   std::format("[{:.6g}, {:.6g}]", g.data->min_magnitude, g.data->max_magnitude));
+            if (g.series_range.valid())
+            {
+                widgets::property_row(g.series_range_exact ? "|v| all steps" : "|v| steps seen",
+                                      std::format("[{:.6g}, {:.6g}]", g.series_range.min, g.series_range.max));
+            }
             widgets::property_row("Spacing", std::format("{:.4g}", g.data->spacing));
         }
         widgets::end_property_table();
@@ -231,6 +236,24 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
                               "in several glyph sets puts them on one scale (e.g. real and imaginary\n"
                               "parts); a smaller one makes the bulk readable next to a few huge arrows.");
     }
+    if (ImGui::Checkbox("Same scale for all steps", &s.series_scale) && !s.fixed_range)
+    {
+        s.range = {};
+        if (s.series_scale && g.series_range.valid())
+        {
+            s.range = g.series_range;
+        }
+        else if (g.data)
+        {
+            s.range.add(g.data->min_magnitude);
+            s.range.add(g.data->max_magnitude);
+        }
+    }
+    widgets::item_tooltip("Time series and animated complex fields: arrow lengths and colors use the\n"
+                          "largest and smallest |v| of all steps, so a vector growing linearly also looks\n"
+                          "like it. Animated complex fields: exact over all phases. Series from a file: the\n"
+                          "steps shown so far (final after one pass of playback). Off: each step scaled to\n"
+                          "its own longest arrow.");
     ImGui::SliderFloat("Thickness", &s.thickness, 0.1f, 5.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Shaft radius; constant for all glyphs, so short vectors stay readable");
 
@@ -273,8 +296,15 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
         if (ImGui::Button("Rescale") && g.data)
         {
             s.range = {};
-            s.range.add(g.data->min_magnitude);
-            s.range.add(g.data->max_magnitude);
+            if (s.series_scale && g.series_range.valid())
+            {
+                s.range = g.series_range;
+            }
+            else
+            {
+                s.range.add(g.data->min_magnitude);
+                s.range.add(g.data->max_magnitude);
+            }
         }
     }
     ImGui::PopItemWidth();

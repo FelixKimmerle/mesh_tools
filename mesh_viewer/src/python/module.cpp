@@ -355,12 +355,30 @@ class GlyphsObject
     void style(std::optional<float> size, const std::optional<std::string>& length, std::optional<float> thickness,
                const std::optional<std::array<float, 4>>& color, const std::optional<std::string>& cmap,
                const std::optional<std::pair<double, double>>& range, std::optional<float> reference,
-               std::optional<bool> legend)
+               std::optional<bool> legend, std::optional<bool> same_scale)
     {
-        GlyphStyle& s = glyphs().style;
+        GlyphObject& g = glyphs();
+        GlyphStyle& s = g.style;
         if (legend)
         {
             s.show_legend = *legend;
+        }
+        if (same_scale)
+        {
+            s.series_scale = *same_scale;
+            if (!s.fixed_range)
+            {
+                s.range = {};
+                if (s.series_scale && g.series_range.valid())
+                {
+                    s.range = g.series_range;
+                }
+                else if (g.data)
+                {
+                    s.range.add(g.data->min_magnitude);
+                    s.range.add(g.data->max_magnitude);
+                }
+            }
         }
         if (reference)
         {
@@ -425,7 +443,7 @@ class GlyphsObject
     float reference() const
     {
         const GlyphObject& g = glyphs();
-        return g.style.reference > 0.0f ? g.style.reference : (g.data ? g.data->max_magnitude : 0.0f);
+        return g.style.reference > 0.0f ? g.style.reference : g.auto_reference();
     }
 
     size_t count() const
@@ -1252,13 +1270,14 @@ blocks : bool, default False
     nb::class_<GlyphsObject>(m, "GlyphsObject", "Arrows of a vector array of a mesh in a Figure.")
         .def("style", &GlyphsObject::style, "scale"_a = nb::none(), "length"_a = nb::none(),
              "thickness"_a = nb::none(), "color"_a = nb::none(), "cmap"_a = nb::none(), "range"_a = nb::none(),
-             "reference"_a = nb::none(), "legend"_a = nb::none(),
+             "reference"_a = nb::none(), "legend"_a = nb::none(), "same_scale"_a = nb::none(),
              "Display: scale (1: the longest arrow spans about one glyph spacing), length ('magnitude' or "
              "'uniform'), thickness, a solid color (RGBA) or a color map by magnitude with an optional range, "
-             "and whether that color map gets a legend.")
+             "whether that color map gets a legend, and whether time series use one scale for all steps.")
         .def_prop_ro("count", &GlyphsObject::count, "Number of arrows.")
         .def_prop_ro("reference", &GlyphsObject::reference,
-                     "The magnitude drawn one glyph spacing long (at scale 1): fixed, or the longest arrow's.")
+                     "The magnitude drawn one glyph spacing long (at scale 1): fixed, or the longest arrow's "
+                     "(of all steps with same_scale on a time series).")
         .def_prop_ro("magnitude_range", &GlyphsObject::magnitude_range, "(min, max) of |v| over the arrows.")
         .def_prop_rw(
             "visible", [](const GlyphsObject& g) { return g.glyphs().visible; },

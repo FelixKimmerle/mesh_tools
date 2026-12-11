@@ -4,6 +4,7 @@
 #include "tests.hpp"
 
 #include "core/generators/surface_generators.hpp"
+#include "core/field_values.hpp"
 #include "core/harmonic.hpp"
 #include "core/surface/cohomology.hpp"
 #include "core/surface/surface_mesh.hpp"
@@ -242,6 +243,20 @@ void test_harmonic()
     check(ok, "a quarter period: -Im(u)");
     check(std::get<std::vector<double>>(s.steps[5].point_data.at("c").data)[0] == 7.0, "real fields are kept");
     check(s.mesh.point_data.empty() && s.mesh.cell_blocks.size() == m.cell_blocks.size(), "the series' mesh: geometry");
+
+    // the vector length over all phases: linear (1, 0) -> [0, 1]; circular (1, i) -> |v| = 1 always;
+    // elliptical (2, i) -> [1, 2] (field_range_over_phases would say [0, sqrt(5)])
+    {
+        const std::vector<cplx> v = {{1, 0}, {0, 0}, {1, 0}, {0, 1}, {2, 0}, {0, 1}};
+        const Field lin{"v", 2, std::vector<cplx>{v[0], v[1]}};
+        const Field circ{"v", 2, std::vector<cplx>{v[2], v[3]}};
+        const Field ell{"v", 2, std::vector<cplx>{v[4], v[5]}};
+        const ValueRange rl = magnitude_range_over_phases(lin), rc = magnitude_range_over_phases(circ),
+                         re = magnitude_range_over_phases(ell);
+        check(near(rl.min, 0.0, 1e-12) && near(rl.max, 1.0, 1e-12), "linear polarization: [0, 1]");
+        check(near(rc.min, 1.0, 1e-12) && near(rc.max, 1.0, 1e-12), "circular polarization: always 1");
+        check(near(re.min, 1.0, 1e-12) && near(re.max, 2.0, 1e-12), "elliptical: [1, 2]");
+    }
 
     // the harmonics of one period: u_h1 = u, the rest 0 (c: h0 = 7)
     TimeSeries64 one = harmonic_time_series(m, 8, 1, 50.0);

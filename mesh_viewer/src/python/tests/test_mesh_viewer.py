@@ -347,6 +347,32 @@ def test_glyph_legend():
     assert strip_pixels(True) > 10 * max(1, strip_pixels(False))
 
 
+
+def test_glyph_scale_over_all_steps():
+    """An animated complex field: same_scale keeps the arrows on the scale of the largest |v| of
+    all phases (exact: for u = a + i b with a, b perpendicular, |a| = 1, |b| = 0.25 it is 1);
+    without it every step is stretched to its own longest arrow."""
+    s = sphere_with_z()
+    p = np.asarray(s.points)
+    d = np.cross(p, [0.0, 0.0, 1.0]) + np.cross(p, [1.0, 0.0, 0.0]) * 1e-3   # tangential, nonzero
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    e = np.cross(p, d)
+    e /= np.linalg.norm(e, axis=1)[:, None]
+    s.point_data["u"] = np.ascontiguousarray(d + 0.25j * e)                 # an ellipse per node
+    fig = mv.Figure(size=(200, 150))
+    m = fig.add(s)
+    m.harmonic(8)
+    same = fig.add_glyphs(m, "u")
+    own = fig.add_glyphs(m, "u", same_scale=False)
+    refs_same, refs_own = [], []
+    for k in range(8):
+        m.step = k
+        fig.render()
+        refs_same.append(same.reference)
+        refs_own.append(own.reference)
+    assert refs_same == pytest.approx([1.0] * 8, rel=1e-3)
+    assert min(refs_own) < 0.5 < max(refs_own)   # a quarter period apart: |a| = 1 vs |b| = 0.25
+
 def test_glyph_reference_scale():
     s = sphere_with_z()
     p = np.asarray(s.points)

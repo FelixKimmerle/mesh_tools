@@ -224,6 +224,7 @@ float place(std::vector<Legend>& legends, float right, float top, float bottom, 
         float y = overlay ? bottom : bottom - std::max(0.0f, (bottom - top - height) * 0.5f);
         for (size_t k = i; k < end; ++k)
         {
+            legends[k].size.x = width; // one width per column: the boxes line up on both sides
             y -= legends[k].size.y;
             legends[k].pos = ImVec2(right - legends[k].size.x, y);
             y -= m.margin;
@@ -246,29 +247,35 @@ void draw_legend(ImDrawList* dl, const Legend& l, float bar_h, bool box, bool li
     const ImU32 bright = light ? IM_COL32(20, 20, 20, 255) : IM_COL32(235, 235, 235, 255);
     const ImU32 dim = light ? IM_COL32(80, 80, 80, 255) : IM_COL32(175, 175, 175, 255);
     const ImU32 ink = light ? IM_COL32(40, 40, 40, 255) : IM_COL32(220, 220, 220, 255);
+    // Everything right-aligned: the bars of all legends line up at the right edge, whatever the
+    // length of the titles or numbers (numbers left of the bar).
+    const float right = max.x - m.margin;
+    auto text_right = [&](float y, ImU32 color, const std::string& text) {
+        dl->AddText(ImVec2(right - ImGui::CalcTextSize(text.c_str()).x, y), color, text.c_str());
+    };
     if (!l.entries.empty())
     {
         float ey = min.y + m.margin;
         for (const auto& [color, label] : l.entries)
         {
             const float s = m.line * 0.7f;
-            const ImVec2 sw(min.x + m.margin, ey + (m.line - s) * 0.5f);
+            const ImVec2 sw(right - s, ey + (m.line - s) * 0.5f);
             dl->AddRectFilled(sw, ImVec2(sw.x + s, sw.y + s),
                               ImGui::ColorConvertFloat4ToU32(ImVec4(color[0], color[1], color[2], 1.0f)), 2.0f);
-            dl->AddText(ImVec2(min.x + m.margin + m.line + m.gap, ey), bright, label.c_str());
+            dl->AddText(ImVec2(right - m.line - m.gap - ImGui::CalcTextSize(label.c_str()).x, ey), bright,
+                        label.c_str());
             ey += m.line;
         }
         return;
     }
     float y = min.y + m.margin;
-    const float x = min.x + m.margin;
-    dl->AddText(ImVec2(x, y), bright, l.name.c_str());
+    text_right(y, bright, l.name);
     y += m.line;
     for (const std::string* extra : {&l.qualifier, &l.ticks.exponent})
     {
         if (!extra->empty())
         {
-            dl->AddText(ImVec2(x, y), dim, extra->c_str());
+            text_right(y, dim, *extra);
             y += m.line;
         }
     }
@@ -276,17 +283,22 @@ void draw_legend(ImDrawList* dl, const Legend& l, float bar_h, bool box, bool li
 
     const auto presets = color_map_presets();
     const ColorMap& map = presets[std::min(l.color_map, presets.size() - 1)];
-    const ImVec2 bar_min(x, y);
-    const ImVec2 bar_max(x + m.bar_w, y + bar_h);
+    const ImVec2 bar_min(right - m.bar_w, y);
+    const ImVec2 bar_max(right, y + bar_h);
     draw_color_map_gradient(dl, bar_min, bar_max, map, true);
     dl->AddRect(bar_min, bar_max, light ? IM_COL32(60, 60, 60, 160) : IM_COL32(200, 200, 200, 160));
+    // a label right-aligned left of the bar, vertically centered on `cy`
+    auto label_left = [&](float cy, const std::string& text) {
+        dl->AddText(ImVec2(bar_min.x - m.gap - ImGui::CalcTextSize(text.c_str()).x, cy - m.line * 0.5f), ink,
+                    text.c_str());
+    };
     const double span = l.hi - l.lo;
     for (size_t i = 0; i < l.ticks.values.size(); ++i)
     {
         const double t = span > 0.0 ? (l.ticks.values[i] - l.lo) / span : 0.5;
         const float ty = bar_max.y - float(t) * bar_h;
-        dl->AddLine(ImVec2(bar_max.x, ty), ImVec2(bar_max.x + 4.0f * m.scale, ty), ink);
-        dl->AddText(ImVec2(bar_max.x + m.gap, ty - m.line * 0.5f), ink, l.ticks.labels[i].c_str());
+        dl->AddLine(ImVec2(bar_min.x - 4.0f * m.scale, ty), ImVec2(bar_min.x, ty), ink);
+        label_left(ty, l.ticks.labels[i]);
     }
     if (l.nan)
     {
@@ -294,7 +306,7 @@ void draw_legend(ImDrawList* dl, const Legend& l, float bar_h, bool box, bool li
         const ImVec2 nan_max(bar_max.x, nan_min.y + m.line * 0.8f);
         const Rgb n = map.nan_color;
         dl->AddRectFilled(nan_min, nan_max, ImGui::ColorConvertFloat4ToU32(ImVec4(n[0], n[1], n[2], 1.0f)));
-        dl->AddText(ImVec2(bar_max.x + m.gap, nan_min.y + m.line * 0.4f - m.line * 0.5f), ink, "NaN");
+        label_left(nan_min.y + m.line * 0.4f, "NaN");
     }
 }
 

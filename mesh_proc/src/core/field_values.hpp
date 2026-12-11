@@ -63,6 +63,14 @@ ValueRange field_range(const Field& field, int component, ComplexPart part = Com
 // fields: field_range().
 ValueRange field_range_over_phases(const Field& field, int component, ComplexPart part);
 
+// The exact range of the vector length |Re(z exp(i phase))| (the physical vector of a
+// time-harmonic field) over all phases and tuples: per tuple with a = Re z, b = Im z the length
+// at phase p is |a cos p - b sin p|, whose extremes over p are the square roots of the
+// eigenvalues of [[a.a, a.b], [a.b, b.b]] (an ellipse: max and min at a quarter period apart).
+// Tighter than field_range_over_phases() for the magnitude, which gives [0, max |z|_2]: with
+// circular polarization the arrows never reach |z|_2. Real fields: field_range() of the magnitude.
+ValueRange magnitude_range_over_phases(const Field& field);
+
 // Ranges of every component plus the magnitude (complex values: of |z|).
 struct FieldRanges
 {

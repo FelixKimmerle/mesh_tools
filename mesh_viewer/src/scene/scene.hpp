@@ -183,6 +183,8 @@ class Scene
     void update_topology(SceneObject& obj, const RenderSettings& settings);
     void update_filters();
     void apply_outputs(FilterNode& node, std::vector<OutputData> outputs);
+    // GlyphObject::series_range of the glyphs `node` just made (see GlyphStyle::series_scale).
+    void update_series_range(const FilterNode& node, GlyphObject& glyphs);
     uint64_t version_of(ObjectId id) const;
 
     struct ImportJob
