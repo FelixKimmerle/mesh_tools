@@ -24,7 +24,8 @@ glslangValidator --version | head -1
 # libdecor package, so it is built from source (its cairo plugin needs cairo and pango).
 dnf install -y --enablerepo=powertools cairo-devel pango-devel dbus-devel
 /opt/python/cp312-cp312/bin/python -m pip install --quiet meson ninja
-curl -sSfL https://gitlab.freedesktop.org/libdecor/libdecor/-/archive/0.2.2/libdecor-0.2.2.tar.gz | tar xz -C /tmp
+# retries: gitlab.freedesktop.org answers with a 500 now and then (curl retries 5xx and timeouts)
+curl -sSfL --retry 6 --retry-delay 20 https://gitlab.freedesktop.org/libdecor/libdecor/-/archive/0.2.2/libdecor-0.2.2.tar.gz | tar xz -C /tmp
 PATH="/opt/python/cp312-cp312/bin:$PATH" meson setup /tmp/libdecor-0.2.2/build /tmp/libdecor-0.2.2 \
     -Ddemo=false -Dgtk=disabled --prefix=/usr --libdir=lib64 --buildtype=release
 PATH="/opt/python/cp312-cp312/bin:$PATH" ninja -C /tmp/libdecor-0.2.2/build install
