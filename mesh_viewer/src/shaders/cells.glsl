@@ -119,7 +119,13 @@ bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
     vec3 p0 = node_position(cell_node(b, v.cell, v.triangle.x));
     vec3 p1 = node_position(cell_node(b, v.cell, v.triangle.y));
     vec3 p2 = node_position(cell_node(b, v.cell, v.triangle.z));
-    float from_center = dot(cross(p1 - p0, p2 - p0), v.center - p0);
+    vec3 n = cross(p1 - p0, p2 - p0);
+    float from_center = dot(n, v.center - p0);
+    // Flat cells (triangles, quads of a surface): the center lies in the face's own plane, so
+    // from_center is rounding noise (its sign differs between GPUs). They have no side facing away
+    // from their center: never dropped.
+    if (abs(from_center) <= 1e-4 * length(n) * length(v.center - p0))
+        return false;
     vec4 q0 = mvp * vec4(shrink_to(p0, v.center, shrink), 1.0);
     vec4 q1 = mvp * vec4(shrink_to(p1, v.center, shrink), 1.0);
     vec4 q2 = mvp * vec4(shrink_to(p2, v.center, shrink), 1.0);
