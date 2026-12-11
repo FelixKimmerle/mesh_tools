@@ -312,4 +312,19 @@ std::vector<std::vector<double>> handle_fields(const Space& rwg, SurfaceCohomolo
     return Z;
 }
 
+FieldFn line_mesh_coil_field(const Mesh& line_mesh, cplx current)
+{
+    std::vector<std::pair<Vec3, Vec3>> segments;
+    segments.reserve(line_mesh.num_cells());
+    for (size_t c = 0; c < line_mesh.num_cells(); ++c)
+    {
+        if (line_mesh.types[c] == CellType::Seg2)
+        {
+            segments.emplace_back(line_mesh.nodes[line_mesh.cells[c][0]], line_mesh.nodes[line_mesh.cells[c][1]]);
+        }
+    }
+    MESH_BEM_CHECK(!segments.empty(), "line_mesh_coil_field: mesh contains no line (Seg2) cells");
+    return line_segments_field(std::move(segments), current);
+}
+
 } // namespace mesh_tools::bem

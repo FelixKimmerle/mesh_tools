@@ -10,6 +10,8 @@ namespace mesh_tools::bem::gen
 // 3D surfaces -----------------------------------------------------------------------
 // icosahedron refined `level` times, projected onto the sphere (20*4^level triangles)
 Mesh icosphere(double radius, int level, Vec3 center = {}, int inside = 1, int outside = 0);
+// octahedron refined `level` times, projected onto the sphere (8*4^level triangles)
+Mesh octasphere(double radius, int level, Vec3 center = {}, int inside = 1, int outside = 0);
 // cube [-1,1]^3 with n x n quads per face projected onto the sphere; if `mixed`, every
 // second quad is split into two triangles (tests tri/quad pairs)
 Mesh cubesphere(double radius, int n, bool mixed = false, Vec3 center = {}, int inside = 1, int outside = 0);

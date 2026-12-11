@@ -156,6 +156,38 @@ FieldFn polygon_coil_potential(std::vector<Vec3> pts, cplx I)
     };
 }
 
+FieldFn line_segments_field(std::vector<std::pair<Vec3, Vec3>> segments, cplx I)
+{
+    return [segments = std::move(segments), I](const Vec3& x) {
+        Vec3 h{};
+        for (const auto& [p0, p1] : segments)
+        {
+            const Vec3 a = p0 - x, b = p1 - x;
+            const double na = norm(a), nb = norm(b);
+            const double den = na * nb * (na * nb + dot(a, b));
+            if (den <= 1e-300)
+            {
+                continue;
+            }
+            h += ((na + nb) / den) * cross(a, b);
+        }
+        const double f = 1.0 / (4 * pi);
+        return CVec3{{I * f * h[0], I * f * h[1], I * f * h[2]}};
+    };
+}
+
+FieldFn line_segments_potential(std::vector<std::pair<Vec3, Vec3>> segments, cplx I)
+{
+    return [segments = std::move(segments), I](const Vec3& x) {
+        Vec3 a{};
+        for (const auto& [p0, p1] : segments)
+        {
+            a += segment_potential(p0, p1, x);
+        }
+        return CVec3{{I * a[0], I * a[1], I * a[2]}};
+    };
+}
+
 std::vector<std::vector<double>> wire_inductance(const std::vector<WireSpec>& wires)
 {
     const size_t n = wires.size();

@@ -67,6 +67,8 @@ std::vector<double> basis_integrals(const Space& s);
 // a field evaluated at many points at once (cheap from Python: one call per batch)
 using BatchFieldFn = std::function<void(std::span<const Vec3> x, std::span<CVec3> values)>;
 BatchFieldFn batch(FieldFn f);
+// Biot–Savart magnetic field H [A/m] of all Seg2 cells of a line mesh
+FieldFn line_mesh_coil_field(const Mesh& line_mesh, cplx current = 1.0);
 // circulation of F along each RWG dof's edge, oriented n0 -> n1 (Gauss, `order` points)
 std::vector<cplx> edge_circulations(const Space& rwg, const BatchFieldFn& F, int order = 4);
 // mean normal component F.n per cell (P0 coefficients of the L2 projection of F.n)

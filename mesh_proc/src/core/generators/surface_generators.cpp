@@ -86,6 +86,29 @@ Mesh64 icosphere(double radius, int level, const Eigen::Vector3d& center, int in
     return outward(std::move(m), inside, outside);
 }
 
+Mesh64 octasphere(double radius, int level, const Eigen::Vector3d& center, int inside, int outside)
+{
+    Builder b{.inside = inside, .outside = outside};
+    const double p[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const auto& q : p)
+    {
+        b.points.emplace_back(q[0], q[1], q[2]);
+    }
+    const int f[8][3] = {{0, 2, 4}, {2, 1, 4}, {1, 3, 4}, {3, 0, 4}, {2, 0, 5}, {1, 2, 5}, {3, 1, 5}, {0, 3, 5}};
+    for (const auto& q : f)
+    {
+        b.add({q[0], q[1], q[2]});
+    }
+    Mesh64 m = b.build();
+    for (int l = 0; l < level; ++l)
+    {
+        m = refine_uniform(m);
+        map_points(m, [](const Eigen::Vector3d& x) { return x.normalized(); });
+    }
+    map_points(m, [&](const Eigen::Vector3d& x) { return Eigen::Vector3d(radius * x + center); });
+    return outward(std::move(m), inside, outside);
+}
+
 Mesh64 box(const Eigen::Vector3d& lo, const Eigen::Vector3d& hi, int nx, int ny, int nz, bool triangles, int inside,
            int outside)
 {

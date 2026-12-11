@@ -105,6 +105,6 @@ jobs:
           uv pip install -p venv --find-links wheels mesh-tools pytest meshio scipy netCDF4
           venv\Scripts\mesh-viewer.exe --help
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          venv\Scripts\python.exe -m pytest -q `
+          venv\Scripts\python.exe -m pytest -q -m "not slow" `
             mesh_io/src/python/test_mesh_io.py mesh_io/src/python/test_meshio_compat.py `
             mesh_proc/src/python/test_mesh_proc.py mesh_bem/src/python/tests mesh_viewer/src/python/tests

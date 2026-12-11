@@ -704,6 +704,14 @@ void bind_generators(nb::module_& m)
         "Icosahedron refined `level` times onto the sphere (20 * 4^level triangles), outward normals, "
         "dom_minus = inside, dom_plus = outside.");
     gen.def(
+        "octasphere",
+        [](double radius, int level, V3 center, int inside, int outside) {
+            return proc::gen::octasphere(radius, level, vec(center), inside, outside).to_dynamic();
+        },
+        "radius"_a, "level"_a, "center"_a = origin, "inside"_a = 1, "outside"_a = 0,
+        "Octahedron refined `level` times onto the sphere (8 * 4^level triangles), outward normals, "
+        "dom_minus = inside, dom_plus = outside.");
+    gen.def(
         "cubesphere",
         [](double radius, int n, bool mixed, V3 center, int inside, int outside) {
             return proc::gen::cubesphere(radius, n, mixed, vec(center), inside, outside).to_dynamic();

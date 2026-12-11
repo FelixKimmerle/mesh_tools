@@ -18,6 +18,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include <optional>
@@ -228,6 +229,52 @@ void bind_operators(nb::module_& m)
             return to_numpy(v, {v.size()});
         },
         "rwg"_a, "field"_a, "<field, f_j> for the RWG functions f_j (Galerkin load vector)");
+
+    auto wrap_field_fn = [](FieldFn fn) {
+        return nb::cpp_function([fn = std::move(fn)](nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+            MESH_BEM_CHECK(pts.shape(1) == 3, "points must have shape (n, 3)");
+            const size_t n = pts.shape(0);
+            std::vector<cplx> out(3 * n);
+            for (size_t i = 0; i < n; ++i)
+            {
+                const CVec3 h = fn(vec3(pts(i, 0), pts(i, 1), pts(i, 2)));
+                out[3 * i + 0] = h[0];
+                out[3 * i + 1] = h[1];
+                out[3 * i + 2] = h[2];
+            }
+            return to_numpy(std::move(out), {n, 3});
+        });
+    };
+    m.def(
+        "loop_coil_field",
+        [wrap_field_fn](std::tuple<double, double, double> center, std::tuple<double, double, double> axis,
+                        double radius, cplx current) {
+            return wrap_field_fn(loop_coil_field(vec3(std::get<0>(center), std::get<1>(center), std::get<2>(center)),
+                                                 vec3(std::get<0>(axis), std::get<1>(axis), std::get<2>(axis)), radius,
+                                                 current));
+        },
+        "center"_a, "axis"_a, "radius"_a, "current"_a = cplx(1.0),
+        "Analytical magnetic field H(pts) [A/m] of a circular current loop (elliptic integrals).");
+    m.def(
+        "polygon_coil_field",
+        [wrap_field_fn](nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> points, cplx current) {
+            MESH_BEM_CHECK(points.shape(1) == 3 && points.shape(0) >= 3, "points must have shape (n >= 3, 3)");
+            std::vector<Vec3> pts(points.shape(0));
+            for (size_t i = 0; i < points.shape(0); ++i)
+            {
+                pts[i] = vec3(points(i, 0), points(i, 1), points(i, 2));
+            }
+            return wrap_field_fn(polygon_coil_field(std::move(pts), current));
+        },
+        "points"_a, "current"_a = cplx(1.0),
+        "Biot–Savart magnetic field H(pts) [A/m] of a closed polygonal current loop.");
+    m.def(
+        "line_mesh_coil_field",
+        [wrap_field_fn](const Mesh& line_mesh, cplx current) {
+            return wrap_field_fn(line_mesh_coil_field(line_mesh, current));
+        },
+        "mesh"_a, "current"_a = cplx(1.0),
+        "Biot–Savart magnetic field H(pts) [A/m] of all line (Seg2) cells in a mesh.");
     m.def(
         "handle_fields",
         [](const Space& rwg) {

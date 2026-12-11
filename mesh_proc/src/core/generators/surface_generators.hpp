@@ -21,6 +21,11 @@ namespace mesh_tools::proc::gen
 Mesh64 icosphere(double radius, int level, const Eigen::Vector3d& center = Eigen::Vector3d::Zero(), int inside = 1,
                  int outside = 0);
 
+// Octahedron refined `level` times, projected onto the sphere: 8 * 4^level triangles
+// (levels 2..5 give 128, 512, 2048, 8192 triangles).
+Mesh64 octasphere(double radius, int level, const Eigen::Vector3d& center = Eigen::Vector3d::Zero(), int inside = 1,
+                  int outside = 0);
+
 // The cube [-1, 1]^3 with n x n quads per face, projected onto the sphere. With `mixed`, every
 // second quad is split into two triangles (meshes with triangle / quad neighbours).
 Mesh64 cubesphere(double radius, int n, bool mixed = false, const Eigen::Vector3d& center = Eigen::Vector3d::Zero(),

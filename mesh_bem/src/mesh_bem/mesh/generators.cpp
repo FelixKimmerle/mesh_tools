@@ -20,6 +20,11 @@ Mesh icosphere(double radius, int level, Vec3 center, int inside, int outside)
     return from_mesh64(proc::gen::icosphere(radius, level, ev(center), inside, outside));
 }
 
+Mesh octasphere(double radius, int level, Vec3 center, int inside, int outside)
+{
+    return from_mesh64(proc::gen::octasphere(radius, level, ev(center), inside, outside));
+}
+
 Mesh box(Vec3 lo, Vec3 hi, int nx, int ny, int nz, bool triangles, int inside, int outside)
 {
     return from_mesh64(proc::gen::box(ev(lo), ev(hi), nx, ny, nz, triangles, inside, outside));

@@ -39,6 +39,10 @@ void elliptic_ke(double m, double& K, double& E);
 FieldFn polygon_coil_field(std::vector<Vec3> points, cplx current);
 FieldFn polygon_coil_potential(std::vector<Vec3> points, cplx current);
 
+// H (and A) of arbitrary oriented straight segments (a -> b) by Biot–Savart
+FieldFn line_segments_field(std::vector<std::pair<Vec3, Vec3>> segments, cplx current);
+FieldFn line_segments_potential(std::vector<std::pair<Vec3, Vec3>> segments, cplx current);
+
 // A thin wire coil: a closed polygon (the last point connects back to the first), e.g. from
 // a line mesh. Either the current is prescribed, or (voltage_driven) the voltage across its
 // terminals: then the solver finds the current from
