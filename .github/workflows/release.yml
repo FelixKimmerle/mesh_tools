@@ -4,6 +4,9 @@
 #   v0.0.0.3 (four parts)   a trial release: TestPyPI and a GitHub pre-release
 #   by hand (Actions > Release > Run workflow): builds and tests everything, uploads nothing (or,
 #            with "Upload to TestPyPI", to TestPyPI only; no GitHub release)
+#   push to main that changes the dependencies or the build scripts: the same dry run, uploads
+#            nothing. It also saves the dependency caches on main: a tag run can only read caches
+#            of its own tag and of main, so caches saved by one tag would never be found by the next.
 #
 #   version          the tag must be v + the version in pyproject.toml; decides where it goes
 #   sdist            the sdists of mesh-io and mesh-tools
@@ -21,6 +24,13 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    # the inputs of the dependency cache keys (wheels-*.yml, viewer-linux.yml, build-windows.yml)
+    branches: [main]
+    paths:
+      - nobcpp.lock
+      - nobcpp.hpp
+      - "*/*_build.hpp"
+      - packaging/manylinux_before_all.sh
   workflow_dispatch:
     inputs:
       testpypi:

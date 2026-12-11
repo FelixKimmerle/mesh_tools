@@ -20,6 +20,7 @@ jobs:
         with:
           path: build/nob/_deps
           key: viewer-deps-manylinux-${{ hashFiles('nobcpp.lock', '*/*_build.hpp', 'nobcpp.hpp', 'packaging/manylinux_before_all.sh') }}
+          restore-keys: viewer-deps-manylinux-
       - name: Build (manylinux_2_28 container)
         run: |
           docker run --rm -v "$PWD:/src" -w /src quay.io/pypa/manylinux_2_28_x86_64 sh -c '

@@ -28,7 +28,7 @@ release.
 | workflow | runs | jobs (as GitHub shows them) |
 |---|---|---|
 | `ci.yml` (CI) | every push to `main` and every pull request; pushes that only change docs (`*.md`, `docs/`, notebooks, `licenses/`) are skipped | `linux / build and test`, `windows / build and test` |
-| `release.yml` (Release) | a `v*` tag; by hand as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `linux-viewer / build`, `linux-viewer / start on other distros`, `publish-mesh-io`, `publish-mesh-tools`, `github-release` |
+| `release.yml` (Release) | a `v*` tag; by hand or on `main` when the dependencies / build scripts change, as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `linux-viewer / build`, `linux-viewer / start on other distros`, `publish-mesh-io`, `publish-mesh-tools`, `github-release` |
 
 | building block | what it does |
 |---|---|
@@ -56,7 +56,13 @@ Details:
   without GPU offload (GPU users build from the sdist:
   `MESH_TOOLS_GPU=cuda pip install --no-binary mesh-tools mesh-tools`).
 - **Caches:** the fetched and built dependencies (HDF5, netCDF, SEACAS, SDL, ...) per job, keyed on
-  `nobcpp.lock` and the build headers.
+  `nobcpp.lock`, `nobcpp.hpp`, the `*_build.hpp` and (manylinux) `packaging/manylinux_before_all.sh`;
+  with a changed key a job starts from the closest older cache (nobcpp rebuilds only what changed).
+  GitHub scopes caches to the branch or tag that saved them, and a tag run can only read its own
+  and `main`'s. So a push to `main` that changes one of these files also runs the release as a dry
+  run, which saves the caches on `main` for the next tags. After deleting caches, start a dry run
+  by hand on `main` (`gh workflow run release.yml --ref main`). The repository has 10 GB of cache;
+  above that GitHub evicts the least recently used.
 
 ## Making a release
 
