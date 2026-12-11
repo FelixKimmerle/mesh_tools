@@ -813,15 +813,18 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         if (state.reduced_ui)
         {
             // bottom right of the view: the window with only the view <-> the full app
+            // the mirror image of the FPS box (draw_status): 4 x 2 px padding, 4 px from the corner
             const char* label = *state.reduced_ui ? "Full app" : "Only the view";
-            const ImGuiStyle& style = ImGui::GetStyle();
+            const ImVec2 padding(4.0f, 2.0f);
             const ImVec2 text = ImGui::CalcTextSize(label);
-            ImGui::SetCursorScreenPos(ImVec2(view_max.x - text.x - 2.0f * style.FramePadding.x - 8.0f,
-                                             view_max.y - text.y - 2.0f * style.FramePadding.y - 8.0f));
-            if (ImGui::SmallButton(label))
+            const ImVec2 button(text.x + 2.0f * padding.x, text.y + 2.0f * padding.y);
+            ImGui::SetCursorScreenPos(ImVec2(view_max.x - 4.0f - button.x, view_max.y - 4.0f - button.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, padding);
+            if (ImGui::Button(label, button))
             {
                 *state.reduced_ui = !*state.reduced_ui;
             }
+            ImGui::PopStyleVar();
             widgets::item_tooltip(*state.reduced_ui ? "Show all panels: scene, properties, settings, log, menu (Ctrl+H)"
                                                     : "Show only the 3D view (Ctrl+H)");
         }
