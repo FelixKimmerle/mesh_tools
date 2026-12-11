@@ -84,13 +84,20 @@ Open tasks for `mesh_tools`, organized by component.
 
 ---
 
+## `mesh_bem` — Boundary Element Solvers
+
+- [ ] **Deduplicate remaining I/O and mesh processing**: audit what mesh I/O (`io/vtu.cpp`, `io/time_series.cpp`, etc.) and mesh processing / geometry / topology code still lives in `mesh_bem` and remove or replace it with calls to `mesh_io` and `mesh_proc`.
+- [ ] **Codebase maintenance (low priority)**: split long driver functions (`HMatrix` constructor in `hmatrix.cpp`, `evaluate_fast` in `fast_potential.cpp`, `solve_transmission` in `transmission.cpp`) when next touched.
+
+---
+
 ## Build, CI & Packaging
 
 - [ ] **CI reliability**: add a retry loop around `docker pull` / `docker run` in `.github/workflows/viewer-linux.yml` to handle transient Docker Hub 500s and timeouts.
 - [ ] **GitHub Actions Node 24 migration**: update actions targeting Node 20 (`actions/checkout`, `actions/cache`, `actions/setup-python`, `actions/upload-artifact`, `actions/download-artifact`) before Node 20 deprecation.
 - [ ] **Compile-time optimization**: add precompiled header (PCH) support for `<std>` + Eigen in `nobcpp`.
 - [ ] **macOS support**: test building and running on macOS (currently untested).
-- [ ] **Codebase maintenance (low priority)**: split remaining long functions in `mesh_io` (`NB_MODULE` in `module.cpp`, `write_gmsh_impl`) and `mesh_bem` (`HMatrix` constructor, `evaluate_fast`, `solve_transmission`) when next touched.
+- [ ] **Codebase maintenance (low priority)**: split remaining long functions in `mesh_io` (`NB_MODULE` in `module.cpp`, `write_gmsh_impl`) when next touched.
 
 ---
 
