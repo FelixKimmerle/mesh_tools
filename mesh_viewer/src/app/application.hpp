@@ -46,7 +46,7 @@ struct ApplicationConfig
     std::optional<size_t> time_step; // 0-based step to jump to on the first loaded time-series mesh
     bool lock_color_range = false;   // keep color range locked when switching steps
     int harmonic_steps = 0;          // > 0: play the complex fields of the first mesh as time steps
-    bool tint_back_faces = false;    // RenderSettings::tint_back_faces
+    bool tint_back_faces = false;    // RenderSettings::tint_back_faces (already on by default)
     // Id labels to show: any of "nodes", "edges", "faces", "cells" (comma separated), and
     // where the mouse is assumed for batch screenshots (fractions of the view).
     std::string labels;

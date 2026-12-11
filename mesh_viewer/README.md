@@ -11,7 +11,7 @@ Controls (3D viewport):
 
 | Input | Action |
 |-------|--------|
-| right mouse drag | rotate (free trackball rotation, no pole lock) |
+| left mouse drag | rotate (free trackball rotation, no pole lock) |
 | middle mouse drag | pan |
 | wheel | zoom |
 | `F` | focus the selection: frame the selected meshes, blocks and cells and orbit around their center (nothing selected: fit all) |
@@ -19,10 +19,10 @@ Controls (3D viewport):
 | `T` | isometric view (space diagonal) |
 | `Ctrl+Space` | toggle the exploded view (animated) |
 | `Ctrl+O` | open a mesh file |
-| left click | select: object, click again: cell (see Selection) |
-| `B` + left click | select the whole cell block |
-| `Shift` + left click | add / remove (multi-selection) |
-| `Ctrl` + left click | selection one level up |
+| right click | select: object, click again: cell (see Selection) |
+| `B` + right click | select the whole cell block |
+| `Shift` + right click | add / remove (multi-selection) |
+| `Ctrl` + right click | selection one level up |
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` | play / pause a loaded time series |
 | `Left` / `Right` or `[` / `]` | previous / next time step |
@@ -477,7 +477,7 @@ view they come apart into their triangles.
   face (the 2D convex hull element) and the volume element. Open question: how rendered triangles
   map back to the original face types (a wedge has 2 quads): keep quads as quads in the selection or
   split them into triangles?
-* **Rectangle selection**: left mouse drag (currently unused) spans a 2D rectangle and selects the
+* **Rectangle selection**: right mouse drag (currently unused) spans a 2D rectangle and selects the
   contained nodes / cells.
 * **Glyph UI**: rethink it, it feels unnatural. Showing a vector field as arrows takes a right click
   on the mesh in the Scene panel, *Add filter > Glyphs*, selecting the filter row and picking the field in

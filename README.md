@@ -137,11 +137,11 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 
 | Input | Action |
 |-------|--------|
-| right mouse drag / middle mouse drag / wheel | rotate / pan / zoom |
+| left mouse drag / middle mouse drag / wheel | rotate / pan / zoom |
 | `F` / `Shift+F` / `T` | focus the selection (orbit around it; nothing selected: fit all) / fit all / isometric view |
 | `Ctrl+Space` or *Explode* | toggle the exploded view (gap in *Settings*) |
-| left click | select the object, click again for the cell under the cursor |
-| `B` + click, `Shift` + click, `Ctrl` + click | select a cell block, add / remove, one level up |
+| right click | select the object, click again for the cell under the cursor |
+| `B` + right click, `Shift` + right click, `Ctrl` + right click | select a cell block, add / remove, one level up |
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` / `Left` / `Right` (`[` / `]`) | play/pause / step through a loaded time series |
 | `F12` | save a cropped PNG screenshot of the 3D view |

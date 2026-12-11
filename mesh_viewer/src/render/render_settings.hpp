@@ -77,13 +77,12 @@ struct IdLabelSettings
     bool faces = false;    // face ids (MeshTopology)
     bool elements = false; // element / cell ids (MeshTopology)
 
-    Scope scope = Scope::SelectionAndHover;
+    Scope scope = Scope::SelectionOnly;
     Target hover_target = Target::SurfaceFace;
-    float font_size = 13.0f;     // crisp fixed label font size in px
-    bool edge_aligned = false;   // edge labels rotated along the edge (false: upright pill)
+    float font_size = 19.0f;     // crisp fixed label font size in px (readable on 1080p and WQHD)
+    bool edge_aligned = true;    // edge labels rotated along the edge (false: upright pill)
     int max_labels = 400;        // upper limit per frame in Everywhere / large selections
     bool occlusion = true;       // hide occluded labels in Everywhere mode (off for transparent)
-    bool face_background = true; // dark pill behind face / element ids
 
     bool any() const
     {
@@ -118,8 +117,8 @@ struct RenderSettings
     // Tint surface faces seen from behind (their normal points away from the camera): on a
     // closed surface with outward normals none is visible from outside, so tinted faces show
     // flipped cells (e.g. a wrongly oriented BEM boundary).
-    bool tint_back_faces = false;
-    LegendPlacement legend = LegendPlacement::Side;
+    bool tint_back_faces = true; // faces seen from behind tinted (orientation check)
+    LegendPlacement legend = LegendPlacement::Overlay;
 
     ExplodeControl explode;
     IdLabelSettings labels;

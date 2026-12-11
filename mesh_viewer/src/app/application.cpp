@@ -156,7 +156,10 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     m_pending_zoom = config.zoom;
     m_pending_focus = config.focus;
     settings().show_nodes = config.show_nodes;
-    settings().tint_back_faces = config.tint_back_faces;
+    if (config.tint_back_faces) // (on by default; a figure's show() keeps the figure's setting)
+    {
+        settings().tint_back_faces = true;
+    }
     if (config.explode)
     {
         settings().explode.toggle();

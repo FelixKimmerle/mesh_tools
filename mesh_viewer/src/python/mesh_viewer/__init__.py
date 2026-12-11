@@ -170,7 +170,11 @@ class Figure:
         rows, columns = (1, int(shape)) if isinstance(shape, int) else (int(shape[0]), int(shape[1]))
         object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1]), rows, columns))
         object.__setattr__(self, "_next_color", 0)
+        # Figures for images keep their own defaults (the app's differ): the legend beside the
+        # view (never over the mesh), no tint of faces seen from behind (inside of open surfaces)
         self.edge_color = (0.0, 0.0, 0.0, 0.3)
+        self.legend = "right"
+        self.back_faces = False
         for key, value in settings.items():
             if key not in _view_settings and key not in ("title", "link_cameras"):
                 raise TypeError(f"Figure: unknown setting '{key}'")

@@ -86,7 +86,7 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
                     }
                 }
                 ImGui::Separator();
-                ImGui::TextDisabled("Right drag: rotate   Middle drag: pan   Wheel: zoom");
+                ImGui::TextDisabled("Left drag: rotate   Middle drag: pan   Wheel: zoom   Right click: select");
                 ImGui::TextDisabled("Axis gizmo (top right): click an axis to look along it");
                 ImGui::EndMenu();
             }

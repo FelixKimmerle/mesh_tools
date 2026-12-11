@@ -91,7 +91,6 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
         ImGui::Checkbox("Hide occluded", &l.occlusion);
         widgets::item_tooltip("Hide labels behind the mesh (off for transparent surfaces).");
     }
-    ImGui::Checkbox("Face id background", &l.face_background);
 
     if (render_on_demand)
     {

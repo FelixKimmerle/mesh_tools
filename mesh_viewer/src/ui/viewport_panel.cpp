@@ -17,6 +17,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cstring>
 #include <array>
 #include <cfloat>
 #include <cmath>
@@ -31,14 +32,63 @@ namespace mesh_tools::viewer
 namespace
 {
 
-// Orientation triad in the top right corner. Clicking an axis turns the camera
-// to look along it. Returns true while the mouse is over the triad.
-bool draw_axis_triad(Camera& camera, ImVec2 view_min, ImVec2 view_max)
+// The area of the orientation triad in the top right corner of the view: the toolbar and the time
+// bar wrap before it, legends over the view stay below it.
+struct TriadBox
+{
+    ImVec2 center;
+    float radius, knob, margin;
+    float left() const
+    {
+        return center.x - radius - knob - margin;
+    }
+    float bottom() const
+    {
+        return center.y + radius + knob + margin;
+    }
+};
+
+TriadBox triad_box(ImVec2 view_min, ImVec2 view_max)
 {
     const float scale = ImGui::GetFontSize() / 13.0f;
     const float radius = 38.0f * scale; // axis length in pixels
     const float knob = 8.0f * scale;    // label circle radius
-    const ImVec2 center(view_max.x - radius - knob - 10.0f * scale, view_min.y + radius + knob + 10.0f * scale);
+    const float margin = 10.0f * scale;
+    return {ImVec2(view_max.x - radius - knob - margin, view_min.y + radius + knob + margin), radius, knob, margin};
+}
+
+// A row of overlay widgets that wraps before `max_x`: next(w) puts the next item (about `w` wide)
+// on the same line when it fits, else on the next line (at the start of the enclosing group).
+struct WrappingRow
+{
+    float max_x;
+    bool first = true;
+    void next(float w, float spacing = -1.0f)
+    {
+        const float sp = spacing < 0.0f ? ImGui::GetStyle().ItemSpacing.x : spacing;
+        if (!first && ImGui::GetItemRectMax().x + sp + w <= max_x)
+        {
+            ImGui::SameLine(0.0f, sp);
+        }
+        first = false;
+    }
+};
+
+// Width of a (small) button with this label (the part before "##").
+float button_width(const char* label)
+{
+    const char* end = std::strstr(label, "##");
+    return ImGui::CalcTextSize(label, end).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+}
+
+// Orientation triad in the top right corner. Clicking an axis turns the camera
+// to look along it. Returns true while the mouse is over the triad.
+bool draw_axis_triad(Camera& camera, ImVec2 view_min, ImVec2 view_max)
+{
+    const TriadBox box = triad_box(view_min, view_max);
+    const float radius = box.radius, knob = box.knob;
+    const ImVec2 center = box.center;
+    const float scale = ImGui::GetFontSize() / 13.0f;
 
     struct Axis
     {
@@ -226,21 +276,8 @@ void draw_id_labels(const IdLabelResult& labels, const IdLabelSettings& settings
         case proc::EntityKind::Face: {
             const ImVec2 b0(c.x - label.half_box.x(), c.y - label.half_box.y());
             const ImVec2 b1(c.x + label.half_box.x(), c.y + label.half_box.y());
-            if (settings.face_background || label.original)
-            {
-                if (settings.face_background)
-                {
-                    dl->AddRectFilled(b0, b1, dark(0.82f * bg_alpha), 3.0f);
-                }
-                dl->AddRect(b0, b1, label_color(label.kind, frame * bg_alpha), 3.0f, 0, label.surface ? 1.2f : 0.8f);
-            }
-            else
-            {
-                for (const ImVec2 d : {ImVec2(-1, 0), ImVec2(1, 0), ImVec2(0, -1), ImVec2(0, 1)})
-                {
-                    centered_text(dl, label, ImVec2(c.x + d.x, c.y + d.y), dark(text_alpha));
-                }
-            }
+            dl->AddRectFilled(b0, b1, dark(0.82f * bg_alpha), 3.0f); // always a dark box: readable on any surface
+            dl->AddRect(b0, b1, label_color(label.kind, frame * bg_alpha), 3.0f, 0, label.surface ? 1.2f : 0.8f);
             centered_text(dl, label, c, label_color(label.kind, text_alpha));
             break;
         }
@@ -334,12 +371,16 @@ void toggle_button(const char* label, bool& value, const char* tooltip)
     widgets::item_tooltip(tooltip);
 }
 
-void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min)
+// Returns the bottom of the toolbar (it wraps before `max_x`, the triad).
+float draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min, float max_x)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize();
     ImGui::SetCursorScreenPos(ImVec2(view_min.x + style.WindowPadding.x + 4.0f, view_min.y + 4.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
     ImGui::BeginGroup();
+    WrappingRow row{max_x};
+    row.next(button_width("Explode"));
     const bool on = settings.explode.enabled;
     if (on)
     {
@@ -354,19 +395,19 @@ void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min
         ImGui::PopStyleColor();
     }
     widgets::item_tooltip("Toggle the exploded view (Ctrl+Space)");
-    ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
+    row.next(ImGui::CalcTextSize("IDs").x, style.ItemSpacing.x * 3.0f);
     ImGui::TextUnformatted("IDs");
-    ImGui::SameLine();
+    row.next(button_width("Nodes"));
     toggle_button("Nodes##ids", settings.labels.nodes, "Node ids (N)");
-    ImGui::SameLine();
+    row.next(button_width("Edges"));
     toggle_button("Edges##ids", settings.labels.edges, "Edge ids (E)");
-    ImGui::SameLine();
+    row.next(button_width("Faces"));
     toggle_button("Faces##ids", settings.labels.faces, "Face ids (G)");
-    ImGui::SameLine();
+    row.next(button_width("Cells"));
     toggle_button("Cells##ids", settings.labels.elements, "Element / cell ids (C)");
     if (settings.labels.any() && settings.labels.scope == IdLabelSettings::Scope::SelectionAndHover)
     {
-        ImGui::SameLine();
+        row.next(button_width("Hover: Element"));
         const bool whole = settings.labels.hover_target == IdLabelSettings::Target::WholeElement;
         if (whole)
         {
@@ -386,8 +427,7 @@ void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min
     }
 
     // Coloring of the active object, like ParaView's "Active Variable Controls".
-    ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
-    const float em = ImGui::GetFontSize();
+    row.next(14.0f * em, style.ItemSpacing.x * 3.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
     if (active)
@@ -409,6 +449,7 @@ void draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min
     ImGui::PopStyleVar();
     ImGui::EndGroup();
     ImGui::PopStyleColor();
+    return ImGui::GetItemRectMax().y;
 }
 
 // What the transport bar and the playback keys act on: the shared timeline when it is on,
@@ -429,7 +470,8 @@ Transport* time_transport(const ViewportPanelState& state)
 // Compact timeline transport bar below the top toolbar when a multi-step dataset is loaded.
 // `ts` is the shared timeline or one object's steps; `lock` is the color range lock of the object
 // the bar is shown for; `sync` switches between the two (null: no switch).
-std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, TimelineAxis axis, ImVec2 view_min)
+std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, TimelineAxis axis, ImVec2 view_min,
+                                    float top, float max_x)
 {
     const size_t n = ts.num_steps();
     if (n < 2)
@@ -440,8 +482,9 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
 
     const ImGuiStyle& style = ImGui::GetStyle();
     const float em = ImGui::GetFontSize();
-    const float row_y = view_min.y + ImGui::GetTextLineHeightWithSpacing() + 10.0f;
-    const ImVec2 pos(view_min.x + style.WindowPadding.x + 4.0f, row_y);
+    // below the toolbar (which may have wrapped), wrapping before the triad
+    const ImVec2 pos(view_min.x + style.WindowPadding.x + 4.0f, top + style.ItemSpacing.y + 2.0f);
+    WrappingRow row{max_x};
 
     ImGui::SetCursorScreenPos(pos);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, 1.0f));
@@ -449,20 +492,21 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.58f));
 
     ImGui::BeginGroup();
+    row.next(button_width("|<"));
     if (ImGui::SmallButton("|<##ts_first"))
     {
         ts.playing = false;
         requested = 0;
     }
     widgets::item_tooltip("First time step");
-    ImGui::SameLine();
+    row.next(button_width("<"));
     if (ImGui::SmallButton("<##ts_prev"))
     {
         ts.playing = false;
         requested = ts.current_step > 0 ? ts.current_step - 1 : (ts.loop ? n - 1 : 0);
     }
     widgets::item_tooltip("Previous time step (Left arrow / [)");
-    ImGui::SameLine();
+    row.next(button_width("Pause"));
     {
         const bool playing = ts.playing;
         if (playing)
@@ -480,14 +524,14 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
         }
         widgets::item_tooltip("Play / pause time series (Space)");
     }
-    ImGui::SameLine();
+    row.next(button_width(">"));
     if (ImGui::SmallButton(">##ts_next"))
     {
         ts.playing = false;
         requested = ts.current_step + 1 < n ? ts.current_step + 1 : (ts.loop ? 0 : n - 1);
     }
     widgets::item_tooltip("Next time step (Right arrow / ])");
-    ImGui::SameLine();
+    row.next(button_width(">|"));
     if (ImGui::SmallButton(">|##ts_last"))
     {
         ts.playing = false;
@@ -495,7 +539,6 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
     }
     widgets::item_tooltip("Last time step");
 
-    ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
     int step_1based = static_cast<int>(ts.current_step) + 1;
     // Fixed width (the step padded to the digits of the count, the value with a fixed number of
     // digits): the text does not jump while playing.
@@ -515,7 +558,10 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
         break;
     }
     const std::string fmt = std::format("Step {:>{}}/{}  {}", step_1based, digits, n, where);
-    ImGui::SetNextItemWidth(16.0f * em);
+    // the slider as wide as its text, narrower when it only fits so (the text clips)
+    const float slider_w = ImGui::CalcTextSize(fmt.c_str()).x + 2.0f * style.FramePadding.x + em;
+    row.next(std::min(slider_w, 8.0f * em), style.ItemSpacing.x * 2.0f);
+    ImGui::SetNextItemWidth(std::clamp(max_x - ImGui::GetCursorScreenPos().x, 8.0f * em, slider_w));
     if (ImGui::SliderInt("##ts_slider", &step_1based, 1, static_cast<int>(n), fmt.c_str()))
     {
         ts.playing = false;
@@ -523,9 +569,9 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
     }
     widgets::item_tooltip("Scrub time step");
 
-    ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
+    row.next(button_width("Loop"), style.ItemSpacing.x * 2.0f);
     toggle_button("Loop##ts_loop", ts.loop, "Loop playback back to step 1 after the last step");
-    ImGui::SameLine();
+    row.next(4.0f * em + style.ItemInnerSpacing.x + ImGui::CalcTextSize("fps").x);
     ImGui::SetNextItemWidth(4.0f * em);
     if (ImGui::InputFloat("##ts_fps", &ts.fps, 0.0f, 0.0f, "%.4g"))
     {
@@ -534,14 +580,14 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
     widgets::item_tooltip("Playback speed in steps per second (at most one step per frame)");
     ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
     ImGui::TextUnformatted("fps");
-    ImGui::SameLine();
+    row.next(button_width("Lock range"));
     toggle_button("Lock range##ts_lock", lock, "Keep the color bar min/max fixed when switching time steps");
     if (sync)
     {
-        ImGui::SameLine();
+        row.next(button_width("Sync"));
         toggle_button("Sync##ts_sync", *sync,
-                      "One timeline for all time series, matched by time (harmonic animations wrap by their "
-                      "period). Off: every object has its own player, for the selected object");
+                      "One timeline for all time series, playing together (by time, by phase, or from "
+                      "first to last step). Off: every object has its own player, for the selected object");
     }
     ImGui::EndGroup();
 
@@ -642,7 +688,8 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         {
             camera.zoom(io.MouseWheel);
         }
-        if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Right))
+        // left drag rotates, middle drag pans, right click selects (below)
+        if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
         {
             camera.orbit(io.MouseDelta.x, io.MouseDelta.y);
         }
@@ -723,16 +770,19 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
                 draw_inspect_card(*state.labels->inspect, view_min, view_max, !state.jobs.empty());
             }
         }
+        const TriadBox triad = triad_box(view_min, view_max);
         if (state.scene && settings.legend == LegendPlacement::Overlay)
         {
-            draw_color_legends(*state.scene, *shown, view_min, view_max, /*overlay=*/true);
+            // stacked up from the bottom right, at most up to the triad
+            draw_color_legends(*state.scene, *shown, ImVec2(view_min.x, triad.bottom()), view_max, /*overlay=*/true);
         }
         else if (state.scene && strip > 0.0f)
         {
             draw_color_legends(*state.scene, *shown, ImVec2(view_max.x, view_min.y),
                                ImVec2(view_max.x + strip, view_max.y), /*overlay=*/false);
         }
-        draw_toolbar(settings, state.active, view_min);
+        const float max_x = triad.left() - ImGui::GetStyle().ItemSpacing.x;
+        const float toolbar_bottom = draw_toolbar(settings, state.active, view_min, max_x);
         if (Transport* transport = time_transport(state))
         {
             Timeline* timeline = state.timeline;
@@ -741,7 +791,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
                                       : state.time_object->time_series->harmonic ? TimelineAxis::Phase
                                                                                  : TimelineAxis::Time;
             if (auto req = draw_time_bar(*transport, state.time_object->time_series->lock_color_range,
-                                         timeline ? &timeline->sync : nullptr, axis, view_min))
+                                         timeline ? &timeline->sync : nullptr, axis, view_min, toolbar_bottom, max_x))
             {
                 result.set_time_step = {transport == timeline ? ObjectId{0} : state.time_object->id, *req};
             }
@@ -773,10 +823,10 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         draw_status(view_min, view_max, state);
         draw_jobs(view_min, view_max, state);
 
-        // Left click (press + release without dragging) selects.
+        // Right click (press + release without dragging) selects.
         constexpr float click_tolerance_px = 3.0f;
-        if (released && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !over_triad &&
-            io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] <= click_tolerance_px * click_tolerance_px &&
+        if (released && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !over_triad &&
+            io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] <= click_tolerance_px * click_tolerance_px &&
             renderer.ready())
         {
             const Eigen::Vector2f target = renderer.size();
