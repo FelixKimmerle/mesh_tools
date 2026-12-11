@@ -535,7 +535,7 @@ view they come apart into their triangles.
   on the mesh in the Scene panel, *Add filter > Glyphs*, selecting the filter row and picking the field in
   Properties: the pipeline's mechanics instead of "show this field as arrows". Ideas: an *Arrows* choice
   where a vector field is picked for coloring, or a per-object *Show vectors* control that creates the
-  filter behind the scenes (details in `docs/roadmap.md`, phase 6).
+  filter behind the scenes (see [TODO.md](../TODO.md)).
 * **Pipeline**: more filters (divergence, curl, normals, basis functions + their scaling vectors),
   multi-input filters, a *Filters* main menu, glyph shapes other than arrows, mesh
   outputs that share the input mesh instead of copying it (memory), picking of glyphs, scripting.
