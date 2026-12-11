@@ -1,5 +1,7 @@
 #pragma once
 
+#include "widgets.hpp"
+
 #include "labels/id_labels.hpp"
 #include "scene/job_progress.hpp"
 #include "scene/selection.hpp"
@@ -57,8 +59,7 @@ struct ViewportPanelResult
     // Time step change requested from the timeline bar or keyboard shortcuts: (object, step), or
     // (0, step) for a step of the shared timeline.
     std::optional<std::pair<ObjectId, size_t>> set_time_step;
-    bool focus_selection = false; // F: frame the selection (Shift+F fits everything here)
-    bool center_selection = false; // Ctrl+F: orbit around the selection, same distance
+    widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete (hovered / focused)
     bool focused = false;         // the panel has the focus: menus and settings act on this view
 };
 

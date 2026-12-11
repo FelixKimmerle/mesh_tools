@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -39,14 +40,18 @@ struct SelectionItem
     {
         return {Kind::Cell, id, block, cell};
     }
-    // The object of a block / cell; nullopt for an object.
+    // One level up: a cell's block, a block's object; nullopt for an object (the top).
     std::optional<SelectionItem> parent() const
     {
-        if (kind == Kind::Object)
+        switch (kind)
         {
+        case Kind::Cell:
+            return make_block(object, block);
+        case Kind::Block:
+            return make_object(object);
+        default:
             return std::nullopt;
         }
-        return make_object(object);
     }
     bool operator==(const SelectionItem&) const = default;
 };
@@ -135,7 +140,23 @@ struct ClickModifiers
 //   * B + click                                      -> select the clicked cell block
 //   * Shift + click   -> toggle the clicked item at the level of the primary
 //                        (object, cell, or block with B); nothing selected: object
-//   * Ctrl + click    -> one level up: cells / blocks -> their objects, objects -> nothing
+//   * Ctrl + click    -> one level up: cells -> their blocks -> their objects; objects stay
 void apply_pick(Selection& selection, const std::optional<PickHit>& hit, ClickModifiers modifiers);
+
+// What Ctrl+A can select from (the scene, kept out of here so it can be tested alone).
+struct SelectAllSource
+{
+    std::vector<ObjectId> objects;                         // the meshes shown, in scene order
+    std::function<uint32_t(ObjectId)> num_blocks;          // cell blocks of an object
+    std::function<uint64_t(ObjectId, uint32_t)> num_cells; // cells of a block
+};
+
+// Ctrl+A: everything on the level of the primary item.
+//   * nothing or an object selected -> all objects (meshes)
+//   * a block selected              -> all blocks of the objects with a selected block
+//   * a cell selected               -> all cells of the primary's block; above `max_cells` the
+//                                      block itself (one item, same highlight) and false returned
+// The primary item stays the primary.
+bool select_all(Selection& selection, const SelectAllSource& source, uint64_t max_cells);
 
 } // namespace mesh_tools::viewer

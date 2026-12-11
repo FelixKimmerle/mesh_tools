@@ -401,7 +401,7 @@ void draw_selection_list(const Scene& scene, const Selection& selection)
 
 } // namespace
 
-widgets::CameraKey draw_properties_panel(Scene& scene, Selection& selection)
+widgets::PanelKey draw_properties_panel(Scene& scene, Selection& selection)
 {
     ImGui::Begin(panel_names::properties);
     const SelectionItem* item = selection.primary();
@@ -444,7 +444,7 @@ widgets::CameraKey draw_properties_panel(Scene& scene, Selection& selection)
             draw_cell(*obj, item->block, item->cell);
         }
     }
-    const widgets::CameraKey key = widgets::camera_key();
+    const widgets::PanelKey key = widgets::panel_key(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
     ImGui::End();
     return key;
 }

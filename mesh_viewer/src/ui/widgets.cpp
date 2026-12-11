@@ -60,19 +60,30 @@ void item_tooltip(std::string_view text)
     }
 }
 
-CameraKey camera_key()
+PanelKey panel_key(bool active)
 {
     const ImGuiIO& io = ImGui::GetIO();
-    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || io.WantTextInput ||
-        !ImGui::IsKeyPressed(ImGuiKey_F, false))
+    if (!active || io.WantTextInput)
     {
-        return CameraKey::None;
+        return PanelKey::None;
     }
-    if (io.KeyCtrl)
+    if (ImGui::IsKeyPressed(ImGuiKey_F, false))
     {
-        return io.KeyShift ? CameraKey::None : CameraKey::Center;
+        if (io.KeyCtrl)
+        {
+            return io.KeyShift ? PanelKey::None : PanelKey::Center;
+        }
+        return io.KeyShift ? PanelKey::FitAll : PanelKey::Focus;
     }
-    return io.KeyShift ? CameraKey::FitAll : CameraKey::Focus;
+    if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_A, false))
+    {
+        return PanelKey::SelectAll;
+    }
+    if (!io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+    {
+        return PanelKey::Delete;
+    }
+    return PanelKey::None;
 }
 
 void same_line_if_fits(float next_width)

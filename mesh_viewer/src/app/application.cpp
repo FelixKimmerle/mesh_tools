@@ -847,7 +847,7 @@ void Application::draw_ui()
     draw_dockspace(m_dock, m_reduced_ui, view_names);
 
     ScenePanelActions scene_actions;
-    widgets::CameraKey properties_key = widgets::CameraKey::None;
+    widgets::PanelKey properties_key = widgets::PanelKey::None;
     if (!m_reduced_ui)
     {
         scene_actions =
@@ -926,15 +926,10 @@ void Application::draw_ui()
                 m_scene->set_time_step(request->first, request->second);
             }
         }
-        if (viewport.focus_selection)
+        if (viewport.key != widgets::PanelKey::None)
         {
-            m_active = i;
-            focus_selection();
-        }
-        if (viewport.center_selection)
-        {
-            m_active = i;
-            center_on_selection();
+            m_active = i; // the camera keys act on this view
+            handle_panel_key(viewport.key);
         }
         update_id_labels(slot, viewport);
         slot.origin = viewport.view_origin;
@@ -983,22 +978,9 @@ void Application::draw_ui()
     {
         focus_selection();
     }
-    // F / Ctrl+F / Shift+F in the Scene or Properties panel: the active view's camera
-    for (const widgets::CameraKey key : {scene_actions.camera_key, properties_key})
-    {
-        if (key == widgets::CameraKey::Focus)
-        {
-            focus_selection();
-        }
-        else if (key == widgets::CameraKey::Center)
-        {
-            center_on_selection();
-        }
-        else if (key == widgets::CameraKey::FitAll)
-        {
-            camera().fit();
-        }
-    }
+    // the selection shortcuts in the Scene or Properties panel (camera keys: the active view)
+    handle_panel_key(scene_actions.key);
+    handle_panel_key(properties_key);
     if (scene_actions.remove)
     {
         for (ObjectId id : m_scene->dependents(*scene_actions.remove))
@@ -1113,6 +1095,82 @@ void Application::focus_selection()
     else
     {
         camera().fit();
+    }
+}
+
+void Application::handle_panel_key(widgets::PanelKey key)
+{
+    switch (key)
+    {
+    case widgets::PanelKey::Focus:
+        focus_selection();
+        break;
+    case widgets::PanelKey::Center:
+        center_on_selection();
+        break;
+    case widgets::PanelKey::FitAll:
+        camera().fit();
+        break;
+    case widgets::PanelKey::SelectAll:
+        select_all();
+        break;
+    case widgets::PanelKey::Delete:
+        delete_selected_objects();
+        break;
+    case widgets::PanelKey::None:
+        break;
+    }
+}
+
+void Application::select_all()
+{
+    SelectAllSource source;
+    for (const auto& obj : m_scene->objects())
+    {
+        if (active().view->shows(obj->id, obj->visible))
+        {
+            source.objects.push_back(obj->id);
+        }
+    }
+    source.num_blocks = [this](ObjectId id) {
+        const SceneObject* obj = m_scene->find(id);
+        return obj ? static_cast<uint32_t>(obj->info.blocks.size()) : 0u;
+    };
+    source.num_cells = [this](ObjectId id, uint32_t block) -> uint64_t {
+        const SceneObject* obj = m_scene->find(id);
+        return obj && block < obj->info.blocks.size() ? obj->info.blocks[block].num_cells : 0;
+    };
+    // a per-cell selection costs every frame (highlight): large blocks are selected as a block
+    constexpr uint64_t max_cells = 100'000;
+    if (!viewer::select_all(m_selection, source, max_cells))
+    {
+        viewer_log.info("Ctrl+A: more than {} cells in the block, selected the block instead", max_cells);
+    }
+    m_reveal_selection = true;
+}
+
+void Application::delete_selected_objects()
+{
+    // Delete: like Remove in the Scene panel, for every selected object (blocks / cells: nothing)
+    std::vector<ObjectId> remove;
+    for (const SelectionItem& item : m_selection.items)
+    {
+        if (item.kind == SelectionItem::Kind::Object)
+        {
+            remove.push_back(item.object);
+        }
+    }
+    for (ObjectId id : remove)
+    {
+        if (!m_scene->contains(id))
+        {
+            continue; // already gone with an object it depended on
+        }
+        for (ObjectId dependent : m_scene->dependents(id))
+        {
+            m_selection.remove_object(dependent);
+        }
+        m_scene->remove(id);
     }
 }
 

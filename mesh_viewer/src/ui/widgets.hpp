@@ -35,17 +35,20 @@ float button_width(const char* label, bool small = false);
 // ImGui::PushItemWidth): panels with "widget  label" rows never cut a label off.
 float item_width_for_labels(std::initializer_list<const char*> labels);
 
-// The camera shortcuts about the selection, for panels that show it (3D view, Scene, Properties;
-// not Settings or Log): F frames it, Ctrl+F orbits around it without zooming, Shift+F fits all.
-// Only while the current window has the keyboard focus and no text is being typed.
-enum class CameraKey
+// The shortcuts about the selection, for the panels that show it (3D views, Scene, Properties;
+// not Settings or Log): F frames it, Ctrl+F orbits around it without zooming, Shift+F fits all,
+// Ctrl+A selects all on its level, Delete removes the selected meshes. Only while `active` (the
+// window has the keyboard focus, or a 3D view is hovered) and no text is being typed.
+enum class PanelKey
 {
     None,
     Focus,
     Center,
     FitAll,
+    SelectAll,
+    Delete,
 };
-CameraKey camera_key();
+PanelKey panel_key(bool active);
 
 // Progress bar of a background job: "<name>: <stage>" on the bar; a negative
 // fraction (unknown progress) shows an animated bar.

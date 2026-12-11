@@ -24,16 +24,15 @@ Controls (3D viewport):
 | right click | select: object, click again: cell (see Selection) |
 | `B` + right click | select the whole cell block |
 | `Shift` + right click | add / remove (multi-selection) |
-| `Ctrl` + right click | selection one level up |
+| `Ctrl` + right click | selection one level up (cell -> block -> object) |
+| `Ctrl+A` | select all on the current level (meshes / blocks of the mesh / cells of the block) |
+| `Delete` | remove the selected meshes (like *Remove* in the Scene panel) |
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` | play / pause a loaded time series |
 | `Left` / `Right` or `[` / `]` | previous / next time step |
 | `F12` | save a cropped PNG screenshot to `screenshots/` |
 | `Esc` | clear the selection (a second `Esc` quits) |
 | axis triad (top right) | click an axis to look along it |
-
-`F`, `Ctrl+F` and `Shift+F` also work in the Scene and Properties panels (they are about the
-selection), not in Settings or Log.
 
 *Reset layout* (Settings > Application) gives Scene and Settings / Properties a fixed width of 17
 font heights each and the Log 8 lines, at most a third of the window each, whatever the window
@@ -241,8 +240,17 @@ selects the object. Cell blocks are selected with `B`+click (the whole block und
 * `Shift`+click adds / removes items at the level of the last selected item (objects, cells, or blocks
   with `B`), e.g. several cells across blocks or objects. The last item is the *primary* one: the
   Properties panel shows its details (plus a list of all items) and the next click drills down from it.
-* `Ctrl`+click goes one level up (cells / blocks -> their objects -> nothing), clicking empty space
-  clears, `Esc` clears.
+* `Ctrl`+click goes one level up: cells -> their blocks -> their objects; objects stay selected
+  (there is no level above). Clicking empty space clears, `Esc` clears.
+* `Ctrl+A` selects all on the level of the primary item: nothing or an object selected -> all meshes
+  shown; a block -> all blocks of its object(s); a cell -> all cells of its block (above 100 000 cells
+  the block itself, which looks the same and keeps every frame fast).
+* `Delete` removes the selected meshes, filters and glyph sets like *Remove* in the Scene panel (with
+  what depends on them); blocks and cells are not deleted. `Ctrl+A`, `Delete` on the startup sphere
+  gives an empty scene.
+
+`F`, `Ctrl+F`, `Shift+F`, `Ctrl+A` and `Delete` work in the 3D views (hovered or focused) and in the
+Scene and Properties panels, not in Settings or Log.
 
 The rules live in one function, `apply_pick()` (`scene/selection.cpp`). In the Scene panel a click selects
 an object or block, `Shift`/`Ctrl`+click adds / removes; selected objects and blocks are highlighted (a

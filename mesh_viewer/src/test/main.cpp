@@ -6,6 +6,7 @@
 #include "render/png.hpp"
 #include "ui/color_legend.hpp"
 #include "scene/scene.hpp"
+#include "scene/selection.hpp"
 #include "vulkan/context.hpp"
 
 #include <cmath>
@@ -77,6 +78,43 @@ int run_tests(int argc, char** argv)
             write_png(out_dir / name, img.width, img.height, img.rgba);
         }
     };
+
+    std::cout << "selection: Ctrl+click one level up, Ctrl+A\n";
+    {
+        using K = SelectionItem;
+        Selection s;
+        s.set(K::make_cell(7, 1, 42));
+        apply_pick(s, std::nullopt, ClickModifiers{.up = true});
+        check(s.items == std::vector{K::make_block(7, 1)}, "a cell goes up to its block");
+        apply_pick(s, std::nullopt, ClickModifiers{.up = true});
+        check(s.items == std::vector{K::make_object(7)}, "a block goes up to its object");
+        apply_pick(s, std::nullopt, ClickModifiers{.up = true});
+        check(s.items == std::vector{K::make_object(7)}, "an object stays (no level above)");
+
+        SelectAllSource src;
+        src.objects = {3, 7, 9};
+        src.num_blocks = [](ObjectId id) { return id == 7 ? 2u : 1u; };
+        src.num_cells = [](ObjectId, uint32_t block) { return block == 0 ? 4u : 500u; };
+        Selection none;
+        select_all(none, src, 100);
+        check(none.items.size() == 3 && none.primary()->kind == K::Kind::Object, "nothing selected: all objects");
+        Selection obj;
+        obj.set(K::make_object(7));
+        select_all(obj, src, 100);
+        check(obj.items.size() == 3 && *obj.primary() == K::make_object(7), "an object: all objects, it stays primary");
+        Selection block;
+        block.set(K::make_block(7, 1));
+        select_all(block, src, 100);
+        check(block.items == std::vector{K::make_block(7, 0), K::make_block(7, 1)}, "a block: all blocks of its object");
+        Selection cell;
+        cell.set(K::make_cell(7, 0, 2));
+        check(select_all(cell, src, 100) && cell.items.size() == 4 && *cell.primary() == K::make_cell(7, 0, 2),
+              "a cell: all cells of its block");
+        Selection big;
+        big.set(K::make_cell(7, 1, 2));
+        check(!select_all(big, src, 100) && big.items == std::vector{K::make_block(7, 1)},
+              "a cell of a block above the limit: the block");
+    }
 
     std::cout << "legend ticks\n";
     {

@@ -19,7 +19,7 @@ struct ScenePanelActions
     std::optional<ObjectId> remove; // with everything depending on it
     std::optional<ObjectId> focus;  // frame this object in the viewport
     bool focus_selection = false;   // frame the selection (double-click on a block)
-    widgets::CameraKey camera_key = widgets::CameraKey::None; // F / Ctrl+F / Shift+F in the panel
+    widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete in the panel
     struct AddFilter
     {
         std::string type;

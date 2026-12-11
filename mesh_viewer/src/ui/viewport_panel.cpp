@@ -698,22 +698,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             camera.pan(io.MouseDelta.x, io.MouseDelta.y, size.y);
         }
         const bool keys = (hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && !io.KeyCtrl;
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_F, false))
-        {
-            if (io.KeyShift)
-            {
-                camera.fit();
-            }
-            else
-            {
-                result.focus_selection = true;
-            }
-        }
-        if ((hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && io.KeyCtrl && !io.KeyShift &&
-            ImGui::IsKeyPressed(ImGuiKey_F, false))
-        {
-            result.center_selection = true;
-        }
+        result.key = widgets::panel_key(hovered || ImGui::IsWindowFocused());
         if (keys && ImGui::IsKeyPressed(ImGuiKey_T, false))
         {
             camera.set_view(ViewPreset::Isometric);

@@ -142,6 +142,7 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 | `Ctrl+Space` or *Explode* | toggle the exploded view (gap in *Settings*) |
 | right click | select the object, click again for the cell under the cursor |
 | `B` + right click, `Shift` + right click, `Ctrl` + right click | select a cell block, add / remove, one level up |
+| `Ctrl+A` / `Delete` | select all on the current level / remove the selected meshes |
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` / `Left` / `Right` (`[` / `]`) | play/pause / step through a loaded time series |
 | `F12` | save a cropped PNG screenshot of the 3D view |

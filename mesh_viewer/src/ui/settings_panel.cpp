@@ -194,8 +194,9 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     ImGui::ColorEdit3("Highlight", s.highlight.color.data(), ImGuiColorEditFlags_NoInputs);
     ImGui::SliderFloat("Fill", &s.highlight.fill_alpha, 0.0f, 1.0f, "%.2f");
     ImGui::SliderFloat("Outline", &s.highlight.outline_width, 1.0f, 8.0f, "%.0f px");
-    widgets::wrapped_text("Click: object, click again: cell. B+click: cell block. Shift+click: add / remove. "
-                          "Ctrl+click: one level up. Esc: clear.");
+    widgets::wrapped_text("Right click: object, again: cell. B+click: cell block. Shift+click: add / remove. "
+                          "Ctrl+click: one level up. Ctrl+A: all on this level. Delete: remove meshes. "
+                          "Esc: clear.");
 
     ImGui::PopItemWidth();
     ImGui::End();

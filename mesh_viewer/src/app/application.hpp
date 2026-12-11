@@ -145,6 +145,9 @@ class Application
     // Frames the selection and orbits around its center; fits the whole scene without one.
     void focus_selection();
     void center_on_selection(); // Ctrl+F: the target only, same distance
+    void handle_panel_key(widgets::PanelKey key); // F, Ctrl+F, Shift+F, Ctrl+A, Delete
+    void select_all();                            // Ctrl+A (select_all() in selection.hpp)
+    void delete_selected_objects();               // Delete: Remove for the selected objects
     void add_uv_sphere();
     void import_file(const std::filesystem::path& path);
     // Resolves a viewport click with the configured picker and updates the selection.
