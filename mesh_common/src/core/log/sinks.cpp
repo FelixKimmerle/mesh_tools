@@ -93,27 +93,21 @@ void ConsoleSink::write(const Record& r)
     std::FILE* out = r.level >= Level::Warning ? stderr : stdout;
     const bool color = out == stderr ? m_color_stderr : m_color_stdout;
     const std::string stamp = format_timestamp(r.time);
+    const std::string loc = std::format("{}:{}:{}", relative_file_name(r.location), r.location.line(),
+                                        r.location.column());
 
     std::string line;
     if (color)
     {
-        line = std::format("{}[{}{}{}] {}{:<7}{} {}{}{} {}", ansi::cyan, ansi::yellow, time_of_day(stamp), ansi::cyan,
-                           level_color(r.level), level_name(r.level), ansi::reset, ansi::magenta, r.channel,
-                           ansi::reset, r.message);
-        if (r.level >= Level::Warning)
-        {
-            line += std::format(" {}({}:{}){}", ansi::dim, short_file_name(r.location), r.location.line(), ansi::reset);
-        }
+        line = std::format("{}[{}{}{}] {}{:<7}{} {}{}{} {} {}({}){}\n", ansi::cyan, ansi::yellow, time_of_day(stamp),
+                           ansi::cyan, level_color(r.level), level_name(r.level), ansi::reset, ansi::magenta, r.channel,
+                           ansi::reset, r.message, ansi::dim, loc, ansi::reset);
     }
     else
     {
-        line = std::format("[{}] {:<7} {} {}", time_of_day(stamp), level_name(r.level), r.channel, r.message);
-        if (r.level >= Level::Warning)
-        {
-            line += std::format(" ({}:{})", short_file_name(r.location), r.location.line());
-        }
+        line = std::format("[{}] {:<7} {} {} ({})\n", time_of_day(stamp), level_name(r.level), r.channel, r.message,
+                           loc);
     }
-    line += '\n';
     std::fwrite(line.data(), 1, line.size(), out);
 }
 
@@ -160,8 +154,9 @@ void FileSink::write(const Record& r)
     {
         return;
     }
-    m_file << std::format("[{}] {:<7} {} {} ({}:{} {})\n", format_timestamp(r.time), level_name(r.level), r.channel,
-                          r.message, short_file_name(r.location), r.location.line(), r.location.function_name());
+    m_file << std::format("[{}] {:<7} {} {} ({}:{}:{}  {})\n", format_timestamp(r.time), level_name(r.level),
+                          r.channel, r.message, relative_file_name(r.location), r.location.line(), r.location.column(),
+                          r.location.function_name());
 }
 
 void FileSink::flush()

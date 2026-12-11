@@ -209,6 +209,7 @@ class Application
     MeshFileDialog m_file_dialog;
     QuickLauncher m_launcher;
     LogPanel m_log_panel;
+    bool m_show_log = true;
     bool m_fit_pending = false;               // re-frame once newly imported meshes arrive
     bool m_reveal_selection = false;          // selection changed in the viewport: show it in the entity browser
     std::filesystem::path m_batch_screenshot; // ApplicationConfig::screenshot

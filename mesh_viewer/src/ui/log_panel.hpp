@@ -14,7 +14,7 @@ namespace mesh_tools::viewer
 class LogPanel
 {
   public:
-    void draw(logging::RingBufferSink& sink);
+    void draw(logging::RingBufferSink& sink, bool* open = nullptr);
 
   private:
     std::vector<logging::Record> m_records;

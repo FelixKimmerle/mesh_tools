@@ -105,7 +105,9 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
         .system_include_dir(imgui_src->dir())
         .system_include_dir(*imgui_src / "backends")
         .system_include_dir(filedialog_src->dir())
+        .include_dir(s.path("src"))
         .define("USE_STD_FILESYSTEM", /*public=*/true)
+        .define("CUSTOM_IMGUIFILEDIALOG_CONFIG=\"ui/file_dialog_config.hpp\"", /*public=*/true)
         .define("NDEBUG");
     out.imgui->flags.opt = nob::Opt::O3;
     out.imgui->flags.warnings = nob::Warnings::Off;

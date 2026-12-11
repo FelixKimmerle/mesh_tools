@@ -126,14 +126,19 @@ void QuickLauncher::draw_generator_params(GenKind kind)
         ImGui::Checkbox("Tris", &p.box_tris);
         break;
     case GenKind::Torus:
+        ImGui::SetNextItemWidth(85.0f);
         ImGui::DragFloat("Major R", &p.torus_R, 0.02f, 1e-4f, 1e4f, "%.3g");
         ImGui::SameLine(0.0f, 12.0f);
+        ImGui::SetNextItemWidth(85.0f);
         ImGui::DragFloat("Minor r", &p.torus_r, 0.01f, 1e-4f, 1e4f, "%.3g");
         ImGui::SameLine(0.0f, 12.0f);
-        ImGui::Checkbox("Tris", &p.torus_tris);
+        ImGui::SetNextItemWidth(80.0f);
         ImGui::SliderInt("nu", &p.torus_nu, 6, 128);
-        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::SetNextItemWidth(80.0f);
         ImGui::SliderInt("nv", &p.torus_nv, 4, 64);
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::Checkbox("Tris", &p.torus_tris);
         break;
     case GenKind::Circle:
         ImGui::DragFloat("Radius", &p.radius, 0.02f, 1e-4f, 1e4f, "%.3g");
@@ -141,11 +146,16 @@ void QuickLauncher::draw_generator_params(GenKind kind)
         ImGui::SliderInt("Segments", &p.circle_n, 4, 512);
         break;
     case GenKind::Annulus:
+        ImGui::SetNextItemWidth(85.0f);
         ImGui::DragFloat("Outer R", &p.ann_outer, 0.02f, 1e-4f, 1e4f, "%.3g");
         ImGui::SameLine(0.0f, 12.0f);
+        ImGui::SetNextItemWidth(85.0f);
         ImGui::DragFloat("Inner r", &p.ann_inner, 0.02f, 1e-4f, 1e4f, "%.3g");
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::SetNextItemWidth(80.0f);
         ImGui::SliderInt("n_out", &p.ann_n_outer, 4, 256);
-        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::SetNextItemWidth(80.0f);
         ImGui::SliderInt("n_in", &p.ann_n_inner, 4, 256);
         break;
     case GenKind::Rectangle:
@@ -250,9 +260,9 @@ LauncherResult QuickLauncher::draw(ObjectId target_mesh, const std::string& targ
     }
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float init_w = std::min(720.0f, vp->WorkSize.x - 40.0f);
-    const float init_h = std::min(430.0f, vp->WorkSize.y - 80.0f);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 0.5f * (vp->WorkSize.x - init_w), vp->WorkPos.y + 56.0f),
+    const float init_w = std::min(1080.0f, vp->WorkSize.x - 40.0f);
+    const float init_h = std::min(640.0f, vp->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 0.5f * (vp->WorkSize.x - init_w), vp->WorkPos.y + 40.0f),
                             ImGuiCond_Appearing);
     ImGui::SetNextWindowSize(ImVec2(init_w, init_h), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(500.0f, 260.0f),
@@ -266,17 +276,25 @@ LauncherResult QuickLauncher::draw(ObjectId target_mesh, const std::string& targ
     ImGui::PushStyleColor(ImGuiCol_Border, border_col);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
-    const ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoDocking;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
+                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
     bool execute = false;
     if (ImGui::Begin("##QuickLauncher", nullptr, flags))
     {
-        // Close on Escape or click outside
+        // Close on Escape, or on a left click genuinely outside the window (padded by 14 px so
+        // grabbing the resize borders/corners never triggers a close).
+        const ImVec2 win_pos = ImGui::GetWindowPos();
+        const ImVec2 win_sz = ImGui::GetWindowSize();
+        const ImVec2 mp = ImGui::GetIO().MousePos;
+        constexpr float pad = 14.0f;
+        const bool outside_padded = mp.x < win_pos.x - pad || mp.x > win_pos.x + win_sz.x + pad ||
+                                    mp.y < win_pos.y - pad || mp.y > win_pos.y + win_sz.y + pad;
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-             !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)))
+            (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && outside_padded && !ImGui::IsAnyItemActive() &&
+             !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows |
+                                     ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)))
         {
             m_open = false;
         }
@@ -319,8 +337,14 @@ LauncherResult QuickLauncher::draw(ObjectId target_mesh, const std::string& targ
 
         ImGui::Separator();
 
-        // Reserve space at the bottom for the parameter / action bar so resizing grows the list.
-        const float footer_h = (!items.empty() && items[m_selected].is_generator) ? 118.0f : 38.0f;
+        // Reserve exact HiDPI-aware space at the bottom for the parameter / action bar so the
+        // outer window never scrolls and Create / Apply are always visible.
+        const float row_h = ImGui::GetFrameHeightWithSpacing();
+        const float text_h = ImGui::GetTextLineHeightWithSpacing();
+        const float sep_h = ImGui::GetStyle().ItemSpacing.y * 2.0f + 2.0f;
+        const float footer_h = (!items.empty() && items[m_selected].is_generator)
+                                   ? (sep_h + text_h + 3.0f * row_h + 4.0f)
+                                   : (sep_h + row_h + 4.0f);
         const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - footer_h);
         if (ImGui::BeginChild("##launcher_list", ImVec2(0.0f, list_h), false))
         {
@@ -353,9 +377,9 @@ LauncherResult QuickLauncher::draw(ObjectId target_mesh, const std::string& targ
                 }
                 ImGui::SameLine(4.0f);
                 ImGui::TextColored(it.is_generator ? gen_tag_col : flt_tag_col, it.is_generator ? "[GEN]" : "[FLT]");
-                ImGui::SameLine(52.0f);
+                ImGui::SameLine(60.0f);
                 ImGui::TextUnformatted(it.name);
-                ImGui::SameLine(196.0f);
+                ImGui::SameLine(208.0f);
                 ImGui::TextDisabled("%s", it.description);
                 ImGui::EndDisabled();
                 ImGui::PopID();

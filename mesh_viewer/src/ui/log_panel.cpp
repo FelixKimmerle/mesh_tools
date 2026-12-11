@@ -30,9 +30,17 @@ ImVec4 level_color(logging::Level level)
 
 } // namespace
 
-void LogPanel::draw(logging::RingBufferSink& sink)
+void LogPanel::draw(logging::RingBufferSink& sink, bool* open)
 {
-    ImGui::Begin(panel_names::log);
+    if (open && !*open)
+    {
+        return;
+    }
+    if (!ImGui::Begin(panel_names::log, open))
+    {
+        ImGui::End();
+        return;
+    }
 
     // Refresh the local copy only when new records arrived.
     if (sink.revision() != m_revision)
@@ -42,6 +50,15 @@ void LogPanel::draw(logging::RingBufferSink& sink)
     }
 
     // --- Toolbar ---
+    if (open)
+    {
+        if (ImGui::SmallButton("Minimize"))
+        {
+            *open = false;
+        }
+        widgets::item_tooltip("Hide the Log panel to reclaim viewport space (Ctrl+~)");
+        ImGui::SameLine();
+    }
     if (ImGui::SmallButton("Clear"))
     {
         sink.clear();
@@ -52,8 +69,10 @@ void LogPanel::draw(logging::RingBufferSink& sink)
         std::string text;
         for (const auto& r : m_records)
         {
-            text += std::format("[{}] {} {} {}\n", logging::format_timestamp(r.time), logging::level_name(r.level),
-                                r.channel, r.message);
+            text += std::format("[{}] {:<7} {} {} ({}:{}:{}  {})\n", logging::format_timestamp(r.time),
+                                logging::level_name(r.level), r.channel, r.message,
+                                logging::relative_file_name(r.location), r.location.line(), r.location.column(),
+                                r.location.function_name());
         }
         ImGui::SetClipboardText(text.c_str());
     }
@@ -126,8 +145,10 @@ void LogPanel::draw(logging::RingBufferSink& sink)
                 {
                     ImGui::TextUnformatted(r.message.c_str());
                 }
-                widgets::item_tooltip(std::format("{}\n\n{}:{}  ({})", r.message, logging::short_file_name(r.location),
-                                                  r.location.line(), r.location.function_name()));
+                widgets::item_tooltip(std::format("{}\n\n[{}] {} ({})\n{}:{}:{}\n{}", r.message,
+                                                  logging::format_timestamp(r.time), logging::level_name(r.level),
+                                                  r.channel, logging::relative_file_name(r.location), r.location.line(),
+                                                  r.location.column(), r.location.function_name()));
             }
         }
 

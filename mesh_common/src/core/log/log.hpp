@@ -48,6 +48,8 @@ struct Record
 std::string format_timestamp(std::chrono::system_clock::time_point time);
 // File name (without directories) of a source location.
 std::string_view short_file_name(const std::source_location& location);
+// Path relative to the current working directory when possible (clickable as path:line:col in terminals/IDEs).
+std::string relative_file_name(const std::source_location& location);
 
 // Receives log records. Implementations must be thread-safe w.r.t. their own
 // state only: the Logger serializes calls to write().

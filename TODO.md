@@ -50,12 +50,13 @@ Open tasks for `mesh_tools`, organized by component.
 
 ## `mesh_viewer` — UI, Rendering & UX
 
-- [ ] **Glyph & filter pipeline UX**
-  - Offer vector arrows directly from the coloring controls (or a per-object *Show vectors* toggle), creating/managing the `Glyphs` filter behind the scenes.
-  - Consolidate glyph parameters instead of splitting them between the filter node and the glyph output node.
-  - Handle interior arrows occluded by opaque surfaces (e.g., auto-transparency or clear visual cue).
-  - Add a *Filters* main menu and expose additional `mesh_proc` filters (basis functions, multi-input filters; `Curl`, `Divergence`, `Magnitude`, `Cell to Point`, `Point to Cell`, `Normal Glyphs`, `Warp by Vector`, `Threshold`, `Extract Surface`, `Triangulate`, `Refine Uniform`, `Flip Orientation` are now available via `Ctrl+Space` Quick Launch and Scene context menu).
-  - Revisit derived-field filters (e.g., `Gradient`): attach derived arrays directly to the mesh instead of duplicating the mesh object.
+- [ ] **Filter & glyph pipeline architecture and embedded command interface**
+  - Design the overall pipeline architecture and dataflow holistically before adding more isolated features:
+    - Decide how derived-field filters attach arrays (in-place/view vs. mesh duplication), multi-input/branching filters, caching, and lazy/reactive recomputation.
+    - Consolidate glyph parameters (filter node vs. glyph output node), offer vector arrows directly from coloring controls, and handle interior arrows occluded by opaque surfaces.
+    - Add a *Filters* main menu alongside `Ctrl+Space` Quick Launch and support basis-function / multi-input filters.
+  - **Embedded command / scripting interface inside `mesh_viewer`** (tightly coupled to the pipeline & dataflow model):
+    - Evaluate a lightweight DSL vs. embedded Python or Lua console inside the viewer so every scene action, generator, filter chain, and camera/coloring operation is scriptable, reproducible, and inspectable from one unified command layer.
 - [ ] **Multi-viewport refinements**
   - Per-view cell-block visibility (currently shared across all views).
   - Optional shared/linked color range across views for side-by-side comparisons.

@@ -1,10 +1,14 @@
 #include "main_menu.hpp"
 
 #include "scene/mesh_loader.hpp"
+#include "theme.hpp"
 #include "widgets.hpp"
 
 #include <ImGuiFileDialog.h>
 #include <imgui.h>
+
+#include <algorithm>
+#include <cstring>
 
 namespace mesh_tools::viewer
 {
@@ -14,7 +18,7 @@ namespace
 constexpr const char* dialog_key = "ChooseMeshDlgKey";
 }
 
-MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked)
+MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked, bool log_visible)
 {
     MenuActions actions;
 
@@ -29,6 +33,10 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
     if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal))
     {
         actions.toggle_explode = true;
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_GraveAccent, ImGuiInputFlags_RouteGlobal))
+    {
+        actions.toggle_log = true;
     }
 
     if (ImGui::BeginMainMenuBar())
@@ -112,6 +120,10 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
             {
                 actions.toggle_explode = true;
             }
+            if (ImGui::MenuItem("Log panel", "Ctrl+~", log_visible))
+            {
+                actions.toggle_log = true;
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("New view"))
             {
@@ -135,10 +147,117 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
         }
         ImGui::Separator();
 
+        // Right-aligned Log toggle button so the minimized Log panel always has a 1-click restore target.
+        const char* log_lbl = log_visible ? "Log  [v]" : "Log  [^]";
+        const float log_w = ImGui::CalcTextSize(log_lbl).x + ImGui::GetStyle().FramePadding.x * 2.0f + 8.0f;
+        const float right_x = ImGui::GetWindowWidth() - log_w - 6.0f;
+        if (right_x > ImGui::GetCursorPosX() + 8.0f)
+        {
+            ImGui::SetCursorPosX(right_x);
+        }
+        if (log_visible)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+        }
+        if (ImGui::SmallButton(log_lbl))
+        {
+            actions.toggle_log = true;
+        }
+        if (log_visible)
+        {
+            ImGui::PopStyleColor();
+        }
+        widgets::item_tooltip(log_visible ? "Minimize Log panel (Ctrl+~)" : "Show Log panel (Ctrl+~)");
+
         ImGui::EndMainMenuBar();
     }
     return actions;
 }
+
+struct MeshFileDialog::Impl : IGFD::FileDialog
+{
+    Impl()
+    {
+        // Glasscockpit semantic colors: muted cyan for directories, muted sage-green for mesh files.
+        SetFileStyle(IGFD_FileStyleByTypeDir, nullptr, ImVec4(0.46f, 0.76f, 0.86f, 1.0f));
+        for (const auto& ext : readable_extensions())
+        {
+            const std::string dot_ext = "." + ext;
+            SetFileStyle(IGFD_FileStyleByExtention, dot_ext.c_str(), ImVec4(0.52f, 0.82f, 0.58f, 1.0f));
+        }
+    }
+
+  protected:
+    // Single-row Nautilus/Explorer-style footer: File [input] [filter combo] [Cancel] [Open].
+    bool m_DrawFooter() override
+    {
+        auto& fdFile = m_FileDialogInternal.fileManager;
+        const float posY = ImGui::GetCursorPos().y;
+        const ImGuiStyle& st = ImGui::GetStyle();
+
+        const char* cancel_lbl = "Cancel";
+        const char* ok_lbl = "Open";
+        const float cancel_w = ImGui::CalcTextSize(cancel_lbl).x + st.FramePadding.x * 2.0f + 12.0f;
+        const float ok_w = ImGui::CalcTextSize(ok_lbl).x + st.FramePadding.x * 2.0f + 16.0f;
+        const bool can_ok = (m_FileDialogInternal.canWeContinue && std::strlen(fdFile.fileNameBuffer) > 0) ||
+                            (m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_OptionalFileName);
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(fdFile.dLGDirectoryMode ? "Directory:" : "File:");
+        ImGui::SameLine();
+
+        float input_w = ImGui::GetContentRegionAvail().x - cancel_w - ok_w - st.ItemSpacing.x * 2.0f;
+        if (!fdFile.dLGDirectoryMode)
+        {
+            input_w -= m_FileDialogInternal.filterManager.GetFilterComboBoxWidth() + st.ItemSpacing.x;
+        }
+        input_w = std::max(input_w, 80.0f);
+
+        ImGui::PushItemWidth(input_w);
+        ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue;
+        if (m_FileDialogInternal.getDialogConfig().flags & ImGuiFileDialogFlags_ReadOnlyFileNameField)
+        {
+            flags |= ImGuiInputTextFlags_ReadOnly;
+        }
+        if (ImGui::InputText("##FileName", fdFile.fileNameBuffer, MAX_FILE_DIALOG_NAME_BUFFER, flags))
+        {
+            m_FileDialogInternal.isOk = true;
+        }
+        if (ImGui::IsItemActive())
+        {
+            m_FileDialogInternal.fileInputIsActive = true;
+        }
+        ImGui::PopItemWidth();
+
+        // Filter combobox (internally calls ImGui::SameLine()).
+        m_FileDialogInternal.filterManager.DrawFilterComboBox(m_FileDialogInternal);
+
+        // Cancel and Open to the right of the filter combobox on the same row.
+        bool res = false;
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel##validationdialog", ImVec2(cancel_w, 0.0f)) || m_FileDialogInternal.needToExitDialog)
+        {
+            m_FileDialogInternal.isOk = false;
+            res = true;
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!can_ok);
+        ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+        if (ImGui::Button("Open##validationdialog", ImVec2(ok_w, 0.0f)) || (can_ok && m_FileDialogInternal.isOk))
+        {
+            m_FileDialogInternal.isOk = true;
+            res = true;
+        }
+        ImGui::PopStyleColor();
+        ImGui::EndDisabled();
+
+        m_FileDialogInternal.footerHeight = ImGui::GetCursorPosY() - posY;
+        return res;
+    }
+};
+
+MeshFileDialog::MeshFileDialog() : m_impl(std::make_unique<Impl>()) {}
+MeshFileDialog::~MeshFileDialog() = default;
 
 void MeshFileDialog::open()
 {
@@ -148,39 +267,68 @@ void MeshFileDialog::open()
     {
         list += (list.empty() ? "." : ",.") + ext;
     }
-    const std::string filters = "Mesh files{" + list + "}," + list;
+    const std::string filters = "Mesh files{" + list + "}," + list + ",All files{.*}";
 
     IGFD::FileDialogConfig config;
     config.path = m_last_directory;
-    config.flags = ImGuiFileDialogFlags_Modal;
-    config.countSelectionMax = 0; // any number of files (Ctrl / Shift + click)
-    ImGuiFileDialog::Instance()->OpenDialog(dialog_key, "Open mesh", filters.c_str(), config);
+    config.flags = ImGuiFileDialogFlags_NoDialog; // wrapped in our own modal with top-right X close button
+    config.countSelectionMax = 0;                 // any number of files (Ctrl / Shift + click)
+    m_impl->OpenDialog(dialog_key, "Open mesh", filters.c_str(), config);
 }
 
 bool MeshFileDialog::is_open() const
 {
-    return ImGuiFileDialog::Instance()->IsOpened(dialog_key);
+    return m_impl->IsOpened(dialog_key);
 }
 
 std::vector<std::filesystem::path> MeshFileDialog::draw()
 {
     std::vector<std::filesystem::path> result;
-    if (ImGuiFileDialog::Instance()->Display(dialog_key, ImGuiWindowFlags_NoCollapse, ImVec2(800, 600)))
+    if (!m_impl->IsOpened(dialog_key))
     {
-        if (ImGuiFileDialog::Instance()->IsOk())
+        return result;
+    }
+
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 init_size(std::min(880.0f, vp->WorkSize.x - 60.0f), std::min(600.0f, vp->WorkSize.y - 80.0f));
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(init_size, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(560.0f, 360.0f),
+                                        ImVec2(vp->WorkSize.x - 24.0f, vp->WorkSize.y - 48.0f));
+
+    ImGui::OpenPopup("Open mesh##filedialog");
+    bool popup_open = true;
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.28f, 0.50f, 0.58f, 0.90f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    if (ImGui::BeginPopupModal("Open mesh##filedialog", &popup_open,
+                               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar))
+    {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        if (m_impl->Display(dialog_key, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar, avail))
         {
-            // the selected files in name order (the map's), or the typed name
-            for (const auto& [name, path] : ImGuiFileDialog::Instance()->GetSelection())
+            if (m_impl->IsOk())
             {
-                result.emplace_back(path);
+                for (const auto& [name, path] : m_impl->GetSelection())
+                {
+                    result.emplace_back(path);
+                }
+                if (result.empty())
+                {
+                    result.emplace_back(m_impl->GetFilePathName());
+                }
+                m_last_directory = m_impl->GetCurrentPath();
             }
-            if (result.empty())
-            {
-                result.emplace_back(ImGuiFileDialog::Instance()->GetFilePathName());
-            }
-            m_last_directory = ImGuiFileDialog::Instance()->GetCurrentPath();
+            m_impl->Close();
+            ImGui::CloseCurrentPopup();
         }
-        ImGuiFileDialog::Instance()->Close();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    if (!popup_open)
+    {
+        m_impl->Close();
     }
     return result;
 }

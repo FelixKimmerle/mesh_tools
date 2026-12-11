@@ -3,9 +3,10 @@
 #include "render/camera.hpp"
 
 #include <filesystem>
-#include <vector>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -24,6 +25,7 @@ struct MenuActions
     bool new_view = false;           // View > New view: another 3D view beside the active one
     bool toggle_camera_link = false; // View > Link cameras
     bool toggle_explode = false;
+    bool toggle_log = false;         // View > Log panel (Ctrl+~)
     std::optional<ViewPreset> view_preset;
 };
 
@@ -32,13 +34,15 @@ struct MenuState
     bool show_imgui_demo = false;
 };
 
-// Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space).
-MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked);
+// Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space, Ctrl+~).
+MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked, bool log_visible);
 
-// "File -> Open" dialog for every format mesh_io can read.
+// "File -> Open" dialog for every format mesh_io can read (Glasscockpit themed).
 class MeshFileDialog
 {
   public:
+    MeshFileDialog();
+    ~MeshFileDialog();
     void open();
     // Draws the dialog if open; returns the chosen file once confirmed.
     // The chosen files (several with Ctrl / Shift + click), empty while open or cancelled.
@@ -46,6 +50,8 @@ class MeshFileDialog
     bool is_open() const;
 
   private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
     std::string m_last_directory = ".";
 };
 

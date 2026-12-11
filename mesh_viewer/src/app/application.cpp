@@ -342,14 +342,19 @@ int Application::run()
 
 void Application::handle_event(const SDL_Event& event)
 {
+    if (event.type == SDL_EVENT_DROP_FILE && event.drop.data && event.drop.data[0] != '\0')
+    {
+        import_file(std::filesystem::path(event.drop.data));
+        return;
+    }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12)
     {
         m_screenshot_requested = true;
     }
     // ESC clears the selection first and quits on a second press, unless the user
-    // is typing or ESC is meant for the file dialog.
+    // is typing or ESC is meant for the file dialog or quick launcher.
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE && !ImGui::GetIO().WantTextInput &&
-        !m_file_dialog.is_open())
+        !m_file_dialog.is_open() && !m_launcher.is_open())
     {
         if (!m_selection.empty())
         {
@@ -790,7 +795,7 @@ void Application::draw_ui()
     // Reduced: only the 3D view (no menu, no panels); the view's button switches.
     const bool linked = active().view->camera_linked;
     const MenuActions actions =
-        m_reduced_ui ? MenuActions{} : draw_main_menu(m_menu_state, settings().explode.enabled, linked);
+        m_reduced_ui ? MenuActions{} : draw_main_menu(m_menu_state, settings().explode.enabled, linked, m_show_log);
     handle_menu_actions(actions, linked);
 
     for (const auto& path : m_file_dialog.draw())
@@ -877,7 +882,7 @@ void Application::draw_ui()
         properties_key =
             draw_properties_panel(*m_scene, m_selection, active().view.get(),
                                   m_views.size() > 1 ? active_label.c_str() : nullptr);
-        m_log_panel.draw(*m_logging.ui);
+        m_log_panel.draw(*m_logging.ui, &m_show_log);
     }
     // The coloring toolbar acts on the selected object (or the only one visible in that view).
     SceneObject* selected_object = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
@@ -1039,6 +1044,10 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     if (actions.toggle_explode)
     {
         settings().explode.toggle();
+    }
+    if (actions.toggle_log)
+    {
+        m_show_log = !m_show_log;
     }
     if (actions.fit_view)
     {

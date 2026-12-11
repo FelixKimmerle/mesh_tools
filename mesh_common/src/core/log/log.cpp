@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <ctime>
+#include <filesystem>
 #include <mutex>
 #include <vector>
 
@@ -45,6 +46,30 @@ std::string_view short_file_name(const std::source_location& location)
     std::string_view path = location.file_name();
     const size_t pos = path.find_last_of("/\\");
     return pos == std::string_view::npos ? path : path.substr(pos + 1);
+}
+
+std::string relative_file_name(const std::source_location& location)
+{
+    const char* raw = location.file_name();
+    if (!raw || raw[0] == '\0')
+    {
+        return {};
+    }
+    std::filesystem::path p(raw);
+    if (p.is_absolute())
+    {
+        std::error_code ec;
+        const std::filesystem::path cwd = std::filesystem::current_path(ec);
+        if (!ec)
+        {
+            const std::filesystem::path rel = std::filesystem::relative(p, cwd, ec);
+            if (!ec && !rel.empty() && rel.native().rfind("..", 0) != 0)
+            {
+                return rel.generic_string();
+            }
+        }
+    }
+    return p.generic_string();
 }
 
 // =============================================================================

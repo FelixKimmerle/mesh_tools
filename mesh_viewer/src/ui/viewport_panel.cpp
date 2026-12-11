@@ -771,14 +771,15 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
     const bool over_triad = draw_axis_triad(camera, view_min, view_max);
     if (state.reduced_ui)
     {
-        // bottom right of the view: the window with only the view <-> the full app
-        // the mirror image of the FPS box (draw_status): 4 x 2 px padding, 4 px from the corner
-        const char* label = *state.reduced_ui ? "Full app" : "Only the view";
-        const ImVec2 padding(4.0f, 2.0f);
-        const ImVec2 text = ImGui::CalcTextSize(label);
-        const ImVec2 button(text.x + 2.0f * padding.x, text.y + 2.0f * padding.y);
+        // Bottom right of the view: toggle only-the-view <-> full app with a fixed-size Nerd Font
+        // icon button (Codicons screen-full U+EB4C / screen-normal U+EB4D, in IoskeleyMonoNerdFontMono).
+        constexpr const char* icon_expand = "\xee\xad\x8c##reduced_ui";   // U+EB4C cod-screen_full
+        constexpr const char* icon_restore = "\xee\xad\x8d##reduced_ui";  // U+EB4D cod-screen_normal
+        const char* label = *state.reduced_ui ? icon_restore : icon_expand;
+        const float side = ImGui::GetTextLineHeight() + 8.0f;
+        const ImVec2 button(side, side);
         ImGui::SetCursorScreenPos(ImVec2(view_max.x - 4.0f - button.x, view_max.y - 4.0f - button.y));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, padding);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
         if (ImGui::Button(label, button))
         {
             *state.reduced_ui = !*state.reduced_ui;
