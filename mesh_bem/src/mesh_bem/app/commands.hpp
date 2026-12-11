@@ -1,7 +1,7 @@
 #pragma once
 // The command layer of mesh_bem: every workflow (mesh info, mesh generation, the solvers)
 // is a function from a set of named options to a JSON summary, plus the files it writes.
-// The command line tool, the Python module and the MCP server all go through here, so a
+// The command line tool and the Python module both go through here, so a
 // run is described by data only:
 //
 //   mesh_bem eddy3d --mesh ring.vtu --frequency 50 --conductor domain=1,sigma=5.8e7

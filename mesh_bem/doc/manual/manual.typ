@@ -41,8 +41,8 @@ library handles
   (ACA) for large ones,
 - OpenMP parallel assembly and matrix-vector products.
 
-It is accompanied by a command line tool, a Python module, an MCP server for AI assistants, unit
-tests against analytic solutions and eight example programs of increasing difficulty.
+It is accompanied by a command line tool, a Python module, unit
+tests against analytic solutions and example programs of increasing difficulty.
 
 == How to read this manual
 

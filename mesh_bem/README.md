@@ -44,7 +44,7 @@ incremental.
   inside/outside classification of loops, cohomology fields — from mesh_proc, like the mesh
   generators and operations (`mesh/proc_bridge` converts the solver mesh).
 - **I/O**: VTU through mesh_tools' `mesh_io`; results are the mesh plus named (complex) fields.
-- **Interfaces**: command line tool (`mesh_bem`), JSON configs, Python module (nanobind), MCP server.
+- **Interfaces**: command line tool (`mesh_bem`), JSON configs, Python module (nanobind).
 - **Profiling**: nested timers and memory (RSS, peak, matrix sizes) with `--profile`.
 
 ### Validation (all in `src/test`, run with `./nobcpp release run mesh_bem_test`)
@@ -186,11 +186,6 @@ T, D = mesh_bem.gradient_matrix(P1, RWG), mesh_bem.divergence_matrix(RWG, P0)  #
 hs = mesh_bem.edge_circulations(RWG, lambda x: H(x)); Z = mesh_bem.handle_fields(RWG)["fields"]
 ```
 
-### MCP server
-
-`python3 -m mesh_bem.mcp_server` (stdio) exposes `mesh_info`, `generate_mesh`, `solve_eddy2d`,
-`solve_eddy3d`, `evaluate_eddy3d`, `solve_transmission` and `usage`. Run it with `mesh_tools` installed, or with `PYTHONPATH=build/nob/release/python`. Files are read and written relative to the working directory (`MESH_BEM_MCP_ROOT`).
-
 ### Examples
 
 `./nobcpp release run mesh_bem_example_05_skin_effect_wire` etc. (run from any directory; they write VTU files
@@ -233,11 +228,11 @@ src/mesh_bem/   the library (#include <mesh_bem/...>, namespace mesh_tools::bem)
   solver/       transmission (STF), eddy2d, eddy3d
   sources/      uniform fields, loop coils (field and vector potential)
   io/           VTU via mesh_io, fields, JSON
-  app/          command layer shared by CLI, Python and MCP
+  app/          command layer shared by CLI and Python
   gpu/          plain C++ interface of the GPU offload (gpu.hpp), CPU stub without a GPU backend
 src/gpu/        device code: one source for HIP and CUDA (pair_engine.cu, gpu_compat.hpp)
 src/cli/        command line tool mesh_bem
-src/python/     nanobind module mesh_bem_core (module.cpp), package mesh_bem/ (MCP server), tests
+src/python/     nanobind module mesh_bem_core (module.cpp), package mesh_bem/, tests
 src/test/       unit and validation tests (mesh_bem_test)
 src/bench/      mesh_bem_bench
 src/scaling_study/  scaling study of the 3D eddy current solver (driver: run_study.py)
