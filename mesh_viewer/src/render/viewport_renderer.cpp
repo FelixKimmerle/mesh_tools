@@ -177,7 +177,8 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         const Pipeline& cell_surface = transparent ? m_cell_surface_blend_pipeline : m_cell_surface_pipeline;
         const VkDescriptorSet set = m_color_maps.set();
         pc.color = settings.surface_color;
-        pc.depth[1] = 0.0f;
+        // pixel size at eye depth 1 (surface_shading.glsl: back faces pushed back)
+        pc.depth[1] = 2.0f / (std::abs(proj(1, 1)) * static_cast<float>(m_target.extent().height));
         for (const auto& item : items)
         {
             const Pipeline& p = item.cells ? cell_surface : surface;
