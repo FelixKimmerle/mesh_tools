@@ -1,5 +1,6 @@
 #include "settings_panel.hpp"
 
+#include "app_settings.hpp"
 #include "panel_names.hpp"
 #include "render/render_settings.hpp"
 #include "render/viewport_renderer.hpp"
@@ -14,7 +15,7 @@ namespace mesh_tools::viewer
 {
 
 void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, const VulkanContext& ctx,
-                         bool* render_on_demand)
+                         AppSettings* app)
 {
     ImGui::Begin(panel_names::settings);
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.0f); // leave room for labels
@@ -92,12 +93,59 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
         widgets::item_tooltip("Hide labels behind the mesh (off for transparent surfaces).");
     }
 
-    if (render_on_demand)
+    if (app)
     {
-        ImGui::SeparatorText("Performance");
-        ImGui::Checkbox("Render on demand", render_on_demand);
+        ImGui::SeparatorText("Application");
+        ImGui::Checkbox("Render on demand", &app->render_on_demand);
         widgets::item_tooltip("Draw only when something changes (input, animations, playback, loading):\n"
                               "the GPU idles otherwise (battery, heat). Off: draw every frame.");
+
+        // the sample counts this device supports (all 3D views)
+        static constexpr int counts[] = {1, 2, 4, 8};
+        const char* names[] = {"Off", "2x MSAA", "4x MSAA", "8x MSAA"};
+        int current = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (counts[i] == app->msaa_samples)
+            {
+                current = i;
+            }
+        }
+        if (ImGui::BeginCombo("Anti-aliasing", names[current]))
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                const bool supported =
+                    ctx.max_usable_samples(static_cast<VkSampleCountFlagBits>(counts[i])) == counts[i];
+                ImGui::BeginDisabled(!supported);
+                if (ImGui::Selectable(names[i], i == current))
+                {
+                    app->msaa_samples = counts[i];
+                }
+                ImGui::EndDisabled();
+            }
+            ImGui::EndCombo();
+        }
+        widgets::item_tooltip("Smooth edges of the 3D views: more samples per pixel look better and cost more\n"
+                              "GPU time and memory (lower it on slow or integrated GPUs). Off: fastest.\n"
+                              "Counts this GPU does not support are disabled.");
+
+        ImGui::SliderFloat("Progress after", &app->progress_delay_ms, 0.0f, 2000.0f, "%.0f ms",
+                           ImGuiSliderFlags_Logarithmic);
+        widgets::item_tooltip("Progress bars and \"working\" indicators appear only once a background job\n"
+                              "(loading, filters, exploded geometry) has run this long: shorter jobs would only\n"
+                              "flicker, e.g. steps loading while a time series plays. 0: always shown.");
+
+        ImGui::Checkbox("Save layout on exit", &app->save_layout);
+        widgets::item_tooltip("On: closing the viewer saves the window layout (panel sizes, docking) and\n"
+                              "these application settings, and the next start restores them.\n"
+                              "Off: the next start uses the default layout and settings.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reset layout"))
+        {
+            app->reset_layout = true;
+        }
+        widgets::item_tooltip("Back to the default window layout (panels, sizes, docking).");
     }
 
     ImGui::SeparatorText("Style");

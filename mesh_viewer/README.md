@@ -15,6 +15,7 @@ Controls (3D viewport):
 | middle mouse drag | pan |
 | wheel | zoom |
 | `F` | focus the selection: frame the selected meshes, blocks and cells and orbit around their center (nothing selected: fit all) |
+| `Ctrl+F` | center on the selection: orbit around its center without zooming (only the target moves) |
 | `Shift+F` | fit all |
 | `T` | isometric view (space diagonal) |
 | `Ctrl+Space` | toggle the exploded view (animated) |
@@ -61,8 +62,25 @@ Destruction order matters for Vulkan; it is encoded in the member order of `Appl
 
 The viewer draws only while something changes (input, animations, playback, loading and
 filters running, typing) and a second after that; otherwise it waits for the next event, so an
-idle window costs no GPU time (battery, heat). *Settings > Performance > Render on demand*
+idle window costs no GPU time (battery, heat). *Settings > Application > Render on demand*
 turns it off (draw every frame). The log shows the frames drawn on exit.
+
+## Application settings
+
+*Settings > Application* holds what applies to all views:
+
+- **Render on demand** (above).
+- **Anti-aliasing**: off, 2x, 4x (default) or 8x MSAA; lower it on slow or integrated GPUs.
+  Counts the GPU does not support are disabled. Applies at once.
+- **Progress after** (default 100 ms): background jobs (loading, filters, exploded geometry)
+  show their progress bars and "working" indicators only once they have run this long, so short
+  jobs, such as steps loading while a time series plays, don't flicker. 0: always.
+- **Save layout on exit**: on, closing the viewer saves the window layout (docking, panel
+  sizes) and these settings to `mesh_viewer.ini` in the per-user data directory
+  (`~/.local/share/mesh_viewer/`, `%APPDATA%\mesh_viewer\`), and the next start restores them.
+  Off (default), only that flag is saved and every start uses the defaults: there is no question
+  on exit. *Reset layout* builds the default layout again. The Python API's `show()`, batch
+  screenshots and benchmarks never read or write the file.
 
 ## Several views
 

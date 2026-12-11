@@ -9,6 +9,7 @@
 #include "render/render_settings.hpp"
 #include "render/view.hpp"
 #include "render/viewport_renderer.hpp"
+#include "ui/app_settings.hpp"
 #include "scene/scene.hpp"
 #include "ui/dock_layout.hpp"
 #include "ui/imgui_layer.hpp"
@@ -143,6 +144,7 @@ class Application
     void focus_object(ObjectId id);
     // Frames the selection and orbits around its center; fits the whole scene without one.
     void focus_selection();
+    void center_on_selection(); // Ctrl+F: the target only, same distance
     void add_uv_sphere();
     void import_file(const std::filesystem::path& path);
     // Resolves a viewport click with the configured picker and updates the selection.
@@ -177,8 +179,15 @@ class Application
     Selection m_own_selection;
     Selection& m_selection; // m_own_selection, or the ExternalSession's
     bool m_reduced_ui = false; // only the 3D view (ApplicationConfig::reduced_ui; a button toggles)
-    // Render on demand: draw only while something changes, wait for events otherwise.
-    bool m_render_on_demand = true;
+    // Render on demand, anti-aliasing, progress delay, saving the layout (Settings panel).
+    AppSettings m_app;
+    int m_applied_msaa = 0; // the renderers' sample count (m_app.msaa_samples once applied)
+    // The layout file is read and written (the standalone viewer; not Python's show(), batch
+    // screenshots, benchmarks or the reduced UI).
+    bool m_persist_layout = false;
+    void load_layout();
+    void save_layout() const;
+    void apply_app_settings();
     int m_events_this_frame = 0;
     std::chrono::steady_clock::time_point m_last_active = std::chrono::steady_clock::now();
     // Nothing happened for a while: run() waits for the next event instead of drawing.

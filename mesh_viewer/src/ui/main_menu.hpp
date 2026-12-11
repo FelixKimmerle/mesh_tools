@@ -3,6 +3,7 @@
 #include "render/camera.hpp"
 
 #include <filesystem>
+#include <vector>
 #include <optional>
 #include <string>
 
@@ -18,6 +19,7 @@ struct MenuActions
     bool exit = false;
     bool fit_view = false;
     bool focus_selection = false;
+    bool center_selection = false;
     bool new_view = false;           // View > New view: another 3D view beside the active one
     bool toggle_camera_link = false; // View > Link cameras
     bool toggle_explode = false;
@@ -38,7 +40,8 @@ class MeshFileDialog
   public:
     void open();
     // Draws the dialog if open; returns the chosen file once confirmed.
-    std::optional<std::filesystem::path> draw();
+    // The chosen files (several with Ctrl / Shift + click), empty while open or cancelled.
+    std::vector<std::filesystem::path> draw();
     bool is_open() const;
 
   private:

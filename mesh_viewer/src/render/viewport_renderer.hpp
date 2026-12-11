@@ -69,7 +69,8 @@ struct MarkItem
 class ViewportRenderer
 {
   public:
-    explicit ViewportRenderer(const VulkanContext& ctx);
+    // `samples`: multisample anti-aliasing (the largest the device supports up to it).
+    explicit ViewportRenderer(const VulkanContext& ctx, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_4_BIT);
 
     ViewportRenderer(const ViewportRenderer&) = delete;
     ViewportRenderer& operator=(const ViewportRenderer&) = delete;
@@ -105,6 +106,11 @@ class ViewportRenderer
     {
         const VkExtent2D e = m_target.extent();
         return {static_cast<float>(e.width), static_cast<float>(e.height)};
+    }
+    // Samples per pixel actually used (see the constructor).
+    VkSampleCountFlagBits samples() const
+    {
+        return m_target.samples();
     }
     // Largest supported line width (1 if the device lacks the wideLines feature).
     float max_line_width() const;

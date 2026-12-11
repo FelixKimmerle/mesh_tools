@@ -160,7 +160,7 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   input events, camera / explode animations, playback, background work (imports, filters,
   topology, per-cell geometry), text input, pending scripted steps (screenshots, benchmark), plus
   a 1 s grace period (ImGui hover / tooltip delays); otherwise it waits for the next event
-  (*Settings > Performance > Render on demand*, default on). Measured: no frames at all once
+  (*Settings > Application > Render on demand*, default on). Measured: no frames at all once
   loaded and idle (before: 60 / s). To check by hand: nothing on screen goes stale (hover
   highlights, tooltips, progress, the Log panel while idle).
 - ~~**Packages and releases**~~: done (December 2026, [releasing.md](releasing.md)). `mesh-tools` (all,
@@ -246,13 +246,18 @@ On top of 2-4, checked on the generators of phase 1 (their Betti numbers are kno
   the fragment shader).
 - **Export / save edited meshes.** Add a way to save/export modified or filter-produced
   meshes directly from the viewer (via `mesh_io`).
-- **Persistent state, layout & Global Settings menu.**
-  - Persist application configuration/state across sessions so users do not lose their
-    settings on close; do not nag/prompt on close — let the user decide once.
-  - Re-enable `imgui.ini` so user layout choices survive restarts, paired with a clear
-    *Reset* button.
-  - Introduce a dedicated *Global Settings* tab/entry in the menu for persistent
-    application-wide options.
+- ~~**Persistent state, layout & Global Settings menu.**~~ Done (December 2026): *Settings >
+  Application* (render on demand, anti-aliasing, progress delay), *Save layout on exit* (no
+  question on close; off: only the flag is saved) and *Reset layout*; see
+  [mesh_viewer/README.md](../mesh_viewer/README.md#application-settings). The per-view display
+  settings (edges, labels, style, ...) are not saved yet: they belong in workspaces (next item).
+- **Workspace files.** Save and reopen a whole session in one file: the window layout, the
+  loaded files (paths, relative to the workspace), their filters and glyphs (the pipeline with
+  its parameters), coloring, visibility and selection, the per-view settings and cameras, and
+  the time step. Plain text (TOML or JSON) so it can be versioned and edited; *File > Save /
+  Open workspace*, and `mesh-viewer session.mvw` on the command line. Open questions: what
+  happens when a file has changed or moved, and whether the Python API should read / write the
+  same format (`Figure.save_workspace()`).
 - Outer surface extraction scales with cores (~650 ms at 4 threads).
 - Build: a precompiled header for std + Eigen (~3 s per file).
 - Storage buffer limit for vertex pulling (128 MB on some Intel drivers).

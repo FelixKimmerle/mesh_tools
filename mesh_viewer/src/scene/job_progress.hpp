@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <mutex>
@@ -39,14 +40,23 @@ class JobProgress
     }
 
     // Jobs younger than this are not shown: a bar that appears for a few frames only flickers
-    // (e.g. filters rerunning and steps loading on every step of a playing time series).
-    static constexpr double show_after_seconds = 0.5;
+    // (e.g. filters rerunning and steps loading on every step of a playing time series). Set from
+    // the Settings panel (AppSettings::progress_delay_ms, default 100 ms).
+    static double show_after_seconds()
+    {
+        return s_show_after_seconds.load(std::memory_order_relaxed);
+    }
+    static void set_show_after_seconds(double seconds)
+    {
+        s_show_after_seconds.store(seconds, std::memory_order_relaxed);
+    }
     bool visible() const
     {
-        return std::chrono::steady_clock::now() - m_start >= std::chrono::duration<double>(show_after_seconds);
+        return std::chrono::steady_clock::now() - m_start >= std::chrono::duration<double>(show_after_seconds());
     }
 
   private:
+    inline static std::atomic<double> s_show_after_seconds{0.1};
     mutable std::mutex m_mutex;
     std::string m_name;
     std::string m_stage = "Waiting";

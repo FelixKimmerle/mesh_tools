@@ -40,8 +40,10 @@ ImGuiID build_layout(ImGuiID dockspace_id, ImVec2 size, bool reduced, const std:
     if (!reduced)
     {
         const ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.20f, nullptr, &main);
-        const ImGuiID left = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.20f, nullptr, &main);
-        const ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.25f, nullptr, &main);
+        // Scene and Properties / Settings 26.7 % of the width each (a third more than 20 %)
+        constexpr float side = 0.267f;
+        const ImGuiID left = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, side, nullptr, &main);
+        const ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, side / (1.0f - side), nullptr, &main);
         ImGui::DockBuilderDockWindow(panel_names::imgui_demo, main);
         ImGui::DockBuilderDockWindow(panel_names::scene, left);
         // Properties and Settings share the right node as tabs; drag a tab to stack them instead.

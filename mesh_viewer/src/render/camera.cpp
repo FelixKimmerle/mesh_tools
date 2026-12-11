@@ -154,6 +154,11 @@ void Camera::frame(const Eigen::Vector3f& center, float radius, bool animate)
     m_framed = true;
 }
 
+void Camera::center_on(const Eigen::Vector3f& center, bool animate)
+{
+    animate_to(center, distance, orientation, animate);
+}
+
 void Camera::look_along(const Eigen::Vector3f& direction, const Eigen::Vector3f& up_hint, bool animate)
 {
     animate_to(target, distance, frame_looking_along(direction, up_hint), animate);

@@ -20,13 +20,13 @@ constexpr float node_pull_to_camera = 1e-3f;
 
 } // namespace
 
-ViewportRenderer::ViewportRenderer(const VulkanContext& ctx)
-    : m_ctx(ctx), m_target(ctx), m_color_maps(ctx), m_cell_layout(ctx),
+ViewportRenderer::ViewportRenderer(const VulkanContext& ctx, VkSampleCountFlagBits samples)
+    : m_ctx(ctx), m_target(ctx, RenderTargetDesc{.samples = samples}), m_color_maps(ctx), m_cell_layout(ctx),
       m_selection(ctx, m_target.render_pass(), m_target.samples()),
       m_glyphs(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout()), m_timer(ctx)
 {
     const VkRenderPass pass = m_target.render_pass();
-    const VkSampleCountFlagBits samples = m_target.samples();
+    samples = m_target.samples();
 
     // Faces: pushed back slightly in depth so edges / nodes on top don't z-fight.
     auto surface_builder = [&](bool cells) {

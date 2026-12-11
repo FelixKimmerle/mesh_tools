@@ -61,6 +61,12 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
             }
             widgets::item_tooltip("Frame the selected meshes, blocks and cells and orbit around their center "
                                   "(nothing selected: fit everything)");
+            if (ImGui::MenuItem("Center on selection", "Ctrl+F"))
+            {
+                actions.center_selection = true;
+            }
+            widgets::item_tooltip("Orbit around the center of the selection without zooming: only the camera's "
+                                  "target moves (nothing selected: the center of everything)");
             if (ImGui::MenuItem("Fit all", "Shift+F"))
             {
                 actions.fit_view = true;
@@ -136,6 +142,7 @@ void MeshFileDialog::open()
     IGFD::FileDialogConfig config;
     config.path = m_last_directory;
     config.flags = ImGuiFileDialogFlags_Modal;
+    config.countSelectionMax = 0; // any number of files (Ctrl / Shift + click)
     ImGuiFileDialog::Instance()->OpenDialog(dialog_key, "Open mesh", filters.c_str(), config);
 }
 
@@ -144,14 +151,22 @@ bool MeshFileDialog::is_open() const
     return ImGuiFileDialog::Instance()->IsOpened(dialog_key);
 }
 
-std::optional<std::filesystem::path> MeshFileDialog::draw()
+std::vector<std::filesystem::path> MeshFileDialog::draw()
 {
-    std::optional<std::filesystem::path> result;
+    std::vector<std::filesystem::path> result;
     if (ImGuiFileDialog::Instance()->Display(dialog_key, ImGuiWindowFlags_NoCollapse, ImVec2(800, 600)))
     {
         if (ImGuiFileDialog::Instance()->IsOk())
         {
-            result = std::filesystem::path(ImGuiFileDialog::Instance()->GetFilePathName());
+            // the selected files in name order (the map's), or the typed name
+            for (const auto& [name, path] : ImGuiFileDialog::Instance()->GetSelection())
+            {
+                result.emplace_back(path);
+            }
+            if (result.empty())
+            {
+                result.emplace_back(ImGuiFileDialog::Instance()->GetFilePathName());
+            }
             m_last_directory = ImGuiFileDialog::Instance()->GetCurrentPath();
         }
         ImGuiFileDialog::Instance()->Close();

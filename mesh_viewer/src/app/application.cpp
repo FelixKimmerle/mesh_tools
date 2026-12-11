@@ -14,11 +14,15 @@
 #include "viewer_log.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h> // AddSettingsHandler (the application settings in the layout file)
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -112,6 +116,13 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     m_window.show();
 
     m_imgui = std::make_unique<ImGuiLayer>(m_window, m_vulkan, *m_swapchain);
+    m_persist_layout = !session && !config.reduced_ui && config.screenshot.empty() && config.benchmark_frames == 0;
+    if (m_persist_layout)
+    {
+        load_layout(); // before the views: their anti-aliasing
+    }
+    JobProgress::set_show_after_seconds(m_app.progress_delay_ms / 1000.0);
+    m_applied_msaa = m_app.msaa_samples;
     m_scene = session ? session->scene : std::make_shared<Scene>(m_vulkan);
     if (session)
     {
@@ -193,11 +204,118 @@ Application::~Application()
     m_vulkan.wait_idle();
 }
 
+namespace
+{
+// The application settings in the layout file, as an ImGui settings section:
+//   [MeshViewer][App]
+//   save_layout=1
+//   ...
+// Read by LoadIniSettingsFromMemory, written by SaveIniSettingsToMemory with the windows and docking.
+void register_app_settings(AppSettings& app)
+{
+    ImGuiSettingsHandler handler;
+    handler.TypeName = "MeshViewer";
+    handler.TypeHash = ImHashStr("MeshViewer");
+    handler.UserData = &app;
+    handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* h, const char* name) -> void* {
+        return std::string_view(name) == "App" ? h->UserData : nullptr;
+    };
+    handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+        auto& a = *static_cast<AppSettings*>(entry);
+        int i = 0;
+        float f = 0.0f;
+        if (std::sscanf(line, "save_layout=%d", &i) == 1)
+            a.save_layout = i != 0;
+        else if (std::sscanf(line, "render_on_demand=%d", &i) == 1)
+            a.render_on_demand = i != 0;
+        else if (std::sscanf(line, "msaa_samples=%d", &i) == 1)
+            a.msaa_samples = std::clamp(i, 1, 8);
+        else if (std::sscanf(line, "progress_delay_ms=%f", &f) == 1)
+            a.progress_delay_ms = std::clamp(f, 0.0f, 10000.0f);
+    };
+    handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* out) {
+        const auto& a = *static_cast<const AppSettings*>(h->UserData);
+        out->appendf("[MeshViewer][App]\nsave_layout=%d\nrender_on_demand=%d\nmsaa_samples=%d\nprogress_delay_ms=%g\n\n",
+                     a.save_layout ? 1 : 0, a.render_on_demand ? 1 : 0, a.msaa_samples, a.progress_delay_ms);
+    };
+    ImGui::AddSettingsHandler(&handler);
+}
+} // namespace
+
+void Application::load_layout()
+{
+    // Only "save_layout=1" restores anything: with it off, the file holds just that flag and the
+    // viewer starts with its defaults (no question on exit: the checkbox decides).
+    register_app_settings(m_app);
+    const std::filesystem::path path = layout_file();
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+    {
+        return;
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.find("\nsave_layout=1") == std::string::npos)
+    {
+        return;
+    }
+    ImGui::LoadIniSettingsFromMemory(text.data(), text.size());
+    // the dock space comes from the file, if it has one (else the default layout is built)
+    m_dock.built = text.find("\nDockSpace ") != std::string::npos;
+    viewer_log.info("Restored the layout from {}", path.string());
+}
+
+void Application::save_layout() const
+{
+    if (!m_persist_layout)
+    {
+        return;
+    }
+    const std::filesystem::path path = layout_file();
+    std::ofstream out(path, std::ios::binary);
+    if (!out)
+    {
+        viewer_log.warning("Could not write the layout file {}", path.string());
+        return;
+    }
+    if (m_app.save_layout)
+    {
+        size_t size = 0;
+        const char* text = ImGui::SaveIniSettingsToMemory(&size);
+        out.write(text, static_cast<std::streamsize>(size));
+        viewer_log.info("Saved the layout to {}", path.string());
+    }
+    else
+    {
+        out << "[MeshViewer][App]\nsave_layout=0\n";
+    }
+}
+
+void Application::apply_app_settings()
+{
+    if (std::exchange(m_app.reset_layout, false))
+    {
+        m_dock.built = false; // draw_dockspace() builds the default layout again
+    }
+    JobProgress::set_show_after_seconds(m_app.progress_delay_ms / 1000.0);
+    if (m_applied_msaa != m_app.msaa_samples)
+    {
+        // new render targets and pipelines; nothing may use the old ones any more
+        m_vulkan.wait_idle();
+        for (ViewSlot& slot : m_views)
+        {
+            slot.renderer =
+                std::make_unique<ViewportRenderer>(m_vulkan, static_cast<VkSampleCountFlagBits>(m_app.msaa_samples));
+        }
+        m_applied_msaa = m_app.msaa_samples;
+        viewer_log.info("Anti-aliasing: {}", m_app.msaa_samples > 1 ? std::format("{}x MSAA", static_cast<int>(m_views.front().renderer->samples())) : std::string("off"));
+    }
+}
+
 bool Application::idle() const
 {
     // a grace period after the last activity: ImGui's hover effects and tooltip delays settle
     constexpr auto grace = std::chrono::milliseconds(1000);
-    return m_render_on_demand && std::chrono::steady_clock::now() - m_last_active > grace;
+    return m_app.render_on_demand && std::chrono::steady_clock::now() - m_last_active > grace;
 }
 
 int Application::run()
@@ -215,8 +333,9 @@ int Application::run()
         frame();
         ++frames;
     }
+    save_layout();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    viewer_log.info("Drew {} frames in {:.1f} s{}", frames, seconds, m_render_on_demand ? " (render on demand)" : "");
+    viewer_log.info("Drew {} frames in {:.1f} s{}", frames, seconds, m_app.render_on_demand ? " (render on demand)" : "");
     viewer_log.info("Shutting down");
     return 0;
 }
@@ -256,6 +375,7 @@ void Application::frame()
     };
 
     m_events_this_frame = m_window.poll_events();
+    apply_app_settings(); // changed in the last frame's Settings panel
 
     if (m_window.is_minimized())
     {
@@ -694,14 +814,18 @@ void Application::draw_ui()
     {
         focus_selection();
     }
+    if (actions.center_selection)
+    {
+        center_on_selection();
+    }
     if (actions.view_preset)
     {
         camera().set_view(*actions.view_preset);
     }
 
-    if (auto path = m_file_dialog.draw())
+    for (const auto& path : m_file_dialog.draw())
     {
-        import_file(*path);
+        import_file(path);
     }
 
     std::vector<std::string> view_names;
@@ -720,7 +844,7 @@ void Application::draw_ui()
             draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, views, m_active);
         m_reveal_selection = false;
         draw_properties_panel(*m_scene, m_selection);
-        draw_settings_panel(settings(), *active().renderer, m_vulkan, &m_render_on_demand);
+        draw_settings_panel(settings(), *active().renderer, m_vulkan, &m_app);
         m_log_panel.draw(*m_logging.ui);
     }
     // The coloring toolbar acts on the selected object (or the only one).
@@ -757,7 +881,7 @@ void Application::draw_ui()
     {
         m_busy_since = now;
     }
-    const bool busy = m_busy_since && now - *m_busy_since >= std::chrono::duration<double>(JobProgress::show_after_seconds);
+    const bool busy = m_busy_since && now - *m_busy_since >= std::chrono::duration<double>(JobProgress::show_after_seconds());
     const std::vector<JobProgress::Snapshot> jobs = m_scene->jobs();
     for (size_t i = 0; i < m_views.size(); ++i)
     {
@@ -795,6 +919,11 @@ void Application::draw_ui()
         {
             m_active = i;
             focus_selection();
+        }
+        if (viewport.center_selection)
+        {
+            m_active = i;
+            center_on_selection();
         }
         update_id_labels(slot, viewport);
         slot.origin = viewport.view_origin;
@@ -935,7 +1064,7 @@ void Application::add_view(std::shared_ptr<View> view)
 {
     ViewSlot slot;
     slot.view = std::move(view);
-    slot.renderer = std::make_unique<ViewportRenderer>(m_vulkan);
+    slot.renderer = std::make_unique<ViewportRenderer>(m_vulkan, static_cast<VkSampleCountFlagBits>(m_app.msaa_samples));
     slot.number = m_next_view_number++;
     m_views.push_back(std::move(slot));
 }
@@ -957,6 +1086,18 @@ void Application::focus_selection()
     else
     {
         camera().fit();
+    }
+}
+
+void Application::center_on_selection()
+{
+    if (const auto bounds = m_scene->selection_bounds(m_selection))
+    {
+        camera().center_on(bounds->first);
+    }
+    else
+    {
+        camera().center_on(camera().scene_center);
     }
 }
 

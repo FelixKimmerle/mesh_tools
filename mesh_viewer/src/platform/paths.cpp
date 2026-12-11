@@ -97,6 +97,11 @@ std::filesystem::path log_dir()
     return user_data_dir() / "logs"; // installed (pip) or a read-only folder
 }
 
+std::filesystem::path layout_file()
+{
+    return user_data_dir() / "mesh_viewer.ini";
+}
+
 std::filesystem::path screenshot_dir()
 {
     if (g_data_dir.empty() && writable_dir(executable_dir() / "screenshots"))

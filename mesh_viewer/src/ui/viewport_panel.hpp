@@ -58,6 +58,7 @@ struct ViewportPanelResult
     // (0, step) for a step of the shared timeline.
     std::optional<std::pair<ObjectId, size_t>> set_time_step;
     bool focus_selection = false; // F: frame the selection (Shift+F fits everything here)
+    bool center_selection = false; // Ctrl+F: orbit around the selection, same distance
     bool focused = false;         // the panel has the focus: menus and settings act on this view
 };
 

@@ -709,6 +709,11 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
                 result.focus_selection = true;
             }
         }
+        if ((hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && io.KeyCtrl && !io.KeyShift &&
+            ImGui::IsKeyPressed(ImGuiKey_F, false))
+        {
+            result.center_selection = true;
+        }
         if (keys && ImGui::IsKeyPressed(ImGuiKey_T, false))
         {
             camera.set_view(ViewPreset::Isometric);

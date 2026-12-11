@@ -22,6 +22,9 @@ std::filesystem::path resource_path(const std::filesystem::path& subpath);
 // Log files: next to the executable (a build or an unpacked release), else (installed as the
 // Python package, or a read-only folder such as /opt) the per-user data directory.
 std::filesystem::path log_dir();
+// The layout file (window layout and application settings, AppSettings::save_layout): in the
+// per-user data directory, e.g. ~/.local/share/mesh_viewer/mesh_viewer.ini, %APPDATA%\mesh_viewer\.
+std::filesystem::path layout_file();
 // F12 screenshots: "screenshots/" next to the executable, else the working directory.
 std::filesystem::path screenshot_dir();
 

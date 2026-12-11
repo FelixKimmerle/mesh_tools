@@ -68,6 +68,8 @@ class Camera
     void fit(bool animate = true);
     // Frames an arbitrary bounding sphere (e.g. one object), keeping the view direction.
     void frame(const Eigen::Vector3f& center, float radius, bool animate = true);
+    // Orbits around `center` from the current distance and direction (only the target moves).
+    void center_on(const Eigen::Vector3f& center, bool animate = true);
     void set_view(ViewPreset preset, bool animate = true);
     // Looks along `direction` with `up` as screen up, keeping the current target / distance.
     void look_along(const Eigen::Vector3f& direction, const Eigen::Vector3f& up, bool animate = true);

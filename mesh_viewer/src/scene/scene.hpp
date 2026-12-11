@@ -169,7 +169,7 @@ class Scene
     }
     bool busy() const;
     // Running background jobs (imports, exploded geometry) for progress display; jobs
-    // younger than JobProgress::show_after_seconds are left out.
+    // younger than JobProgress::show_after_seconds() are left out.
     std::vector<JobProgress::Snapshot> jobs() const;
 
   private:
