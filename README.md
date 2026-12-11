@@ -1,8 +1,21 @@
 # mesh_tools
 
+> **Pre-alpha software** (`0.0.0.x`; the first alpha will be `v0.0.1`): APIs, file layouts, CLI flags, and UI are actively evolving and subject to change.
+> This project uses an experimental single-header C++ build system, [nobcpp](https://github.com/FelixKimmerle/nobcpp).
+
 C++23 tools for unstructured volume meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), **`mesh_bem`** (boundary element solvers: eddy currents in 2D / 3D, transmission problems, H-matrices, optional HIP / CUDA offload), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
 
-**New here? Start with the [tutorial](TUTORIAL.md)**: building, Python and C++ usage of every module, from reading a file to a full simulation.
+**New here? Start with the [tutorial notebook](TUTORIAL.ipynb)**: building, Python and C++ usage of every module, from reading a file to a full simulation with rendered figures.
+
+### Platform support & testing
+
+- **Architecture & graphics**: `x86_64` (`x64`) only; `mesh_viewer` requires a **Vulkan 1.1** renderer (dedicated/integrated GPU, or CPU software rendering via Mesa `lavapipe`).
+- **Python**: Python **3.12 and newer** (built against the Python stable ABI, so one wheel covers 3.12+).
+- **macOS**: Building and running on macOS may work, but it is **never tested** — users are welcome to try and report issues, with no guarantees on stability or whether it works out of the box.
+- **Development machine**: x86_64 with an AMD dedicated GPU (Radeon RX 9070 XT) running **EndeavourOS** (`BUILD_ID=2026.08.15`, rolling Arch-based).
+- **Tested in CI / releases**:
+  - **Linux**: Ubuntu 24.04 (native CI), `manylinux_2_28` x86_64 wheels and standalone viewer, smoke-tested in containers on **Ubuntu 20.04**, **Ubuntu 24.04**, **Debian 12**, **Rocky Linux 8**, **Fedora (latest)**, and **Arch Linux (latest)**.
+  - **Windows**: `windows-latest` (x64, `clang-cl`, Vulkan tested on Mesa `lavapipe`).
 
 ![Time-series scalar field, vector glyphs, and timeline playback in mesh_viewer](docs/images/heart.png)
 
@@ -26,7 +39,7 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 
 ## Python
 
-`pip install .` (or `uv pip install .`) builds one wheel, `mesh-tools`, with three modules that share one mesh type, `mesh_io.Mesh`:
+`pip install .` (or `uv pip install .`) builds `mesh-tools` with four modules (`mesh_io` is pulled in from `mesh-io`) that share one mesh type, `mesh_io.Mesh`:
 
 | module | |
 |---|---|
@@ -46,7 +59,7 @@ mesh_io.write("ring_result.vtu", sol.to_mesh())      # surface + solution (mesh_
 mesh_io.write("plane.vtu", sol.evaluate_on(mesh_io.read("plane.vtu")))   # H, B, A, E, J at its points
 ```
 
-Releases (Linux x86_64 wheels, once published; see [docs/releasing.md](docs/releasing.md)):
+Releases (Linux and Windows x86_64 wheels; see [docs/releasing.md](docs/releasing.md)):
 
 ```sh
 pip install mesh-tools   # or: uv add mesh-tools / uv tool install mesh-tools (only the viewer command)
@@ -185,7 +198,7 @@ clang-cl /std:c++20 /EHsc nobcpp.cpp /Fenobcpp.exe
 .\nobcpp.exe release
 ```
 
-Outputs are placed in `build/nob/<profile>/` (executables, compiled SPIR-V shaders, and in `python/` the Python modules `mesh_io`, `mesh_proc` and `mesh_bem`, e.g. `mesh_io.cpython-*.so` / `mesh_io.cp*-win_amd64.pyd`), and `compile_commands.json` is written to the repository root on every build.
+Outputs are placed in `build/nob/<profile>/` (executables, compiled SPIR-V shaders, and in `python/` the Python modules `mesh_io`, `mesh_proc`, `mesh_bem`, and `mesh_viewer`), and `compile_commands.json` is written to the repository root on every build.
 
 To build **`mesh_io` standalone** (without `mesh_proc`, `mesh_viewer`, or Vulkan):
 

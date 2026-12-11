@@ -21,10 +21,6 @@ the viewer executable). Versions: [nobcpp.lock](../nobcpp.lock).
 | ImGuiFileDialog 0.6.8 | mesh_viewer | MIT | [imguifiledialog.txt](imguifiledialog.txt) |
 | Ioskeley Mono Nerd Font (`res/`) | mesh_viewer | SIL OFL 1.1 | [ioskeley-mono-OFL.txt](ioskeley-mono-OFL.txt) |
 
-The id labels used a 5x7 pixel font (Nothing Font 5x7, FontStruct EULA) until December 2026; its
-license forbids redistribution, so it was removed (also from the git history) and the labels use
-Ioskeley Mono. A replacement pixel font needs a license like the OFL.
-
 Linux wheels also bundle the GCC OpenMP runtime (`libgomp`, GPL-3.0 with the GCC Runtime
 Library Exception) through auditwheel.
 

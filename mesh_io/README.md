@@ -6,7 +6,7 @@
 
 ### Python (`pip` and `uv`)
 
-mesh_tools ships with a pure-stdlib PEP 517 / PEP 660 build backend (`packaging/backend.py`) powered by `nobcpp` (requires only a C++23 compiler, Git, CMake and OpenMP — `zlib`, `HDF5`, `netCDF-c`, `SEACAS Exodus II`, Eigen and `nanobind` are fetched and linked statically). It builds the wheel `mesh-tools` with `mesh_io`, `mesh_proc` and `mesh_bem` (see the [top-level README](../README.md#python)):
+mesh_tools ships with a pure-stdlib PEP 517 / PEP 660 build backend (`packaging/backend.py`) powered by `nobcpp` (requires only a C++23 compiler, Git, CMake and OpenMP — `zlib`, `HDF5`, `netCDF-c`, `SEACAS Exodus II`, Eigen and `nanobind` are fetched and linked statically). It builds the wheel `mesh-tools` (`mesh_proc`, `mesh_bem`, `mesh_viewer`, depending on `mesh-io`; see the [top-level README](../README.md#python)):
 
 ```bash
 # Install with pip or uv (from the repository root)
@@ -22,7 +22,7 @@ uv build
 pip wheel . -w dist/
 ```
 
-The generated source distribution (`mesh_tools-*.tar.gz`) includes the sources of `mesh_common`, `mesh_io`, `mesh_proc` and `mesh_bem`, `nobcpp.hpp`, and `nobcpp.lock` (no `mesh_viewer`, tests or sample assets).
+The generated source distribution (`mesh_tools-*.tar.gz`) includes the sources of `mesh_common`, `mesh_io`, `mesh_proc`, `mesh_bem`, and `mesh_viewer`, plus `nobcpp.hpp` and `nobcpp.lock` (no tests or sample assets).
 
 ### Standalone C++ (`nobcpp`)
 

@@ -108,8 +108,7 @@ The package `mesh_viewer` (built next to `mesh_io` / `mesh_proc` / `mesh_bem` in
 figures offscreen: a `Figure` holds meshes (`mesh_io.Mesh` objects or files, time series
 included) and one view, `render()` returns a NumPy RGBA image, `save()` a PNG, and notebooks
 show a figure as its image. It needs a Vulkan device but no display. Example and pictures:
-[TUTORIAL.ipynb](../TUTORIAL.ipynb); design and the next milestones (interactive window with a
-switch to the full app, several views): [docs/python_viewer.md](../docs/python_viewer.md).
+[TUTORIAL.ipynb](../TUTORIAL.ipynb); design notes: [docs/python_viewer.md](../docs/python_viewer.md).
 
 ```python
 import mesh_viewer as mv
@@ -538,7 +537,7 @@ view they come apart into their triangles.
   where a vector field is picked for coloring, or a per-object *Show vectors* control that creates the
   filter behind the scenes (details in `docs/roadmap.md`, phase 6).
 * **Pipeline**: more filters (divergence, curl, normals, basis functions + their scaling vectors),
-  multi-input filters, a *Filters* main menu, glyph legends, glyph shapes other than arrows, mesh
+  multi-input filters, a *Filters* main menu, glyph shapes other than arrows, mesh
   outputs that share the input mesh instead of copying it (memory), picking of glyphs, scripting.
 * **Publication screenshots**: export publication-ready images for Typst / LaTeX (builds on the
   `--screenshot` / F12 readback): chosen resolution / DPI independent of the window (offscreen
@@ -555,7 +554,7 @@ First version, still to do:
   switching between `ecg_init` / `ecg_final` / `ecg_gt` changes nothing visible. Options: make the
   overlay opt-in, or emphasize the selected array and fade the others.
 * Meaning of the axes is unknown (e.g. 65 tuples x 31 components: time samples x leads?); *Transpose*
-  is a workaround. Once time exists in the viewer, link a time axis to it.
+  is a workaround. Link a time axis to the viewer's timeline when appropriate.
 * Arrays are converted to double every frame; cache them per object.
 * Own panel / window instead of the properties panel (bigger plot), component selection by name / list
   instead of a slider, export (CSV / image).

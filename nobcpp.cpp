@@ -322,7 +322,7 @@ int main(int argc, char** argv)
     }
 
     // ---------------------------------------------------------------- examples
-    // the whole pipeline in C++ (TUTORIAL.md): a template for own tools
+    // the whole pipeline in C++ (TUTORIAL.ipynb): a template for own tools
     auto example = b.executable("mesh_tools_example", "examples/cpp_pipeline");
     if (cross_win)
     {

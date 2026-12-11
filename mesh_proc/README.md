@@ -4,7 +4,7 @@ The math on meshes: geometry, topology and fields on `mesh_tools::Mesh<int64_t, 
 (`proc::Mesh64`), C++ and Python. It is the reference the viewer and the solvers build on: correct
 and explicit first, double precision, results as real data structures (meshes, arrays, topology),
 no knowledge of GPUs or rendering. Where code belongs: [docs/mesh_proc_boundary.md](../docs/mesh_proc_boundary.md).
-A guided tour: [TUTORIAL.md](../TUTORIAL.md#5-mesh_proc-geometry-topology-fields).
+A guided tour: [TUTORIAL.ipynb](../TUTORIAL.ipynb).
 
 | header (`src/core/`) | contents |
 |---|---|
