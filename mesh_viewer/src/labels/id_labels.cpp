@@ -294,7 +294,110 @@ class LabelPass
 
     bool inside_view(const Eigen::Vector2f& p) const
     {
-        return p.x() >= 0.0f && p.y() >= 32.0f && p.x() <= m_req.viewport.x() && p.y() <= m_req.viewport.y();
+        // Top 32 px reserved for the viewport toolbar.
+        constexpr float toolbar_clearance_px = 32.0f;
+        return p.x() >= 0.0f && p.y() >= toolbar_clearance_px && p.x() <= m_req.viewport.x() &&
+               p.y() <= m_req.viewport.y();
+    }
+
+    bool project_loop(const LabelSource& src, const FaceGeometry::Loop& loop, std::vector<Eigen::Vector2f>& screen,
+                      std::vector<float>& depths) const
+    {
+        screen.clear();
+        depths.clear();
+        screen.reserve(loop.size);
+        depths.reserve(loop.size);
+        for (uint32_t k = 0; k < loop.size; ++k)
+        {
+            const auto p = m_project(transform_point(src.model, loop.points[k]));
+            if (!p)
+            {
+                return false;
+            }
+            screen.push_back(p->screen);
+            depths.push_back(p->depth);
+        }
+        return true;
+    }
+
+    // Adds edge label candidates for all topology edges of `tf` whose endpoints appear in `loop`.
+    void add_face_edge_candidates(size_t s, const proc::MeshTopology& topo, uint32_t tf, const FaceGeometry::Loop& loop,
+                                  const std::vector<Eigen::Vector2f>& screen, const std::vector<float>& depths,
+                                  uint8_t tier, proc::CellRef copy, const Eigen::Vector2f& group_center,
+                                  bool check_occlusion, bool filter_short_edges)
+    {
+        for (uint32_t e : topo.face_edges(tf))
+        {
+            if (e == no_id)
+            {
+                continue;
+            }
+            const auto [a, b] = topo.edge_nodes(e);
+            int ia = -1, ib = -1;
+            for (uint32_t k = 0; k < loop.size; ++k)
+            {
+                if (loop.nodes[k] == a)
+                {
+                    ia = int(k);
+                }
+                if (loop.nodes[k] == b)
+                {
+                    ib = int(k);
+                }
+            }
+            if (ia < 0 || ib < 0)
+            {
+                continue;
+            }
+            const Eigen::Vector2f diff = screen[ib] - screen[ia];
+            const float len = diff.norm();
+            if (filter_short_edges && len < 1.0f)
+            {
+                continue;
+            }
+            Candidate c;
+            c.kind = EntityKind::Edge;
+            c.original = topo.edge_is_original(e);
+            c.surface = true;
+            c.tier = tier;
+            c.id = e;
+            c.source = s;
+            c.center = 0.5f * (screen[ia] + screen[ib]);
+            c.group_center = group_center;
+            c.direction = len > 1e-4f ? Eigen::Vector2f(diff / len) : Eigen::Vector2f(1.0f, 0.0f);
+            c.depth = 0.5f * (depths[ia] + depths[ib]);
+            if (filter_short_edges)
+            {
+                c.room = len;
+            }
+            c.check_occlusion = check_occlusion;
+            add_candidate(c, copy);
+        }
+    }
+
+    // Local-space (origin-shifted) centroid of `nodes`; optionally fills `local_pts` with each node's local position.
+    static Eigen::Vector3f cell_centroid_local(const LabelSource& src, std::span<const int64_t> nodes,
+                                               std::vector<Eigen::Vector3f>* local_pts = nullptr)
+    {
+        Eigen::Vector3f center = Eigen::Vector3f::Zero();
+        if (local_pts)
+        {
+            local_pts->clear();
+            local_pts->reserve(nodes.size());
+        }
+        for (int64_t nid : nodes)
+        {
+            const size_t base = static_cast<size_t>(nid) * 3;
+            const Eigen::Vector3f p(float(src.mesh->points[base] - src.origin.x()),
+                                    float(src.mesh->points[base + 1] - src.origin.y()),
+                                    float(src.mesh->points[base + 2] - src.origin.z()));
+            if (local_pts)
+            {
+                local_pts->push_back(p);
+            }
+            center += p;
+        }
+        return center / float(nodes.size());
     }
 
     // ---- Mode 1 & 2: Selection and Single-Element Hover ----
@@ -375,18 +478,9 @@ class LabelPass
         }
         std::vector<Eigen::Vector2f> screen;
         std::vector<float> depths;
-        screen.reserve(loop.size);
-        depths.reserve(loop.size);
-        for (uint32_t k = 0; k < loop.size; ++k)
+        if (!project_loop(src, loop, screen, depths))
         {
-            const Eigen::Vector3f w = transform_point(src.model, loop.points[k]);
-            const auto p = m_project(w);
-            if (!p)
-            {
-                return;
-            }
-            screen.push_back(p->screen);
-            depths.push_back(p->depth);
+            return;
         }
 
         const proc::CellRef copy = m_req.shrink < 1.0f ? cell : proc::CellRef{0, 0};
@@ -444,44 +538,8 @@ class LabelPass
 
         if (m_settings.edges && hit_tf != no_id)
         {
-            for (uint32_t e : topo->face_edges(hit_tf))
-            {
-                if (e == no_id)
-                {
-                    continue;
-                }
-                const auto [a, b] = topo->edge_nodes(e);
-                int ia = -1, ib = -1;
-                for (uint32_t k = 0; k < loop.size; ++k)
-                {
-                    if (loop.nodes[k] == a)
-                    {
-                        ia = int(k);
-                    }
-                    if (loop.nodes[k] == b)
-                    {
-                        ib = int(k);
-                    }
-                }
-                if (ia < 0 || ib < 0)
-                {
-                    continue;
-                }
-                const Eigen::Vector2f diff = screen[ib] - screen[ia];
-                const float len = diff.norm();
-                Candidate c;
-                c.kind = EntityKind::Edge;
-                c.original = topo->edge_is_original(e);
-                c.surface = true;
-                c.tier = tier;
-                c.id = e;
-                c.source = s;
-                c.center = 0.5f * (screen[ia] + screen[ib]);
-                c.group_center = face_center;
-                c.direction = len > 1e-4f ? Eigen::Vector2f(diff / len) : Eigen::Vector2f(1.0f, 0.0f);
-                c.depth = 0.5f * (depths[ia] + depths[ib]);
-                add_candidate(c, copy);
-            }
+            add_face_edge_candidates(s, *topo, hit_tf, loop, screen, depths, tier, copy, face_center,
+                                     /*check_occlusion=*/false, /*filter_short_edges=*/false);
         }
 
         if (m_settings.elements && src.mesh)
@@ -511,19 +569,8 @@ class LabelPass
         }
 
         // Compute cell centroid in model space (relative to origin) to apply exact exploded shrink.
-        Eigen::Vector3f cell_center = Eigen::Vector3f::Zero();
         std::vector<Eigen::Vector3f> local_pts;
-        local_pts.reserve(nodes.size());
-        for (int64_t nid : nodes)
-        {
-            const size_t base = static_cast<size_t>(nid) * 3;
-            const Eigen::Vector3f p(float(src.mesh->points[base] - src.origin.x()),
-                                    float(src.mesh->points[base + 1] - src.origin.y()),
-                                    float(src.mesh->points[base + 2] - src.origin.z()));
-            local_pts.push_back(p);
-            cell_center += p;
-        }
-        cell_center /= float(nodes.size());
+        const Eigen::Vector3f cell_center = cell_centroid_local(src, nodes, &local_pts);
 
         std::unordered_map<uint32_t, ProjectedPoint> proj_node;
         for (size_t i = 0; i < nodes.size(); ++i)
@@ -735,15 +782,7 @@ class LabelPass
         {
             return;
         }
-        Eigen::Vector3f center = Eigen::Vector3f::Zero();
-        for (int64_t nid : nodes)
-        {
-            const size_t base = static_cast<size_t>(nid) * 3;
-            center += Eigen::Vector3f(float(src.mesh->points[base] - src.origin.x()),
-                                      float(src.mesh->points[base + 1] - src.origin.y()),
-                                      float(src.mesh->points[base + 2] - src.origin.z()));
-        }
-        center /= float(nodes.size());
+        const Eigen::Vector3f center = cell_centroid_local(src, nodes);
         const Eigen::Vector3f w = transform_point(src.model, center);
         if (auto p = m_project(w))
         {
@@ -950,21 +989,7 @@ class LabelPass
             const proc::CellRef cell = g.face_cell(hf.face);
             const FaceGeometry::Loop loop = g.face_loop(hf.face, m_req.shrink);
 
-            screen.clear();
-            depths.clear();
-            bool ok = true;
-            for (uint32_t k = 0; k < loop.size; ++k)
-            {
-                const auto p = m_project(transform_point(src.model, loop.points[k]));
-                if (!p)
-                {
-                    ok = false;
-                    break;
-                }
-                screen.push_back(p->screen);
-                depths.push_back(p->depth);
-            }
-            if (!ok)
+            if (!project_loop(src, loop, screen, depths))
             {
                 continue;
             }
@@ -1029,49 +1054,8 @@ class LabelPass
 
             if (m_settings.edges)
             {
-                for (uint32_t e : topo->face_edges(tf))
-                {
-                    if (e == no_id)
-                    {
-                        continue;
-                    }
-                    const auto [a, b] = topo->edge_nodes(e);
-                    int ia = -1, ib = -1;
-                    for (uint32_t k = 0; k < loop.size; ++k)
-                    {
-                        if (loop.nodes[k] == a)
-                        {
-                            ia = int(k);
-                        }
-                        if (loop.nodes[k] == b)
-                        {
-                            ib = int(k);
-                        }
-                    }
-                    if (ia < 0 || ib < 0)
-                    {
-                        continue;
-                    }
-                    const Eigen::Vector2f diff = screen[ib] - screen[ia];
-                    const float len = diff.norm();
-                    if (len < 1.0f)
-                    {
-                        continue;
-                    }
-                    Candidate c;
-                    c.kind = EntityKind::Edge;
-                    c.original = topo->edge_is_original(e);
-                    c.surface = true;
-                    c.tier = 2;
-                    c.id = e;
-                    c.source = hf.source;
-                    c.center = 0.5f * (screen[ia] + screen[ib]);
-                    c.direction = diff / len;
-                    c.depth = 0.5f * (depths[ia] + depths[ib]);
-                    c.room = len;
-                    c.check_occlusion = do_occlusion;
-                    add_candidate(c, copy);
-                }
+                add_face_edge_candidates(hf.source, *topo, tf, loop, screen, depths, /*tier=*/2, copy,
+                                         Eigen::Vector2f::Zero(), do_occlusion, /*filter_short_edges=*/true);
             }
 
             if (m_settings.elements && src.mesh)
@@ -1234,45 +1218,53 @@ class LabelPass
                 continue;
             }
 
-            Eigen::Vector2f base_dir = c.center - c.group_center;
-            const float dlen = base_dir.norm();
-            if (dlen > 2.0f)
-            {
-                base_dir /= dlen;
-            }
-            else
-            {
-                const float angle = float(fallback_dir_idx++) * 2.3999632f; // golden angle
-                base_dir = {std::cos(angle), std::sin(angle)};
-            }
+            nudge_label(c, grid, fallback_dir_idx);
+        }
+    }
 
-            bool placed = false;
-            constexpr float angle_offsets[] = {0.0f, 0.35f, -0.35f, 0.70f, -0.70f, 1.10f, -1.10f, 1.57f, -1.57f};
-            for (int ring = 1; ring <= 6 && !placed; ++ring)
+    // Radially pushes an overlapping label outward from its element/face group center, adding a leader line.
+    void nudge_label(const Candidate& c, OccupancyGrid& grid, size_t& fallback_dir_idx)
+    {
+        Eigen::Vector2f base_dir = c.center - c.group_center;
+        const float dlen = base_dir.norm();
+        if (dlen > 2.0f)
+        {
+            base_dir /= dlen;
+        }
+        else
+        {
+            const float angle = float(fallback_dir_idx++) * 2.3999632f; // golden angle
+            base_dir = {std::cos(angle), std::sin(angle)};
+        }
+
+        // Keep nudged labels away from the edges and the top toolbar (48 px).
+        constexpr float edge_margin_px = 24.0f;
+        constexpr float top_margin_px = 48.0f;
+        constexpr float angle_offsets[] = {0.0f, 0.35f, -0.35f, 0.70f, -0.70f, 1.10f, -1.10f, 1.57f, -1.57f};
+        for (int ring = 1; ring <= 6; ++ring)
+        {
+            const float dist = float(ring) * (m_font * 2.1f);
+            for (float da : angle_offsets)
             {
-                const float dist = float(ring) * (m_font * 2.1f);
-                for (float da : angle_offsets)
+                const float cs = std::cos(da), sn = std::sin(da);
+                const Eigen::Vector2f dir(base_dir.x() * cs - base_dir.y() * sn,
+                                          base_dir.x() * sn + base_dir.y() * cs);
+                const Eigen::Vector2f pos = c.center + dir * dist;
+                if (pos.x() < edge_margin_px || pos.y() < top_margin_px ||
+                    pos.x() > m_req.viewport.x() - edge_margin_px ||
+                    pos.y() > m_req.viewport.y() - edge_margin_px)
                 {
-                    const float cs = std::cos(da), sn = std::sin(da);
-                    const Eigen::Vector2f dir(base_dir.x() * cs - base_dir.y() * sn,
-                                              base_dir.x() * sn + base_dir.y() * cs);
-                    const Eigen::Vector2f pos = c.center + dir * dist;
-                    if (pos.x() < 24.0f || pos.y() < 48.0f || pos.x() > m_req.viewport.x() - 24.0f ||
-                        pos.y() > m_req.viewport.y() - 24.0f)
-                    {
-                        continue;
-                    }
-                    Obb shifted_box{};
-                    IdLabel shifted = make_label(c, pos, shifted_box);
-                    if (!grid.overlaps(shifted_box))
-                    {
-                        shifted.anchor = c.center;
-                        shifted.has_leader = true;
-                        grid.insert(shifted_box);
-                        m_result.labels.push_back(std::move(shifted));
-                        placed = true;
-                        break;
-                    }
+                    continue;
+                }
+                Obb shifted_box{};
+                IdLabel shifted = make_label(c, pos, shifted_box);
+                if (!grid.overlaps(shifted_box))
+                {
+                    shifted.anchor = c.center;
+                    shifted.has_leader = true;
+                    grid.insert(shifted_box);
+                    m_result.labels.push_back(std::move(shifted));
+                    return;
                 }
             }
         }

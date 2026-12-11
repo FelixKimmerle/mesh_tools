@@ -78,7 +78,8 @@ std::string ellipsized(std::string text, float max_w)
 
 bool shown(const SceneObject& obj, const View& view)
 {
-    return view.shows(obj.id, obj.visible) && obj.color.active() && obj.color.show_legend;
+    const ColorBy& c = view.color_of(obj.id, obj.color);
+    return view.shows(obj.id, obj.visible) && c.active() && c.show_legend;
 }
 
 // Arrows colored by their magnitude get a legend too.
@@ -108,7 +109,7 @@ std::vector<Legend> build_legends(const Scene& scene, const View& view, float ba
         {
             continue;
         }
-        const ColorBy& c = obj.color;
+        const ColorBy& c = view.color_of(obj.id, obj.color);
         const FieldInfo* info = obj.info.find_field(*c.association == FieldAssociation::Point, c.field);
         Legend l;
         l.color_map = c.color_map;

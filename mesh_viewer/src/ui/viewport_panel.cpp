@@ -372,7 +372,7 @@ void toggle_button(const char* label, bool& value, const char* tooltip)
 }
 
 // Returns the bottom of the toolbar (it wraps before `max_x`, the triad).
-float draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_min, float max_x)
+float draw_toolbar(RenderSettings& settings, SceneObject* active, View* view, ImVec2 view_min, float max_x)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float em = ImGui::GetFontSize();
@@ -432,7 +432,7 @@ float draw_toolbar(RenderSettings& settings, SceneObject* active, ImVec2 view_mi
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
     if (active)
     {
-        draw_color_by_combos(*active, 14.0f * em, 7.0f * em);
+        draw_color_by_combos(*active, view, 14.0f * em, 7.0f * em);
     }
     else
     {
@@ -503,7 +503,7 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
     if (ImGui::SmallButton("<##ts_prev"))
     {
         ts.playing = false;
-        requested = ts.current_step > 0 ? ts.current_step - 1 : (ts.loop ? n - 1 : 0);
+        requested = ts.prev_step();
     }
     widgets::item_tooltip("Previous time step (Left arrow / [)");
     row.next(button_width("Pause"));
@@ -515,8 +515,7 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
         }
         if (ImGui::SmallButton(playing ? "Pause##ts_play" : "Play##ts_play"))
         {
-            ts.playing = !ts.playing;
-            ts.accumulator = 0.0;
+            ts.toggle_play();
         }
         if (playing)
         {
@@ -528,7 +527,7 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
     if (ImGui::SmallButton(">##ts_next"))
     {
         ts.playing = false;
-        requested = ts.current_step + 1 < n ? ts.current_step + 1 : (ts.loop ? 0 : n - 1);
+        requested = ts.next_step();
     }
     widgets::item_tooltip("Next time step (Right arrow / ])");
     row.next(button_width(">|"));
@@ -642,6 +641,157 @@ void draw_status(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& sta
     dl->AddText(pos, ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
 }
 
+struct ViewportInputState
+{
+    bool released = false;
+    bool hovered = false;
+    bool active = false;
+};
+
+ViewportInputState handle_viewport_input(Camera& camera, RenderSettings& settings, const ViewportPanelState& state,
+                                         ImVec2 size, ViewportPanelResult& result)
+{
+    // Input surface for the camera. Overlay widgets submitted afterwards win the hover.
+    ImGui::SetNextItemAllowOverlap();
+    ViewportInputState input;
+    input.released = ImGui::InvisibleButton(
+        "##viewport_input", size,
+        ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+    input.hovered = ImGui::IsItemHovered();
+    input.active = ImGui::IsItemActive();
+
+    const ImGuiIO& io = ImGui::GetIO();
+    if (input.hovered && io.MouseWheel != 0.0f)
+    {
+        camera.zoom(io.MouseWheel);
+    }
+    // left drag rotates, middle drag pans, right click selects (handled after overlays)
+    if (input.active && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+    {
+        camera.orbit(io.MouseDelta.x, io.MouseDelta.y);
+    }
+    if (input.active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+    {
+        camera.pan(io.MouseDelta.x, io.MouseDelta.y, size.y);
+    }
+
+    const bool keys = (input.hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && !io.KeyCtrl;
+    result.key = widgets::panel_key(input.hovered || ImGui::IsWindowFocused());
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_T, false))
+    {
+        camera.set_view(ViewPreset::Isometric);
+    }
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_N, false))
+    {
+        settings.labels.nodes = !settings.labels.nodes;
+    }
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_E, false))
+    {
+        settings.labels.edges = !settings.labels.edges;
+    }
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_G, false))
+    {
+        settings.labels.faces = !settings.labels.faces;
+    }
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))
+    {
+        settings.labels.elements = !settings.labels.elements;
+    }
+
+    // Time-series playback shortcuts: Space play/pause, Left/Right or [/] step.
+    if (Transport* transport = time_transport(state); keys && transport)
+    {
+        auto& ts = *transport;
+        const ObjectId target = transport == state.timeline ? ObjectId{0} : state.time_object->id;
+        // Claim the keys for the viewport so ImGui's keyboard navigation does not also move
+        // the focus (arrows) or press the focused widget (Space).
+        const ImGuiID keys_owner = ImGui::GetID("##time_series_keys");
+        for (const ImGuiKey key : {ImGuiKey_Space, ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
+        {
+            ImGui::SetKeyOwner(key, keys_owner);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+        {
+            ts.toggle_play();
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true) || ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))
+        {
+            ts.playing = false;
+            result.set_time_step = {target, ts.prev_step()};
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true) || ImGui::IsKeyPressed(ImGuiKey_RightBracket, true))
+        {
+            ts.playing = false;
+            result.set_time_step = {target, ts.next_step()};
+        }
+    }
+    return input;
+}
+
+// Draws labels, legends, toolbar, time bar, triad, reduced-UI toggle, status and jobs.
+// Returns true if the mouse is over the orientation triad.
+bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const ViewportPanelState& state,
+                            const View& shown, ImVec2 view_min, ImVec2 view_max, float strip,
+                            ViewportPanelResult& result)
+{
+    if (state.labels)
+    {
+        draw_id_labels(*state.labels, settings.labels, view_min, view_max);
+        if (state.labels->inspect)
+        {
+            draw_inspect_card(*state.labels->inspect, view_min, view_max, !state.jobs.empty());
+        }
+    }
+    const TriadBox triad = triad_box(view_min, view_max);
+    if (state.scene && settings.legend == LegendPlacement::Overlay)
+    {
+        // stacked up from the bottom right, at most up to the triad
+        draw_color_legends(*state.scene, shown, ImVec2(view_min.x, triad.bottom()), view_max, /*overlay=*/true);
+    }
+    else if (state.scene && strip > 0.0f)
+    {
+        draw_color_legends(*state.scene, shown, ImVec2(view_max.x, view_min.y),
+                           ImVec2(view_max.x + strip, view_max.y), /*overlay=*/false);
+    }
+    const float max_x = triad.left() - ImGui::GetStyle().ItemSpacing.x;
+    const float toolbar_bottom = draw_toolbar(settings, state.active, state.view, view_min, max_x);
+    if (Transport* transport = time_transport(state))
+    {
+        Timeline* timeline = state.timeline;
+        // a single object's player: its own times (harmonic: phases)
+        const TimelineAxis axis = transport == timeline                      ? timeline->axis
+                                  : state.time_object->time_series->harmonic ? TimelineAxis::Phase
+                                                                             : TimelineAxis::Time;
+        if (auto req = draw_time_bar(*transport, state.time_object->time_series->lock_color_range,
+                                     timeline ? &timeline->sync : nullptr, axis, view_min, toolbar_bottom, max_x))
+        {
+            result.set_time_step = {transport == timeline ? ObjectId{0} : state.time_object->id, *req};
+        }
+    }
+    const bool over_triad = draw_axis_triad(camera, view_min, view_max);
+    if (state.reduced_ui)
+    {
+        // bottom right of the view: the window with only the view <-> the full app
+        // the mirror image of the FPS box (draw_status): 4 x 2 px padding, 4 px from the corner
+        const char* label = *state.reduced_ui ? "Full app" : "Only the view";
+        const ImVec2 padding(4.0f, 2.0f);
+        const ImVec2 text = ImGui::CalcTextSize(label);
+        const ImVec2 button(text.x + 2.0f * padding.x, text.y + 2.0f * padding.y);
+        ImGui::SetCursorScreenPos(ImVec2(view_max.x - 4.0f - button.x, view_max.y - 4.0f - button.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, padding);
+        if (ImGui::Button(label, button))
+        {
+            *state.reduced_ui = !*state.reduced_ui;
+        }
+        ImGui::PopStyleVar();
+        widgets::item_tooltip(*state.reduced_ui ? "Show all panels: scene, properties, settings, log, menu (Ctrl+H)"
+                                                : "Show only the 3D view (Ctrl+H)");
+    }
+    draw_status(view_min, view_max, state);
+    draw_jobs(view_min, view_max, state);
+    return over_triad;
+}
+
 } // namespace
 
 ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& camera, RenderSettings& settings,
@@ -675,150 +825,23 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
             ImGui::GetWindowDrawList()->AddImage(renderer.texture_id(), view_min, view_max);
         }
 
-        // Input surface for the camera. Overlay widgets submitted afterwards win the hover.
-        ImGui::SetNextItemAllowOverlap();
-        // Returns true on release over the surface (for any of the buttons).
-        const bool released = ImGui::InvisibleButton(
-            "##viewport_input", size,
-            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-        const bool hovered = ImGui::IsItemHovered();
-        const bool active = ImGui::IsItemActive();
-        const ImGuiIO& io = ImGui::GetIO();
-        if (hovered && io.MouseWheel != 0.0f)
-        {
-            camera.zoom(io.MouseWheel);
-        }
-        // left drag rotates, middle drag pans, right click selects (below)
-        if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-        {
-            camera.orbit(io.MouseDelta.x, io.MouseDelta.y);
-        }
-        if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
-        {
-            camera.pan(io.MouseDelta.x, io.MouseDelta.y, size.y);
-        }
-        const bool keys = (hovered || ImGui::IsWindowFocused()) && !io.WantTextInput && !io.KeyCtrl;
-        result.key = widgets::panel_key(hovered || ImGui::IsWindowFocused());
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_T, false))
-        {
-            camera.set_view(ViewPreset::Isometric);
-        }
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_N, false))
-        {
-            settings.labels.nodes = !settings.labels.nodes;
-        }
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_E, false))
-        {
-            settings.labels.edges = !settings.labels.edges;
-        }
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_G, false))
-        {
-            settings.labels.faces = !settings.labels.faces;
-        }
-        if (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))
-        {
-            settings.labels.elements = !settings.labels.elements;
-        }
-        // Time-series playback shortcuts: Space play/pause, Left/Right or [/] step.
-        if (Transport* transport = time_transport(state); keys && transport)
-        {
-            auto& ts = *transport;
-            const size_t n = ts.num_steps();
-            const ObjectId target = transport == state.timeline ? ObjectId{0} : state.time_object->id;
-            // Claim the keys for the viewport so ImGui's keyboard navigation does not also move
-            // the focus (arrows) or press the focused widget (Space). Ownership set now takes
-            // effect for next frame's navigation update, so it is claimed every frame.
-            const ImGuiID keys_owner = ImGui::GetID("##time_series_keys");
-            for (const ImGuiKey key : {ImGuiKey_Space, ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
-            {
-                ImGui::SetKeyOwner(key, keys_owner);
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
-            {
-                ts.playing = !ts.playing;
-                ts.accumulator = 0.0;
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true) || ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))
-            {
-                ts.playing = false;
-                const size_t prev = ts.current_step > 0 ? ts.current_step - 1 : (ts.loop ? n - 1 : 0);
-                result.set_time_step = {target, prev};
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true) || ImGui::IsKeyPressed(ImGuiKey_RightBracket, true))
-            {
-                ts.playing = false;
-                const size_t next = ts.current_step + 1 < n ? ts.current_step + 1 : (ts.loop ? 0 : n - 1);
-                result.set_time_step = {target, next};
-            }
-        }
+        const ViewportInputState input = handle_viewport_input(camera, settings, state, size, result);
+        const bool over_triad =
+            draw_viewport_overlays(camera, settings, state, *shown, view_min, view_max, strip, result);
 
-        if (state.labels)
-        {
-            draw_id_labels(*state.labels, settings.labels, view_min, view_max);
-            if (state.labels->inspect)
-            {
-                draw_inspect_card(*state.labels->inspect, view_min, view_max, !state.jobs.empty());
-            }
-        }
-        const TriadBox triad = triad_box(view_min, view_max);
-        if (state.scene && settings.legend == LegendPlacement::Overlay)
-        {
-            // stacked up from the bottom right, at most up to the triad
-            draw_color_legends(*state.scene, *shown, ImVec2(view_min.x, triad.bottom()), view_max, /*overlay=*/true);
-        }
-        else if (state.scene && strip > 0.0f)
-        {
-            draw_color_legends(*state.scene, *shown, ImVec2(view_max.x, view_min.y),
-                               ImVec2(view_max.x + strip, view_max.y), /*overlay=*/false);
-        }
-        const float max_x = triad.left() - ImGui::GetStyle().ItemSpacing.x;
-        const float toolbar_bottom = draw_toolbar(settings, state.active, view_min, max_x);
-        if (Transport* transport = time_transport(state))
-        {
-            Timeline* timeline = state.timeline;
-            // a single object's player: its own times (harmonic: phases)
-            const TimelineAxis axis = transport == timeline ? timeline->axis
-                                      : state.time_object->time_series->harmonic ? TimelineAxis::Phase
-                                                                                 : TimelineAxis::Time;
-            if (auto req = draw_time_bar(*transport, state.time_object->time_series->lock_color_range,
-                                         timeline ? &timeline->sync : nullptr, axis, view_min, toolbar_bottom, max_x))
-            {
-                result.set_time_step = {transport == timeline ? ObjectId{0} : state.time_object->id, *req};
-            }
-        }
-        const bool over_triad = draw_axis_triad(camera, view_min, view_max);
         result.view_size = {size.x, size.y};
         result.view_origin = {view_min.x, view_min.y};
         result.legend_strip = strip;
+        const ImGuiIO& io = ImGui::GetIO();
         // The lens follows the mouse over the view, also while orbiting (item active).
-        if ((hovered || active) && !over_triad)
+        if ((input.hovered || input.active) && !over_triad)
         {
             result.hover = Eigen::Vector2f(io.MousePos.x - view_min.x, io.MousePos.y - view_min.y);
         }
-        if (state.reduced_ui)
-        {
-            // bottom right of the view: the window with only the view <-> the full app
-            // the mirror image of the FPS box (draw_status): 4 x 2 px padding, 4 px from the corner
-            const char* label = *state.reduced_ui ? "Full app" : "Only the view";
-            const ImVec2 padding(4.0f, 2.0f);
-            const ImVec2 text = ImGui::CalcTextSize(label);
-            const ImVec2 button(text.x + 2.0f * padding.x, text.y + 2.0f * padding.y);
-            ImGui::SetCursorScreenPos(ImVec2(view_max.x - 4.0f - button.x, view_max.y - 4.0f - button.y));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, padding);
-            if (ImGui::Button(label, button))
-            {
-                *state.reduced_ui = !*state.reduced_ui;
-            }
-            ImGui::PopStyleVar();
-            widgets::item_tooltip(*state.reduced_ui ? "Show all panels: scene, properties, settings, log, menu (Ctrl+H)"
-                                                    : "Show only the 3D view (Ctrl+H)");
-        }
-        draw_status(view_min, view_max, state);
-        draw_jobs(view_min, view_max, state);
 
         // Right click (press + release without dragging) selects.
         constexpr float click_tolerance_px = 3.0f;
-        if (released && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !over_triad &&
+        if (input.released && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !over_triad &&
             io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] <= click_tolerance_px * click_tolerance_px &&
             renderer.ready())
         {

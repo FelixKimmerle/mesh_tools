@@ -400,6 +400,79 @@ void Application::frame()
         m_fit_pending = m_scene->pending_imports() > 0;
     }
     std::erase_if(m_selection.items, [this](const SelectionItem& i) { return !m_scene->contains(i.object); });
+    apply_pending_cli_actions(added);
+
+    // Animations (delta time of the previous frame).
+    // (clamped: after an idle wait the last frame's delta is the whole wait, and an animation
+    // started now would jump to its end)
+    const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
+    if (m_pending_focus && !m_fit_pending && !camera().animating() && !m_scene->objects().empty())
+    {
+        focus_selection();
+        m_pending_focus = false;
+    }
+    if (m_pending_zoom != 0.0f && !m_pending_focus && !m_fit_pending && !camera().animating() &&
+        !m_scene->objects().empty())
+    {
+        camera().zoom(m_pending_zoom);
+        m_pending_zoom = 0.0f;
+    }
+    if (m_benchmark && m_benchmark_running)
+    {
+        camera().orbit(4.0f, 0.0f); // a different view every frame: nothing can be reused
+    }
+    const bool ts_playing = m_scene->update_time_series(dt);
+    bool animating = ts_playing;
+    for (ViewSlot& slot : m_views)
+    {
+        if (slot.renderer->ready())
+        {
+            slot.view->camera.set_aspect(slot.renderer->aspect()); // framing fits the panel's shape
+        }
+        animating = slot.view->camera.update(dt) || animating;
+        animating = slot.view->settings.explode.update(dt) || animating;
+    }
+    end_phase(Benchmark::SceneJobs);
+
+    m_imgui->begin_frame();
+    draw_ui();
+    ImDrawData* draw_data = m_imgui->end_frame();
+    end_phase(Benchmark::Ui);
+    phase_ms[Benchmark::Labels] = std::exchange(m_labels_ms_this_frame, 0.0);
+    phase_ms[Benchmark::Ui] -= phase_ms[Benchmark::Labels];
+
+    if (draw_data)
+    {
+        double record_ms = 0.0, draw_lists_ms = 0.0, submit_ms = 0.0;
+        render_views(draw_data, record_ms, draw_lists_ms, submit_ms);
+        phase_ms[Benchmark::DrawLists] += draw_lists_ms;
+        phase_ms[Benchmark::Record] = record_ms;
+        phase_ms[Benchmark::Submit] += submit_ms;
+        phase_start = clock::now();
+    }
+    m_imgui->render_platform_windows();
+    if (draw_data)
+    {
+        m_swapchain->present();
+    }
+    end_phase(Benchmark::Present);
+    handle_screenshots(animating);
+    update_benchmark(animating, phase_ms,
+                     std::chrono::duration<double, std::milli>(clock::now() - frame_start).count());
+
+    // Whatever can change the picture next frame keeps drawing (render on demand).
+    const bool active = m_events_this_frame > 0 || animating || m_scene->busy() || m_fit_pending ||
+                        ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() ||
+                        m_screenshot_requested || !m_filter_chain.empty() || m_pending_step.has_value() ||
+                        !m_pending_color.empty() || m_pending_focus || m_pending_zoom != 0.0f;
+    if (active)
+    {
+        m_last_active = clock::now();
+    }
+}
+
+void Application::apply_pending_cli_actions(const std::vector<ObjectId>& added)
+{
     // --compare: a loaded file shows only in its own view
     for (ObjectId id : added)
     {
@@ -499,96 +572,41 @@ void Application::frame()
             }
         }
     }
+}
 
-    // Animations (delta time of the previous frame).
-    // (clamped: after an idle wait the last frame's delta is the whole wait, and an animation
-    // started now would jump to its end)
-    const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
-    if (m_pending_focus && !m_fit_pending && !camera().animating() && !m_scene->objects().empty())
+void Application::render_views(ImDrawData* draw_data, double& record_ms, double& draw_lists_ms, double& submit_ms)
+{
+    using clock = std::chrono::steady_clock;
+    const clock::time_point lists_start = clock::now();
+
+    std::vector<View*> view_ptrs;
+    view_ptrs.reserve(m_views.size());
+    for (const ViewSlot& slot : m_views)
     {
-        focus_selection();
-        m_pending_focus = false;
+        view_ptrs.push_back(slot.view.get());
     }
-    if (m_pending_zoom != 0.0f && !m_pending_focus && !m_fit_pending && !camera().animating() &&
-        !m_scene->objects().empty())
+    m_scene->sync_views(view_ptrs);
+
+    std::vector<ViewDrawLists> lists;
+    lists.reserve(m_views.size());
+    for (const ViewSlot& slot : m_views)
     {
-        camera().zoom(m_pending_zoom);
-        m_pending_zoom = 0.0f;
+        lists.push_back(m_scene->draw_lists(*slot.view, m_selection));
     }
-    if (m_benchmark && m_benchmark_running)
-    {
-        camera().orbit(4.0f, 0.0f); // a different view every frame: nothing can be reused
-    }
-    const bool ts_playing = m_scene->update_time_series(dt);
-    bool animating = ts_playing;
-    for (ViewSlot& slot : m_views)
-    {
-        if (slot.renderer->ready())
+    const clock::time_point submit_start = clock::now();
+    draw_lists_ms = std::chrono::duration<double, std::milli>(submit_start - lists_start).count();
+
+    m_swapchain->render(draw_data, [&](VkCommandBuffer cb) {
+        const clock::time_point start = clock::now();
+        for (size_t i = 0; i < m_views.size(); ++i)
         {
-            slot.view->camera.set_aspect(slot.renderer->aspect()); // framing fits the panel's shape
+            const ViewSlot& slot = m_views[i];
+            slot.renderer->record(cb, slot.view->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
+                                  slot.view->settings, lists[i].marks);
         }
-        animating = slot.view->camera.update(dt) || animating;
-        animating = slot.view->settings.explode.update(dt) || animating;
-    }
-    end_phase(Benchmark::SceneJobs);
-
-    m_imgui->begin_frame();
-    draw_ui();
-    ImDrawData* draw_data = m_imgui->end_frame();
-    end_phase(Benchmark::Ui);
-    phase_ms[Benchmark::Labels] = std::exchange(m_labels_ms_this_frame, 0.0);
-    phase_ms[Benchmark::Ui] -= phase_ms[Benchmark::Labels];
-
-    if (draw_data)
-    {
-        struct Lists
-        {
-            std::vector<DrawItem> items;
-            std::vector<GlyphDrawItem> glyphs;
-            std::vector<HighlightItem> highlight;
-            std::vector<MarkItem> marks;
-        };
-        std::vector<Lists> lists;
-        for (const ViewSlot& slot : m_views)
-        {
-            lists.push_back({m_scene->draw_items(*slot.view), m_scene->glyph_draw_items(*slot.view),
-                             m_scene->highlight_items(m_selection, *slot.view), m_scene->mark_items(*slot.view)});
-        }
-        end_phase(Benchmark::DrawLists);
-        double record_ms = 0.0;
-        m_swapchain->render(draw_data, [&](VkCommandBuffer cb) {
-            const clock::time_point start = clock::now();
-            for (size_t i = 0; i < m_views.size(); ++i)
-            {
-                const ViewSlot& slot = m_views[i];
-                slot.renderer->record(cb, slot.view->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
-                                      slot.view->settings, lists[i].marks);
-            }
-            record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
-        });
-        end_phase(Benchmark::Submit);
-        phase_ms[Benchmark::Record] = record_ms;
-        phase_ms[Benchmark::Submit] -= record_ms;
-    }
-    m_imgui->render_platform_windows();
-    if (draw_data)
-    {
-        m_swapchain->present();
-    }
-    end_phase(Benchmark::Present);
-    handle_screenshots(animating);
-    update_benchmark(animating, phase_ms,
-                     std::chrono::duration<double, std::milli>(clock::now() - frame_start).count());
-
-    // Whatever can change the picture next frame keeps drawing (render on demand).
-    const bool active = m_events_this_frame > 0 || animating || m_scene->busy() || m_fit_pending ||
-                        ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() ||
-                        m_screenshot_requested || !m_filter_chain.empty() || m_pending_step.has_value() ||
-                        !m_pending_color.empty() || m_pending_focus || m_pending_zoom != 0.0f;
-    if (active)
-    {
-        m_last_active = clock::now();
-    }
+        record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+    });
+    submit_ms = std::chrono::duration<double, std::milli>(clock::now() - submit_start).count() - record_ms;
 }
 
 bool Application::is_settled(bool animating) const
@@ -773,10 +791,166 @@ void Application::draw_ui()
     const bool linked = active().view->camera_linked;
     const MenuActions actions =
         m_reduced_ui ? MenuActions{} : draw_main_menu(m_menu_state, settings().explode.enabled, linked);
+    handle_menu_actions(actions, linked);
+
+    for (const auto& path : m_file_dialog.draw())
+    {
+        import_file(path);
+    }
+
+    std::vector<std::string> view_names;
+    std::vector<View*> views;
+    for (const ViewSlot& slot : m_views)
+    {
+        view_names.push_back(view_window_name(slot.number, m_views.size()));
+        views.push_back(slot.view.get());
+    }
+    // Ctrl+H: only the 3D view <-> the full app (also the button in the view), from anywhere
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_H, ImGuiInputFlags_RouteGlobal))
+    {
+        m_reduced_ui = !m_reduced_ui;
+    }
+    draw_dockspace(m_dock, m_reduced_ui, view_names);
+
+    ScenePanelActions scene_actions;
+    widgets::PanelKey properties_key = widgets::PanelKey::None;
+    if (!m_reduced_ui)
+    {
+        scene_actions =
+            draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, views, m_active);
+        m_reveal_selection = false;
+        // Settings before Properties: their tab order (and the front tab of a new layout)
+        draw_settings_panel(settings(), *active().renderer, m_vulkan, &m_app);
+        const std::string active_label = std::format("3D View {}", active().number);
+        properties_key =
+            draw_properties_panel(*m_scene, m_selection, active().view.get(),
+                                  m_views.size() > 1 ? active_label.c_str() : nullptr);
+        m_log_panel.draw(*m_logging.ui);
+    }
+    // The coloring toolbar acts on the selected object (or the only one visible in that view).
+    SceneObject* selected_object = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
+    auto colored_object_of = [&](const View& view) -> SceneObject* {
+        if (selected_object && view.shows(selected_object->id, selected_object->visible))
+        {
+            return selected_object;
+        }
+        SceneObject* sole = nullptr;
+        for (const auto& obj : m_scene->objects())
+        {
+            if (view.shows(obj->id, obj->visible))
+            {
+                if (sole)
+                {
+                    return selected_object; // multiple visible: fall back to selection (may be null)
+                }
+                sole = obj.get();
+            }
+        }
+        return sole ? sole : selected_object;
+    };
+    // The time bar of a view acts on a time series it shows: the colored object's, else the first.
+    auto time_object_of = [&](const View& view) -> SceneObject* {
+        if (SceneObject* c = colored_object_of(view); c && c->has_time_series() && view.shows(c->id, c->visible))
+        {
+            return c;
+        }
+        for (const auto& obj : m_scene->objects())
+        {
+            if (obj->has_time_series() && view.shows(obj->id, obj->visible))
+            {
+                return obj.get();
+            }
+        }
+        return nullptr;
+    };
+    std::optional<ViewportClick> click;
+    size_t click_view = 0;
+    // "working ..." in the views only once the scene has been busy for a while: short jobs (a step
+    // loading, a filter rerunning during playback) would make it flicker
+    const auto now = std::chrono::steady_clock::now();
+    if (!m_scene->busy())
+    {
+        m_busy_since.reset();
+    }
+    else if (!m_busy_since)
+    {
+        m_busy_since = now;
+    }
+    const bool busy = m_busy_since && now - *m_busy_since >= std::chrono::duration<double>(JobProgress::show_after_seconds());
+    const std::vector<JobProgress::Snapshot> jobs = m_scene->jobs();
+    for (size_t i = 0; i < m_views.size(); ++i)
+    {
+        ViewSlot& slot = m_views[i];
+        const std::string name = view_names[i];
+        ViewportPanelState state{busy,
+                                 i == 0 ? jobs : std::vector<JobProgress::Snapshot>{}, // progress bars once
+                                 m_scene.get(),
+                                 colored_object_of(*slot.view),
+                                 time_object_of(*slot.view),
+                                 &m_scene->timeline(),
+                                 &slot.labels,
+                                 &m_reduced_ui};
+        state.window_name = name.c_str();
+        state.open = m_views.size() > 1 ? &slot.open : nullptr; // the last view cannot be closed
+        state.view = slot.view.get();
+        const ViewportPanelResult viewport =
+            draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
+        if (viewport.focused)
+        {
+            m_active = i;
+        }
+        if (const auto& request = viewport.set_time_step)
+        {
+            if (request->first == 0)
+            {
+                m_scene->set_timeline_step(request->second);
+            }
+            else
+            {
+                m_scene->set_time_step(request->first, request->second);
+            }
+        }
+        if (viewport.key != widgets::PanelKey::None)
+        {
+            m_active = i; // the camera keys act on this view
+            handle_panel_key(viewport.key);
+        }
+        update_id_labels(slot, viewport);
+        slot.origin = viewport.view_origin;
+        slot.size = viewport.view_size;
+        slot.legend_strip = viewport.legend_strip;
+        if (viewport.click)
+        {
+            click = viewport.click;
+            click_view = i;
+        }
+    }
+    sync_linked_cameras();
+
+    if (m_menu_state.show_imgui_demo)
+    {
+        ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);
+    }
+
+    focus_viewport_once(m_dock, view_names.front());
+
+    if (click)
+    {
+        m_active = click_view;
+        handle_click(m_views[click_view], *click);
+    }
+
+    handle_scene_actions(scene_actions);
+    // Selection shortcuts in the Scene or Properties panel (camera keys: the active view).
+    handle_panel_key(scene_actions.key);
+    handle_panel_key(properties_key);
+}
+
+void Application::handle_menu_actions(const MenuActions& actions, bool linked)
+{
     if (actions.new_view)
     {
-        auto view = std::make_shared<View>(*active().view); // same camera and settings, a new panel
-        add_view(std::move(view));
+        add_view(std::make_shared<View>(*active().view)); // same camera, settings and per-view coloring
     }
     if (actions.toggle_camera_link)
     {
@@ -826,172 +1000,49 @@ void Application::draw_ui()
     {
         camera().set_view(*actions.view_preset);
     }
+}
 
-    for (const auto& path : m_file_dialog.draw())
-    {
-        import_file(path);
-    }
-
-    std::vector<std::string> view_names;
-    std::vector<View*> views;
-    for (const ViewSlot& slot : m_views)
-    {
-        view_names.push_back(view_window_name(slot.number, m_views.size()));
-        views.push_back(slot.view.get());
-    }
-    // Ctrl+H: only the 3D view <-> the full app (also the button in the view), from anywhere
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_H, ImGuiInputFlags_RouteGlobal))
-    {
-        m_reduced_ui = !m_reduced_ui;
-    }
-    draw_dockspace(m_dock, m_reduced_ui, view_names);
-
-    ScenePanelActions scene_actions;
-    widgets::PanelKey properties_key = widgets::PanelKey::None;
-    if (!m_reduced_ui)
-    {
-        scene_actions =
-            draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, views, m_active);
-        m_reveal_selection = false;
-        // Settings before Properties: their tab order (and the front tab of a new layout)
-        draw_settings_panel(settings(), *active().renderer, m_vulkan, &m_app);
-        properties_key = draw_properties_panel(*m_scene, m_selection);
-        m_log_panel.draw(*m_logging.ui);
-    }
-    // The coloring toolbar acts on the selected object (or the only one).
-    SceneObject* colored = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
-    if (!colored && m_scene->objects().size() == 1)
-    {
-        colored = m_scene->objects().front().get();
-    }
-    // The time bar of a view acts on a time series it shows: the colored object's, else the first.
-    auto time_object_of = [&](const View& view) -> SceneObject* {
-        if (colored && colored->has_time_series() && view.shows(colored->id, colored->visible))
-        {
-            return colored;
-        }
-        for (const auto& obj : m_scene->objects())
-        {
-            if (obj->has_time_series() && view.shows(obj->id, obj->visible))
-            {
-                return obj.get();
-            }
-        }
-        return nullptr;
-    };
-    std::optional<ViewportClick> click;
-    size_t click_view = 0;
-    // "working ..." in the views only once the scene has been busy for a while: short jobs (a step
-    // loading, a filter rerunning during playback) would make it flicker
-    const auto now = std::chrono::steady_clock::now();
-    if (!m_scene->busy())
-    {
-        m_busy_since.reset();
-    }
-    else if (!m_busy_since)
-    {
-        m_busy_since = now;
-    }
-    const bool busy = m_busy_since && now - *m_busy_since >= std::chrono::duration<double>(JobProgress::show_after_seconds());
-    const std::vector<JobProgress::Snapshot> jobs = m_scene->jobs();
-    for (size_t i = 0; i < m_views.size(); ++i)
-    {
-        ViewSlot& slot = m_views[i];
-        const std::string name = view_names[i];
-        ViewportPanelState state{busy,
-                                 i == 0 ? jobs : std::vector<JobProgress::Snapshot>{}, // progress bars once
-                                 m_scene.get(),
-                                 colored,
-                                 time_object_of(*slot.view),
-                                 &m_scene->timeline(),
-                                 &slot.labels,
-                                 &m_reduced_ui};
-        state.window_name = name.c_str();
-        state.open = m_views.size() > 1 ? &slot.open : nullptr; // the last view cannot be closed
-        state.view = slot.view.get();
-        const ViewportPanelResult viewport =
-            draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
-        if (viewport.focused)
-        {
-            m_active = i;
-        }
-        if (const auto& request = viewport.set_time_step)
-        {
-            if (request->first == 0)
-            {
-                m_scene->set_timeline_step(request->second);
-            }
-            else
-            {
-                m_scene->set_time_step(request->first, request->second);
-            }
-        }
-        if (viewport.key != widgets::PanelKey::None)
-        {
-            m_active = i; // the camera keys act on this view
-            handle_panel_key(viewport.key);
-        }
-        update_id_labels(slot, viewport);
-        slot.origin = viewport.view_origin;
-        slot.size = viewport.view_size;
-        slot.legend_strip = viewport.legend_strip;
-        if (viewport.click)
-        {
-            click = viewport.click;
-            click_view = i;
-        }
-    }
+void Application::sync_linked_cameras()
+{
     // Linked cameras follow the view the user works in.
-    if (active().view->camera_linked)
+    if (!active().view->camera_linked)
     {
-        const Camera& lead = camera();
-        for (ViewSlot& slot : m_views)
+        return;
+    }
+    const Camera& lead = camera();
+    for (ViewSlot& slot : m_views)
+    {
+        Camera& c = slot.view->camera;
+        if (&c != &lead && slot.view->camera_linked)
         {
-            Camera& c = slot.view->camera;
-            if (&c != &lead && slot.view->camera_linked)
-            {
-                c.target = lead.target;
-                c.distance = lead.distance;
-                c.orientation = lead.orientation;
-            }
+            c.target = lead.target;
+            c.distance = lead.distance;
+            c.orientation = lead.orientation;
         }
     }
+}
 
-    if (m_menu_state.show_imgui_demo)
+void Application::handle_scene_actions(const ScenePanelActions& actions)
+{
+    if (actions.focus)
     {
-        ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);
+        focus_object(*actions.focus);
     }
-
-    focus_viewport_once(m_dock, view_names.front());
-
-    if (click)
-    {
-        m_active = click_view;
-        handle_click(m_views[click_view], *click);
-    }
-
-    if (scene_actions.focus)
-    {
-        focus_object(*scene_actions.focus);
-    }
-    if (scene_actions.focus_selection)
+    if (actions.focus_selection)
     {
         focus_selection();
     }
-    // the selection shortcuts in the Scene or Properties panel (camera keys: the active view)
-    handle_panel_key(scene_actions.key);
-    handle_panel_key(properties_key);
-    if (scene_actions.remove)
+    if (actions.remove)
     {
-        for (ObjectId id : m_scene->dependents(*scene_actions.remove))
+        for (ObjectId id : m_scene->dependents(*actions.remove))
         {
             m_selection.remove_object(id);
         }
-        m_scene->remove(*scene_actions.remove);
+        m_scene->remove(*actions.remove);
     }
-    if (scene_actions.add_filter)
+    if (actions.add_filter)
     {
-        const ObjectId id = m_scene->add_filter(scene_actions.add_filter->type, scene_actions.add_filter->input);
+        const ObjectId id = m_scene->add_filter(actions.add_filter->type, actions.add_filter->input);
         if (id)
         {
             m_selection.set(SelectionItem::make_object(id)); // show its parameters
@@ -1042,11 +1093,10 @@ void Application::update_id_labels(ViewSlot& slot, const ViewportPanelResult& vi
 
 void Application::update_scene_bounds()
 {
-    const auto all = m_scene->bounds();
     for (ViewSlot& slot : m_views)
     {
-        // what the view shows; everything if it shows nothing (near / far planes stay sane)
-        if (const auto bounds = m_scene->bounds(slot.view.get()) ? m_scene->bounds(slot.view.get()) : all)
+        // What the view shows; everything if it shows nothing (near / far planes stay sane).
+        if (const auto bounds = m_scene->bounds_or_all(slot.view.get()))
         {
             slot.view->camera.set_scene_bounds(bounds->first, bounds->second);
         }
@@ -1055,18 +1105,17 @@ void Application::update_scene_bounds()
 
 RenderSettings Application::merged_settings() const
 {
-    RenderSettings merged = m_views[m_active].view->settings;
-    for (const ViewSlot& slot : m_views)
+    std::vector<const View*> views;
+    views.reserve(m_views.size());
+    views.push_back(m_views[m_active].view.get());
+    for (size_t i = 0; i < m_views.size(); ++i)
     {
-        const RenderSettings& s = slot.view->settings;
-        merged.explode.value = std::max(merged.explode.value, s.explode.value);
-        merged.explode.enabled = merged.explode.enabled || s.explode.enabled;
-        merged.labels.nodes = merged.labels.nodes || s.labels.nodes;
-        merged.labels.edges = merged.labels.edges || s.labels.edges;
-        merged.labels.faces = merged.labels.faces || s.labels.faces;
-        merged.labels.elements = merged.labels.elements || s.labels.elements;
+        if (i != m_active)
+        {
+            views.push_back(m_views[i].view.get());
+        }
     }
-    return merged;
+    return merge_view_settings(views);
 }
 
 void Application::add_view(std::shared_ptr<View> view)

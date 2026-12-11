@@ -23,7 +23,9 @@ class GpuMesh
 
     // `visible_blocks[i] == 0` hides block i; an empty span draws everything.
     // The surface binds the per-vertex scalars as binding 1 (surface_vertex_layout_with_scalars()).
-    void draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible_blocks = {}) const;
+    // If `scalars` is non-null, it is bound instead of the mesh's default scalar buffer (per-view coloring).
+    void draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible_blocks = {},
+                      const Buffer* scalars = nullptr) const;
     void draw_edges(VkCommandBuffer cb, std::span<const uint8_t> visible_blocks = {}) const;
     void draw_nodes(VkCommandBuffer cb, std::span<const uint8_t> visible_blocks = {}) const;
 

@@ -75,41 +75,79 @@ void draw_color_map_gradient(ImDrawList* dl, ImVec2 min, ImVec2 max, const Color
     }
 }
 
-bool draw_color_by_combos(SceneObject& obj, float field_width, float component_width)
+bool draw_color_map_picker(const char* label, size_t& color_map, float bar_width)
+{
+    const auto presets = color_map_presets();
+    color_map = std::min(color_map, presets.size() - 1);
+    bool changed = false;
+    if (ImGui::BeginCombo(label, presets[color_map].name.c_str()))
+    {
+        const float h = ImGui::GetTextLineHeight();
+        const float grad_w = 6.0f * h;
+        for (size_t i = 0; i < presets.size(); ++i)
+        {
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            ImGui::PushID(int(i));
+            if (ImGui::Selectable(presets[i].name.c_str(), i == color_map))
+            {
+                color_map = i;
+                changed = true;
+            }
+            ImGui::PopID();
+            draw_color_map_gradient(ImGui::GetWindowDrawList(), ImVec2(pos.x + w - grad_w, pos.y + 2.0f),
+                                    ImVec2(pos.x + w, pos.y + h - 2.0f), presets[i], false);
+        }
+        ImGui::EndCombo();
+    }
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float w = bar_width > 0.0f ? bar_width : ImGui::GetContentRegionAvail().x;
+    const float h = ImGui::GetTextLineHeight() * 0.6f;
+    draw_color_map_gradient(ImGui::GetWindowDrawList(), pos, ImVec2(pos.x + w, pos.y + h), presets[color_map], false);
+    ImGui::Dummy(ImVec2(w, h));
+    return changed;
+}
+
+bool draw_color_by_combos(SceneObject& obj, View* view, float field_width, float component_width)
 {
     bool changed = false;
-    ColorBy& color = obj.color;
+    const ColorBy& current = view ? view->color_of(obj.id, obj.color) : obj.color;
+    auto edit_color = [&]() -> ColorBy& { return view ? view->edit_color(obj.id, obj.color) : obj.color; };
+    const bool harmonic = obj.time_series && obj.time_series->harmonic;
     const FieldInfo* info =
-        color.active() ? obj.info.find_field(*color.association == FieldAssociation::Point, color.field) : nullptr;
+        current.active() ? obj.info.find_field(*current.association == FieldAssociation::Point, current.field)
+                         : nullptr;
 
     // --- Field ---
     ImGui::SetNextItemWidth(field_width);
-    const std::string preview = color.active()       ? "      " + color.field
-                                : color.block_colors ? std::string("Block Colors")
-                                                     : std::string("Solid Color");
+    const std::string preview = current.active()       ? "      " + current.field
+                                : current.block_colors ? std::string("Block Colors")
+                                                       : std::string("Solid Color");
     const ImVec2 preview_pos = ImGui::GetCursorScreenPos();
     if (ImGui::BeginCombo("##color_by", preview.c_str(), ImGuiComboFlags_HeightLarge))
     {
-        if (ImGui::Selectable("Solid Color", !color.active() && !color.block_colors))
+        if (ImGui::Selectable("Solid Color", !current.active() && !current.block_colors))
         {
-            obj.set_solid_coloring(false);
+            apply_solid_coloring(edit_color(), false);
             changed = true;
         }
         widgets::item_tooltip("One color for the whole object (Settings > Style > Surface color)");
-        if (ImGui::Selectable("Block Colors", !color.active() && color.block_colors))
+        if (ImGui::Selectable("Block Colors", !current.active() && current.block_colors))
         {
-            obj.set_solid_coloring(true);
+            apply_solid_coloring(edit_color(), true);
             changed = true;
         }
         widgets::item_tooltip("One color per cell block");
         auto list = [&](const std::vector<FieldInfo>& fields, FieldAssociation association) {
             for (const auto& f : fields)
             {
-                const bool selected = color.active() && *color.association == association && color.field == f.name;
+                const bool selected =
+                    current.active() && *current.association == association && current.field == f.name;
                 if (field_selectable(f.name.c_str(), association, selected))
                 {
                     // Scalars use their value, vectors start with the magnitude (like ParaView).
-                    obj.set_color_by(association, f.name, f.components == 1 ? 0 : magnitude_component);
+                    apply_color_by(edit_color(), *obj.mesh, association, f.name,
+                                   f.components == 1 ? 0 : magnitude_component, obj.version, harmonic);
                     changed = true;
                 }
             }
@@ -118,15 +156,21 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
         list(obj.info.cell_fields, FieldAssociation::Cell);
         ImGui::EndCombo();
     }
-    if (color.active())
+    const ColorBy& after_field = view ? view->color_of(obj.id, obj.color) : obj.color;
+    if (after_field.active())
     {
         const float pad = ImGui::GetStyle().FramePadding.x;
         draw_association_marker(ImGui::GetWindowDrawList(),
                                 ImVec2(preview_pos.x + pad, preview_pos.y + ImGui::GetStyle().FramePadding.y),
-                                ImGui::GetTextLineHeight(), *color.association);
+                                ImGui::GetTextLineHeight(), *after_field.association);
     }
     widgets::item_tooltip("Color by: solid color, block colors, point data (dot) or cell data (square)");
 
+    if (!after_field.active())
+    {
+        return changed;
+    }
+    info = obj.info.find_field(*after_field.association == FieldAssociation::Point, after_field.field);
     if (!info)
     {
         return changed;
@@ -137,13 +181,14 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
     {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(component_width);
-        if (ImGui::BeginCombo("##component", component_label(color.component, info->components).c_str()))
+        if (ImGui::BeginCombo("##component", component_label(after_field.component, info->components).c_str()))
         {
             for (int c = magnitude_component; c < int(info->components); ++c)
             {
-                if (ImGui::Selectable(component_label(c, info->components).c_str(), color.component == c))
+                if (ImGui::Selectable(component_label(c, info->components).c_str(), after_field.component == c))
                 {
-                    obj.set_color_by(color.association, color.field, c);
+                    apply_color_by(edit_color(), *obj.mesh, after_field.association, after_field.field, c, obj.version,
+                                   harmonic);
                     changed = true;
                 }
             }
@@ -155,14 +200,15 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
     {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(component_width);
-        if (ImGui::BeginCombo("##complex", to_string(color.complex_part)))
+        const ComplexPart cur_part = (view ? view->color_of(obj.id, obj.color) : obj.color).complex_part;
+        if (ImGui::BeginCombo("##complex", to_string(cur_part)))
         {
             for (ComplexPart p :
                  {ComplexPart::Magnitude, ComplexPart::Real, ComplexPart::Imaginary, ComplexPart::Phase})
             {
-                if (ImGui::Selectable(to_string(p), color.complex_part == p))
+                if (ImGui::Selectable(to_string(p), cur_part == p))
                 {
-                    obj.set_complex_part(p); // phase: cyclic color map, range [-pi, pi]
+                    apply_complex_part(edit_color(), *obj.mesh, p); // phase: cyclic color map, range [-pi, pi]
                     changed = true;
                 }
             }
@@ -172,18 +218,21 @@ bool draw_color_by_combos(SceneObject& obj, float field_width, float component_w
     return changed;
 }
 
-void draw_coloring_section(SceneObject& obj)
+void draw_coloring_section(SceneObject& obj, View* view)
 {
-    ColorBy& color = obj.color;
+    auto current_color = [&]() -> const ColorBy& { return view ? view->color_of(obj.id, obj.color) : obj.color; };
+    auto edit_color = [&]() -> ColorBy& { return view ? view->edit_color(obj.id, obj.color) : obj.color; };
+
+    const ColorBy& init = current_color();
     const FieldInfo* info =
-        color.active() ? obj.info.find_field(*color.association == FieldAssociation::Point, color.field) : nullptr;
+        init.active() ? obj.info.find_field(*init.association == FieldAssociation::Point, init.field) : nullptr;
     const int extra_combos = info ? int(info->components > 1) + int(info->complex) : 0;
     const float avail = ImGui::GetContentRegionAvail().x;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float comp_w =
         ImGui::CalcTextSize("Magnitude").x + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x;
     const float field_w = std::max(avail - extra_combos * (comp_w + spacing), avail * 0.4f);
-    draw_color_by_combos(obj, field_w, comp_w);
+    draw_color_by_combos(obj, view, field_w, comp_w);
 
     // --- Complex (time-harmonic) fields: play one period as time steps ---
     const bool harmonic = obj.time_series && obj.time_series->harmonic;
@@ -219,44 +268,23 @@ void draw_coloring_section(SceneObject& obj)
         widgets::item_tooltip("Time steps per period");
     }
 
+    const ColorBy& color = current_color();
     if (!color.active())
     {
         return;
     }
 
     // --- Color map (with gradient previews) ---
-    const auto presets = color_map_presets();
-    color.color_map = std::min(color.color_map, presets.size() - 1);
+    size_t selected_map = color.color_map;
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("##color_map", presets[color.color_map].name.c_str()))
+    if (draw_color_map_picker("##color_map", selected_map))
     {
-        const float h = ImGui::GetTextLineHeight();
-        const float grad_w = 6.0f * h;
-        for (size_t i = 0; i < presets.size(); ++i)
-        {
-            const ImVec2 pos = ImGui::GetCursorScreenPos();
-            const float w = ImGui::GetContentRegionAvail().x;
-            ImGui::PushID(int(i));
-            if (ImGui::Selectable(presets[i].name.c_str(), i == color.color_map))
-            {
-                color.color_map = i;
-            }
-            ImGui::PopID();
-            draw_color_map_gradient(ImGui::GetWindowDrawList(), ImVec2(pos.x + w - grad_w, pos.y + 2.0f),
-                                    ImVec2(pos.x + w, pos.y + h - 2.0f), presets[i], false);
-        }
-        ImGui::EndCombo();
-    }
-    {
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetTextLineHeight() * 0.6f;
-        draw_color_map_gradient(ImGui::GetWindowDrawList(), pos, ImVec2(pos.x + w, pos.y + h), presets[color.color_map],
-                                false);
-        ImGui::Dummy(ImVec2(w, h));
+        edit_color().color_map = selected_map;
     }
 
     // --- Range ---
-    double lo = color.range.valid() ? color.range.min : 0.0, hi = color.range.valid() ? color.range.max : 1.0;
+    const ColorBy& cur = current_color();
+    double lo = cur.range.valid() ? cur.range.min : 0.0, hi = cur.range.valid() ? cur.range.max : 1.0;
     const float button_w = ImGui::CalcTextSize("Rescale").x + 2 * ImGui::GetStyle().FramePadding.x;
     const float range_w = (ImGui::GetContentRegionAvail().x - button_w - 2 * ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     ImGui::SetNextItemWidth(range_w);
@@ -268,17 +296,23 @@ void draw_coloring_section(SceneObject& obj)
     widgets::item_tooltip("Value mapped to the end of the color map");
     if (edited)
     {
-        color.range.min = lo;
-        color.range.max = hi;
+        ColorBy& dst = edit_color();
+        dst.range.min = lo;
+        dst.range.max = hi;
     }
     ImGui::SameLine();
     if (ImGui::Button("Rescale"))
     {
-        color.range = data_range(*obj.mesh, color);
+        ColorBy& dst = edit_color();
+        dst.range = data_range(*obj.mesh, dst);
     }
     widgets::item_tooltip("Rescale the range to the data range");
 
-    ImGui::Checkbox("Show legend", &color.show_legend);
+    bool show_legend = current_color().show_legend;
+    if (ImGui::Checkbox("Show legend", &show_legend))
+    {
+        edit_color().show_legend = show_legend;
+    }
 }
 
 } // namespace mesh_tools::viewer

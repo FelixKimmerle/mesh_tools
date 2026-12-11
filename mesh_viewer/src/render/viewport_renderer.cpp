@@ -18,6 +18,16 @@ namespace
 // much further away than 0.1 % of the viewing distance.
 constexpr float node_pull_to_camera = 1e-3f;
 
+void set_object_transform(DrawPushConstants& pc, const Eigen::Matrix4f& view_proj, const Eigen::Vector3f& light_world,
+                          const Eigen::Matrix4f& model)
+{
+    const Eigen::Matrix4f mvp = view_proj * model;
+    std::copy_n(mvp.data(), 16, pc.mvp.begin()); // Eigen is column-major, like GLSL
+    const Eigen::Matrix3f rot_scale = model.topLeftCorner<3, 3>();
+    const Eigen::Vector3f light_model = (rot_scale.inverse() * light_world).normalized();
+    pc.light_dir = {light_model.x(), light_model.y(), light_model.z(), pc.light_dir[3]};
+}
+
 } // namespace
 
 ViewportRenderer::ViewportRenderer(const VulkanContext& ctx, VkSampleCountFlagBits samples)
@@ -108,6 +118,172 @@ void ViewportRenderer::resize(uint32_t width, uint32_t height)
     }
 }
 
+void ViewportRenderer::record_surfaces(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
+                                       const RenderSettings& settings) const
+{
+    const Pipeline& surface = frame.transparent ? m_surface_blend_pipeline : m_surface_pipeline;
+    const Pipeline& cell_surface = frame.transparent ? m_cell_surface_blend_pipeline : m_cell_surface_pipeline;
+    const VkDescriptorSet color_maps_set = m_color_maps.set();
+
+    DrawPushConstants pc{};
+    pc.color = settings.surface_color;
+    pc.light_dir[3] = frame.opacity;
+    pc.params[0] = frame.shrink;
+    // Bit flags: 1 = lighting, 2 = back-face tint (see surface.frag).
+    pc.params[2] = (settings.lighting ? 1.0f : 0.0f) + (settings.tint_back_faces ? 2.0f : 0.0f);
+    pc.depth[0] = frame.proj(2, 3);
+    // Pixel size at eye depth 1 (surface_shading.glsl: back faces pushed back).
+    pc.depth[1] = 2.0f / (std::abs(frame.proj(1, 1)) * static_cast<float>(m_target.extent().height));
+
+    const Pipeline* bound = nullptr;
+    for (const auto& item : items)
+    {
+        const Pipeline& p = item.cells ? cell_surface : surface;
+        if (bound != &p)
+        {
+            p.bind(cb);
+            bound = &p;
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, 1, &color_maps_set, 0, nullptr);
+        }
+        set_object_transform(pc, frame.view_proj, frame.light_world, item.model);
+        pc.params[3] = float(item.color_map);
+        const float span = item.range_max - item.range_min;
+        pc.depth[2] = item.range_min;
+        pc.depth[3] = span > 0.0f ? 1.0f / span : 0.0f;
+        p.push_constants(cb, pc);
+        if (item.cells)
+        {
+            item.cells->draw_surface(cb, p.layout(), 1, item.visible_blocks, item.cell_descriptor);
+        }
+        else if (item.mesh)
+        {
+            item.mesh->draw_surface(cb, item.visible_blocks, item.surface_scalars);
+        }
+    }
+}
+
+void ViewportRenderer::record_edges(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
+                                    const RenderSettings& settings) const
+{
+    DrawPushConstants pc{};
+    // Without a surface, edges are a wireframe on the background and need a contrasting color.
+    pc.color = settings.show_surface ? settings.edge_color : settings.wireframe_color;
+    pc.params[0] = frame.shrink;
+    // Without a surface the edges are all there is to see: no fading then.
+    pc.params[1] = settings.show_surface ? std::max(settings.edge_min_length, 0.0f) : 0.0f;
+    pc.depth[0] = frame.proj(2, 3);
+    pc.depth[2] = 0.5f * static_cast<float>(m_target.extent().width);
+    pc.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
+
+    const float line_w = std::clamp(settings.edge_width, 1.0f, max_line_width());
+    const Pipeline* bound = nullptr;
+    for (const auto& item : items)
+    {
+        const Pipeline& p = item.cells ? m_cell_edge_pipeline : m_edge_pipeline;
+        if (bound != &p)
+        {
+            p.bind(cb);
+            bound = &p;
+            vkCmdSetLineWidth(cb, line_w);
+        }
+        set_object_transform(pc, frame.view_proj, frame.light_world, item.model);
+        p.push_constants(cb, pc);
+        if (item.cells)
+        {
+            item.cells->draw_edges(cb, p.layout(), 0, item.visible_blocks);
+        }
+        else if (item.mesh)
+        {
+            item.mesh->draw_edges(cb, item.visible_blocks);
+        }
+    }
+}
+
+void ViewportRenderer::record_nodes(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
+                                    const RenderSettings& settings) const
+{
+    DrawPushConstants pc{};
+    pc.color = settings.node_color;
+    pc.params[0] = frame.shrink;
+    pc.params[1] = frame.node_max_size;
+    pc.depth[0] = frame.proj(2, 3);
+    pc.depth[1] = node_pull_to_camera; // nodes win against the edges ending in them
+    pc.depth[3] = settings.node_min_size;
+
+    // Pixel diameter = world diameter * proj(1,1) * height / 2 / eye depth (= clip w).
+    const float px_per_world_at_depth_1 =
+        std::abs(frame.proj(1, 1)) * 0.5f * static_cast<float>(m_target.extent().height);
+    // Exploded view: every cell draws its own copy of its nodes (~20x as many on tet meshes)
+    // and the edges shrink, so the nodes shrink twice: ~half size at the default gap.
+    const float explode_factor = frame.shrink * frame.shrink;
+
+    const Pipeline* bound = nullptr;
+    for (const auto& item : items)
+    {
+        set_object_transform(pc, frame.view_proj, frame.light_world, item.model);
+        const float model_scale = item.model.topLeftCorner<3, 3>().col(0).norm();
+        const float edge = item.faces ? item.faces->mean_edge_length() * model_scale : 0.0f;
+        // No edge length (e.g. a point cloud): fixed size.
+        pc.depth[2] = edge > 0.0f ? settings.node_scale * explode_factor * edge * px_per_world_at_depth_1 : 0.0f;
+        const Pipeline& p = item.cells ? m_cell_node_pipeline : m_node_pipeline;
+        if (bound != &p)
+        {
+            p.bind(cb);
+            bound = &p;
+        }
+        p.push_constants(cb, pc);
+        if (item.cells)
+        {
+            item.cells->draw_nodes(cb, p.layout(), 0, item.visible_blocks);
+        }
+        else if (item.mesh)
+        {
+            item.mesh->draw_nodes(cb, item.visible_blocks);
+        }
+    }
+}
+
+void ViewportRenderer::record_marks(VkCommandBuffer cb, const FrameContext& frame,
+                                    std::span<const MarkItem> marks) const
+{
+    // Marked edges / nodes: their own color and size, at the true geometry (no shrink), pulled
+    // towards the camera so they win against the mesh's own edges and nodes there.
+    const Pipeline* bound = nullptr;
+    for (const MarkItem& m : marks)
+    {
+        DrawPushConstants mp{};
+        const Eigen::Matrix4f mvp = frame.view_proj * m.model;
+        std::copy_n(mvp.data(), 16, mp.mvp.begin());
+        mp.color = m.color;
+        mp.params[0] = 1.0f; // no shrink (centers are the positions anyway)
+        mp.depth[0] = frame.proj(2, 3);
+        mp.depth[1] = node_pull_to_camera;
+
+        const Pipeline& p = m.edges ? m_edge_pipeline : m_node_pipeline;
+        if (bound != &p)
+        {
+            p.bind(cb);
+            bound = &p;
+        }
+        if (m.edges)
+        {
+            mp.params[1] = 0.0f; // no fading
+            mp.depth[2] = 0.5f * static_cast<float>(m_target.extent().width);
+            mp.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
+            vkCmdSetLineWidth(cb, std::clamp(m.size > 0.0f ? m.size : 3.0f, 1.0f, max_line_width()));
+        }
+        else
+        {
+            mp.params[1] = m.size > 0.0f ? m.size : 10.0f; // fixed pixel diameter
+        }
+        p.push_constants(cb, mp);
+        const VkBuffer vb = m.vertices->handle();
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cb, 0, 1, &vb, &offset);
+        vkCmdDraw(cb, m.count, 1, 0, 0);
+    }
+}
+
 void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
                               std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
                               const RenderSettings& settings, std::span<const MarkItem> marks) const
@@ -117,13 +293,22 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
         return;
     }
 
-    const Eigen::Matrix4f proj = camera.projection_matrix(m_target.aspect());
-    const Eigen::Matrix4f view_proj = proj * camera.view_matrix();
-    const float shrink = 1.0f - settings.explode_value();
+    FrameContext frame;
+    frame.proj = camera.projection_matrix(m_target.aspect());
+    frame.view_proj = frame.proj * camera.view_matrix();
+    frame.light_world = -camera.forward(); // headlight
+    frame.shrink = 1.0f - settings.explode_value();
+    frame.opacity = std::clamp(settings.surface_opacity, 0.0f, 1.0f);
+    frame.transparent = frame.opacity < 1.0f;
+    if (m_ctx.enabled_features().largePoints)
+    {
+        const auto& range = m_ctx.properties().limits.pointSizeRange;
+        frame.node_max_size = std::clamp(settings.node_max_size, range[0], range[1]);
+    }
 
     m_timer.begin(cb);
     // The outline mask is a separate render pass, so it goes before the viewport pass.
-    m_selection.record_mask(cb, view_proj, highlight, shrink);
+    m_selection.record_mask(cb, frame.view_proj, highlight, frame.shrink);
     if (!highlight.empty())
     {
         m_timer.mark(cb, "selection mask");
@@ -134,216 +319,44 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     const auto& bg = settings.background;
     m_target.begin(cb, {bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]});
     m_timer.mark(cb, "clear");
-    const Eigen::Vector3f light_world = -camera.forward(); // headlight
-
-    float node_max_size = 1.0f;
-    if (m_ctx.enabled_features().largePoints)
-    {
-        const auto& range = m_ctx.properties().limits.pointSizeRange;
-        node_max_size = std::clamp(settings.node_max_size, range[0], range[1]);
-    }
-
-    DrawPushConstants pc{};
-    // z: lighting (1) + back-face tint (2), see surface.frag
-    pc.params = {shrink, node_max_size, (settings.lighting ? 1.0f : 0.0f) + (settings.tint_back_faces ? 2.0f : 0.0f),
-                 0.0f};
-    pc.depth = {proj(2, 3), 0.0f, 0.0f, 0.0f};
-
-    auto set_object = [&](const DrawItem& item) {
-        const Eigen::Matrix4f mvp = view_proj * item.model;
-        std::copy_n(mvp.data(), 16, pc.mvp.begin()); // Eigen is column-major, like GLSL
-        const Eigen::Matrix3f rot_scale = item.model.topLeftCorner<3, 3>();
-        const Eigen::Vector3f light_model = (rot_scale.inverse() * light_world).normalized();
-        pc.light_dir = {light_model.x(), light_model.y(), light_model.z(), 0.0f};
-    };
-
-    const float opacity = std::clamp(settings.surface_opacity, 0.0f, 1.0f);
-    const bool transparent = opacity < 1.0f;
-
-    // Explicit meshes and per-cell geometry use different pipelines: bind on change only.
-    const Pipeline* bound = nullptr;
-    auto bind = [&](const Pipeline& p) {
-        if (bound == &p)
-        {
-            return;
-        }
-        p.bind(cb);
-        bound = &p;
-    };
-
-    auto draw_surfaces = [&] {
-        bound = nullptr; // other renderers (glyphs) may have bound their pipelines in between
-        const Pipeline& surface = transparent ? m_surface_blend_pipeline : m_surface_pipeline;
-        const Pipeline& cell_surface = transparent ? m_cell_surface_blend_pipeline : m_cell_surface_pipeline;
-        const VkDescriptorSet set = m_color_maps.set();
-        pc.color = settings.surface_color;
-        // pixel size at eye depth 1 (surface_shading.glsl: back faces pushed back)
-        pc.depth[1] = 2.0f / (std::abs(proj(1, 1)) * static_cast<float>(m_target.extent().height));
-        for (const auto& item : items)
-        {
-            const Pipeline& p = item.cells ? cell_surface : surface;
-            if (bound != &p)
-            {
-                bind(p);
-                vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, 1, &set, 0, nullptr);
-            }
-            set_object(item);
-            pc.params[3] = float(item.color_map);
-            const float span = item.range_max - item.range_min;
-            pc.depth[2] = item.range_min;
-            pc.depth[3] = span > 0.0f ? 1.0f / span : 0.0f;
-            pc.light_dir[3] = opacity;
-            p.push_constants(cb, pc);
-            if (item.cells)
-            {
-                item.cells->draw_surface(cb, p.layout(), 1, item.visible_blocks);
-            }
-            else if (item.mesh)
-            {
-                item.mesh->draw_surface(cb, item.visible_blocks);
-            }
-        }
-        pc.params[3] = float(DrawItem::solid_color);
-        pc.depth[2] = pc.depth[3] = 0.0f;
-    };
-
-    auto draw_edges = [&] {
-        bound = nullptr;
-        // Without a surface, edges are a wireframe on the background and need a contrasting color.
-        pc.color = settings.show_surface ? settings.edge_color : settings.wireframe_color;
-        pc.depth[1] = 0.0f;
-        // Without a surface the edges are all there is to see: no fading then.
-        pc.params[1] = settings.show_surface ? std::max(settings.edge_min_length, 0.0f) : 0.0f;
-        pc.depth[2] = 0.5f * static_cast<float>(m_target.extent().width);
-        pc.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
-        for (const auto& item : items)
-        {
-            const Pipeline& p = item.cells ? m_cell_edge_pipeline : m_edge_pipeline;
-            if (bound != &p)
-            {
-                bind(p);
-                vkCmdSetLineWidth(cb, std::clamp(settings.edge_width, 1.0f, max_line_width()));
-            }
-            set_object(item);
-            p.push_constants(cb, pc);
-            if (item.cells)
-            {
-                item.cells->draw_edges(cb, p.layout(), 0, item.visible_blocks);
-            }
-            else if (item.mesh)
-            {
-                item.mesh->draw_edges(cb, item.visible_blocks);
-            }
-        }
-    };
-
-    auto draw_nodes = [&] {
-        bound = nullptr;
-        pc.params[1] = node_max_size;
-        pc.color = settings.node_color;
-        pc.depth[1] = node_pull_to_camera; // nodes win against the edges ending in them
-        // Pixel diameter = world diameter * proj(1,1) * height / 2 / eye depth (= clip w);
-        // the shader divides depth.z by clip w.
-        const float px_per_world_at_depth_1 =
-            std::abs(proj(1, 1)) * 0.5f * static_cast<float>(m_target.extent().height);
-        pc.depth[3] = settings.node_min_size;
-        // Exploded view: every cell draws its own copy of its nodes (~20x as many on tet meshes)
-        // and the edges shrink, so the nodes shrink twice: ~half size at the default gap.
-        const float explode_factor = shrink * shrink;
-        for (const auto& item : items)
-        {
-            set_object(item);
-            const float model_scale = item.model.topLeftCorner<3, 3>().col(0).norm();
-            const float edge = item.faces ? item.faces->mean_edge_length() * model_scale : 0.0f;
-            // No edge length (e.g. a point cloud): fixed size, like before.
-            pc.depth[2] = edge > 0.0f ? settings.node_scale * explode_factor * edge * px_per_world_at_depth_1 : 0.0f;
-            const Pipeline& p = item.cells ? m_cell_node_pipeline : m_node_pipeline;
-            bind(p);
-            p.push_constants(cb, pc);
-            if (item.cells)
-            {
-                item.cells->draw_nodes(cb, p.layout(), 0, item.visible_blocks);
-            }
-            else if (item.mesh)
-            {
-                item.mesh->draw_nodes(cb, item.visible_blocks);
-            }
-        }
-    };
-
-    // Marked edges / nodes: their own color and size, at the true geometry (no shrink), pulled
-    // towards the camera so they win against the mesh's own edges and nodes there.
-    auto draw_marks = [&] {
-        bound = nullptr;
-        for (const MarkItem& m : marks)
-        {
-            DrawPushConstants mp = pc;
-            const Eigen::Matrix4f mvp = view_proj * m.model;
-            std::copy_n(mvp.data(), 16, mp.mvp.begin());
-            mp.color = m.color;
-            mp.params[0] = 1.0f; // no shrink (centers are the positions anyway)
-            const Pipeline& p = m.edges ? m_edge_pipeline : m_node_pipeline;
-            bind(p);
-            if (m.edges)
-            {
-                mp.params[1] = 0.0f; // no fading
-                mp.depth[1] = node_pull_to_camera;
-                mp.depth[2] = 0.5f * static_cast<float>(m_target.extent().width);
-                mp.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
-                vkCmdSetLineWidth(cb, std::clamp(m.size > 0.0f ? m.size : 3.0f, 1.0f, max_line_width()));
-            }
-            else
-            {
-                mp.params[1] = m.size > 0.0f ? m.size : 10.0f; // fixed pixel diameter
-                mp.depth[1] = node_pull_to_camera;
-                mp.depth[2] = 0.0f;
-                mp.depth[3] = 0.0f;
-            }
-            p.push_constants(cb, mp);
-            const VkBuffer vb = m.vertices->handle();
-            const VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(cb, 0, 1, &vb, &offset);
-            vkCmdDraw(cb, m.count, 1, 0, 0);
-        }
-    };
 
     // Opaque surfaces first (they fill the depth buffer edges / nodes are tested against).
     // Transparent surfaces last, over the opaque edges / nodes: every surface layer in
     // front of an edge dims it, which keeps the depth order readable.
-    if (settings.show_surface && !transparent)
+    if (settings.show_surface && !frame.transparent)
     {
-        draw_surfaces();
+        record_surfaces(cb, frame, items, settings);
         m_timer.mark(cb, "surfaces");
     }
     if (settings.show_edges)
     {
-        draw_edges();
+        record_edges(cb, frame, items, settings);
         m_timer.mark(cb, "edges");
     }
     if (settings.show_nodes)
     {
-        draw_nodes();
+        record_nodes(cb, frame, items, settings);
         m_timer.mark(cb, "nodes");
     }
     if (!marks.empty())
     {
-        draw_marks();
+        record_marks(cb, frame, marks);
         m_timer.mark(cb, "marks");
     }
     if (!glyphs.empty())
     {
-        m_glyphs.record(cb, view_proj, light_world, settings.lighting, m_color_maps.set(), glyphs);
+        m_glyphs.record(cb, frame.view_proj, frame.light_world, settings.lighting, m_color_maps.set(), glyphs);
         m_timer.mark(cb, "glyphs");
     }
-    if (settings.show_surface && transparent)
+    if (settings.show_surface && frame.transparent)
     {
-        draw_surfaces();
+        record_surfaces(cb, frame, items, settings);
         m_timer.mark(cb, "surfaces (transparent)");
     }
 
     if (!highlight.empty())
     {
-        m_selection.record_overlay(cb, view_proj, highlight, shrink, settings.highlight);
+        m_selection.record_overlay(cb, frame.view_proj, highlight, frame.shrink, settings.highlight);
         m_timer.mark(cb, "selection overlay");
     }
 

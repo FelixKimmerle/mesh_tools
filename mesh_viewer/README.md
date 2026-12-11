@@ -93,11 +93,13 @@ turns it off (draw every frame). The log shows the frames drawn on exit.
 
 *View > New view* adds a 3D view of the same scene beside the active one (dockable like every
 panel; close it with its tab's ×). Each view has its own camera, display settings (explode,
-edges, legends, ...) and **visibility**: the Scene panel has one eye column per view (headed
-1, 2, ...), so it is always clear what is visible where; the context menu's Show / Hide acts
-on the view focused last, which the menus and the Settings panel act on too. *View > Link
-cameras* makes all views follow the one you move. `mesh_viewer a.vtu b.vtu --compare` opens
-one view per file, each showing its file, cameras linked.
+edges, legends, ...), **coloring** (each view's toolbar and Properties > Coloring while that view
+is active can color the same object by a different data array, component, color map or range, with
+matching per-view color legends), and **visibility**: the Scene panel has one eye column per view
+(headed 1, 2, ...), so it is always clear what is visible where; the context menu's Show / Hide
+acts on the view focused last, which the menus and the Settings panel act on too. *View > Link
+cameras* makes all views follow the one you move. `mesh_viewer a.vtu b.vtu --compare` opens one
+view per file, each showing its file, cameras linked.
 
 ## Python
 
@@ -131,7 +133,8 @@ fig.camera()      # where the camera was left in the window
 two = mv.Figure(size=(1000, 420), shape=(1, 2), title="before / after")   # views side by side
 a = two.add("a.vtu", view=0)
 b = two.add("b.vtu", view=1, color="u")
-two[1].explode = 0.3                                  # per view: settings, camera, show / hide
+two[1].explode = 0.3                                  # per view: settings, camera, show / hide, color
+two[0].color(b, "v", cmap="viridis")                  # per-view coloring of the same mesh
 two.link_cameras = True                               # in show(): move one, both follow
 
 g = fig.add_glyphs(m, "grad(wave)", max_glyphs=500, scale=1.5,   # arrows of a vector array
@@ -322,9 +325,12 @@ How it works, and where to extend it:
    cell data through the cell of the vertex's face; `mesh_scalars()` into one float per node or per
    cell for the per-cell geometry (the shader looks them up). Values a block does not have are NaN.
    New selectors (e.g. tensor eigenvalues, a time step) only need to change this step.
-2. `GpuMesh::set_scalars()` uploads them as a second vertex buffer (binding 1), `GpuCells::set_scalars()`
-   as a storage buffer. `Scene::update()` re-creates them only when the values change (not for a new
-   range or color map), per geometry (boundary and exploded).
+2. Per-view coloring (`View::colors`) overrides `SceneObject::color` for that view. `Scene::sync_views()`
+   caches one GPU scalar buffer per distinct active `(association, field, component, complex_part)` on
+   `GeometrySet::scalar_cache` (bound as vertex binding 1 on `GpuMesh`) and `CellSet::scalar_cache`
+   (`GpuCells::ScalarSet` descriptor set), evicting unused entries and re-uploading only when the values
+   change (not for a new range or color map). Multiple viewports can therefore color the same mesh by
+   different arrays in the same frame, in both boundary and exploded modes.
 3. `surface.frag` maps the interpolated value (smooth for point data, "interpolate scalars before
    mapping") through the range (push constants) into the color map lookup texture.
 4. Color maps (`render/color_map.cpp`: Cool to Warm, Viridis, Inferno, Blue to Red Rainbow, Jet,

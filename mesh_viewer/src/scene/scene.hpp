@@ -31,6 +31,15 @@ namespace mesh_tools::viewer
 class VulkanContext;
 struct RenderSettings;
 
+// Everything ViewportRenderer::record() draws for one View in a frame.
+struct ViewDrawLists
+{
+    std::vector<DrawItem> items;
+    std::vector<GlyphDrawItem> glyphs;
+    std::vector<HighlightItem> highlight;
+    std::vector<MarkItem> marks;
+};
+
 // The set of loaded meshes plus the background jobs that load / prepare them,
 // and the processing pipeline (filters and their outputs, see pipeline/filter.hpp).
 //
@@ -53,6 +62,11 @@ class Scene
     // Finishes background jobs; starts per-cell geometry jobs if `settings` needs them.
     // Returns the ids of objects added this call (e.g. to select / frame them).
     std::vector<ObjectId> update(const RenderSettings& settings);
+
+    // Syncs per-view coloring overrides (ranges after time steps / harmonic changes / filter
+    // re-runs) and ensures every active view's GPU scalar buffers are uploaded (evicting unused
+    // ones). Call before draw_items() when rendering one or more views.
+    void sync_views(std::span<View* const> views);
 
     // Switches a time-series object to 0-based `step`, replacing only its field data
     // without rebuilding geometry/topology/BVH. Downstream filters re-run automatically.
@@ -143,10 +157,24 @@ class Scene
     // Triangles to highlight for the current selection (builds / caches the
     // highlight geometry of selected cells and blocks).
     std::vector<HighlightItem> highlight_items(const Selection& selection, const View& view);
+    // All draw lists needed to render `view` in one call.
+    ViewDrawLists draw_lists(const View& view, const Selection& selection)
+    {
+        return {draw_items(view), glyph_draw_items(view), highlight_items(selection, view), mark_items(view)};
+    }
 
     // World-space bounding sphere of the visible objects (in `view`, or anywhere without one;
     // nullopt if empty).
     std::optional<std::pair<Eigen::Vector3f, float>> bounds(const View* view = nullptr) const;
+    // Bounding sphere of `view`'s visible objects, falling back to the whole scene when none are visible.
+    std::optional<std::pair<Eigen::Vector3f, float>> bounds_or_all(const View* view) const
+    {
+        if (auto b = bounds(view))
+        {
+            return b;
+        }
+        return view ? bounds() : std::nullopt;
+    }
     // World-space bounding sphere of the selected meshes, cell blocks and cells, hidden ones
     // included (nullopt if nothing selected has a size, e.g. only filters).
     std::optional<std::pair<Eigen::Vector3f, float>> selection_bounds(const Selection& selection) const;
@@ -178,11 +206,15 @@ class Scene
     void start_cell_geometry(SceneObject& obj);
     bool show_step(SceneObject& obj, size_t step);
     bool downstream_busy(ObjectId id) const;
-    void upload_scalars(SceneObject& obj);
+    void upload_scalars(SceneObject& obj, const ColorBy& color);
     void replace_scalars(SceneObject& obj);
+    void sync_view_colors(std::span<View* const> views);
+    void sync_scalar_caches(std::span<View* const> views);
     void update_topology(SceneObject& obj, const RenderSettings& settings);
     void update_filters();
     void apply_outputs(FilterNode& node, std::vector<OutputData> outputs);
+    void apply_mesh_output(FilterNode& node, size_t port, OutputData& out);
+    void apply_glyph_output(FilterNode& node, size_t port, OutputData& out);
     // GlyphObject::series_range of the glyphs `node` just made (see GlyphStyle::series_scale).
     void update_series_range(const FilterNode& node, GlyphObject& glyphs);
     uint64_t version_of(ObjectId id) const;

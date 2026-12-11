@@ -137,6 +137,13 @@ class View:
         """Whether this view shows ``mesh`` (a MeshObject of the figure)."""
         return self._view.shows(mesh)
 
+    def color(self, mesh: Any, field: str | None = None, *, component: int | str | None = None,
+              part: str | None = None, cmap: str | None = None,
+              range: tuple[float, float] | None = None, legend: bool | None = None,
+              blocks: bool = False) -> None:
+        """Colors ``mesh`` in this view only (other views keep their own coloring)."""
+        self._view.color(mesh, field, component, part, cmap, range, legend, blocks)
+
 
 class Figure:
     """Meshes and views of them (camera and display settings), rendered to images.

@@ -80,6 +80,8 @@ class TreeDrawer
   private:
     // Filters fed by a data object (first input), then their outputs recursively.
     void children_of(ObjectId data);
+    void block_rows(SceneObject& obj, const SelectionItem* primary, bool reveal_block);
+    void mark_rows(const SceneObject& obj);
     void data_context_menu(ObjectId id, DataKind kind, bool* visible);
     void remove_item(ObjectId id);
     // One eye per view, from table column 2 on.
@@ -224,114 +226,121 @@ void TreeDrawer::mesh_row(SceneObject& obj)
 
     if (open)
     {
-        // --- Cell block rows ---
-        for (size_t b = 0; b < obj.info.blocks.size(); ++b)
-        {
-            const auto& block = obj.info.blocks[b];
-            ImGui::PushID(static_cast<int>(b));
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-
-            ImGuiTreeNodeFlags leaf =
-                ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
-            if (m_selection.block_selected(obj.id, static_cast<uint32_t>(b)))
-            {
-                leaf |= ImGuiTreeNodeFlags_Selected; // also when one of its cells is selected
-            }
-            const bool dim = !block.supported || !obj.visible || !obj.block_visible[b];
-            if (dim)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            }
-            ImGui::TreeNodeEx("##block", leaf, "%s",
-                              block.name.empty() ? block.element_type.c_str() : block.name.c_str());
-            if (dim)
-            {
-                ImGui::PopStyleColor();
-            }
-            if (reveal_block && primary->block == b)
-            {
-                ImGui::SetScrollHereY();
-            }
-            if (ImGui::IsItemClicked())
-            {
-                click_select(m_selection, SelectionItem::make_block(obj.id, static_cast<uint32_t>(b)));
-            }
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            {
-                m_actions.focus_selection = true; // the first click selected the block
-            }
-            widgets::item_tooltip(std::format("{}: {} {} cells{}", block.name, block.num_cells, block.element_type,
-                                              block.supported ? "" : " (not supported, not shown)"));
-
-            ImGui::TableSetColumnIndex(1);
-            ImGui::TextDisabled("%s", widgets::format_count(block.num_cells).c_str());
-            ImGui::TableSetColumnIndex(2);
-            bool vis = obj.block_visible[b] != 0;
-            ImGui::BeginDisabled(!block.supported);
-            if (visibility_toggle("##blk_vis", vis))
-            {
-                obj.block_visible[b] = vis ? 1 : 0;
-            }
-            ImGui::EndDisabled();
-            ImGui::PopID();
-        }
-        // marked nodes / edges / cells of this mesh (e.g. from Python)
-        for (const auto& set : m_scene.mark_sets())
-        {
-            if (set->object != obj.id)
-            {
-                continue;
-            }
-            MarkSet& marks = *set;
-            ImGui::PushID(int(marks.id));
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            const char* what = marks.kind == MarkSet::Kind::Nodes   ? "nodes"
-                               : marks.kind == MarkSet::Kind::Edges ? "edges"
-                               : marks.kind == MarkSet::Kind::Faces ? "faces"
-                                                                    : "cells";
-            const ImVec4 c(marks.color[0], marks.color[1], marks.color[2], 1.0f);
-            ImGui::ColorButton("##mark_color", c, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
-                               ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
-            ImGui::SameLine();
-            const std::string name = marks.label.empty() ? std::format("marked {}", what) : marks.label;
-            const bool dim = !shown_in_active(marks.id, marks.visible);
-            if (dim)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            }
-            ImGui::TreeNodeEx("##marks", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
-                                             ImGuiTreeNodeFlags_SpanAvailWidth,
-                              "%s", name.c_str());
-            if (dim)
-            {
-                ImGui::PopStyleColor();
-            }
-            if (ImGui::IsItemClicked())
-            {
-                click_select(m_selection, SelectionItem::make_object(marks.id)); // F: focus on them
-            }
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            {
-                m_actions.focus_selection = true;
-            }
-            widgets::item_tooltip(std::format("{} marked {} of {} (double-click: focus)", marks.count(), what,
-                                              obj.name));
-            if (ImGui::BeginPopupContextItem("##marks_ctx"))
-            {
-                remove_item(marks.id);
-                ImGui::EndPopup();
-            }
-            ImGui::TableSetColumnIndex(1);
-            ImGui::TextDisabled("%s", widgets::format_count(marks.count()).c_str());
-            eyes(marks.id, marks.visible, "the marks");
-            ImGui::PopID();
-        }
+        block_rows(obj, primary, reveal_block);
+        mark_rows(obj);
         children_of(obj.id);
         ImGui::TreePop();
     }
     ImGui::PopID();
+}
+
+void TreeDrawer::block_rows(SceneObject& obj, const SelectionItem* primary, bool reveal_block)
+{
+    for (size_t b = 0; b < obj.info.blocks.size(); ++b)
+    {
+        const auto& block = obj.info.blocks[b];
+        ImGui::PushID(static_cast<int>(b));
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+
+        ImGuiTreeNodeFlags leaf =
+            ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
+        if (m_selection.block_selected(obj.id, static_cast<uint32_t>(b)))
+        {
+            leaf |= ImGuiTreeNodeFlags_Selected; // also when one of its cells is selected
+        }
+        const bool dim = !block.supported || !obj.visible || !obj.block_visible[b];
+        if (dim)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        }
+        ImGui::TreeNodeEx("##block", leaf, "%s",
+                          block.name.empty() ? block.element_type.c_str() : block.name.c_str());
+        if (dim)
+        {
+            ImGui::PopStyleColor();
+        }
+        if (reveal_block && primary->block == b)
+        {
+            ImGui::SetScrollHereY();
+        }
+        if (ImGui::IsItemClicked())
+        {
+            click_select(m_selection, SelectionItem::make_block(obj.id, static_cast<uint32_t>(b)));
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+            m_actions.focus_selection = true; // the first click selected the block
+        }
+        widgets::item_tooltip(std::format("{}: {} {} cells{}", block.name, block.num_cells, block.element_type,
+                                          block.supported ? "" : " (not supported, not shown)"));
+
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextDisabled("%s", widgets::format_count(block.num_cells).c_str());
+        ImGui::TableSetColumnIndex(2);
+        bool vis = obj.block_visible[b] != 0;
+        ImGui::BeginDisabled(!block.supported);
+        if (visibility_toggle("##blk_vis", vis))
+        {
+            obj.block_visible[b] = vis ? 1 : 0;
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+}
+
+void TreeDrawer::mark_rows(const SceneObject& obj)
+{
+    for (const auto& set : m_scene.mark_sets())
+    {
+        if (set->object != obj.id)
+        {
+            continue;
+        }
+        MarkSet& marks = *set;
+        ImGui::PushID(int(marks.id));
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        const char* what = marks.kind == MarkSet::Kind::Nodes   ? "nodes"
+                           : marks.kind == MarkSet::Kind::Edges ? "edges"
+                           : marks.kind == MarkSet::Kind::Faces ? "faces"
+                                                                : "cells";
+        const ImVec4 c(marks.color[0], marks.color[1], marks.color[2], 1.0f);
+        ImGui::ColorButton("##mark_color", c, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                           ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+        ImGui::SameLine();
+        const std::string name = marks.label.empty() ? std::format("marked {}", what) : marks.label;
+        const bool dim = !shown_in_active(marks.id, marks.visible);
+        if (dim)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        }
+        ImGui::TreeNodeEx("##marks", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
+                                         ImGuiTreeNodeFlags_SpanAvailWidth,
+                          "%s", name.c_str());
+        if (dim)
+        {
+            ImGui::PopStyleColor();
+        }
+        if (ImGui::IsItemClicked())
+        {
+            click_select(m_selection, SelectionItem::make_object(marks.id)); // F: focus on them
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+            m_actions.focus_selection = true;
+        }
+        widgets::item_tooltip(std::format("{} marked {} of {} (double-click: focus)", marks.count(), what, obj.name));
+        if (ImGui::BeginPopupContextItem("##marks_ctx"))
+        {
+            remove_item(marks.id);
+            ImGui::EndPopup();
+        }
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextDisabled("%s", widgets::format_count(marks.count()).c_str());
+        eyes(marks.id, marks.visible, "the marks");
+        ImGui::PopID();
+    }
 }
 
 void TreeDrawer::glyph_row(GlyphObject& g)

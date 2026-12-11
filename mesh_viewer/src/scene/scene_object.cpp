@@ -19,40 +19,17 @@ bool SceneObject::shows_cells(const RenderSettings& settings) const
 
 void SceneObject::set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component)
 {
-    color.association = association;
-    color.block_colors = false;
-    color.field = association ? field : std::string();
-    color.component = component;
-    color.complex_part = ComplexPart::Magnitude;
-    color.range = association ? data_range(*mesh, color) : ValueRange{};
+    apply_color_by(color, *mesh, association, field, component, version, time_series && time_series->harmonic);
 }
 
 void SceneObject::set_complex_part(ComplexPart part)
 {
-    const bool was_phase = color.complex_part == ComplexPart::Phase;
-    color.complex_part = part;
-    if (part == ComplexPart::Phase)
-    {
-        color.range = {};
-        color.range.add(-std::numbers::pi);
-        color.range.add(std::numbers::pi);
-        if (color.color_map == 0)
-        {
-            color.color_map = cyclic_color_map();
-        }
-        return;
-    }
-    if (was_phase && color.color_map == cyclic_color_map())
-    {
-        color.color_map = 0;
-    }
-    color.range = color.active() ? data_range(*mesh, color) : ValueRange{};
+    apply_complex_part(color, *mesh, part);
 }
 
 void SceneObject::set_solid_coloring(bool block_colors)
 {
-    set_color_by(std::nullopt, {}, magnitude_component);
-    color.block_colors = block_colors;
+    apply_solid_coloring(color, block_colors);
 }
 
 Eigen::Vector3f SceneObject::world_center() const

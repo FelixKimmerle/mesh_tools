@@ -87,6 +87,9 @@ class VulkanContext
 
     // Records `record` into a temporary command buffer, submits it and waits
     // for completion. Meant for uploads and other rare setup work.
+    // Note: resource replacement (meshes, scalar caches, viewports) intentionally uses
+    // synchronous `wait_idle()` rather than per-frame deferred deletion queues to keep
+    // ownership simple; uploads happen on user actions or time steps, not per-frame.
     void immediate_submit(const std::function<void(VkCommandBuffer)>& record) const;
 
     void wait_idle() const;

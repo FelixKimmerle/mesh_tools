@@ -166,11 +166,13 @@ void block_table(const SceneObject& obj)
     ImGui::EndTable();
 }
 
-void draw_object(SceneObject& obj)
+void draw_object(SceneObject& obj, View* view, const char* view_label)
 {
-    if (ImGui::CollapsingHeader("Coloring", ImGuiTreeNodeFlags_DefaultOpen))
+    const std::string header =
+        view_label ? std::format("Coloring ({})###Coloring", view_label) : std::string("Coloring");
+    if (ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
     {
-        draw_coloring_section(obj);
+        draw_coloring_section(obj, view);
     }
     if (ImGui::CollapsingHeader("General", ImGuiTreeNodeFlags_DefaultOpen) &&
         widgets::begin_property_table("##general"))
@@ -401,7 +403,7 @@ void draw_selection_list(const Scene& scene, const Selection& selection)
 
 } // namespace
 
-widgets::PanelKey draw_properties_panel(Scene& scene, Selection& selection)
+widgets::PanelKey draw_properties_panel(Scene& scene, Selection& selection, View* view, const char* view_label)
 {
     ImGui::Begin(panel_names::properties);
     const SelectionItem* item = selection.primary();
@@ -433,7 +435,7 @@ widgets::PanelKey draw_properties_panel(Scene& scene, Selection& selection)
         }
         if (item->kind == SelectionItem::Kind::Object || item->block >= obj->info.blocks.size())
         {
-            draw_object(*obj);
+            draw_object(*obj, view, view_label);
         }
         else if (item->kind == SelectionItem::Kind::Block)
         {

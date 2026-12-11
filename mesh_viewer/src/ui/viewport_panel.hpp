@@ -36,7 +36,7 @@ struct ViewportPanelState
     bool* reduced_ui = nullptr;              // the window shows only the 3D view (a button toggles it)
     const char* window_name = nullptr;       // the panel (several 3D views); null: "3D Viewport"
     bool* open = nullptr;                    // non-null: the panel has a close button
-    const View* view = nullptr;              // what this view shows (legends); null: everything visible
+    View* view = nullptr;                    // what this view shows (legends, per-view coloring); null: everything visible
 };
 
 // A left click into the 3D view (not a drag, not on an overlay widget).

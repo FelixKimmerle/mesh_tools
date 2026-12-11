@@ -224,7 +224,7 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
 
     for (auto& obj : m_objects)
     {
-        upload_scalars(*obj);
+        upload_scalars(*obj, obj->color);
 
         // Per-cell geometry for the exploded view (normally already prefetched after the import).
         if (settings.explode.active())
@@ -253,31 +253,184 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
     return added;
 }
 
-// Scalars for color mapping, per geometry, whenever the colored values change.
-void Scene::upload_scalars(SceneObject& obj)
+namespace
 {
-    if (obj.boundary && obj.color.active() &&
-        !(obj.boundary.scalars_for && obj.boundary.scalars_for->same_values(obj.color)))
+
+ValueRange harmonic_phase_range(const proc::Mesh64& source_mesh, const ColorBy& color)
+{
+    ValueRange range;
+    for (const Field* f : find_fields(source_mesh, *color.association, color.field))
     {
-        obj.boundary.gpu->set_scalars(m_ctx, vertex_scalars(*obj.mesh, *obj.boundary.cpu, obj.color));
-        obj.boundary.scalars_for = obj.color;
+        if (f)
+        {
+            range.merge(proc::field_range_over_phases(
+                *f, color.component, proc::is_complex(*f) ? ComplexPart::Real : color.complex_part));
+        }
     }
-    if (obj.cells && obj.color.active() && !(obj.cells.scalars_for && obj.cells.scalars_for->same_values(obj.color)))
+    return range;
+}
+
+} // namespace
+
+// Scalars for color mapping, per geometry, cached by (association, field, component, complex_part)
+// so multiple viewports can color the same mesh by different fields in the same frame.
+void Scene::upload_scalars(SceneObject& obj, const ColorBy& color)
+{
+    if (!color.active())
     {
-        const auto mode = *obj.color.association == FieldAssociation::Point ? GpuCells::ScalarMode::Point
-                                                                            : GpuCells::ScalarMode::Cell;
-        obj.cells.gpu->set_scalars(mode, mesh_scalars(*obj.mesh, obj.color));
-        obj.cells.scalars_for = obj.color;
+        return;
+    }
+    if (obj.boundary && !obj.boundary.find_scalars(color))
+    {
+        const std::vector<float> scalars = vertex_scalars(*obj.mesh, *obj.boundary.cpu, color);
+        if (!scalars.empty())
+        {
+            Buffer buf = Buffer::create_device_local(m_ctx, std::span<const float>(scalars),
+                                                     VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+            obj.boundary.scalar_cache.push_back({color, std::move(buf)});
+        }
+    }
+    if (obj.cells && obj.cells.find_scalars(color) == VK_NULL_HANDLE)
+    {
+        const auto mode = *color.association == FieldAssociation::Point ? GpuCells::ScalarMode::Point
+                                                                        : GpuCells::ScalarMode::Cell;
+        GpuCells::ScalarSet set = obj.cells.gpu->create_scalar_set(mode, mesh_scalars(*obj.mesh, color));
+        obj.cells.scalar_cache.push_back({color, std::move(set)});
     }
 }
 
-// New field values under the same geometry (a time step, harmonic on / off): the GPU scalars
-// are replaced right away, so the frame drawn next never shows the mesh without its colors.
+// New field values under the same geometry (a time step, harmonic on / off): clear cached GPU
+// scalars and re-upload the object's base coloring (view overrides are uploaded by sync_views()).
 void Scene::replace_scalars(SceneObject& obj)
 {
-    obj.boundary.scalars_for.reset();
-    obj.cells.scalars_for.reset();
-    upload_scalars(obj);
+    if (!obj.boundary.scalar_cache.empty() || !obj.cells.scalar_cache.empty())
+    {
+        m_ctx.wait_idle(); // old buffers / descriptor sets may still be used by frames in flight
+        obj.boundary.scalar_cache.clear();
+        obj.cells.scalar_cache.clear();
+    }
+    upload_scalars(obj, obj.color);
+}
+
+void Scene::sync_views(std::span<View* const> views)
+{
+    sync_view_colors(views);
+    sync_scalar_caches(views);
+}
+
+void Scene::sync_view_colors(std::span<View* const> views)
+{
+    for (View* view : views)
+    {
+        for (auto it = view->colors.begin(); it != view->colors.end();)
+        {
+            const SceneObject* obj = find(it->first);
+            if (!obj)
+            {
+                it = view->colors.erase(it);
+                continue;
+            }
+            ColorBy& c = it->second;
+            const bool is_harmonic = obj->time_series && obj->time_series->harmonic;
+            if (c.active())
+            {
+                if (is_harmonic && !c.synced_harmonic)
+                {
+                    auto reader = std::static_pointer_cast<HarmonicSeriesReader>(obj->time_series->reader);
+                    if (reader && !find_fields(*reader->source(), *c.association, c.field).empty())
+                    {
+                        c.range = harmonic_phase_range(*reader->source(), c);
+                        c.complex_part = ComplexPart::Real;
+                    }
+                    c.synced_harmonic = true;
+                    c.synced_version = obj->version;
+                }
+                else if (!is_harmonic && c.synced_harmonic)
+                {
+                    if (!find_fields(*obj->mesh, *c.association, c.field).empty())
+                    {
+                        c.range = data_range(*obj->mesh, c);
+                    }
+                    c.synced_harmonic = false;
+                    c.synced_version = obj->version;
+                }
+                else if (c.synced_version != obj->version)
+                {
+                    if (find_fields(*obj->mesh, *c.association, c.field).empty())
+                    {
+                        apply_solid_coloring(c, false);
+                    }
+                    else if (!(obj->time_series && obj->time_series->lock_color_range))
+                    {
+                        c.range = data_range(*obj->mesh, c);
+                    }
+                    c.synced_version = obj->version;
+                }
+            }
+            else
+            {
+                c.synced_harmonic = is_harmonic;
+                c.synced_version = obj->version;
+            }
+            ++it;
+        }
+    }
+}
+
+void Scene::sync_scalar_caches(std::span<View* const> views)
+{
+    bool waited = false;
+    auto wait_once = [&] {
+        if (!waited)
+        {
+            m_ctx.wait_idle();
+            waited = true;
+        }
+    };
+    for (auto& obj : m_objects)
+    {
+        std::vector<const ColorBy*> needed;
+        auto add_needed = [&](const ColorBy& c) {
+            if (!c.active())
+            {
+                return;
+            }
+            for (const ColorBy* existing : needed)
+            {
+                if (existing->same_values(c))
+                {
+                    return;
+                }
+            }
+            needed.push_back(&c);
+        };
+        add_needed(obj->color);
+        for (const View* view : views)
+        {
+            add_needed(view->color_of(obj->id, obj->color));
+        }
+
+        auto is_needed = [&](const ColorBy& key) {
+            return std::any_of(needed.begin(), needed.end(), [&](const ColorBy* c) { return c->same_values(key); });
+        };
+        if (std::any_of(obj->boundary.scalar_cache.begin(), obj->boundary.scalar_cache.end(),
+                        [&](const auto& e) { return !is_needed(e.key); }))
+        {
+            wait_once();
+            std::erase_if(obj->boundary.scalar_cache, [&](const auto& e) { return !is_needed(e.key); });
+        }
+        if (std::any_of(obj->cells.scalar_cache.begin(), obj->cells.scalar_cache.end(),
+                        [&](const auto& e) { return !is_needed(e.key); }))
+        {
+            wait_once();
+            std::erase_if(obj->cells.scalar_cache, [&](const auto& e) { return !is_needed(e.key); });
+        }
+
+        for (const ColorBy* c : needed)
+        {
+            upload_scalars(*obj, *c);
+        }
+    }
 }
 
 bool Scene::set_time_step(ObjectId id, size_t step)
@@ -395,17 +548,9 @@ bool Scene::animate_harmonic(ObjectId id, int steps_per_period)
     // real part can take at any phase
     if (obj->color.active())
     {
-        ValueRange range;
-        for (const Field* f : find_fields(*obj->mesh, *obj->color.association, obj->color.field))
-        {
-            if (f)
-            {
-                range.merge(proc::field_range_over_phases(
-                    *f, obj->color.component, proc::is_complex(*f) ? ComplexPart::Real : obj->color.complex_part));
-            }
-        }
-        obj->color.range = range;
+        obj->color.range = harmonic_phase_range(*obj->mesh, obj->color);
         obj->color.complex_part = ComplexPart::Real;
+        obj->color.synced_harmonic = true;
     }
     SceneObject::TimeSeriesState ts;
     ts.reader = reader;
@@ -912,18 +1057,16 @@ std::vector<DrawItem> Scene::draw_items(const View& view) const
             continue;
         }
         DrawItem item;
-        const std::optional<ColorBy>* scalars_for = nullptr;
-        if (obj->shows_cells(settings))
+        const bool use_cells = obj->shows_cells(settings);
+        if (use_cells)
         {
             item.cells = obj->cells.gpu.get();
             item.faces = obj->cells.cpu;
-            scalars_for = &obj->cells.scalars_for;
         }
         else if (obj->boundary)
         {
             item.mesh = obj->boundary.gpu.get();
             item.faces = obj->boundary.cpu;
-            scalars_for = &obj->boundary.scalars_for;
         }
         else
         {
@@ -932,14 +1075,20 @@ std::vector<DrawItem> Scene::draw_items(const View& view) const
         item.model = obj->model;
         item.visible_blocks = obj->block_visible;
         item.object = obj->id;
-        const ColorBy& c = obj->color;
+        const ColorBy& c = view.color_of(obj->id, obj->color);
         item.color_map = c.block_colors ? DrawItem::block_colors : DrawItem::solid_color;
-        // Colored once the scalars match (the first frame after a change still shows the old colors).
-        if (c.active() && *scalars_for && (*scalars_for)->same_values(c))
+        if (c.active())
         {
-            item.color_map = static_cast<int>(c.color_map);
-            item.range_min = c.range.valid() ? float(c.range.min) : 0.0f;
-            item.range_max = c.range.valid() ? float(c.range.max) : 1.0f;
+            const Buffer* boundary_buf = use_cells ? nullptr : obj->boundary.find_scalars(c);
+            const VkDescriptorSet cell_set = use_cells ? obj->cells.find_scalars(c) : VK_NULL_HANDLE;
+            if ((use_cells && cell_set != VK_NULL_HANDLE) || (!use_cells && boundary_buf != nullptr))
+            {
+                item.surface_scalars = boundary_buf;
+                item.cell_descriptor = cell_set;
+                item.color_map = static_cast<int>(c.color_map);
+                item.range_min = c.range.valid() ? float(c.range.min) : 0.0f;
+                item.range_max = c.range.valid() ? float(c.range.max) : 1.0f;
+            }
         }
         items.push_back(std::move(item));
     }

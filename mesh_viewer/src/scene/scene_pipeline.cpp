@@ -52,7 +52,7 @@ const FilterNode* Scene::find_filter(ObjectId id) const
 
 bool Scene::contains(ObjectId id) const
 {
-    return find(id) || find_glyphs(id) || find_filter(id);
+    return find(id) || find_glyphs(id) || find_filter(id) || find_marks(id);
 }
 
 std::string Scene::name_of(ObjectId id) const
@@ -68,6 +68,10 @@ std::string Scene::name_of(ObjectId id) const
     if (const auto* f = find_filter(id))
     {
         return f->name;
+    }
+    if (const auto* mk = find_marks(id))
+    {
+        return mk->label;
     }
     return "?";
 }
@@ -419,6 +423,107 @@ void Scene::update_series_range(const FilterNode& node, GlyphObject& g)
     }
 }
 
+void Scene::apply_mesh_output(FilterNode& node, size_t port, OutputData& out)
+{
+    out.mesh->name = output_name(node, port);
+    SceneObject* old = find(node.outputs[port]);
+    if (!old)
+    {
+        SceneObject& obj = add_prepared(std::move(*out.mesh), /*prefetch_cells=*/false);
+        obj.producer = node.id;
+        obj.model = out.model;
+        node.outputs[port] = obj.id;
+        if (out.hides_input)
+        {
+            for (ObjectId in : node.inputs)
+            {
+                if (SceneObject* input = find(in))
+                {
+                    input->visible = false;
+                    obj.color = input->color; // same look as the input it replaces
+                    if (obj.color.active())
+                    {
+                        obj.set_color_by(obj.color.association, obj.color.field, obj.color.component);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    // Re-run: new data under the same id, keeping the display state.
+    m_ctx.wait_idle();
+    std::unique_ptr<SceneObject> obj = make_object(std::move(*out.mesh));
+    obj->id = old->id;
+    obj->producer = node.id;
+    obj->version = old->version + 1;
+    obj->visible = old->visible;
+    obj->model = out.model;
+    if (old->block_visible.size() == obj->block_visible.size())
+    {
+        obj->block_visible = old->block_visible;
+    }
+    obj->color = old->color;
+    if (obj->color.active())
+    {
+        if (find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
+        {
+            obj->set_solid_coloring(false);
+        }
+        else
+        {
+            obj->color.range = data_range(*obj->mesh, obj->color);
+        }
+    }
+    for (auto& slot : m_objects)
+    {
+        if (slot->id == obj->id)
+        {
+            slot = std::move(obj);
+            break;
+        }
+    }
+}
+
+void Scene::apply_glyph_output(FilterNode& node, size_t port, OutputData& out)
+{
+    GlyphObject* g = find_glyphs(node.outputs[port]);
+    if (!g)
+    {
+        auto created = std::make_unique<GlyphObject>();
+        created->id = m_next_id++;
+        created->producer = node.id;
+        created->version = 0;
+        node.outputs[port] = created->id;
+        m_glyphs.push_back(std::move(created));
+        g = m_glyphs.back().get();
+    }
+    else
+    {
+        m_ctx.wait_idle(); // the old instance buffer may be in use
+    }
+    g->name = output_name(node, port);
+    g->data = std::move(out.glyphs);
+    update_series_range(node, *g);
+    g->origin = out.origin;
+    g->model = out.model;
+    g->gpu = std::make_unique<GpuGlyphs>(m_ctx, *g->data);
+    if (!g->style.fixed_range)
+    {
+        g->style.range = g->auto_range();
+    }
+    ++g->version;
+    if (time_series_playing())
+    {
+        viewer_log.debug("{}: {} glyphs (of {} anchors), |v| in [{:.4g}, {:.4g}]", g->name, g->data->size(),
+                         g->data->candidates, g->data->min_magnitude, g->data->max_magnitude);
+    }
+    else
+    {
+        viewer_log.info("{}: {} glyphs (of {} anchors), |v| in [{:.4g}, {:.4g}]", g->name, g->data->size(),
+                        g->data->candidates, g->data->min_magnitude, g->data->max_magnitude);
+    }
+}
+
 void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
 {
     for (size_t i = 0; i < outputs.size() && i < node.outputs.size(); ++i)
@@ -426,111 +531,11 @@ void Scene::apply_outputs(FilterNode& node, std::vector<OutputData> outputs)
         OutputData& out = outputs[i];
         if (out.kind == DataKind::Mesh && out.mesh)
         {
-            out.mesh->name = output_name(node, i);
-            SceneObject* old = find(node.outputs[i]);
-            if (!old)
-            {
-                SceneObject& obj = add_prepared(std::move(*out.mesh), /*prefetch_cells=*/false);
-                obj.producer = node.id;
-                obj.model = out.model;
-                node.outputs[i] = obj.id;
-                if (out.hides_input)
-                {
-                    for (ObjectId in : node.inputs)
-                    {
-                        if (SceneObject* input = find(in))
-                        {
-                            input->visible = false;
-                            obj.color = input->color; // same look as the input it replaces
-                            if (obj.color.active())
-                            {
-                                obj.set_color_by(obj.color.association, obj.color.field, obj.color.component);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            // Re-run: new data under the same id, keeping the display state.
-            m_ctx.wait_idle();
-            std::unique_ptr<SceneObject> obj = make_object(std::move(*out.mesh));
-            obj->id = old->id;
-            obj->producer = node.id;
-            obj->version = old->version + 1;
-            obj->visible = old->visible;
-            obj->model = out.model;
-            if (old->block_visible.size() == obj->block_visible.size())
-            {
-                obj->block_visible = old->block_visible;
-            }
-            obj->color = old->color;
-            if (obj->color.active())
-            {
-                if (find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
-                {
-                    obj->set_solid_coloring(false);
-                }
-                else
-                {
-                    obj->color.range = data_range(*obj->mesh, obj->color);
-                }
-            }
-            for (auto& slot : m_objects)
-            {
-                if (slot->id == obj->id)
-                {
-                    slot = std::move(obj);
-                    break;
-                }
-            }
+            apply_mesh_output(node, i, out);
         }
         else if (out.kind == DataKind::Glyphs && out.glyphs)
         {
-            GlyphObject* g = find_glyphs(node.outputs[i]);
-            if (!g)
-            {
-                auto created = std::make_unique<GlyphObject>();
-                created->id = m_next_id++;
-                created->producer = node.id;
-                created->version = 0;
-                node.outputs[i] = created->id;
-                m_glyphs.push_back(std::move(created));
-                g = m_glyphs.back().get();
-            }
-            else
-            {
-                m_ctx.wait_idle(); // the old instance buffer may be in use
-            }
-            g->name = output_name(node, i);
-            g->data = std::move(out.glyphs);
-            update_series_range(node, *g);
-            g->origin = out.origin;
-            g->model = out.model;
-            g->gpu = std::make_unique<GpuGlyphs>(m_ctx, *g->data);
-            if (!g->style.fixed_range)
-            {
-                g->style.range = {};
-                if (g->style.series_scale && g->series_range.valid())
-                {
-                    g->style.range = g->series_range;
-                }
-                else
-                {
-                    g->style.range.add(g->data->min_magnitude);
-                    g->style.range.add(g->data->max_magnitude);
-                }
-            }
-            ++g->version;
-            if (time_series_playing())
-            {
-                viewer_log.debug("{}: {} glyphs (of {} anchors), |v| in [{:.4g}, {:.4g}]", g->name, g->data->size(),
-                                 g->data->candidates, g->data->min_magnitude, g->data->max_magnitude);
-            }
-            else
-            {
-                viewer_log.info("{}: {} glyphs (of {} anchors), |v| in [{:.4g}, {:.4g}]", g->name, g->data->size(),
-                                g->data->candidates, g->data->min_magnitude, g->data->max_magnitude);
-            }
+            apply_glyph_output(node, i, out);
         }
     }
 }

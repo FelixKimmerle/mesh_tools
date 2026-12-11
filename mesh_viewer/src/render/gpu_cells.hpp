@@ -53,8 +53,10 @@ class GpuCells
 
     // Binds the set as `set` of `layout` (a pipeline made with a CellSetLayout there)
     // and draws the visible blocks (`visible_blocks[b] == 0` hides block b).
+    // If `override_set` is non-null, it is bound instead of the default descriptor set (per-view coloring).
     void draw_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                      std::span<const uint8_t> visible_blocks = {}) const;
+                      std::span<const uint8_t> visible_blocks = {},
+                      VkDescriptorSet override_set = VK_NULL_HANDLE) const;
     void draw_edges(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
                     std::span<const uint8_t> visible_blocks = {}) const;
     void draw_nodes(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
@@ -63,13 +65,37 @@ class GpuCells
     void draw_block_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, uint32_t block) const;
 
     // Values for color mapping: one per node (point data) or per cell (global cell
-    // index, cell data); empty for none. Waits for the device to be idle.
+    // index, cell data); empty for none.
     enum class ScalarMode : uint32_t
     {
         None = 0,
         Point = 1,
         Cell = 2,
     };
+
+    // An independent scalar buffer + descriptor set sharing this GpuCells' geometry buffers,
+    // allowing multiple viewports to color the same exploded mesh by different fields in one frame.
+    struct ScalarSet
+    {
+        const VulkanContext* ctx = nullptr;
+        Buffer block_info;
+        Buffer scalars;
+        VkDescriptorPool pool = VK_NULL_HANDLE;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+
+        ScalarSet() = default;
+        ~ScalarSet();
+        ScalarSet(ScalarSet&& other) noexcept;
+        ScalarSet& operator=(ScalarSet&& other) noexcept;
+        ScalarSet(const ScalarSet&) = delete;
+        ScalarSet& operator=(const ScalarSet&) = delete;
+    };
+
+    // Allocates an independent ScalarSet referencing this GpuCells' geometry buffers.
+    // Must not outlive this GpuCells.
+    ScalarSet create_scalar_set(ScalarMode mode, std::span<const float> values) const;
+
+    // Replaces the default scalar buffer. Waits for the device to be idle.
     void set_scalars(ScalarMode mode, std::span<const float> values);
 
     // Bytes of all its GPU buffers.
@@ -83,9 +109,10 @@ class GpuCells
         Nodes
     };
     void draw(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, Kind kind,
-              std::span<const uint8_t> visible_blocks, int only_block) const;
-    void upload_blocks(ScalarMode mode);
-    void write_descriptors();
+              std::span<const uint8_t> visible_blocks, int only_block,
+              VkDescriptorSet override_set = VK_NULL_HANDLE) const;
+    Buffer make_block_info(ScalarMode mode) const;
+    void write_descriptors(VkDescriptorSet dst, const Buffer& block_info, const Buffer& scalars) const;
 
     const VulkanContext& m_ctx;
     std::vector<PerCellBlock> m_blocks;

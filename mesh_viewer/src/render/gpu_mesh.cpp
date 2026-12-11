@@ -107,9 +107,9 @@ void GpuMesh::draw_surface_with(VkCommandBuffer cb, const Buffer& per_vertex, st
         [cb](uint32_t first, uint32_t count) { vkCmdDrawIndexed(cb, count, 1, first, 0, 0); });
 }
 
-void GpuMesh::draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible) const
+void GpuMesh::draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible, const Buffer* scalars) const
 {
-    draw_surface_with(cb, m_surface_scalars, visible);
+    draw_surface_with(cb, scalars ? *scalars : m_surface_scalars, visible);
 }
 
 void GpuMesh::draw_surface_ids(VkCommandBuffer cb, std::span<const uint8_t> visible) const

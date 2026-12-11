@@ -15,6 +15,7 @@
 #include "ui/imgui_layer.hpp"
 #include "ui/log_panel.hpp"
 #include "ui/main_menu.hpp"
+#include "ui/scene_panel.hpp"
 #include "ui/viewport_panel.hpp"
 #include "vulkan/context.hpp"
 #include "vulkan/swapchain.hpp"
@@ -108,9 +109,19 @@ class Application
   private:
     Application(const ApplicationConfig& config, const ExternalSession* session);
     void frame();
+    void apply_pending_cli_actions(const std::vector<ObjectId>& added);
+    void render_views(ImDrawData* draw_data, double& record_ms, double& draw_lists_ms, double& submit_ms);
     void draw_ui();
+    void handle_menu_actions(const MenuActions& actions, bool linked);
+    void sync_linked_cameras();
+    void handle_scene_actions(const ScenePanelActions& actions);
     void handle_event(const SDL_Event& event);
     void update_scene_bounds();
+    void load_layout();
+    void save_layout() const;
+    void apply_app_settings();
+    // Nothing happened for a while: run() waits for the next event instead of drawing.
+    bool idle() const;
     // One 3D view of the window: its View (camera, settings, visibility; shared with Python's
     // Figure), renderer and id labels, and where its panel is.
     struct ViewSlot
@@ -188,13 +199,8 @@ class Application
     // The layout file is read and written (the standalone viewer; not Python's show(), batch
     // screenshots, benchmarks or the reduced UI).
     bool m_persist_layout = false;
-    void load_layout();
-    void save_layout() const;
-    void apply_app_settings();
     int m_events_this_frame = 0;
     std::chrono::steady_clock::time_point m_last_active = std::chrono::steady_clock::now();
-    // Nothing happened for a while: run() waits for the next event instead of drawing.
-    bool idle() const;
     std::vector<std::filesystem::path> m_compare_files; // --compare: the file of each view
     bool m_screenshot_window = false;                    // ApplicationConfig::screenshot_window
     DockLayoutState m_dock;

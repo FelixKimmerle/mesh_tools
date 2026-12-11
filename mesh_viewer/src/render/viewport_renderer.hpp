@@ -37,13 +37,15 @@ struct DrawItem
     std::span<const uint8_t> visible_blocks; // empty: all blocks visible
     ObjectId object = 0;
 
-    // Surface coloring: a color map row for the scalars (GpuMesh::set_scalars), or
-    // one of the two special values below.
+    // Surface coloring: a color map row for the scalars, or one of the two special values below.
     static constexpr int block_colors = -1; // per-block colors stored in the vertices
     static constexpr int solid_color = -2;  // RenderSettings::surface_color
     int color_map = solid_color;
     float range_min = 0.0f;
     float range_max = 1.0f;
+    // Optional per-view GPU scalar overrides (null: use GpuMesh's / GpuCells' default scalars).
+    const Buffer* surface_scalars = nullptr;
+    VkDescriptorSet cell_descriptor = VK_NULL_HANDLE;
 };
 
 // Marked nodes or edges (MarkSet): wire vertices drawn in one color, on top of the mesh's own.
@@ -121,6 +123,25 @@ class ViewportRenderer
     }
 
   private:
+    struct FrameContext
+    {
+        Eigen::Matrix4f proj;
+        Eigen::Matrix4f view_proj;
+        Eigen::Vector3f light_world;
+        float shrink = 1.0f;
+        float node_max_size = 1.0f;
+        float opacity = 1.0f;
+        bool transparent = false;
+    };
+
+    void record_surfaces(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
+                         const RenderSettings& settings) const;
+    void record_edges(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
+                      const RenderSettings& settings) const;
+    void record_nodes(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
+                      const RenderSettings& settings) const;
+    void record_marks(VkCommandBuffer cb, const FrameContext& frame, std::span<const MarkItem> marks) const;
+
     const VulkanContext& m_ctx;
     RenderTarget m_target;
     ColorMapTexture m_color_maps;

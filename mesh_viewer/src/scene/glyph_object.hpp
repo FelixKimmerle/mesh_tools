@@ -73,6 +73,23 @@ struct GlyphObject
         }
         return data ? data->max_magnitude : 0.0f;
     }
+
+    // Automatic magnitude color range: the time-series range when series_scale is active,
+    // else the current glyph set's [min_magnitude, max_magnitude].
+    ValueRange auto_range() const
+    {
+        if (style.series_scale && series_range.valid())
+        {
+            return series_range;
+        }
+        ValueRange r;
+        if (data)
+        {
+            r.add(data->min_magnitude);
+            r.add(data->max_magnitude);
+        }
+        return r;
+    }
 };
 
 } // namespace mesh_tools::viewer

@@ -60,19 +60,20 @@ RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, 
 {
     columns = std::max(columns, 1);
     const int rows = int((views.size() + size_t(columns) - 1) / size_t(columns));
-    // what the background work must cover: any view exploded / with labels
-    RenderSettings merged = views.front()->settings;
+    // Finish explode animation (instant gap) and merge settings for background work.
+    std::vector<const View*> const_views;
+    const_views.reserve(views.size());
     for (View* view : views)
     {
         RenderSettings& s = view->settings;
-        s.explode.value = s.explode.enabled ? s.explode.gap : 0.0f; // no animation
-        merged.explode.enabled = merged.explode.enabled || s.explode.enabled;
-        merged.explode.value = std::max(merged.explode.value, s.explode.value);
+        s.explode.value = s.explode.enabled ? s.explode.gap : 0.0f;
+        const_views.push_back(view);
     }
-    settle(scene, merged);
+    settle(scene, merge_view_settings(const_views));
+    scene.sync_views(views);
     for (View* view : views)
     {
-        if (const auto bounds = scene.bounds(view) ? scene.bounds(view) : scene.bounds())
+        if (const auto bounds = scene.bounds_or_all(view))
         {
             view->camera.set_scene_bounds(bounds->first, bounds->second);
         }
@@ -141,19 +142,12 @@ RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, 
     ImGui::End();
     ImDrawData* draw_data = m_imgui.end_frame();
 
-    struct Lists
-    {
-        std::vector<DrawItem> items;
-        std::vector<GlyphDrawItem> glyphs;
-        std::vector<HighlightItem> highlight;
-        std::vector<MarkItem> marks;
-    };
-    std::vector<Lists> lists;
+    std::vector<ViewDrawLists> lists;
+    lists.reserve(views.size());
     std::vector<FrameUnderlay> underlays;
     for (size_t i = 0; i < views.size(); ++i)
     {
-        lists.push_back({scene.draw_items(*views[i]), scene.glyph_draw_items(*views[i]),
-                         scene.highlight_items(selection, *views[i]), scene.mark_items(*views[i])});
+        lists.push_back(scene.draw_lists(*views[i], selection));
         if (m_renderers[i]->ready())
         {
             const Eigen::Vector2f s = m_renderers[i]->size();

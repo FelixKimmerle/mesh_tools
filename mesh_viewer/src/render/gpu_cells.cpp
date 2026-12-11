@@ -6,6 +6,8 @@
 #include <array>
 #include <format>
 #include <stdexcept>
+#include <tuple>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -81,6 +83,26 @@ VkDescriptorSetLayout create_layout(const VulkanContext& ctx)
     return layout;
 }
 
+std::pair<VkDescriptorPool, VkDescriptorSet> allocate_single_set(const VulkanContext& ctx,
+                                                                 VkDescriptorSetLayout layout)
+{
+    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, num_bindings};
+    VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool_info.maxSets = 1;
+    pool_info.poolSizeCount = 1;
+    pool_info.pPoolSizes = &size;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VK_CHECK(vkCreateDescriptorPool(ctx.device(), &pool_info, nullptr, &pool));
+
+    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    alloc.descriptorPool = pool;
+    alloc.descriptorSetCount = 1;
+    alloc.pSetLayouts = &layout;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    VK_CHECK(vkAllocateDescriptorSets(ctx.device(), &alloc, &set));
+    return {pool, set};
+}
+
 } // namespace
 
 CellSetLayout::CellSetLayout(const VulkanContext& ctx) : m_ctx(ctx), m_layout(create_layout(ctx))
@@ -116,21 +138,12 @@ GpuCells::GpuCells(const VulkanContext& ctx, const PerCellGeometry& g) : m_ctx(c
     }
     m_tables = storage(ctx, tables);
     m_scalars = storage(ctx, std::vector<float>{});
-    upload_blocks(ScalarMode::None);
+    m_block_info = make_block_info(ScalarMode::None);
 
+    // Identical to CellSetLayout so GpuCells does not depend on ViewportRenderer.
     m_layout = create_layout(ctx);
-    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, num_bindings};
-    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool.maxSets = 1;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &size;
-    VK_CHECK(vkCreateDescriptorPool(ctx.device(), &pool, nullptr, &m_pool));
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool = m_pool;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &m_layout;
-    VK_CHECK(vkAllocateDescriptorSets(ctx.device(), &alloc, &m_set));
-    write_descriptors();
+    std::tie(m_pool, m_set) = allocate_single_set(ctx, m_layout);
+    write_descriptors(m_set, m_block_info, m_scalars);
 }
 
 GpuCells::~GpuCells()
@@ -139,7 +152,38 @@ GpuCells::~GpuCells()
     vkDestroyDescriptorSetLayout(m_ctx.device(), m_layout, nullptr);
 }
 
-void GpuCells::upload_blocks(ScalarMode mode)
+GpuCells::ScalarSet::~ScalarSet()
+{
+    if (ctx && pool != VK_NULL_HANDLE)
+    {
+        vkDestroyDescriptorPool(ctx->device(), pool, nullptr);
+    }
+}
+
+GpuCells::ScalarSet::ScalarSet(ScalarSet&& other) noexcept
+    : ctx(other.ctx), block_info(std::move(other.block_info)), scalars(std::move(other.scalars)),
+      pool(std::exchange(other.pool, VK_NULL_HANDLE)), set(std::exchange(other.set, VK_NULL_HANDLE))
+{
+}
+
+GpuCells::ScalarSet& GpuCells::ScalarSet::operator=(ScalarSet&& other) noexcept
+{
+    if (this != &other)
+    {
+        if (ctx && pool != VK_NULL_HANDLE)
+        {
+            vkDestroyDescriptorPool(ctx->device(), pool, nullptr);
+        }
+        ctx = other.ctx;
+        block_info = std::move(other.block_info);
+        scalars = std::move(other.scalars);
+        pool = std::exchange(other.pool, VK_NULL_HANDLE);
+        set = std::exchange(other.set, VK_NULL_HANDLE);
+    }
+    return *this;
+}
+
+Buffer GpuCells::make_block_info(ScalarMode mode) const
 {
     std::vector<GpuBlock> info;
     for (size_t i = 0; i < m_blocks.size(); ++i)
@@ -157,20 +201,20 @@ void GpuCells::upload_blocks(ScalarMode mode)
         g.scalar_mode = static_cast<uint32_t>(mode);
         info.push_back(g);
     }
-    m_block_info = storage(m_ctx, info);
+    return storage(m_ctx, info);
 }
 
-void GpuCells::write_descriptors()
+void GpuCells::write_descriptors(VkDescriptorSet dst, const Buffer& block_info, const Buffer& scalars) const
 {
-    const std::array<const Buffer*, num_bindings> buffers = {&m_positions,  &m_connectivity, &m_centers,
-                                                             &m_block_info, &m_tables,       &m_scalars};
+    const std::array<const Buffer*, num_bindings> buffers = {&m_positions, &m_connectivity, &m_centers,
+                                                             &block_info,  &m_tables,       &scalars};
     std::array<VkDescriptorBufferInfo, num_bindings> infos{};
     std::array<VkWriteDescriptorSet, num_bindings> writes{};
     for (uint32_t i = 0; i < num_bindings; ++i)
     {
         infos[i] = {buffers[i]->handle(), 0, VK_WHOLE_SIZE};
         writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        writes[i].dstSet = m_set;
+        writes[i].dstSet = dst;
         writes[i].dstBinding = i;
         writes[i].descriptorCount = 1;
         writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -179,12 +223,23 @@ void GpuCells::write_descriptors()
     vkUpdateDescriptorSets(m_ctx.device(), num_bindings, writes.data(), 0, nullptr);
 }
 
+GpuCells::ScalarSet GpuCells::create_scalar_set(ScalarMode mode, std::span<const float> values) const
+{
+    ScalarSet out;
+    out.ctx = &m_ctx;
+    out.scalars = storage(m_ctx, std::vector<float>(values.begin(), values.end()));
+    out.block_info = make_block_info(values.empty() ? ScalarMode::None : mode);
+    std::tie(out.pool, out.set) = allocate_single_set(m_ctx, m_layout);
+    write_descriptors(out.set, out.block_info, out.scalars);
+    return out;
+}
+
 void GpuCells::set_scalars(ScalarMode mode, std::span<const float> values)
 {
     m_ctx.wait_idle(); // the set and the old buffers may still be used by frames in flight
     m_scalars = storage(m_ctx, std::vector<float>(values.begin(), values.end()));
-    upload_blocks(values.empty() ? ScalarMode::None : mode);
-    write_descriptors();
+    m_block_info = make_block_info(values.empty() ? ScalarMode::None : mode);
+    write_descriptors(m_set, m_block_info, m_scalars);
 }
 
 VkDeviceSize GpuCells::memory_size() const
@@ -194,9 +249,10 @@ VkDeviceSize GpuCells::memory_size() const
 }
 
 void GpuCells::draw(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, Kind kind,
-                    std::span<const uint8_t> visible, int only_block) const
+                    std::span<const uint8_t> visible, int only_block, VkDescriptorSet override_set) const
 {
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, set, 1, &m_set, 0, nullptr);
+    const VkDescriptorSet bound_set = override_set != VK_NULL_HANDLE ? override_set : m_set;
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, set, 1, &bound_set, 0, nullptr);
     for (uint32_t b = 0; b < m_blocks.size(); ++b)
     {
         const PerCellBlock& block = m_blocks[b];
@@ -216,9 +272,9 @@ void GpuCells::draw(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, K
 }
 
 void GpuCells::draw_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                            std::span<const uint8_t> visible) const
+                            std::span<const uint8_t> visible, VkDescriptorSet override_set) const
 {
-    draw(cb, layout, set, Kind::Surface, visible, -1);
+    draw(cb, layout, set, Kind::Surface, visible, -1, override_set);
 }
 
 void GpuCells::draw_edges(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,

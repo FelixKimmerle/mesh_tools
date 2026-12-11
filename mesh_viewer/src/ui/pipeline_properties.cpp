@@ -238,16 +238,7 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
     }
     if (ImGui::Checkbox("Same scale for all steps", &s.series_scale) && !s.fixed_range)
     {
-        s.range = {};
-        if (s.series_scale && g.series_range.valid())
-        {
-            s.range = g.series_range;
-        }
-        else if (g.data)
-        {
-            s.range.add(g.data->min_magnitude);
-            s.range.add(g.data->max_magnitude);
-        }
+        s.range = g.auto_range();
     }
     widgets::item_tooltip("Time series and animated complex fields: arrow lengths and colors use the\n"
                           "largest and smallest |v| of all steps, so a vector growing linearly also looks\n"
@@ -265,24 +256,7 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
     }
     else
     {
-        const auto presets = color_map_presets();
-        s.color_map = std::min(s.color_map, presets.size() - 1);
-        if (ImGui::BeginCombo("Color map", presets[s.color_map].name.c_str()))
-        {
-            for (size_t i = 0; i < presets.size(); ++i)
-            {
-                if (ImGui::Selectable(presets[i].name.c_str(), i == s.color_map))
-                {
-                    s.color_map = i;
-                }
-            }
-            ImGui::EndCombo();
-        }
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const float w = ImGui::CalcItemWidth(), h = ImGui::GetTextLineHeight() * 0.6f;
-        draw_color_map_gradient(ImGui::GetWindowDrawList(), pos, ImVec2(pos.x + w, pos.y + h), presets[s.color_map],
-                                false);
-        ImGui::Dummy(ImVec2(w, h));
+        draw_color_map_picker("Color map", s.color_map, ImGui::CalcItemWidth());
         ImGui::Checkbox("Legend", &s.show_legend);
         widgets::item_tooltip("A color legend of the magnitude in the view");
         double lo = s.range.valid() ? s.range.min : 0.0, hi = s.range.valid() ? s.range.max : 1.0;
@@ -295,16 +269,7 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
         }
         if (ImGui::Button("Rescale") && g.data)
         {
-            s.range = {};
-            if (s.series_scale && g.series_range.valid())
-            {
-                s.range = g.series_range;
-            }
-            else
-            {
-                s.range.add(g.data->min_magnitude);
-                s.range.add(g.data->max_magnitude);
-            }
+            s.range = g.auto_range();
         }
     }
     ImGui::PopItemWidth();

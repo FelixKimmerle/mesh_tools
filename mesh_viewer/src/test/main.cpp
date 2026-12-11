@@ -140,12 +140,14 @@ int run_tests(int argc, char** argv)
     OffscreenRenderer renderer(ctx);
 
     proc::Mesh64 sphere = proc::gen::uv_sphere(48, 24);
-    std::vector<double> z(sphere.points.size() / 3);
+    std::vector<double> z(sphere.points.size() / 3), neg_z(sphere.points.size() / 3);
     for (size_t i = 0; i < z.size(); ++i)
     {
         z[i] = sphere.points[3 * i + 2];
+        neg_z[i] = -sphere.points[3 * i + 2];
     }
     sphere.point_data["z"] = Field{"z", 1, DataVariant{z}};
+    sphere.point_data["neg_z"] = Field{"neg_z", 1, DataVariant{neg_z}};
     SceneObject& obj = scene.add_mesh("sphere", std::move(sphere));
 
     View view;
@@ -209,6 +211,49 @@ int run_tests(int argc, char** argv)
     const RgbaImage exploded = renderer.render(scene, view, selection, 160, 120);
     save(exploded, "exploded.png");
     check(exploded.width == 160 && !is_background(exploded, 80, 60, bg), "a second size, exploded and selected");
+
+    std::cout << "per-viewport coloring (boundary and exploded)\n";
+    auto mean_rgb_in = [&](const RgbaImage& img, uint32_t cx, uint32_t cy) {
+        std::array<double, 3> m{};
+        int n = 0;
+        for (uint32_t y = cy - 5; y <= cy + 5; ++y)
+        {
+            for (uint32_t x = cx - 8; x <= cx + 8; ++x, ++n)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    m[size_t(c)] += pixel(img, x, y)[c];
+                }
+            }
+        }
+        for (double& v : m)
+        {
+            v /= n;
+        }
+        return m;
+    };
+    for (bool explode_mode : {false, true})
+    {
+        View v1 = view;
+        View v2 = view;
+        v1.settings.explode.enabled = explode_mode;
+        v2.settings.explode.enabled = explode_mode;
+        v1.settings.legend = LegendPlacement::Overlay;
+        v2.settings.legend = LegendPlacement::Overlay;
+        apply_color_by(v1.edit_color(obj.id, obj.color), *obj.mesh, FieldAssociation::Point, "z", 0, obj.version);
+        apply_color_by(v2.edit_color(obj.id, obj.color), *obj.mesh, FieldAssociation::Point, "neg_z", 0, obj.version);
+        View* pair[] = {&v1, &v2};
+        const RgbaImage split = renderer.render(scene, pair, 2, {}, 640, 240);
+        // Left tile (0..320) shows +z (top warmer than bottom); right tile (320..640) shows -z (bottom warmer than top).
+        const auto l_top = mean_rgb_in(split, 160, 95), l_bot = mean_rgb_in(split, 160, 150);
+        const auto r_top = mean_rgb_in(split, 480, 95), r_bot = mean_rgb_in(split, 480, 150);
+        check(l_top[0] - l_top[2] > l_bot[0] - l_bot[2] + 10.0,
+              std::format("left view (+z, explode={}) warmer at top (top r-b={:.1f}, bot r-b={:.1f})", explode_mode,
+                          l_top[0] - l_top[2], l_bot[0] - l_bot[2]));
+        check(r_bot[0] - r_bot[2] > r_top[0] - r_top[2] + 10.0,
+              std::format("right view (-z, explode={}) warmer at bottom (bot r-b={:.1f}, top r-b={:.1f})", explode_mode,
+                          r_bot[0] - r_bot[2], r_top[0] - r_top[2]));
+    }
 
     if (g_failures == 0)
     {

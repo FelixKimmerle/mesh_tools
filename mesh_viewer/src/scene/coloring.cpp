@@ -1,14 +1,61 @@
 #include "coloring.hpp"
 
 #include "parallel/parallel.hpp"
+#include "render/color_map.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
+#include <numbers>
 
 namespace mesh_tools::viewer
 {
+
+void apply_color_by(ColorBy& color, const proc::Mesh64& mesh, std::optional<FieldAssociation> association,
+                    const std::string& field, int component, uint64_t version, bool harmonic)
+{
+    color.association = association;
+    color.block_colors = false;
+    color.field = association ? field : std::string();
+    color.component = component;
+    color.complex_part = ComplexPart::Magnitude;
+    color.range = association ? data_range(mesh, color) : ValueRange{};
+    color.synced_version = version;
+    color.synced_harmonic = harmonic;
+}
+
+void apply_complex_part(ColorBy& color, const proc::Mesh64& mesh, ComplexPart part)
+{
+    const bool was_phase = color.complex_part == ComplexPart::Phase;
+    color.complex_part = part;
+    if (part == ComplexPart::Phase)
+    {
+        color.range = {};
+        color.range.add(-std::numbers::pi);
+        color.range.add(std::numbers::pi);
+        if (color.color_map == 0)
+        {
+            color.color_map = cyclic_color_map();
+        }
+        return;
+    }
+    if (was_phase && color.color_map == cyclic_color_map())
+    {
+        color.color_map = 0;
+    }
+    color.range = color.active() ? data_range(mesh, color) : ValueRange{};
+}
+
+void apply_solid_coloring(ColorBy& color, bool block_colors)
+{
+    color.association = std::nullopt;
+    color.block_colors = block_colors;
+    color.field.clear();
+    color.component = magnitude_component;
+    color.complex_part = ComplexPart::Magnitude;
+    color.range = {};
+}
 
 std::vector<const Field*> find_fields(const proc::Mesh64& mesh, FieldAssociation association, const std::string& name)
 {

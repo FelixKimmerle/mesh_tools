@@ -48,6 +48,22 @@ struct Transport
     }
     // The last step at or before time `t` (the first one before the start).
     size_t step_at(double t) const;
+
+    void toggle_play()
+    {
+        playing = !playing;
+        accumulator = 0.0;
+    }
+    size_t prev_step() const
+    {
+        const size_t n = num_steps();
+        return n == 0 ? 0 : (current_step > 0 ? current_step - 1 : (loop ? n - 1 : 0));
+    }
+    size_t next_step() const
+    {
+        const size_t n = num_steps();
+        return n == 0 ? 0 : (current_step + 1 < n ? current_step + 1 : (loop ? 0 : n - 1));
+    }
 };
 
 // One timeline for all time-series objects (the default): they play together, each showing its
@@ -78,13 +94,33 @@ struct Timeline : Transport
 // picking (ray tracing) and for looking up cells / faces.
 struct GeometrySet
 {
+    struct CachedScalars
+    {
+        ColorBy key;
+        Buffer buffer;
+    };
+
     std::shared_ptr<const MeshGeometry> cpu;
     std::unique_ptr<GpuMesh> gpu;
-    std::optional<ColorBy> scalars_for; // what the GPU scalars currently hold
+    // GPU scalar buffers cached for active view colorings (usually 1; >1 when viewports color
+    // this object by different fields in the same frame).
+    std::vector<CachedScalars> scalar_cache;
     // Topology face id of every render face (MeshGeometry::compute_face_ids), built in the
     // background once the object's topology exists (id labels).
     std::shared_ptr<const std::vector<uint32_t>> face_ids;
     std::future<std::vector<uint32_t>> pending_face_ids;
+
+    const Buffer* find_scalars(const ColorBy& color) const
+    {
+        for (const auto& entry : scalar_cache)
+        {
+            if (entry.key.same_values(color))
+            {
+                return &entry.buffer;
+            }
+        }
+        return nullptr;
+    }
 
     explicit operator bool() const
     {
@@ -95,9 +131,28 @@ struct GeometrySet
 // The exploded view: every cell separately, drawn by vertex pulling.
 struct CellSet
 {
+    struct CachedScalars
+    {
+        ColorBy key;
+        GpuCells::ScalarSet set;
+    };
+
     std::shared_ptr<const PerCellGeometry> cpu;
     std::unique_ptr<GpuCells> gpu;
-    std::optional<ColorBy> scalars_for; // what the GPU scalars currently hold
+    // Declared after `gpu` so ScalarSets are destroyed before GpuCells' descriptor layout.
+    std::vector<CachedScalars> scalar_cache;
+
+    VkDescriptorSet find_scalars(const ColorBy& color) const
+    {
+        for (const auto& entry : scalar_cache)
+        {
+            if (entry.key.same_values(color))
+            {
+                return entry.set.set;
+            }
+        }
+        return VK_NULL_HANDLE;
+    }
 
     explicit operator bool() const
     {

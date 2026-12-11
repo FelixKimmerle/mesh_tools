@@ -422,3 +422,24 @@ def test_marks():
         fig.mark(h, nodes=[10**9])
     with pytest.raises(ValueError):
         fig.mark(h, faces=[[0, 1]])
+
+
+def test_per_view_coloring():
+    s = sphere_with_z()
+    p = np.asarray(s.points)
+    s.point_data["neg_z"] = np.ascontiguousarray(-p[:, 2])
+    fig = mv.Figure(size=(640, 240), shape=(1, 2), legend="inside")
+    m = fig.add(s)
+    fig[0].color(m, "z")
+    fig[1].color(m, "neg_z")
+    img = fig.render()
+    left = img[:, :320, :3].astype(float)
+    right = img[:, 320:, :3].astype(float)
+    assert not np.array_equal(left, right)
+    # Left view (+z): top warmer than bottom; right view (-z): bottom warmer than top.
+    l_top = left[90:100, 152:168].mean(axis=(0, 1))
+    l_bot = left[145:155, 152:168].mean(axis=(0, 1))
+    r_top = right[90:100, 152:168].mean(axis=(0, 1))
+    r_bot = right[145:155, 152:168].mean(axis=(0, 1))
+    assert (l_top[0] - l_top[2]) > (l_bot[0] - l_bot[2]) + 20.0
+    assert (r_bot[0] - r_bot[2]) > (r_top[0] - r_top[2]) + 20.0

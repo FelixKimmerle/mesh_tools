@@ -57,19 +57,25 @@ inline VertexInputLayout edge_vertex_layout()
 }
 
 // Push constants shared by all mesh pipelines (<= 128 bytes, the guaranteed minimum).
-// Must match the `push_constant` block in the shaders.
+// Must match the `push_constant` block in `shaders/draw_push.glsl`.
+//
+// Per-pass field packing:
+//   Common:  mvp = view_proj * model (column-major), params.x = shrink (1 = none), depth.x = proj(2,3)
+//   Surface: light_dir = (model_light.xyz, opacity), color = solid surface color,
+//            params.z = bit flags (1 = lighting, 2 = back-face tint),
+//            params.w = >= 0 color map row | -1 block colors | -2 solid color,
+//            depth.y = pixel size at eye depth 1, depth.zw = (range_min, 1 / span)
+//   Edges:   color = edge/wireframe color, params.y = min screen length fade (px, 0 = off),
+//            depth.y = camera pull (marks only), depth.zw = half viewport size (px)
+//   Nodes:   color = node color, params.y = max point size (px),
+//            depth.y = camera pull, depth.z = world diameter * px_per_world (0 = fixed), depth.w = min fade size (px)
 struct DrawPushConstants
 {
     std::array<float, 16> mvp;      // column-major
     std::array<float, 4> light_dir; // xyz: direction towards the light in model space, w: surface opacity
     std::array<float, 4> color;     // uniform color for edges / points / solid-colored surfaces
-    std::array<float, 4> params;    // x: shrink factor (1 = none), y: point size (edges: fade-out length px),
-                                 // z: lighting on/off, w: surface color: >= 0 color map row, -1 block colors, -2 solid
-    std::array<float, 4> depth; // x: projection(2,3) (z offset term), y: pull towards camera (fraction of distance;
-                                //     surfaces: pixel size at eye depth 1),
-                                // zw: scalar range (surface): z = min, w = 1 / (max - min)
-                                //     nodes: z = node diameter in px at eye depth 1 (0: fixed size), w = fade size px
-                                //     edges: zw = half the viewport size in px
+    std::array<float, 4> params;    // see per-pass layout above
+    std::array<float, 4> depth;     // see per-pass layout above
 };
 static_assert(sizeof(DrawPushConstants) <= 128);
 

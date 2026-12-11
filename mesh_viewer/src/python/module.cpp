@@ -173,6 +173,59 @@ struct Cells
     std::vector<SelectionItem> items;
 };
 
+void apply_python_color(ColorBy& target, SceneObject& o, const std::optional<std::string>& field,
+                        const nb::object& component, const std::optional<std::string>& part,
+                        const std::optional<std::string>& cmap, const std::optional<std::pair<double, double>>& range,
+                        std::optional<bool> legend, bool blocks)
+{
+    if (!field)
+    {
+        apply_solid_coloring(target, blocks);
+    }
+    else
+    {
+        const proc::Mesh64& mesh = *o.mesh;
+        std::optional<FieldAssociation> association;
+        if (mesh.point_data.count(*field))
+        {
+            association = FieldAssociation::Point;
+        }
+        else if (!find_fields(mesh, FieldAssociation::Cell, *field).empty())
+        {
+            association = FieldAssociation::Cell;
+        }
+        if (!association)
+        {
+            throw std::invalid_argument("no point or cell data '" + *field + "' on " + o.name);
+        }
+        apply_color_by(target, mesh, association, *field,
+                       component.is_none() ? proc::magnitude_component : parse_component(component), o.version,
+                       o.time_series && o.time_series->harmonic);
+        if (part)
+        {
+            apply_complex_part(target, mesh, parse_part(*part)); // phase: cyclic color map, range [-pi, pi]
+        }
+    }
+    if (cmap)
+    {
+        target.color_map = parse_color_map(*cmap);
+    }
+    if (range)
+    {
+        target.range = {};
+        target.range.add(range->first);
+        target.range.add(range->second);
+        if (o.time_series)
+        {
+            o.time_series->lock_color_range = true; // keep it over the time steps
+        }
+    }
+    if (legend)
+    {
+        target.show_legend = *legend;
+    }
+}
+
 // A mesh in a Figure (a handle: the Figure owns the data).
 class MeshObject
 {
@@ -204,51 +257,7 @@ class MeshObject
                std::optional<bool> legend, bool blocks)
     {
         SceneObject& o = obj();
-        if (!field)
-        {
-            o.set_solid_coloring(blocks);
-        }
-        else
-        {
-            const proc::Mesh64& mesh = *o.mesh;
-            std::optional<FieldAssociation> association;
-            if (mesh.point_data.count(*field))
-            {
-                association = FieldAssociation::Point;
-            }
-            else if (!find_fields(mesh, FieldAssociation::Cell, *field).empty())
-            {
-                association = FieldAssociation::Cell;
-            }
-            if (!association)
-            {
-                throw std::invalid_argument("no point or cell data '" + *field + "' on " + o.name);
-            }
-            o.set_color_by(association, *field, component.is_none() ? proc::magnitude_component
-                                                                    : parse_component(component));
-            if (part)
-            {
-                o.set_complex_part(parse_part(*part)); // phase: cyclic color map, range [-pi, pi]
-            }
-        }
-        if (cmap)
-        {
-            o.color.color_map = parse_color_map(*cmap);
-        }
-        if (range)
-        {
-            o.color.range = {};
-            o.color.range.add(range->first);
-            o.color.range.add(range->second);
-            if (o.time_series)
-            {
-                o.time_series->lock_color_range = true; // keep it over the time steps
-            }
-        }
-        if (legend)
-        {
-            o.color.show_legend = *legend;
-        }
+        apply_python_color(o.color, o, field, component, part, cmap, range, legend, blocks);
     }
 
     Cells cells(const std::vector<uint64_t>& ids, uint32_t block) const
@@ -368,16 +377,7 @@ class GlyphsObject
             s.series_scale = *same_scale;
             if (!s.fixed_range)
             {
-                s.range = {};
-                if (s.series_scale && g.series_range.valid())
-                {
-                    s.range = g.series_range;
-                }
-                else if (g.data)
-                {
-                    s.range.add(g.data->min_magnitude);
-                    s.range.add(g.data->max_magnitude);
-                }
+                s.range = g.auto_range();
             }
         }
         if (reference)
@@ -572,7 +572,7 @@ std::vector<SelectionItem> items_of(const nb::object& what, const Scene* scene)
 void apply_camera(const Scene& scene, FigureView& fv)
 {
     Camera& c = fv.view->camera;
-    const auto bounds = scene.bounds(fv.view.get()) ? scene.bounds(fv.view.get()) : scene.bounds();
+    const auto bounds = scene.bounds_or_all(fv.view.get());
     if (bounds)
     {
         c.set_scene_bounds(bounds->first, bounds->second);
@@ -730,6 +730,19 @@ class ViewRef
     void set_linked(bool v)
     {
         m_view->view->camera_linked = v;
+    }
+
+    void color(const MeshObject& mesh, const std::optional<std::string>& field, const nb::object& component,
+               const std::optional<std::string>& part, const std::optional<std::string>& cmap,
+               const std::optional<std::pair<double, double>>& range, std::optional<bool> legend, bool blocks)
+    {
+        if (mesh.scene() != m_scene.get())
+        {
+            throw std::invalid_argument("the mesh belongs to a different figure");
+        }
+        SceneObject& o = mesh.obj();
+        ColorBy& target = m_view->view->edit_color(o.id, o.color);
+        apply_python_color(target, o, field, component, part, cmap, range, legend, blocks);
     }
 
   private:
@@ -1070,11 +1083,16 @@ class Figure
   private:
     void prepare_views()
     {
-        RenderSettings merged = m_views.front()->view->settings;
+        std::vector<const View*> views;
+        views.reserve(m_views.size());
+        for (const auto& fv : m_views)
+        {
+            views.push_back(fv->view.get());
+        }
+        RenderSettings merged = merge_view_settings(views);
         for (const auto& fv : m_views)
         {
             const RenderSettings& s = fv->view->settings;
-            merged.explode.enabled = merged.explode.enabled || s.explode.enabled;
             merged.explode.value = std::max(merged.explode.value, s.explode.enabled ? s.explode.gap : 0.0f);
         }
         settle(*m_scene, merged);
@@ -1098,17 +1116,8 @@ nb::ndarray<nb::numpy, uint8_t> to_numpy(RgbaImage&& img)
     return nb::ndarray<nb::numpy, uint8_t>(data->data(), {size_t(img.height), size_t(img.width), size_t(4)}, owner);
 }
 
-} // namespace
-
-NB_MODULE(_core, m)
+void bind_free_functions(nb::module_& m)
 {
-    // registers mesh_io.Mesh, which Figure.add takes
-    nb::module_::import_("mesh_io");
-    m.doc() = "mesh_viewer._core: offscreen rendering of meshes (use the package mesh_viewer)";
-
-    // Notebooks: warnings and errors only, unless asked (set_log_level("info")).
-    logging::Logger::instance().set_min_level(logging::Level::Warning);
-
     m.def(
         "_devices",
         [] {
@@ -1197,7 +1206,10 @@ NB_MODULE(_core, m)
             return nb::bytes(reinterpret_cast<const char*>(png.data()), png.size());
         },
         "image"_a, "PNG file contents of an (h, w, 4) uint8 RGBA image.");
+}
 
+void bind_scene_handles(nb::module_& m)
+{
     nb::class_<Cells>(m, "Cells", "Cells or cell blocks of one mesh (for focus and highlight).")
         .def_prop_ro(
             "count", [](const Cells& c) { return c.items.size(); }, "The number of cells / blocks.")
@@ -1299,7 +1311,10 @@ blocks : bool, default False
         .def_prop_rw(
             "visible", [](const MarksObject& mk) { return mk.set().visible; },
             [](MarksObject& mk, bool v) { mk.set().visible = v; }, "Whether the marks are drawn.");
+}
 
+void bind_view(nb::module_& m)
+{
     nb::class_<ViewRef>(m, "_View", "One view of a Figure: camera, display settings, which meshes it shows.")
         .def("camera", &ViewRef::camera, "view"_a = nb::none(), "direction"_a = nb::none(), "up"_a = nb::none(),
              "focus"_a = nb::none(), "zoom"_a = nb::none())
@@ -1307,6 +1322,9 @@ blocks : bool, default False
         .def("show_meshes", [](ViewRef& v, const nb::object& what) { v.set_shown(what, true); }, "what"_a)
         .def("hide_meshes", [](ViewRef& v, const nb::object& what) { v.set_shown(what, false); }, "what"_a)
         .def("shows", &ViewRef::shows, "mesh"_a)
+        .def("color", &ViewRef::color, "mesh"_a, "field"_a = nb::none(), "component"_a = nb::none(),
+             "part"_a = nb::none(), "cmap"_a = nb::none(), "range"_a = nb::none(), "legend"_a = nb::none(),
+             "blocks"_a = false)
         .def_prop_rw("camera_linked", &ViewRef::linked, &ViewRef::set_linked)
         // display settings (RenderSettings)
         .def_prop_rw(
@@ -1384,7 +1402,10 @@ blocks : bool, default False
         .def_prop_rw(
             "highlight_color", [](ViewRef& f) { return f.settings().highlight.color; },
             [](ViewRef& f, const std::array<float, 4>& v) { f.settings().highlight.color = v; });
+}
 
+void bind_figure(nb::module_& m)
+{
     nb::class_<Figure>(m, "_Figure")
         .def(nb::init<uint32_t, uint32_t, int, int>(), "width"_a, "height"_a, "rows"_a = 1, "columns"_a = 1)
         .def_rw("width", &Figure::m_width)
@@ -1408,4 +1429,21 @@ blocks : bool, default False
             "render",
             [](Figure& f, std::optional<uint32_t> w, std::optional<uint32_t> h) { return to_numpy(f.render(w, h)); },
             "width"_a = nb::none(), "height"_a = nb::none());
+}
+
+} // namespace
+
+NB_MODULE(_core, m)
+{
+    // registers mesh_io.Mesh, which Figure.add takes
+    nb::module_::import_("mesh_io");
+    m.doc() = "mesh_viewer._core: offscreen rendering of meshes (use the package mesh_viewer)";
+
+    // Notebooks: warnings and errors only, unless asked (set_log_level("info")).
+    logging::Logger::instance().set_min_level(logging::Level::Warning);
+
+    bind_free_functions(m);
+    bind_scene_handles(m);
+    bind_view(m);
+    bind_figure(m);
 }

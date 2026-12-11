@@ -38,6 +38,11 @@ struct ColorBy
     ValueRange range;     // values mapped to the ends of the color map
     bool show_legend = true;
 
+    // Bookkeeping for per-view coloring overrides: the SceneObject::version and harmonic state
+    // when `range` was last synced to the object's fields.
+    uint64_t synced_version = 0;
+    bool synced_harmonic = false;
+
     bool active() const
     {
         return association.has_value();
@@ -49,6 +54,12 @@ struct ColorBy
                complex_part == other.complex_part;
     }
 };
+
+// Mutators for a ColorBy (used for both SceneObject::color and per-View overrides).
+void apply_color_by(ColorBy& color, const proc::Mesh64& mesh, std::optional<FieldAssociation> association,
+                    const std::string& field, int component, uint64_t version = 0, bool harmonic = false);
+void apply_complex_part(ColorBy& color, const proc::Mesh64& mesh, ComplexPart part);
+void apply_solid_coloring(ColorBy& color, bool block_colors);
 
 // The field a ColorBy refers to: the point data array, or one per cell block
 // (nullptr for blocks without the array). Empty if it does not exist.
