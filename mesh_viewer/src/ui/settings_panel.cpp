@@ -22,15 +22,15 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     ImGui::PushItemWidth(widgets::item_width_for_labels({"Hide nodes below", "Hide edges below"}));
 
     ImGui::SeparatorText("Display");
-    ImGui::Checkbox("Surface", &s.show_surface);
+    widgets::checkbox("Surface", &s.show_surface);
     widgets::item_tooltip("Toggle surface rendering (Shift+G)");
-    ImGui::Checkbox("Edges", &s.show_edges);
+    widgets::checkbox("Edges", &s.show_edges);
     widgets::item_tooltip("Toggle mesh edges (Shift+E)");
-    ImGui::Checkbox("Nodes", &s.show_nodes);
+    widgets::checkbox("Nodes", &s.show_nodes);
     widgets::item_tooltip("Toggle mesh nodes (Shift+N)");
-    ImGui::Checkbox("Lighting", &s.lighting);
+    widgets::checkbox("Lighting", &s.lighting);
     widgets::same_line_if_fits(widgets::checkbox_width("Tint back faces"));
-    ImGui::Checkbox("Tint back faces", &s.tint_back_faces);
+    widgets::checkbox("Tint back faces", &s.tint_back_faces);
     {
         const char* placements[] = {"Beside the view", "Over the view", "Hidden"};
         int placement = static_cast<int>(s.legend);
@@ -44,7 +44,7 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
                           "none is visible from outside, so tinted faces are flipped cells");
 
     ImGui::SeparatorText("Explode");
-    ImGui::Checkbox("Exploded view", &s.explode.enabled); // animated in ExplodeControl::update()
+    widgets::checkbox("Exploded view", &s.explode.enabled); // animated in ExplodeControl::update()
     widgets::item_tooltip("Shrink every cell towards its center to look inside the mesh (Shift+Space)");
     if (ImGui::SliderFloat("Gap", &s.explode.gap, 0.05f, 0.9f, "%.2f") && s.explode.enabled)
     {
@@ -53,16 +53,16 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
 
     ImGui::SeparatorText("Id Labels");
     IdLabelSettings& l = s.labels;
-    ImGui::Checkbox("Nodes##ids", &l.nodes);
+    widgets::checkbox("Nodes##ids", &l.nodes);
     widgets::item_tooltip("Node ids inside node circles (N)");
     widgets::same_line_if_fits(widgets::checkbox_width("Edges##ids"));
-    ImGui::Checkbox("Edges##ids", &l.edges);
+    widgets::checkbox("Edges##ids", &l.edges);
     widgets::item_tooltip("Edge ids at edge midpoints (E)");
     widgets::same_line_if_fits(widgets::checkbox_width("Faces##ids"));
-    ImGui::Checkbox("Faces##ids", &l.faces);
+    widgets::checkbox("Faces##ids", &l.faces);
     widgets::item_tooltip("Face ids at face centers (G)");
     widgets::same_line_if_fits(widgets::checkbox_width("Cells##ids"));
-    ImGui::Checkbox("Cells##ids", &l.elements);
+    widgets::checkbox("Cells##ids", &l.elements);
     widgets::item_tooltip("Element / cell ids at cell centroids (C)");
 
     int scope = static_cast<int>(l.scope);
@@ -87,23 +87,23 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     }
     ImGui::SliderFloat("Font size", &l.font_size, 8.0f, 32.0f, "%.0f px");
     widgets::item_tooltip("Fixed label font size");
-    ImGui::Checkbox("Edge ids along edge", &l.edge_aligned);
+    widgets::checkbox("Edge ids along edge", &l.edge_aligned);
     widgets::item_tooltip("On: box and text rotated along the edge with pointer tips.\n"
                           "Off: clean upright pill at the edge midpoint.");
     if (l.scope == IdLabelSettings::Scope::Everywhere)
     {
         ImGui::SliderInt("Max labels", &l.max_labels, 20, 2000);
-        ImGui::Checkbox("Hide occluded", &l.occlusion);
+        widgets::checkbox("Hide occluded", &l.occlusion);
         widgets::item_tooltip("Hide labels behind the mesh (off for transparent surfaces).");
     }
 
     if (app)
     {
         ImGui::SeparatorText("Application");
-        ImGui::Checkbox("Render on demand", &app->render_on_demand);
+        widgets::checkbox("Render on demand", &app->render_on_demand);
         widgets::item_tooltip("Draw only when something changes (input, animations, playback, loading):\n"
                               "the GPU idles otherwise (battery, heat). Off: draw every frame.");
-        ImGui::Checkbox("VSync", &app->vsync);
+        widgets::checkbox("VSync", &app->vsync);
         widgets::item_tooltip("Synchronize presentation with the display refresh rate (FIFO).\n"
                               "Off: uncapped frame rate (MAILBOX / IMMEDIATE when supported).");
 
@@ -143,7 +143,7 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
                               "(loading, filters, exploded geometry) has run this long: shorter jobs would only\n"
                               "flicker, e.g. steps loading while a time series plays. 0: always shown.");
 
-        ImGui::Checkbox("Save layout on exit", &app->save_layout);
+        widgets::checkbox("Save layout on exit", &app->save_layout);
         widgets::item_tooltip("On: closing the viewer saves the window layout (panel sizes, docking) and\n"
                               "these application settings, and the next start restores them.\n"
                               "Off: the next start uses the default layout and settings.");
@@ -195,7 +195,7 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     widgets::item_tooltip("Ray tracing: a ray through the clicked pixel is intersected with the triangles (BVH).\n"
                           "ID buffer: object / face ids are rendered and the clicked pixel is read back.\n"
                           "Both give the same result; the Log shows how long each pick took.");
-    ImGui::Checkbox("Compare both methods", &s.pick_compare);
+    widgets::checkbox("Compare both methods", &s.pick_compare);
     widgets::item_tooltip("Runs the other method too and logs whether both agree.");
     ImGui::ColorEdit3("Highlight", s.highlight.color.data(), ImGuiColorEditFlags_NoInputs);
     ImGui::SliderFloat("Fill", &s.highlight.fill_alpha, 0.0f, 1.0f, "%.2f");

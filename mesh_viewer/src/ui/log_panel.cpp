@@ -80,10 +80,10 @@ void LogPanel::draw(logging::RingBufferSink& sink, bool* open)
     for (int i = 0; i < 4; ++i)
     {
         ImGui::SameLine();
-        ImGui::Checkbox(names[i], &m_show[i]);
+        widgets::checkbox(names[i], &m_show[i]);
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Auto-scroll", &m_auto_scroll);
+    widgets::checkbox("Auto-scroll", &m_auto_scroll);
     ImGui::SameLine();
     m_filter.Draw("##filter", -FLT_MIN);
     widgets::item_tooltip("Filter, e.g. \"mesh_io\" or \"-vulkan\" (excludes)");

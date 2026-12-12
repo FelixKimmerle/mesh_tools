@@ -1,6 +1,9 @@
 #include "widgets.hpp"
 
+#include <imgui_internal.h>
+
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace mesh_tools::viewer::widgets
@@ -84,6 +87,61 @@ PanelKey panel_key(bool active)
         return PanelKey::Delete;
     }
     return PanelKey::None;
+}
+
+bool checkbox(const char* label, bool* v)
+{
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window->SkipItems)
+    {
+        return false;
+    }
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImGuiID id = window->GetID(label);
+    const ImVec2 label_size = ImGui::CalcTextSize(label, nullptr, true);
+    const float square_sz = ImGui::GetFrameHeight();
+    const ImVec2 pos = window->DC.CursorPos;
+    const ImRect total_bb(
+        pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f),
+                    pos.y + std::max(square_sz, label_size.y + style.FramePadding.y * 2.0f)));
+    ImGui::ItemSize(total_bb, style.FramePadding.y);
+    if (!ImGui::ItemAdd(total_bb, id))
+    {
+        return false;
+    }
+
+    bool hovered = false;
+    bool held = false;
+    const bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
+    if (pressed)
+    {
+        *v = !(*v);
+        ImGui::MarkItemEdited(id);
+    }
+
+    const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
+    ImGui::RenderNavCursor(total_bb, id);
+    ImGui::RenderFrame(check_bb.Min, check_bb.Max,
+                       ImGui::GetColorU32((held && hovered) ? ImGuiCol_FrameBgActive
+                                          : hovered         ? ImGuiCol_FrameBgHovered
+                                                            : ImGuiCol_FrameBg),
+                       true, style.FrameRounding);
+
+    if (*v)
+    {
+        // Symmetric Glasscockpit inset square instead of the asymmetric ImGui checkmark.
+        const float pad = std::max(3.0f, std::round(square_sz * 0.28f));
+        window->DrawList->AddRectFilled(ImVec2(check_bb.Min.x + pad, check_bb.Min.y + pad),
+                                        ImVec2(check_bb.Max.x - pad, check_bb.Max.y - pad),
+                                        ImGui::GetColorU32(ImGuiCol_CheckMark), 0.0f);
+    }
+
+    if (label_size.x > 0.0f)
+    {
+        ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + style.FramePadding.y),
+                          label);
+    }
+    return pressed;
 }
 
 void same_line_if_fits(float next_width)

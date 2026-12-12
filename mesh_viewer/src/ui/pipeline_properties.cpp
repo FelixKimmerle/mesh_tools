@@ -220,7 +220,7 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
     }
     GlyphStyle& s = g.style;
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
-    ImGui::Checkbox("Visible", &g.visible);
+    widgets::checkbox("Visible", &g.visible);
     int length = s.length == GlyphStyle::Length::Magnitude ? 0 : 1;
     if (ImGui::Combo("Length", &length, "Proportional to |v|\0Uniform (direction only)\0"))
     {
@@ -236,7 +236,7 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
                               "in several glyph sets puts them on one scale (e.g. real and imaginary\n"
                               "parts); a smaller one makes the bulk readable next to a few huge arrows.");
     }
-    if (ImGui::Checkbox("Same scale for all steps", &s.series_scale) && !s.fixed_range)
+    if (widgets::checkbox("Same scale for all steps", &s.series_scale) && !s.fixed_range)
     {
         s.range = g.auto_range();
     }
@@ -249,7 +249,7 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
     widgets::item_tooltip("Shaft radius; constant for all glyphs, so short vectors stay readable");
 
     ImGui::SeparatorText("Color");
-    ImGui::Checkbox("Color by |v|", &s.color_by_magnitude);
+    widgets::checkbox("Color by |v|", &s.color_by_magnitude);
     if (!s.color_by_magnitude)
     {
         ImGui::ColorEdit3("Color", s.color.data(), ImGuiColorEditFlags_NoInputs);
@@ -257,7 +257,7 @@ void draw_glyph_properties(Scene& scene, Selection& selection, GlyphObject& g)
     else
     {
         draw_color_map_picker("Color map", s.color_map, ImGui::CalcItemWidth());
-        ImGui::Checkbox("Legend", &s.show_legend);
+        widgets::checkbox("Legend", &s.show_legend);
         widgets::item_tooltip("A color legend of the magnitude in the view");
         double lo = s.range.valid() ? s.range.min : 0.0, hi = s.range.valid() ? s.range.max : 1.0;
         bool edited = ImGui::InputDouble("Min", &lo, 0.0, 0.0, "%.6g");

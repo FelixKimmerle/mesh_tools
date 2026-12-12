@@ -324,7 +324,7 @@ void draw_coloring_section(SceneObject& obj, View* view)
     widgets::item_tooltip("Rescale the range to the data range (all steps when Lock range is on)");
 
     bool show_legend = current_color().show_legend;
-    if (ImGui::Checkbox("Show legend", &show_legend))
+    if (widgets::checkbox("Show legend", &show_legend))
     {
         edit_color().show_legend = show_legend;
     }

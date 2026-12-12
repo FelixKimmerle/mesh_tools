@@ -215,6 +215,25 @@ void test_vector_calculus_and_normals()
         const Eigen::Vector3f n(ng.vectors[3 * i], ng.vectors[3 * i + 1], ng.vectors[3 * i + 2]);
         check(std::abs(n.norm() - 1.0f) < 1e-5f && p.dot(n) > 0.0f, "unit outward face normal");
     }
+
+    // Quad mesh (cubesphere): quads are stored in prism order (0, 1, 3, 2); verify both face
+    // and vertex normals point strictly outward along the radial direction.
+    const Mesh64 cs = gen::cubesphere(1.0, 4);
+    for (FieldLocation loc : {FieldLocation::Cell, FieldLocation::Point})
+    {
+        NormalGlyphOptions qopt;
+        qopt.location = loc;
+        qopt.thinning = GlyphThinning::None;
+        const GlyphSet qg = sample_normal_glyphs(cs, Eigen::Vector3d::Zero(), qopt, 0.1f);
+        check(qg.size() == (loc == FieldLocation::Cell ? 96u : 98u), "cubesphere normal glyph count");
+        for (size_t i = 0; i < qg.size(); ++i)
+        {
+            const Eigen::Vector3f p(qg.positions[3 * i], qg.positions[3 * i + 1], qg.positions[3 * i + 2]);
+            const Eigen::Vector3f n(qg.vectors[3 * i], qg.vectors[3 * i + 1], qg.vectors[3 * i + 2]);
+            check(std::abs(n.norm() - 1.0f) < 1e-5f && p.normalized().dot(n) > 0.98f,
+                  "cubesphere quad outward radial normal");
+        }
+    }
 }
 
 } // namespace

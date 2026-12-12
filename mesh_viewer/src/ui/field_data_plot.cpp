@@ -1,5 +1,7 @@
 #include "field_data_plot.hpp"
 
+#include "widgets.hpp"
+
 #include <imgui.h>
 #include <implot.h>
 
@@ -70,9 +72,9 @@ void draw_field_data_plot(const SceneObject& obj)
         ImGui::EndCombo();
     }
     selected = it->name;
-    ImGui::Checkbox("Transpose", &transpose);
+    widgets::checkbox("Transpose", &transpose);
     ImGui::SameLine();
-    ImGui::Checkbox("Overlay same shape", &overlay);
+    widgets::checkbox("Overlay same shape", &overlay);
     if (ImGui::IsItemHovered())
     {
         ImGui::SetTooltip("Also plot the other arrays with %zu x %zu values", it->tuples, it->components);

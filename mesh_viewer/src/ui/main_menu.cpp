@@ -18,7 +18,7 @@ namespace
 constexpr const char* dialog_key = "ChooseMeshDlgKey";
 }
 
-MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible)
+MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible, LayoutPreset layout_preset)
 {
     MenuActions actions;
 
@@ -136,6 +136,19 @@ MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_v
                 actions.toggle_camera_link = true;
             }
             widgets::item_tooltip("All views follow the camera of the view you move");
+            ImGui::Separator();
+            if (ImGui::MenuItem("Reset layout: Left sidebar", nullptr, layout_preset == LayoutPreset::Compact))
+            {
+                actions.reset_layout = LayoutPreset::Compact;
+            }
+            widgets::item_tooltip("Scene (top-left) and Settings / Properties (bottom-left) in one left sidebar; "
+                                  "3D view and Log on the right");
+            if (ImGui::MenuItem("Reset layout: Balanced", nullptr, layout_preset == LayoutPreset::Classic))
+            {
+                actions.reset_layout = LayoutPreset::Classic;
+            }
+            widgets::item_tooltip("Scene on the left, Settings / Properties on the right, 3D view in the center, "
+                                  "Log across the bottom");
             ImGui::EndMenu();
         }
         ImGui::Separator();

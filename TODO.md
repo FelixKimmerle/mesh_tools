@@ -58,9 +58,14 @@ Open tasks for `mesh_tools`, organized by component.
   - **Embedded command / scripting interface inside `mesh_viewer`** (tightly coupled to the pipeline & dataflow model):
     - Evaluate a lightweight DSL vs. embedded Python or Lua console inside the viewer so every scene action, generator, filter chain, and camera/coloring operation is scriptable, reproducible, and inspectable from one unified command layer.
 - [ ] **Multi-viewport refinements**
+  - Design what should be linked across viewports and when (linked cameras, color ranges, explode state, display toggles, time steps — a constant pain point in ParaView; make linking explicit, predictable, and easy to toggle).
+  - Support structured multi-view layouts including 2×2 grids.
+  - Fix multi-viewport behavior in reduced UI mode (`Ctrl+H`), especially multiple windows and closing views cleanly.
   - Per-view cell-block visibility (currently shared across all views).
-  - Optional shared/linked color range across views for side-by-side comparisons.
   - Compact time-series bar in narrow viewports so *Lock range* and *Sync* are not clipped.
+- [ ] **Settings, parameters & UI discoverability**
+  - Rework the Settings and Properties/Parameters panels into clean, intuitive categories.
+  - Consider a global search / command palette for UI elements, settings, and parameters (so any toggle or setting can be jumped to or changed from the keyboard).
 - [ ] **Rendering & coloring**
   - Switch to a Reversed-Z floating-point depth buffer (`D32_SFLOAT`, near = 1.0, far = 0.0) to eliminate perspective depth compression when zooming inside meshes.
   - Fix the cyclic phase-coloring branch cut seam (per-vertex lookup or interpolate $(\cos\theta, \sin\theta)$ and compute `atan2` in the fragment shader).

@@ -107,7 +107,7 @@ void QuickLauncher::draw_generator_params(GenKind kind)
         ImGui::SameLine(0.0f, 16.0f);
         ImGui::SliderInt("Subdivs", &p.cube_n, 1, 64);
         ImGui::SameLine(0.0f, 16.0f);
-        ImGui::Checkbox("Mixed", &p.cube_mixed);
+        widgets::checkbox("Mixed", &p.cube_mixed);
         break;
     case GenKind::UvSphere:
         ImGui::DragFloat("Radius", &p.radius, 0.02f, 1e-4f, 1e4f, "%.3g");
@@ -123,7 +123,7 @@ void QuickLauncher::draw_generator_params(GenKind kind)
         ImGui::SetNextItemWidth(130.0f);
         ImGui::InputInt3("Divs", p.box_n);
         ImGui::SameLine(0.0f, 12.0f);
-        ImGui::Checkbox("Tris", &p.box_tris);
+        widgets::checkbox("Tris", &p.box_tris);
         break;
     case GenKind::Torus:
         ImGui::SetNextItemWidth(85.0f);
@@ -138,7 +138,7 @@ void QuickLauncher::draw_generator_params(GenKind kind)
         ImGui::SetNextItemWidth(80.0f);
         ImGui::SliderInt("nv", &p.torus_nv, 4, 64);
         ImGui::SameLine(0.0f, 12.0f);
-        ImGui::Checkbox("Tris", &p.torus_tris);
+        widgets::checkbox("Tris", &p.torus_tris);
         break;
     case GenKind::Circle:
         ImGui::DragFloat("Radius", &p.radius, 0.02f, 1e-4f, 1e4f, "%.3g");

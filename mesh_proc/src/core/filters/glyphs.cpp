@@ -2,7 +2,7 @@
 
 #include "core/cell_geometry.hpp"
 #include "core/field_values.hpp"
-#include "core/surface.hpp"
+#include "core/topology/extraction.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -243,71 +243,69 @@ GlyphSet sample_normal_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin,
                               float fallback_spacing, const ProgressFn& progress)
 {
     report(progress, "Extracting surface", 0.0f);
-    const Mesh64 surface = extract_surface(mesh);
+    validate_connectivity(mesh);
+    const std::vector<Face> faces = extract_boundary_faces(mesh);
     const double sign = options.flip ? -1.0 : 1.0;
+
+    auto face_normal = [&](const Face& f) -> Eigen::Vector3d {
+        // Face::loop() is always in cyclic ring order (0-1-2 or 0-1-2-3), unlike Quad cell
+        // blocks which are stored in tensor-product / prism order (0-1-3-2).
+        const Eigen::Vector3d p0 = point(mesh, f.nodes[0]);
+        const Eigen::Vector3d p1 = point(mesh, f.nodes[1]);
+        const Eigen::Vector3d p2 = point(mesh, f.nodes[2]);
+        Eigen::Vector3d n = (p1 - p0).cross(p2 - p0);
+        if (f.num_nodes >= 4)
+        {
+            const Eigen::Vector3d p3 = point(mesh, f.nodes[3]);
+            n += (p2 - p0).cross(p3 - p0);
+        }
+        return n;
+    };
 
     std::vector<Candidate> candidates;
     if (options.location == FieldLocation::Cell)
     {
-        for (size_t b = 0; b < surface.cell_blocks.size(); ++b)
+        candidates.reserve(faces.size());
+        for (const Face& f : faces)
         {
-            const auto& block = surface.cell_blocks[b];
-            for (size_t c = 0; c < num_cells(block); ++c)
+            if (f.num_nodes < 3)
             {
-                const auto nodes = cell_nodes(block, c);
-                if (nodes.size() < 3)
+                continue;
+            }
+            const Eigen::Vector3d n = face_normal(f);
+            const double len = n.norm();
+            if (len > 0.0 && std::isfinite(len))
+            {
+                Eigen::Vector3d center = Eigen::Vector3d::Zero();
+                for (int64_t node : f.loop())
                 {
-                    continue;
+                    center += point(mesh, node);
                 }
-                const Eigen::Vector3d p0 = point(surface, nodes[0]);
-                const Eigen::Vector3d p1 = point(surface, nodes[1]);
-                const Eigen::Vector3d p2 = point(surface, nodes[2]);
-                Eigen::Vector3d n = (p1 - p0).cross(p2 - p0);
-                if (nodes.size() >= 4)
-                {
-                    const Eigen::Vector3d p3 = point(surface, nodes[3]);
-                    n += (p2 - p0).cross(p3 - p0);
-                }
-                const double len = n.norm();
-                if (len > 0.0 && std::isfinite(len))
-                {
-                    candidates.push_back({cell_center(surface, {uint32_t(b), c}), (sign / len) * n});
-                }
+                center /= double(f.num_nodes);
+                candidates.push_back({center, (sign / len) * n});
             }
         }
     }
     else
     {
-        const size_t np = num_points(surface);
+        const size_t np = num_points(mesh);
         std::vector<Eigen::Vector3d> accum(np, Eigen::Vector3d::Zero());
         std::vector<uint8_t> used(np, 0);
-        for (const auto& block : surface.cell_blocks)
+        for (const Face& f : faces)
         {
-            for (size_t c = 0; c < num_cells(block); ++c)
+            if (f.num_nodes < 3)
             {
-                const auto nodes = cell_nodes(block, c);
-                if (nodes.size() < 3)
-                {
-                    continue;
-                }
-                const Eigen::Vector3d p0 = point(surface, nodes[0]);
-                const Eigen::Vector3d p1 = point(surface, nodes[1]);
-                const Eigen::Vector3d p2 = point(surface, nodes[2]);
-                Eigen::Vector3d n = (p1 - p0).cross(p2 - p0);
-                if (nodes.size() >= 4)
-                {
-                    const Eigen::Vector3d p3 = point(surface, nodes[3]);
-                    n += (p2 - p0).cross(p3 - p0);
-                }
-                if (!n.allFinite())
-                {
-                    continue;
-                }
-                for (int64_t node : nodes)
-                {
-                    accum[size_t(node)] += n;
-                    used[size_t(node)] = 1;
-                }
+                continue;
+            }
+            const Eigen::Vector3d n = face_normal(f);
+            if (!n.allFinite())
+            {
+                continue;
+            }
+            for (int64_t node : f.loop())
+            {
+                accum[size_t(node)] += n;
+                used[size_t(node)] = 1;
             }
         }
         for (size_t p = 0; p < np; ++p)
@@ -319,7 +317,7 @@ GlyphSet sample_normal_glyphs(const Mesh64& mesh, const Eigen::Vector3d& origin,
             const double len = accum[p].norm();
             if (len > 0.0 && std::isfinite(len))
             {
-                candidates.push_back({point(surface, int64_t(p)), (sign / len) * accum[p]});
+                candidates.push_back({point(mesh, int64_t(p)), (sign / len) * accum[p]});
             }
         }
     }

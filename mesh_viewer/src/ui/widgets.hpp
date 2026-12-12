@@ -25,6 +25,9 @@ void help_marker(const char* text);
 // Tooltip with `text` when the previous item is hovered.
 void item_tooltip(std::string_view text);
 
+// Glasscockpit checkbox: symmetric inset square instead of ImGui's asymmetric checkmark.
+bool checkbox(const char* label, bool* v);
+
 // Rows of checkboxes / buttons that wrap: call before the next one instead of ImGui::SameLine();
 // it stays on this line only if it fits into the window (else it starts the next line).
 void same_line_if_fits(float next_width);

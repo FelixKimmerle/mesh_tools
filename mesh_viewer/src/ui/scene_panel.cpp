@@ -29,11 +29,24 @@ void click_select(Selection& selection, const SelectionItem& item)
     }
 }
 
+// Right-aligned disabled count cell in the Scene table.
+void draw_right_aligned_count(size_t count)
+{
+    const std::string text = widgets::format_count(count);
+    const float w = ImGui::CalcTextSize(text.c_str()).x;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    if (avail > w)
+    {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - w);
+    }
+    ImGui::TextDisabled("%s", text.c_str());
+}
+
 // Visibility toggle that fits in a narrow table column.
 bool visibility_toggle(const char* id, bool& visible)
 {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.0f, 1.0f));
-    const bool changed = ImGui::Checkbox(id, &visible);
+    const bool changed = widgets::checkbox(id, &visible);
     ImGui::PopStyleVar();
     return changed;
 }
@@ -221,7 +234,7 @@ void TreeDrawer::mesh_row(SceneObject& obj)
     data_context_menu(obj.id, DataKind::Mesh, &obj.visible);
 
     ImGui::TableSetColumnIndex(1);
-    ImGui::TextDisabled("%s", widgets::format_count(obj.info.num_cells).c_str());
+    draw_right_aligned_count(obj.info.num_cells);
     eyes(obj.id, obj.visible, "the mesh");
 
     if (open)
@@ -276,7 +289,7 @@ void TreeDrawer::block_rows(SceneObject& obj, const SelectionItem* primary, bool
                                           block.supported ? "" : " (not supported, not shown)"));
 
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("%s", widgets::format_count(block.num_cells).c_str());
+        draw_right_aligned_count(block.num_cells);
         ImGui::TableSetColumnIndex(2);
         bool vis = obj.block_visible[b] != 0;
         ImGui::BeginDisabled(!block.supported);
@@ -337,7 +350,7 @@ void TreeDrawer::mark_rows(const SceneObject& obj)
             ImGui::EndPopup();
         }
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("%s", widgets::format_count(marks.count()).c_str());
+        draw_right_aligned_count(marks.count());
         eyes(marks.id, marks.visible, "the marks");
         ImGui::PopID();
     }
@@ -381,7 +394,7 @@ void TreeDrawer::glyph_row(GlyphObject& g)
     data_context_menu(g.id, DataKind::Glyphs, &g.visible);
 
     ImGui::TableSetColumnIndex(1);
-    ImGui::TextDisabled("%s", widgets::format_count(g.data ? g.data->size() : 0).c_str());
+    draw_right_aligned_count(g.data ? g.data->size() : 0);
     widgets::item_tooltip("glyphs");
     eyes(g.id, g.visible, "the glyphs");
     if (open)
@@ -491,7 +504,27 @@ ScenePanelActions draw_scene_panel(Scene& scene, Selection& selection, const std
     ImGui::PushStyleColor(ImGuiCol_Header, selected_color);
     if (ImGui::BeginTable("##entities", int(2 + views.size()), table_flags))
     {
-        const float count_width = ImGui::CalcTextSize("000 000 000").x;
+        // Fit the Size column tightly to the longest count currently in the scene (at least the header).
+        float count_width = ImGui::CalcTextSize("Size").x;
+        auto measure = [&](size_t n) {
+            count_width = std::max(count_width, ImGui::CalcTextSize(widgets::format_count(n).c_str()).x);
+        };
+        for (const auto& obj : scene.objects())
+        {
+            measure(obj->info.num_cells);
+            for (const auto& block : obj->info.blocks)
+            {
+                measure(block.num_cells);
+            }
+        }
+        for (const auto& set : scene.mark_sets())
+        {
+            measure(set->count());
+        }
+        for (const auto& g : scene.glyph_objects())
+        {
+            measure(g->data ? g->data->size() : 0);
+        }
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide);
         ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, count_width);

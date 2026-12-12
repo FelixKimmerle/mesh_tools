@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/camera.hpp"
+#include "ui/dock_layout.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -27,10 +28,11 @@ struct MenuActions
     bool toggle_explode = false;
     bool toggle_log = false;         // View > Log panel (Ctrl+~)
     std::optional<ViewPreset> view_preset;
+    std::optional<LayoutPreset> reset_layout; // View > Reset layout
 };
 
 // Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space, Ctrl+~).
-MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible);
+MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible, LayoutPreset layout_preset);
 
 // "File -> Open" dialog for every format mesh_io can read (Glasscockpit themed).
 class MeshFileDialog

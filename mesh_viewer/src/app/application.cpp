@@ -808,7 +808,7 @@ void Application::draw_ui()
     // Reduced: only the 3D view (no menu, no panels); the view's button switches.
     const bool linked = active().view->camera_linked;
     const MenuActions actions =
-        m_reduced_ui ? MenuActions{} : draw_main_menu(settings().explode.enabled, linked, m_show_log);
+        m_reduced_ui ? MenuActions{} : draw_main_menu(settings().explode.enabled, linked, m_show_log, m_dock.preset);
     handle_menu_actions(actions, linked);
 
     for (const auto& path : m_file_dialog.draw())
@@ -1034,6 +1034,7 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     if (actions.new_view)
     {
         add_view(std::make_shared<View>(*active().view)); // same camera, settings and per-view coloring
+        m_active = m_views.size() - 1;
     }
     if (actions.toggle_camera_link)
     {
@@ -1066,6 +1067,11 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     if (actions.toggle_log)
     {
         m_show_log = !m_show_log;
+    }
+    if (actions.reset_layout)
+    {
+        m_dock.preset = *actions.reset_layout;
+        m_dock.built = false;
     }
     if (actions.fit_view)
     {
