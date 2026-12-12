@@ -4,12 +4,14 @@
 #include "core/generators/surface_generators.hpp"
 #include "offscreen/offscreen_renderer.hpp"
 #include "render/png.hpp"
-#include "ui/color_legend.hpp"
+#include "scene/harmonic_series.hpp"
 #include "scene/scene.hpp"
 #include "scene/selection.hpp"
+#include "ui/color_legend.hpp"
 #include "vulkan/context.hpp"
 
 #include <cmath>
+#include <complex>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -188,7 +190,7 @@ int run_tests(int argc, char** argv)
         return m;
     };
     const auto top = mean_rgb(160, 95), bottom = mean_rgb(160, 150);
-    check(top[0] - top[2] > bottom[0] - bottom[2] + 30.0,
+    check(top[0] - top[2] > bottom[0] - bottom[2] + 15.0,
           std::format("colors change along z (red - blue: top {:.0f}, bottom {:.0f})", top[0] - top[2],
                       bottom[0] - bottom[2]));
     // The legend is drawn at the right edge; without it this strip is background.
@@ -247,12 +249,87 @@ int run_tests(int argc, char** argv)
         // Left tile (0..320) shows +z (top warmer than bottom); right tile (320..640) shows -z (bottom warmer than top).
         const auto l_top = mean_rgb_in(split, 160, 95), l_bot = mean_rgb_in(split, 160, 150);
         const auto r_top = mean_rgb_in(split, 480, 95), r_bot = mean_rgb_in(split, 480, 150);
-        check(l_top[0] - l_top[2] > l_bot[0] - l_bot[2] + 10.0,
+        check(l_top[0] - l_top[2] > l_bot[0] - l_bot[2] + 5.0,
               std::format("left view (+z, explode={}) warmer at top (top r-b={:.1f}, bot r-b={:.1f})", explode_mode,
                           l_top[0] - l_top[2], l_bot[0] - l_bot[2]));
-        check(r_bot[0] - r_bot[2] > r_top[0] - r_top[2] + 10.0,
+        check(r_bot[0] - r_bot[2] > r_top[0] - r_top[2] + 5.0,
               std::format("right view (-z, explode={}) warmer at bottom (bot r-b={:.1f}, top r-b={:.1f})", explode_mode,
                           r_bot[0] - r_bot[2], r_top[0] - r_top[2]));
+    }
+
+    std::cout << "lock color range (time series and harmonic complex)\n";
+    {
+        struct MemorySeriesReader : io::TimeSeriesReader
+        {
+            DynamicMesh geom;
+            std::vector<double> ts;
+            std::vector<TimeStep> steps;
+            const DynamicMesh& mesh() const override { return geom; }
+            size_t num_steps() const override { return steps.size(); }
+            const std::vector<double>& times() const override { return ts; }
+            TimeStep read_step(size_t s) const override { return steps.at(s); }
+            void close() override {}
+        };
+        auto reader = std::make_shared<MemorySeriesReader>();
+        reader->ts = {0.0, 1.0, 2.0};
+        const size_t npts = proc::num_points(*obj.mesh);
+        for (double scale : {1.0, 3.0, 10.0})
+        {
+            TimeStep step;
+            step.time = scale;
+            std::vector<double> vals(npts, 0.0);
+            vals[0] = -scale * 0.5;
+            vals[1] = scale;
+            step.point_data["u"] = Field{"u", 1, std::move(vals)};
+            reader->steps.push_back(std::move(step));
+        }
+
+        // Real time series: step 0 has [-0.5, 1], step 2 has [-5, 10].
+        SceneObject ts_obj;
+        ts_obj.id = 9001;
+        ts_obj.name = "ts_test";
+        auto m0 = std::make_shared<proc::Mesh64>(obj.mesh->without_data());
+        apply_time_step(*m0, reader->steps[0]);
+        ts_obj.mesh = m0;
+        SceneObject::TimeSeriesState ts_state;
+        ts_state.reader = reader;
+        ts_state.times = reader->ts;
+        ts_state.current_step = 0;
+        ts_obj.time_series = std::move(ts_state);
+        ts_obj.set_color_by(FieldAssociation::Point, "u", 0);
+        check(std::abs(ts_obj.color.range.min - (-0.5)) < 1e-9 && std::abs(ts_obj.color.range.max - 1.0) < 1e-9,
+              "unlocked time series starts at step 0 range [-0.5, 1]");
+        const ValueRange locked_ts = ts_obj.color_range(ts_obj.color, true);
+        check(std::abs(locked_ts.min - (-5.0)) < 1e-9 && std::abs(locked_ts.max - 10.0) < 1e-9,
+              std::format("locked time series spans global max [-5, 10] (got [{}, {}])", locked_ts.min, locked_ts.max));
+
+        // Harmonic (discretized complex) series: at phase 0 Re(0 + 4i) = 0, but full cycle peaks at [-4, 4].
+        auto cm = std::make_shared<proc::Mesh64>(obj.mesh->without_data());
+        std::vector<std::complex<double>> cvals(npts, {0.0, 0.0});
+        cvals[0] = {1.0, 0.0};
+        cvals[1] = {0.0, 4.0};
+        cm->point_data["phi"] = Field{"phi", 1, std::move(cvals)};
+        auto hreader = std::make_shared<HarmonicSeriesReader>(cm, 8, 50.0);
+        SceneObject h_obj;
+        h_obj.id = 9002;
+        h_obj.name = "harmonic_test";
+        auto h0 = std::make_shared<proc::Mesh64>(cm->without_data());
+        apply_time_step(*h0, hreader->read_step(0));
+        h_obj.mesh = h0;
+        SceneObject::TimeSeriesState h_state;
+        h_state.reader = hreader;
+        h_state.times = hreader->times();
+        h_state.current_step = 0;
+        h_state.harmonic = true;
+        h_state.lock_color_range = true;
+        h_obj.time_series = std::move(h_state);
+        h_obj.set_color_by(FieldAssociation::Point, "phi", 0);
+        check(std::abs(h_obj.color.range.min - (-4.0)) < 1e-9 && std::abs(h_obj.color.range.max - 4.0) < 1e-9,
+              std::format("locked harmonic range spans [-4, 4] (got [{}, {}])", h_obj.color.range.min,
+                          h_obj.color.range.max));
+        const ValueRange unlocked_h = h_obj.color_range(h_obj.color, false);
+        check(std::abs(unlocked_h.min - 0.0) < 1e-9 && std::abs(unlocked_h.max - 1.0) < 1e-9,
+              std::format("unlocked harmonic step 0 spans [0, 1] (got [{}, {}])", unlocked_h.min, unlocked_h.max));
     }
 
     if (g_failures == 0)

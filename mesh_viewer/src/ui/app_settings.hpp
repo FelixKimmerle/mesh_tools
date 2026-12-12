@@ -9,6 +9,9 @@ struct AppSettings
 {
     // Draw only when something changes (input, animations, playback, loading).
     bool render_on_demand = true;
+    // Synchronize presentation with the display refresh rate (VK_PRESENT_MODE_FIFO_KHR).
+    // Off: uncapped frame rate (MAILBOX / IMMEDIATE when supported).
+    bool vsync = true;
     // Multisample anti-aliasing of the 3D views: 1 (off), 2, 4 or 8 samples per pixel (the device
     // may support fewer: the largest supported count up to this one is used).
     int msaa_samples = 4;

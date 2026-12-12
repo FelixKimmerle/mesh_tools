@@ -580,7 +580,8 @@ std::optional<size_t> draw_time_bar(Transport& ts, bool& lock, bool* sync, Timel
     ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
     ImGui::TextUnformatted("fps");
     row.next(button_width("Lock range"));
-    toggle_button("Lock range##ts_lock", lock, "Keep the color bar min/max fixed when switching time steps");
+    toggle_button("Lock range##ts_lock", lock,
+                  "Lock the color bar to the global min/max across all steps (or full harmonic cycle)");
     if (sync)
     {
         row.next(button_width("Sync"));
@@ -683,17 +684,26 @@ ViewportInputState handle_viewport_input(Camera& camera, RenderSettings& setting
     }
     if (keys && ImGui::IsKeyPressed(ImGuiKey_N, false))
     {
-        settings.labels.nodes = !settings.labels.nodes;
+        if (io.KeyShift)
+            settings.show_nodes = !settings.show_nodes;
+        else
+            settings.labels.nodes = !settings.labels.nodes;
     }
     if (keys && ImGui::IsKeyPressed(ImGuiKey_E, false))
     {
-        settings.labels.edges = !settings.labels.edges;
+        if (io.KeyShift)
+            settings.show_edges = !settings.show_edges;
+        else
+            settings.labels.edges = !settings.labels.edges;
     }
     if (keys && ImGui::IsKeyPressed(ImGuiKey_G, false))
     {
-        settings.labels.faces = !settings.labels.faces;
+        if (io.KeyShift)
+            settings.show_surface = !settings.show_surface;
+        else
+            settings.labels.faces = !settings.labels.faces;
     }
-    if (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))
+    if (keys && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_C, false))
     {
         settings.labels.elements = !settings.labels.elements;
     }
@@ -704,15 +714,21 @@ ViewportInputState handle_viewport_input(Camera& camera, RenderSettings& setting
         auto& ts = *transport;
         const ObjectId target = transport == state.timeline ? ObjectId{0} : state.time_object->id;
         // Claim the keys for the viewport so ImGui's keyboard navigation does not also move
-        // the focus (arrows) or press the focused widget (Space).
+        // the focus (arrows) or press the focused widget (unmodified Space). Leave Shift+Space
+        // (Explode) and Ctrl+Space (Quick Launch) to global shortcuts.
+        const bool plain_space = !io.KeyShift && !io.KeyCtrl && !io.KeyAlt;
         const ImGuiID keys_owner = ImGui::GetID("##time_series_keys");
-        for (const ImGuiKey key : {ImGuiKey_Space, ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
+        for (const ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
         {
             ImGui::SetKeyOwner(key, keys_owner);
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+        if (plain_space)
         {
-            ts.toggle_play();
+            ImGui::SetKeyOwner(ImGuiKey_Space, keys_owner);
+            if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+            {
+                ts.toggle_play();
+            }
         }
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true) || ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))
         {
@@ -762,10 +778,15 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
         const TimelineAxis axis = transport == timeline                      ? timeline->axis
                                   : state.time_object->time_series->harmonic ? TimelineAxis::Phase
                                                                              : TimelineAxis::Time;
-        if (auto req = draw_time_bar(*transport, state.time_object->time_series->lock_color_range,
-                                     timeline ? &timeline->sync : nullptr, axis, view_min, toolbar_bottom, max_x))
+        bool lock = state.time_object->time_series->lock_color_range;
+        if (auto req = draw_time_bar(*transport, lock, timeline ? &timeline->sync : nullptr, axis, view_min,
+                                     toolbar_bottom, max_x))
         {
             result.set_time_step = {transport == timeline ? ObjectId{0} : state.time_object->id, *req};
+        }
+        if (lock != state.time_object->time_series->lock_color_range)
+        {
+            result.set_lock_range = {state.time_object->id, lock};
         }
     }
     const bool over_triad = draw_axis_triad(camera, view_min, view_max);

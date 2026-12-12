@@ -253,25 +253,6 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
     return added;
 }
 
-namespace
-{
-
-ValueRange harmonic_phase_range(const proc::Mesh64& source_mesh, const ColorBy& color)
-{
-    ValueRange range;
-    for (const Field* f : find_fields(source_mesh, *color.association, color.field))
-    {
-        if (f)
-        {
-            range.merge(proc::field_range_over_phases(
-                *f, color.component, proc::is_complex(*f) ? ComplexPart::Real : color.complex_part));
-        }
-    }
-    return range;
-}
-
-} // namespace
-
 // Scalars for color mapping, per geometry, cached by (association, field, component, complex_part)
 // so multiple viewports can color the same mesh by different fields in the same frame.
 void Scene::upload_scalars(SceneObject& obj, const ColorBy& color)
@@ -324,7 +305,7 @@ void Scene::sync_view_colors(std::span<View* const> views)
     {
         for (auto it = view->colors.begin(); it != view->colors.end();)
         {
-            const SceneObject* obj = find(it->first);
+            SceneObject* obj = find(it->first);
             if (!obj)
             {
                 it = view->colors.erase(it);
@@ -339,7 +320,7 @@ void Scene::sync_view_colors(std::span<View* const> views)
                     auto reader = std::static_pointer_cast<HarmonicSeriesReader>(obj->time_series->reader);
                     if (reader && !find_fields(*reader->source(), *c.association, c.field).empty())
                     {
-                        c.range = harmonic_phase_range(*reader->source(), c);
+                        c.range = obj->color_range(c, obj->time_series->lock_color_range);
                         c.complex_part = ComplexPart::Real;
                     }
                     c.synced_harmonic = true;
@@ -449,6 +430,31 @@ bool Scene::set_time_step(ObjectId id, size_t step)
     return show_step(*obj, step);
 }
 
+void Scene::set_lock_color_range(ObjectId id, bool locked, std::span<View* const> views)
+{
+    SceneObject* obj = find(id);
+    if (!obj || !obj->time_series)
+    {
+        return;
+    }
+    obj->time_series->lock_color_range = locked;
+    if (obj->color.active())
+    {
+        obj->color.range = obj->color_range(obj->color, locked);
+    }
+    for (View* view : views)
+    {
+        if (!view)
+        {
+            continue;
+        }
+        if (auto it = view->colors.find(obj->id); it != view->colors.end() && it->second.active())
+        {
+            it->second.range = obj->color_range(it->second, locked);
+        }
+    }
+}
+
 bool Scene::show_step(SceneObject& object, size_t step)
 {
     SceneObject* obj = &object;
@@ -544,14 +550,6 @@ bool Scene::animate_harmonic(ObjectId id, int steps_per_period)
         return false;
     }
     auto reader = std::make_shared<HarmonicSeriesReader>(obj->mesh, steps_per_period, harmonic_frequency(*obj->mesh));
-    // a fixed color range over the period: the values a component (or the magnitude) of the
-    // real part can take at any phase
-    if (obj->color.active())
-    {
-        obj->color.range = harmonic_phase_range(*obj->mesh, obj->color);
-        obj->color.complex_part = ComplexPart::Real;
-        obj->color.synced_harmonic = true;
-    }
     SceneObject::TimeSeriesState ts;
     ts.reader = reader;
     ts.times = reader->times();
@@ -563,6 +561,14 @@ bool Scene::animate_harmonic(ObjectId id, int steps_per_period)
     ts.harmonic = true;
     ts.frequency = harmonic_frequency(*obj->mesh);
     obj->time_series = std::move(ts);
+    // a fixed color range over the period: the values a component (or the magnitude) of the
+    // real part can take at any phase
+    if (obj->color.active())
+    {
+        obj->color.range = obj->color_range(obj->color, true);
+        obj->color.complex_part = ComplexPart::Real;
+        obj->color.synced_harmonic = true;
+    }
     viewer_log.info("{}: complex fields as {} time steps per period (f = {:.4g} Hz{})", obj->name, steps_per_period,
                     reader->frequency(), harmonic_frequency(*obj->mesh) > 0 ? "" : ", none given");
     if (m_timeline.sync)

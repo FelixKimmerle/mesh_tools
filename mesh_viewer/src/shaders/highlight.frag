@@ -17,5 +17,5 @@ layout(depth_less) out float gl_FragDepth;
 void main()
 {
     out_color = pc.color;
-    gl_FragDepth = gl_FragCoord.z * (1.0 - 4.0e-6); // ~32 float steps near 1
+    gl_FragDepth = gl_FragCoord.z * (1.0 - 5.0e-7); // ~4 float steps near 1; avoids pulling hidden walls forward
 }

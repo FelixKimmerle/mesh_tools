@@ -215,6 +215,8 @@ struct SceneObject
         bool harmonic = false;  // steps computed from complex fields (HarmonicSeriesReader); times: phases
         double frequency = 0.0; // harmonic: the fields' frequency (0: none given)
         std::unordered_map<size_t, TimeStep> cache;
+        // Cached global [min, max] across all steps, keyed by ColorBy::same_values().
+        std::vector<std::pair<ColorBy, ValueRange>> range_cache;
 
         // Playback log summary: steps shown during playback are logged at debug level and
         // summarized at info level every few seconds and when playback stops.
@@ -245,8 +247,13 @@ struct SceneObject
     // otherwise the boundary is (shrunk towards the cell centers when exploded).
     bool shows_cells(const RenderSettings& settings) const;
 
+    // Data range for `c`: when `full_series` is true and this object has a time series
+    // (or harmonic animation), returns the global min/max across all steps (or over the
+    // full harmonic cycle). Otherwise returns the range on the current step's mesh.
+    ValueRange color_range(const ColorBy& c, bool full_series = false);
+
     // Colors by a field (or solid with nullopt association) and rescales the
-    // range to the data. GPU scalars are updated by Scene::update().
+    // range to the data (or full series when Lock range is active).
     void set_color_by(std::optional<FieldAssociation> association, const std::string& field, int component);
     // The complex part shown (complex arrays). Phase: the range [-pi, pi] and, if the default color
     // map is on, the cyclic one (back to the default when leaving phase).

@@ -81,20 +81,49 @@ void Swapchain::choose_surface_format()
         }
     }
 
+    vkGetPhysicalDeviceSurfacePresentModesKHR(pd, m_surface, &count, nullptr);
+    m_present_modes.resize(count);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(pd, m_surface, &count, m_present_modes.data());
+    m_vsync = true;
     m_present_mode = VK_PRESENT_MODE_FIFO_KHR; // always available, vsync
 #ifdef APP_USE_UNLIMITED_FRAME_RATE
-    vkGetPhysicalDeviceSurfacePresentModesKHR(pd, m_surface, &count, nullptr);
-    std::vector<VkPresentModeKHR> modes(count);
-    vkGetPhysicalDeviceSurfacePresentModesKHR(pd, m_surface, &count, modes.data());
+    m_vsync = false;
     for (VkPresentModeKHR want : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
     {
-        if (std::ranges::find(modes, want) != modes.end())
+        if (std::ranges::find(m_present_modes, want) != m_present_modes.end())
         {
             m_present_mode = want;
             break;
         }
     }
 #endif
+}
+
+void Swapchain::set_vsync(bool enabled)
+{
+    m_vsync = enabled;
+    VkPresentModeKHR target = VK_PRESENT_MODE_FIFO_KHR;
+    if (!enabled)
+    {
+        for (VkPresentModeKHR want : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
+        {
+            if (std::ranges::find(m_present_modes, want) != m_present_modes.end())
+            {
+                target = want;
+                break;
+            }
+        }
+    }
+    if (target == m_present_mode)
+    {
+        return;
+    }
+    m_present_mode = target;
+    if (m_swapchain != VK_NULL_HANDLE && m_extent.width > 0 && m_extent.height > 0)
+    {
+        VK_CHECK(vkDeviceWaitIdle(m_ctx.device()));
+        create_swapchain(m_extent.width, m_extent.height);
+    }
 }
 
 void Swapchain::create_render_pass()

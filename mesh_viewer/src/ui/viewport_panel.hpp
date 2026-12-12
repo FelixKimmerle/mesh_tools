@@ -59,6 +59,8 @@ struct ViewportPanelResult
     // Time step change requested from the timeline bar or keyboard shortcuts: (object, step), or
     // (0, step) for a step of the shared timeline.
     std::optional<std::pair<ObjectId, size_t>> set_time_step;
+    // Lock range toggled from the timeline bar: (object, locked).
+    std::optional<std::pair<ObjectId, bool>> set_lock_range;
     widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete (hovered / focused)
     bool focused = false;         // the panel has the focus: menus and settings act on this view
     bool open_file = false;       // empty-scene HUD: "Open..." clicked

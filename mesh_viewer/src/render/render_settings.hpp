@@ -129,12 +129,12 @@ struct RenderSettings
     float node_scale = 0.25f;   // node diameter / mean edge length
     float node_max_size = 8.0f; // px, upper limit of the node size
     float node_min_size = 2.0f; // px, nodes smaller than this fade out
-    float edge_width = 1.0f;    // px (needs the wideLines device feature for > 1)
+    float edge_width = 1.5f;    // px (needs the wideLines device feature for > 1)
     // Edges shorter than this on screen fade out (fully gone at half of it), so dense
     // meshes don't turn into a black mass of lines when zoomed out (edges of 1-3 px
     // already cover the surface; also halves the edge cost then). 0: all edges.
     // Not applied without the surface (wireframe).
-    float edge_min_length = 4.0f; // px
+    float edge_min_length = 6.0f; // px
 
     std::array<float, 4> background = {0.05f, 0.05f, 0.05f, 1.0f};
     std::array<float, 4> surface_color = {0.80f, 0.80f, 0.82f, 1.0f}; // "Solid Color" coloring

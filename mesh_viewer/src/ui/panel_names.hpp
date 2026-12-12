@@ -8,5 +8,4 @@ inline constexpr const char* scene = "Scene";
 inline constexpr const char* properties = "Properties";
 inline constexpr const char* settings = "Settings";
 inline constexpr const char* log = "Log";
-inline constexpr const char* imgui_demo = "Dear ImGui Demo";
 } // namespace mesh_tools::viewer::panel_names

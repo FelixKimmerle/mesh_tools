@@ -23,8 +23,11 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
 
     ImGui::SeparatorText("Display");
     ImGui::Checkbox("Surface", &s.show_surface);
+    widgets::item_tooltip("Toggle surface rendering (Shift+G)");
     ImGui::Checkbox("Edges", &s.show_edges);
+    widgets::item_tooltip("Toggle mesh edges (Shift+E)");
     ImGui::Checkbox("Nodes", &s.show_nodes);
+    widgets::item_tooltip("Toggle mesh nodes (Shift+N)");
     ImGui::Checkbox("Lighting", &s.lighting);
     widgets::same_line_if_fits(widgets::checkbox_width("Tint back faces"));
     ImGui::Checkbox("Tint back faces", &s.tint_back_faces);
@@ -100,6 +103,9 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
         ImGui::Checkbox("Render on demand", &app->render_on_demand);
         widgets::item_tooltip("Draw only when something changes (input, animations, playback, loading):\n"
                               "the GPU idles otherwise (battery, heat). Off: draw every frame.");
+        ImGui::Checkbox("VSync", &app->vsync);
+        widgets::item_tooltip("Synchronize presentation with the display refresh rate (FIFO).\n"
+                              "Off: uncapped frame rate (MAILBOX / IMMEDIATE when supported).");
 
         // the sample counts this device supports (all 3D views)
         static constexpr int counts[] = {1, 2, 4, 8};

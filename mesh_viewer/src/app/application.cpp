@@ -228,6 +228,8 @@ void register_app_settings(AppSettings& app)
             a.save_layout = i != 0;
         else if (std::sscanf(line, "render_on_demand=%d", &i) == 1)
             a.render_on_demand = i != 0;
+        else if (std::sscanf(line, "vsync=%d", &i) == 1)
+            a.vsync = i != 0;
         else if (std::sscanf(line, "msaa_samples=%d", &i) == 1)
             a.msaa_samples = std::clamp(i, 1, 8);
         else if (std::sscanf(line, "progress_delay_ms=%f", &f) == 1)
@@ -235,8 +237,9 @@ void register_app_settings(AppSettings& app)
     };
     handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* out) {
         const auto& a = *static_cast<const AppSettings*>(h->UserData);
-        out->appendf("[MeshViewer][App]\nsave_layout=%d\nrender_on_demand=%d\nmsaa_samples=%d\nprogress_delay_ms=%g\n\n",
-                     a.save_layout ? 1 : 0, a.render_on_demand ? 1 : 0, a.msaa_samples, a.progress_delay_ms);
+        out->appendf(
+            "[MeshViewer][App]\nsave_layout=%d\nrender_on_demand=%d\nvsync=%d\nmsaa_samples=%d\nprogress_delay_ms=%g\n\n",
+            a.save_layout ? 1 : 0, a.render_on_demand ? 1 : 0, a.vsync ? 1 : 0, a.msaa_samples, a.progress_delay_ms);
     };
     ImGui::AddSettingsHandler(&handler);
 }
@@ -448,6 +451,10 @@ void Application::frame()
 
     if (draw_data)
     {
+        if (m_swapchain->vsync() != m_app.vsync)
+        {
+            m_swapchain->set_vsync(m_app.vsync);
+        }
         double record_ms = 0.0, draw_lists_ms = 0.0, submit_ms = 0.0;
         render_views(draw_data, record_ms, draw_lists_ms, submit_ms);
         phase_ms[Benchmark::DrawLists] += draw_lists_ms;
@@ -504,7 +511,7 @@ void Application::apply_pending_cli_actions(const std::vector<ObjectId>& added)
         {
             if (m_lock_color_range && obj->time_series)
             {
-                obj->time_series->lock_color_range = true;
+                m_scene->set_lock_color_range(m_first_loaded, true);
             }
             for (const uint64_t cell_id : std::exchange(m_pending_select_cells, {}))
             {
@@ -569,7 +576,13 @@ void Application::apply_pending_cli_actions(const std::vector<ObjectId>& added)
         {
             if (m_lock_color_range)
             {
-                obj->time_series->lock_color_range = true;
+                std::vector<View*> view_ptrs;
+                view_ptrs.reserve(m_views.size());
+                for (const auto& slot : m_views)
+                {
+                    view_ptrs.push_back(slot.view.get());
+                }
+                m_scene->set_lock_color_range(m_first_loaded, true, view_ptrs);
             }
             if (m_scene->set_time_step(m_first_loaded, step))
             {
@@ -795,7 +808,7 @@ void Application::draw_ui()
     // Reduced: only the 3D view (no menu, no panels); the view's button switches.
     const bool linked = active().view->camera_linked;
     const MenuActions actions =
-        m_reduced_ui ? MenuActions{} : draw_main_menu(m_menu_state, settings().explode.enabled, linked, m_show_log);
+        m_reduced_ui ? MenuActions{} : draw_main_menu(settings().explode.enabled, linked, m_show_log);
     handle_menu_actions(actions, linked);
 
     for (const auto& path : m_file_dialog.draw())
@@ -975,6 +988,16 @@ void Application::draw_ui()
                 m_scene->set_time_step(request->first, request->second);
             }
         }
+        if (const auto& request = viewport.set_lock_range)
+        {
+            std::vector<View*> view_ptrs;
+            view_ptrs.reserve(m_views.size());
+            for (const auto& slot : m_views)
+            {
+                view_ptrs.push_back(slot.view.get());
+            }
+            m_scene->set_lock_color_range(request->first, request->second, view_ptrs);
+        }
         if (viewport.key != widgets::PanelKey::None)
         {
             m_active = i; // the camera keys act on this view
@@ -991,11 +1014,6 @@ void Application::draw_ui()
         }
     }
     sync_linked_cameras();
-
-    if (m_menu_state.show_imgui_demo)
-    {
-        ImGui::ShowDemoWindow(&m_menu_state.show_imgui_demo);
-    }
 
     focus_viewport_once(m_dock, view_names.front());
 

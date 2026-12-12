@@ -205,7 +205,6 @@ class Application
     std::vector<std::filesystem::path> m_compare_files; // --compare: the file of each view
     bool m_screenshot_window = false;                    // ApplicationConfig::screenshot_window
     DockLayoutState m_dock;
-    MenuState m_menu_state;
     MeshFileDialog m_file_dialog;
     QuickLauncher m_launcher;
     LogPanel m_log_panel;

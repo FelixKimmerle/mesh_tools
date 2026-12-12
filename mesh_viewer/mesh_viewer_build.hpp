@@ -96,7 +96,7 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     auto implot_src = b.fetch("implot", {.git = "https://github.com/epezent/implot", .ref = "master"});
 
     out.imgui = b.static_lib("imgui");
-    for (const char* f : {"imgui.cpp", "imgui_demo.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp",
+    for (const char* f : {"imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp",
                           "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_vulkan.cpp"})
     {
         out.imgui->add_source(*imgui_src / f);

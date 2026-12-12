@@ -49,6 +49,12 @@ class Swapchain
     void present();
 
     void set_clear_color(const std::array<float, 4>& rgba);
+    // Toggle VSync (FIFO vs MAILBOX / IMMEDIATE). Recreates the swapchain if the mode changes.
+    void set_vsync(bool enabled);
+    bool vsync() const
+    {
+        return m_vsync;
+    }
 
     // Screenshots of the whole window (3D view plus UI): request_capture() makes the
     // next render() copy its image to the CPU; take_capture() returns it once that
@@ -94,6 +100,8 @@ class Swapchain
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
     VkSurfaceFormatKHR m_format{};
     VkPresentModeKHR m_present_mode = VK_PRESENT_MODE_FIFO_KHR;
+    std::vector<VkPresentModeKHR> m_present_modes;
+    bool m_vsync = true;
     uint32_t m_min_image_count = 2;
 
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;

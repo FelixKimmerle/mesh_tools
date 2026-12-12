@@ -72,6 +72,10 @@ class Scene
     // without rebuilding geometry/topology/BVH. Downstream filters re-run automatically.
     // With the shared timeline on, every time-series object moves to that step's time.
     bool set_time_step(ObjectId id, size_t step);
+    // Toggles Lock range on a time-series / harmonic object: when enabled, rescales active
+    // color ranges (object + per-view overrides) to the global min/max across all steps or
+    // over the full harmonic cycle; when disabled, rescales back to the current step.
+    void set_lock_color_range(ObjectId id, bool locked, std::span<View* const> views = {});
     // The shared timeline (Timeline::sync) and moving it to one of its steps.
     Timeline& timeline()
     {

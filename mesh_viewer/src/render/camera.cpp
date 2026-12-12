@@ -70,7 +70,7 @@ std::pair<float, float> Camera::clip_planes() const
     const float d = (position() - scene_center).norm();
     const float r = 1.5f * scene_radius;
     const float z_far = d + r;
-    const float z_near = std::max(d - r, z_far * 1e-4f);
+    const float z_near = std::max(d - r, z_far * 1e-3f);
     return {z_near, z_far};
 }
 

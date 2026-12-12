@@ -146,8 +146,13 @@ bool draw_color_by_combos(SceneObject& obj, View* view, float field_width, float
                 if (field_selectable(f.name.c_str(), association, selected))
                 {
                     // Scalars use their value, vectors start with the magnitude (like ParaView).
-                    apply_color_by(edit_color(), *obj.mesh, association, f.name,
-                                   f.components == 1 ? 0 : magnitude_component, obj.version, harmonic);
+                    ColorBy& dst = edit_color();
+                    apply_color_by(dst, *obj.mesh, association, f.name, f.components == 1 ? 0 : magnitude_component,
+                                   obj.version, harmonic);
+                    if (dst.active() && obj.time_series && obj.time_series->lock_color_range)
+                    {
+                        dst.range = obj.color_range(dst, true);
+                    }
                     changed = true;
                 }
             }
@@ -187,8 +192,13 @@ bool draw_color_by_combos(SceneObject& obj, View* view, float field_width, float
             {
                 if (ImGui::Selectable(component_label(c, info->components).c_str(), after_field.component == c))
                 {
-                    apply_color_by(edit_color(), *obj.mesh, after_field.association, after_field.field, c, obj.version,
+                    ColorBy& dst = edit_color();
+                    apply_color_by(dst, *obj.mesh, after_field.association, after_field.field, c, obj.version,
                                    harmonic);
+                    if (dst.active() && obj.time_series && obj.time_series->lock_color_range)
+                    {
+                        dst.range = obj.color_range(dst, true);
+                    }
                     changed = true;
                 }
             }
@@ -208,7 +218,12 @@ bool draw_color_by_combos(SceneObject& obj, View* view, float field_width, float
             {
                 if (ImGui::Selectable(to_string(p), cur_part == p))
                 {
-                    apply_complex_part(edit_color(), *obj.mesh, p); // phase: cyclic color map, range [-pi, pi]
+                    ColorBy& dst = edit_color();
+                    apply_complex_part(dst, *obj.mesh, p); // phase: cyclic color map, range [-pi, pi]
+                    if (dst.active() && p != ComplexPart::Phase && obj.time_series && obj.time_series->lock_color_range)
+                    {
+                        dst.range = obj.color_range(dst, true);
+                    }
                     changed = true;
                 }
             }
@@ -304,9 +319,9 @@ void draw_coloring_section(SceneObject& obj, View* view)
     if (ImGui::Button("Rescale"))
     {
         ColorBy& dst = edit_color();
-        dst.range = data_range(*obj.mesh, dst);
+        dst.range = obj.color_range(dst, obj.time_series && obj.time_series->lock_color_range);
     }
-    widgets::item_tooltip("Rescale the range to the data range");
+    widgets::item_tooltip("Rescale the range to the data range (all steps when Lock range is on)");
 
     bool show_legend = current_color().show_legend;
     if (ImGui::Checkbox("Show legend", &show_legend))

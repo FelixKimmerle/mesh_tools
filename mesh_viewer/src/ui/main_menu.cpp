@@ -18,7 +18,7 @@ namespace
 constexpr const char* dialog_key = "ChooseMeshDlgKey";
 }
 
-MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_linked, bool log_visible)
+MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible)
 {
     MenuActions actions;
 
@@ -140,17 +140,16 @@ MenuActions draw_main_menu(MenuState& state, bool explode_enabled, bool cameras_
         }
         ImGui::Separator();
 
-        if (ImGui::BeginMenu("Help"))
-        {
-            ImGui::MenuItem("ImGui demo window", nullptr, &state.show_imgui_demo);
-            ImGui::EndMenu();
-        }
-        ImGui::Separator();
-
         // Right-aligned Log toggle button so the minimized Log panel always has a 1-click restore target.
-        const char* log_lbl = log_visible ? "Log  [v]" : "Log  [^]";
-        const float log_w = ImGui::CalcTextSize(log_lbl).x + ImGui::GetStyle().FramePadding.x * 2.0f + 8.0f;
-        const float right_x = ImGui::GetWindowWidth() - log_w - 6.0f;
+        // Codicons chevron_down (U+EAB4) / chevron_up (U+EAB7) from IoskeleyMonoNerdFontMono.
+        constexpr const char* log_open_lbl = "Log \xee\xaa\xb4##log_toggle";   // U+EAB4 cod-chevron_down
+        constexpr const char* log_closed_lbl = "Log \xee\xaa\xb7##log_toggle"; // U+EAB7 cod-chevron_up
+        const char* log_lbl = log_visible ? log_open_lbl : log_closed_lbl;
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float log_w =
+            std::max(ImGui::CalcTextSize("Log \xee\xaa\xb4").x, ImGui::CalcTextSize("Log \xee\xaa\xb7").x) +
+            style.FramePadding.x * 2.0f;
+        const float right_x = ImGui::GetWindowWidth() - log_w - style.FramePadding.y;
         if (right_x > ImGui::GetCursorPosX() + 8.0f)
         {
             ImGui::SetCursorPosX(right_x);
@@ -243,7 +242,11 @@ struct MeshFileDialog::Impl : IGFD::FileDialog
         ImGui::SameLine();
         ImGui::BeginDisabled(!can_ok);
         ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
-        if (ImGui::Button("Open##validationdialog", ImVec2(ok_w, 0.0f)) || (can_ok && m_FileDialogInternal.isOk))
+        const bool enter_accept = can_ok && !ImGui::GetIO().WantTextInput && !fdFile.inputPathActivated &&
+                                  (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                                   ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+        if (ImGui::Button("Open##validationdialog", ImVec2(ok_w, 0.0f)) || (can_ok && m_FileDialogInternal.isOk) ||
+            enter_accept)
         {
             m_FileDialogInternal.isOk = true;
             res = true;

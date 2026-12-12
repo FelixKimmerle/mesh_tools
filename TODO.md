@@ -62,16 +62,21 @@ Open tasks for `mesh_tools`, organized by component.
   - Optional shared/linked color range across views for side-by-side comparisons.
   - Compact time-series bar in narrow viewports so *Lock range* and *Sync* are not clipped.
 - [ ] **Rendering & coloring**
+  - Switch to a Reversed-Z floating-point depth buffer (`D32_SFLOAT`, near = 1.0, far = 0.0) to eliminate perspective depth compression when zooming inside meshes.
   - Fix the cyclic phase-coloring branch cut seam (per-vertex lookup or interpolate $(\cos\theta, \sin\theta)$ and compute `atan2` in the fragment shader).
   - Exploded-view GPU optimizations:
     - Cull hidden interior cell edges in the vertex shader (using face adjacency in the edge table).
     - Indexed batch vertex pulling to shade 4 vertices per tetrahedron instead of 12.
   - Handle low `maxStorageBufferRange` limits (e.g., 128 MB on some Intel GPUs).
+  - Support coloring for 1D elements (line segments) and point/node data without a rendered surface:
+    - Display point/node data on rendered nodes/edges when *Surface* is disabled (affects all meshes, and currently has no workaround for line meshes).
+    - Display cell/element scalar colors on 1D line segments.
   - Add tensor invariants/eigenvalues, log-scale color mapping, and custom color maps.
 - [ ] **ID labels**
   - Optimize candidate collection (parallelize per source/chunk, eliminate per-face `clip_polygon` allocations, skip work when zoomed too far out).
   - Tune default label sizes/thresholds across coarse, dense, and laptop displays; streamline the settings UI.
 - [ ] **Selection & inspection**
+  - Highlight selected elements without surface geometry (1D line segments currently show no selection highlight).
   - Support picking of nodes, edges, and faces, hover highlights, and right-drag rectangle selection.
   - Display node data of selected elements (grouped by picked face and owning volume element).
   - Render `proc::EntitySet` layers in the Scene panel (toggle visibility, color by value/sign).
