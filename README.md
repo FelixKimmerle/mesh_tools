@@ -2,6 +2,8 @@
 
 > **Pre-alpha software** (`0.0.0.x`; the first alpha will be `v0.0.1`): APIs, file layouts, CLI flags, and UI are actively evolving and subject to change.
 > This project uses an experimental single-header C++ build system, [nobcpp](https://github.com/FelixKimmerle/nobcpp).
+>
+> **Development note:** This project started as an experiment in how far a single developer with limited spare time can push a full C++23 numerical simulation, mesh-processing, and Vulkan visualization stack by using LLMs heavily during implementation. The system architecture, numerical formulations, data layouts, and test criteria are human-directed, and the solvers are validated against analytical references, while LLMs acted as a force multiplier to generate boilerplate, bindings, and scaffolding. As `0.0.0.x` pre-alpha software, some rough edges remain.
 
 C++23 tools for unstructured meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), **`mesh_bem`** (boundary element solvers: eddy currents in 2D / 3D, transmission problems, H-matrices, optional HIP / CUDA offload), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
 
