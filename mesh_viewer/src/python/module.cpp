@@ -1088,7 +1088,7 @@ class Figure
     // changed there stay in the figure.
     // `screenshot` (tests): save the window's 3D view as PNG once everything is drawn, then close.
     void show(const std::string& screenshot = {}, bool full = false, bool play = false,
-              std::optional<float> fps = std::nullopt)
+              std::optional<float> fps = std::nullopt, bool screenshot_window = false)
     {
         Runtime& runtime = Runtime::get();
         if (!runtime.ctx.swapchain_support())
@@ -1104,6 +1104,7 @@ class Figure
         config.log_file = false;
         config.reduced_ui = !full;
         config.screenshot = screenshot;
+        config.screenshot_window = screenshot_window;
         m_scene->sync_timeline();
         if (fps)
         {
@@ -1507,7 +1508,8 @@ void bind_figure(nb::module_& m)
         .def_prop_ro("shape", &Figure::shape)
         .def("highlight", &Figure::highlight, "what"_a)
         .def("clear_highlight", &Figure::clear_highlight)
-        .def("show", &Figure::show, "screenshot"_a = "", "full"_a = false, "play"_a = false, "fps"_a = nb::none())
+        .def("show", &Figure::show, "screenshot"_a = "", "full"_a = false, "play"_a = false, "fps"_a = nb::none(),
+             "screenshot_window"_a = false)
         .def_prop_ro("times", &Figure::times)
         .def_prop_rw("time", &Figure::time, &Figure::set_time)
         .def(

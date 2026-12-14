@@ -24,9 +24,9 @@ The stack is designed for usability from both **C++ and Python**: all core data 
 
 ![Time-series scalar field, vector glyphs, and timeline playback in mesh_viewer](docs/images/heart.png)
 
-The exploded view shrinks every cell towards its center so the interior of a volume mesh becomes visible:
+The exploded view shrinks every cell towards its center so the interior of a volume mesh becomes visible and pickable; side-by-side viewports let you compare the exploded interior with the unexploded X-ray outline:
 
-![Exploded view of the heart model](docs/images/heart_exploded.png)
+![Exploded view and unexploded X-ray outline of an interior hexahedron in mesh_viewer](docs/images/heart_exploded.png)
 
 Selection and hover ID labels distinguish surface faces from whole 3D elements, with leader-line callouts and an inspector card:
 
