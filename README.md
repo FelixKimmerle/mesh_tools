@@ -8,7 +8,7 @@
 
 C++23 tools for unstructured meshes: **`mesh_io`** (fast C++ library and `pip`/`uv`-installable Python drop-in replacement for [nschloe/meshio](https://github.com/nschloe/meshio) supporting VTU, Legacy VTK, Exodus II, Gmsh, ParaView PVD, STL, and OBJ, including streaming time series), **`mesh_proc`** (parallel geometry, topology, spatial queries, and filters), **`mesh_bem`** (boundary element solvers: eddy currents in 2D / 3D, transmission problems, H-matrices, optional HIP / CUDA offload), and **`mesh_viewer`** (a lightweight ParaView replacement built on Vulkan, SDL3, and Dear ImGui).
 
-The stack is designed for first-class usability from both **C++ and Python**: all core data structures, algorithms, solvers, and rendering live in C++23, and the Python modules are intentionally shallow `nanobind` bindings that map directly onto the C++ API without reimplementing logic in Python.
+The stack is designed for usability from both **C++ and Python**: all core data structures, algorithms, solvers, and rendering are in c++, and the Python modules are shallow `nanobind` bindings that map directly to the C++ API.
 
 **New here? Start with the [tutorial notebook](TUTORIAL.ipynb)**: building, Python and C++ usage of every module, from reading a file to a full simulation with rendered figures.
 
@@ -16,7 +16,7 @@ The stack is designed for first-class usability from both **C++ and Python**: al
 
 - **Architecture & graphics**: `x86_64` (`x64`) only; `mesh_viewer` requires a **Vulkan 1.1** renderer (dedicated/integrated GPU, or CPU software rendering via Mesa `lavapipe`).
 - **Python**: Python **3.12 and newer** (built against the Python stable ABI, so one wheel covers 3.12+).
-- **macOS**: Building and running on macOS may work, but it is **never tested** — users are welcome to try and report issues, with no guarantees on stability or whether it works out of the box.
+- **macOS**: Building and running on macOS could theoretically work, but i have never tried it and have no hardware to try it. Feel free to try it and report back how it went.
 - **Development machine**: x86_64 with an AMD dedicated GPU (Radeon RX 9070 XT) running **EndeavourOS** (`BUILD_ID=2026.08.15`, rolling Arch-based).
 - **Tested in CI / releases**:
   - **Linux**: Ubuntu 24.04 (native CI), `manylinux_2_28` x86_64 wheels and standalone viewer, smoke-tested in containers on **Ubuntu 20.04**, **Ubuntu 24.04**, **Debian 12**, **Rocky Linux 8**, **Fedora (latest)**, and **Arch Linux (latest)**.
@@ -38,7 +38,7 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 |-----------|------------|
 | [`mesh_common`](mesh_common) | Shared logging (terminal / file / UI sinks) and parallel execution helpers (`std::jthread` pools). |
 | [`mesh_io`](mesh_io/README.md) | Core mesh data structures and file I/O (**VTU**, **Legacy VTK**, **Exodus II**, **Gmsh** v2.2/v4.1, **ParaView PVD**, **STL**, **OBJ**), including streaming time series. |
-| [`mesh_proc`](mesh_proc/README.md) | Parallel computational geometry, topology, BVH ray queries, filters (gradient, curl, divergence, glyphs, warp, threshold), surface generators, incidence matrices, surface cohomology, and time-harmonic helpers. Math only — no graphics dependencies. |
+| [`mesh_proc`](mesh_proc/README.md) | Parallel computational geometry, topology, BVH ray queries, filters (gradient, curl, divergence, glyphs, warp, threshold), surface generators, incidence matrices, surface cohomology, and time-harmonic helpers. |
 | [`mesh_bem`](mesh_bem/README.md) | Boundary element solvers (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature, H-matrices with ACA + GMRES, 2D / 3D eddy currents and scalar transmission, optional HIP / CUDA offload). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). |
 | [`mesh_viewer`](mesh_viewer/README.md) | Lightweight Vulkan / SDL3 / Dear ImGui viewer: multi-viewport docking, streaming time-series and harmonic playback, live filter pipeline, exploded view, ray-traced / GPU picking, ID labels, and field-data plots. |
 
@@ -61,7 +61,7 @@ pip install . --config-settings=viewer=off   # without mesh_viewer (auto if Vulk
 
 - **Zero-copy & ownership**: `mesh_io.Mesh` owns the underlying C++ `DynamicMesh` buffers. Reading `mesh.points`, `mesh.cells[i].data`, `mesh.point_data`, or `mesh.cell_data` returns **zero-copy NumPy views** whose `nanobind` owner reference keeps the `Mesh` alive as long as any view is referenced (cell types whose internal node order differs from VTK, such as prism-order quads/hexes, are reordered on access). `mesh_io`, `mesh_proc`, and `mesh_viewer` share this same `mesh_io.Mesh` object across module boundaries without re-packing.
 - **`mesh_bem` ownership**: `mesh_bem` converts an input `mesh_io.Mesh` (or NumPy arrays) into its own compact surface representation tailored for quadrature and H-matrices, and returns results as `mesh_io.Mesh` (`to_mesh()`, `evaluate_on()`), owned NumPy arrays, or SciPy sparse matrices / `LinearOperator`s (`mass_matrix`, `divergence_matrix`, `HMatrix.as_linear_operator()`, etc.).
-- **Offscreen & interactive viewer**: `mesh_viewer.Figure` renders offscreen via Vulkan (no display needed, works in Jupyter notebooks and scripts) and can also launch the interactive window via `fig.show()` ([design](docs/python_viewer.md), [tutorial notebook](TUTORIAL.ipynb)).
+- **Offscreen & interactive viewer**: `mesh_viewer.Figure` renders offscreen via Vulkan (no display needed, works in Jupyter notebooks and scripts) and can also launch the interactive window via `fig.show()` ([tutorial notebook](TUTORIAL.ipynb)).
 - **Typing & docs**: Every module ships docstrings (`help(...)`) and `.pyi` type stubs for IDE completion and static type checkers (`mypy`, `pyright`, `ty`).
 
 ```python

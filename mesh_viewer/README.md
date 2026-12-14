@@ -108,8 +108,8 @@ The package `mesh_viewer` (built next to `mesh_io` / `mesh_proc` / `mesh_bem` in
 `build/nob/<profile>/python`, with its shaders and fonts in the package directory) renders
 figures offscreen: a `Figure` holds meshes (`mesh_io.Mesh` objects or files, time series
 included) and one view, `render()` returns a NumPy RGBA image, `save()` a PNG, and notebooks
-show a figure as its image. It needs a Vulkan device but no display. Example and pictures:
-[TUTORIAL.ipynb](../TUTORIAL.ipynb); design notes: [docs/python_viewer.md](../docs/python_viewer.md).
+show a figure as its image. It needs a Vulkan device but no display. Examples and renders:
+[TUTORIAL.ipynb](../TUTORIAL.ipynb).
 
 ```python
 import mesh_viewer as mv
@@ -209,7 +209,7 @@ hover a line for its source location). Libraries never decide where messages go.
    (`MeshGeometry`); faces are oriented away from their owning 3D cell, so inverted elements still
    shade correctly. The heavy steps run in parallel on all cores (see the mesh_proc notes below).
    Rule of thumb for new code: math (also in float / index form) goes to mesh_proc next to its
-   generic version; render layouts and GPU tricks stay here (`docs/mesh_proc_boundary.md`).
+   generic version; render layouts and GPU tricks stay here.
 3. `Scene::update()` uploads finished jobs on the main thread (`GpuMesh`, `GpuCells`);
    `render/vertex_formats.hpp` describes the Vulkan vertex layouts and push constants.
 4. `ViewportRenderer::record()` draws surfaces, edges and nodes into the offscreen target,
@@ -442,8 +442,8 @@ that). Picking still hits the nearest surface.
 
 ## Performance notes
 
-History, measured on a generated mesh of 1.3 M tetrahedra (2 cores). Current numbers for heart.vtu
-(2.5 M tets, 32 threads): `docs/performance.md`.
+History, measured on a generated mesh of 1.3 M tetrahedra (2 cores). Use `--benchmark <frames>`
+to profile CPU frame phases and GPU render passes on any mesh.
 
 | Step | before | now |
 |------|-------:|----:|
@@ -464,7 +464,7 @@ History, measured on a generated mesh of 1.3 M tetrahedra (2 cores). Current num
   plain `std::thread`, no dependencies; `parallel::set_thread_count(1)` makes everything serial.
 
 The exploded view stores nothing per face (vertex pulling, see "Exploded view"): ~80 MB on the GPU
-for 2.5 M tets instead of 2.5 GB. Measurements and open items: `docs/performance.md`.
+for 2.5 M tets instead of 2.5 GB.
 
 ## Pipeline (filters)
 

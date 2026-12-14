@@ -4,24 +4,23 @@ Open tasks for `mesh_tools`, organized by component.
 
 ---
 
-## `mesh_io` — File I/O & Test Suite
+## `mesh_io`: File I/O & Test Suite
 
 - [ ] **Rework the test mesh corpus and test suite**
   - Replace the current ad-hoc test meshes (partially borrowed from VTK/ParaView and `nschloe/meshio`) with dedicated, deterministic generator functions targeting meaningful and tricky cases:
     - All supported linear element types (`point`, `line`, `triangle`, `quad`, `tetra`, `pyramid`, `wedge`, `hexahedron`) and mixed multi-block meshes
-    - Scalar, vector, tensor, and complex point/cell/field data across all numeric types (`i8`–`u64`, `f32`, `f64`), including `NaN`/`Inf` and blocks with missing fields
+    - Scalar, vector, tensor, and complex point/cell/field data across all numeric types (`i8`-`u64`, `f32`, `f64`), including `NaN`/`Inf` and blocks with missing fields
     - Sparse / non-contiguous node and element IDs, 64-bit indices, empty blocks, and degenerate cells
     - Multi-step time series (Exodus II and PVD) with both constant and time-varying arrays
   - Cross-validate generated meshes via automated round-trip tests through `nschloe/meshio` (and VTK where available) to verify format compatibility and node ordering.
-- [ ] **Python `meshio` API parity**
-  - Match VTK node ordering in the Python API for quads, pyramids, wedges, and hexahedra.
-  - Add `cells_dict` and `meshio`-compatible `cell_data` layout helpers.
 - [ ] **Higher-order elements**
   - Support reading/writing higher-order cells (currently skipped with a warning).
+- [ ] **Codebase maintenance (low priority)**
+  - Split remaining long functions (`NB_MODULE` in `module.cpp`, `write_gmsh_impl`) when next touched.
 
 ---
 
-## `mesh_proc` — Geometry, Topology & Generators
+## `mesh_proc`: Geometry, Topology & Generators
 
 - [ ] **Volume mesh generators with known topology**
   - Add tetrahedral/hexahedral volume generators in `core/generators/` with a resolution parameter:
@@ -48,7 +47,7 @@ Open tasks for `mesh_tools`, organized by component.
 
 ---
 
-## `mesh_viewer` — UI, Rendering & UX
+## `mesh_viewer`: UI, Rendering & UX
 
 - [ ] **Filter & glyph pipeline architecture and embedded command interface**
   - Design the overall pipeline architecture and dataflow holistically before adding more isolated features:
@@ -58,7 +57,7 @@ Open tasks for `mesh_tools`, organized by component.
   - **Embedded command / scripting interface inside `mesh_viewer`** (tightly coupled to the pipeline & dataflow model):
     - Evaluate a lightweight DSL vs. embedded Python or Lua console inside the viewer so every scene action, generator, filter chain, and camera/coloring operation is scriptable, reproducible, and inspectable from one unified command layer.
 - [ ] **Multi-viewport refinements**
-  - Design what should be linked across viewports and when (linked cameras, color ranges, explode state, display toggles, time steps — a constant pain point in ParaView; make linking explicit, predictable, and easy to toggle).
+  - Design what should be linked across viewports and when (linked cameras, color ranges, explode state, display toggles, time steps; a constant pain point in ParaView, so make linking explicit, predictable, and easy to toggle).
   - Support structured multi-view layouts including 2×2 grids.
   - Fix multi-viewport behavior in reduced UI mode (`Ctrl+H`), especially multiple windows and closing views cleanly.
   - Per-view cell-block visibility (currently shared across all views).
@@ -97,7 +96,7 @@ Open tasks for `mesh_tools`, organized by component.
 
 ---
 
-## `mesh_bem` — Boundary Element Solvers
+## `mesh_bem`: Boundary Element Solvers
 
 - [ ] **Deduplicate remaining I/O and mesh processing**: audit what mesh I/O (`io/vtu.cpp`, `io/time_series.cpp`, etc.) and mesh processing / geometry / topology code still lives in `mesh_bem` and remove or replace it with calls to `mesh_io` and `mesh_proc`.
 - [ ] **Codebase maintenance (low priority)**: split long driver functions (`HMatrix` constructor in `hmatrix.cpp`, `evaluate_fast` in `fast_potential.cpp`, `solve_transmission` in `transmission.cpp`) when next touched.
@@ -106,11 +105,11 @@ Open tasks for `mesh_tools`, organized by component.
 
 ## Build, CI & Packaging
 
+- [ ] **PyPI public package naming**: pick a unique public PyPI distribution/import name (avoiding `ultranormalize` collisions with existing `meshio` and `meshtools` on `pypi.org`) before publishing to real PyPI.
 - [ ] **CI reliability**: add a retry loop around `docker pull` / `docker run` in `.github/workflows/viewer-linux.yml` to handle transient Docker Hub 500s and timeouts.
 - [ ] **GitHub Actions Node 24 migration**: update actions targeting Node 20 (`actions/checkout`, `actions/cache`, `actions/setup-python`, `actions/upload-artifact`, `actions/download-artifact`) before Node 20 deprecation.
 - [ ] **Compile-time optimization**: add precompiled header (PCH) support for `<std>` + Eigen in `nobcpp`.
 - [ ] **macOS support**: test building and running on macOS (currently untested).
-- [ ] **Codebase maintenance (low priority)**: split remaining long functions in `mesh_io` (`NB_MODULE` in `module.cpp`, `write_gmsh_impl`) when next touched.
 
 ---
 
@@ -120,5 +119,4 @@ Open tasks for `mesh_tools`, organized by component.
 - [ ] **Exploded view picking**: verify clicking shrunk cells hits the exact visible cell with back-face culling active.
 - [ ] **Time-series playback**: test with two time-series files open (`Space` / `Left` / `Right` without stealing UI focus, *Sync* toggle on/off, no colorless frame on step change or loop wrap, 10 s log summaries).
 - [ ] **Python interactive `Figure.show()`**: *Only the view* / *Full app* toggle, picking, playback, filters, and camera/selection persistence after closing the window.
-- [ ] **Render on demand**: confirm hover highlights, tooltips, progress bars, and Log panel stay responsive and never go stale while idle.
 - [ ] **Laptop / integrated GPU check**: benchmark `heart.vtu` frame times, MSAA 1x/2x/4x, and ID label responsiveness on a laptop display.
