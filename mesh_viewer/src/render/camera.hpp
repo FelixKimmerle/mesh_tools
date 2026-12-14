@@ -68,6 +68,26 @@ class Camera
     void fit(bool animate = true);
     // Frames an arbitrary bounding sphere (e.g. one object), keeping the view direction.
     void frame(const Eigen::Vector3f& center, float radius, bool animate = true);
+    // Tight perspective fit along the current view direction for a cloud of world points.
+    struct FrustumFitter
+    {
+        Eigen::Vector3f center;
+        Eigen::Vector3f r;
+        Eigen::Vector3f u;
+        Eigen::Vector3f back;
+        float scale_x = 1.0f;
+        float scale_y = 1.0f;
+        float max_dist = 0.0f;
+
+        void include(const Eigen::Vector3f& p)
+        {
+            const Eigen::Vector3f d = p - center;
+            const float req = d.dot(back) + std::max(std::abs(d.dot(r)) * scale_x, std::abs(d.dot(u)) * scale_y);
+            max_dist = std::max(max_dist, req);
+        }
+    };
+    FrustumFitter make_frustum_fitter(const Eigen::Vector3f& center, float margin = 1.08f) const;
+    void frame_distance(const Eigen::Vector3f& center, float dist, bool animate = false);
     // Orbits around `center` from the current distance and direction (only the target moves).
     void center_on(const Eigen::Vector3f& center, bool animate = true);
     void set_view(ViewPreset preset, bool animate = true);

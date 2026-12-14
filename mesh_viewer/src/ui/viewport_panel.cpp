@@ -759,7 +759,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
         }
     }
     const TriadBox triad = triad_box(view_min, view_max);
-    if (state.scene && settings.legend == LegendPlacement::Overlay)
+    if (state.scene && is_overlay_legend(settings.legend))
     {
         // stacked up from the bottom right, at most up to the triad
         draw_color_legends(*state.scene, shown, ImVec2(view_min.x, triad.bottom()), view_max, /*overlay=*/true);

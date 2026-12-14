@@ -109,14 +109,15 @@ def test_explode_highlight_and_settings():
 def test_title_legend_and_backend():
     fig = mv.Figure(size=(320, 200), title="A sphere")
     s = fig.add(sphere_with_z(), color="z")
-    assert fig.title == "A sphere" and fig.legend == "right"
+    assert fig.title == "A sphere" and fig.legend == "bottom-right"
     with_title = fig.render()
     fig.title = ""
     assert not np.array_equal(with_title, fig.render())  # the title band is gone
     fig.legend = None
     no_legend = fig.render()
-    fig.legend = "inside"
-    assert not np.array_equal(no_legend, fig.render())
+    for pos in ("inside", "bottom-right", "top-right", "top-left", "bottom-left", "right"):
+        fig.legend = pos
+        assert not np.array_equal(no_legend, fig.render())
     with pytest.raises(ValueError):
         fig.legend = "left"
     with pytest.raises(TypeError):
@@ -334,11 +335,11 @@ def test_time_series_of_different_ranges_play_together(tmp_path):
 
 
 def test_glyph_legend():
-    """Arrows colored by magnitude get a color legend (beside the view by default), legend=False not."""
+    """Arrows colored by magnitude get a color legend by default, legend=False omits it."""
     def strip_pixels(legend):
         m = mesh_proc.generate.icosphere(1.0, 2)
         m.point_data["v"] = m.points * np.linspace(1.0, 2.0, len(m.points))[:, None]
-        fig = mv.Figure(size=(320, 200))
+        fig = mv.Figure(size=(320, 200), legend="right")
         fig.add_glyphs(fig.add(m), "v", cmap="viridis", legend=legend)
         img = fig.render()
         bg = img[2, 2, :3].astype(int)
@@ -399,7 +400,7 @@ def test_marks():
     fig = mv.Figure(size=(320, 240), shape=(1, 2), background=(1, 1, 1))
     h = fig.add(heart)
     plain = fig.render()
-    n = fig.mark(h, nodes=[0, 10, 20], label="nodes", size=12)
+    n = fig.mark(h, nodes=[0, 1, 2], label="nodes", size=12)
     e = fig.mark(h, edges=t.edge_nodes()[:50], label="edges")
     boundary = np.flatnonzero(np.diff(t.face_volumes()[0]) == 1)[:200]
     f = fig.mark(h, faces=t.face_nodes()[boundary], label="faces", color=(0, 0.7, 0))

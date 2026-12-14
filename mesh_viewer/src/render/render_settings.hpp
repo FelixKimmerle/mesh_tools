@@ -98,10 +98,19 @@ struct IdLabelSettings
 // Where the color legends (scalar bars) go.
 enum class LegendPlacement
 {
-    Side,    // a strip beside the 3D view: never covers the mesh
-    Overlay, // over the 3D view, bottom right
+    Side,              // a strip beside the 3D view: never covers the mesh
+    Overlay,           // over the 3D view, bottom right
     Hidden,
+    OverlayTopRight,   // over the 3D view, top right
+    OverlayTopLeft,    // over the 3D view, top left
+    OverlayBottomLeft, // over the 3D view, bottom left
 };
+
+inline bool is_overlay_legend(LegendPlacement p)
+{
+    return p == LegendPlacement::Overlay || p == LegendPlacement::OverlayTopRight ||
+           p == LegendPlacement::OverlayTopLeft || p == LegendPlacement::OverlayBottomLeft;
+}
 
 // User-facing display options of the 3D viewport.
 struct RenderSettings

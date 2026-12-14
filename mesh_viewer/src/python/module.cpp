@@ -3,7 +3,7 @@
 //
 // A Figure is a scene (its own meshes on the GPU) with one view (camera + display settings),
 // rendered offscreen into images: no window, no display needed. Meshes are mesh_io.Mesh objects
-// (the type mesh_io binds, shared through nanobind) or files. Design: docs/python_viewer.md.
+// (the type mesh_io binds, shared through nanobind) or files.
 #include "app/application.hpp"
 #include "app/cli.hpp"
 #include "core/cell_geometry.hpp"
@@ -568,10 +568,58 @@ std::vector<SelectionItem> items_of(const nb::object& what, const Scene* scene)
     return items;
 }
 
+// Tight frustum fit over all visible meshes/glyphs in `view`, keeping the current camera orientation.
+bool frame_view_tight(const Scene& scene, const View& view, const Eigen::Vector3f& center, Camera& c)
+{
+    auto fitter = c.make_frustum_fitter(center, 1.08f);
+    bool any = false;
+    for (const auto& obj : scene.objects())
+    {
+        if (!obj->mesh || !view.shows(obj->id, obj->visible))
+        {
+            continue;
+        }
+        const auto& pts = obj->mesh->points;
+        const Eigen::Vector3d origin = obj->origin;
+        const Eigen::Matrix4f& M = obj->model;
+        for (size_t i = 0; i + 2 < pts.size(); i += 3)
+        {
+            const Eigen::Vector4f local(float(pts[i] - origin.x()), float(pts[i + 1] - origin.y()),
+                                        float(pts[i + 2] - origin.z()), 1.0f);
+            fitter.include((M * local).head<3>());
+            any = true;
+        }
+    }
+    for (const auto& g : scene.glyph_objects())
+    {
+        if (!g->data || !view.shows(g->id, g->visible))
+        {
+            continue;
+        }
+        const auto& pos = g->data->positions;
+        const Eigen::Matrix4f& M = g->model;
+        for (size_t i = 0; i + 2 < pos.size(); i += 3)
+        {
+            fitter.include((M * Eigen::Vector4f(pos[i], pos[i + 1], pos[i + 2], 1.0f)).head<3>());
+            any = true;
+        }
+    }
+    if (!any || !(fitter.max_dist > 0.0f))
+    {
+        return false;
+    }
+    c.frame_distance(center, fitter.max_dist, false);
+    return true;
+}
+
 // Orientation first (keeps target / distance), then framing (keeps the orientation).
-void apply_camera(const Scene& scene, FigureView& fv)
+void apply_camera(const Scene& scene, FigureView& fv, float tile_aspect = 0.0f)
 {
     Camera& c = fv.view->camera;
+    if (tile_aspect > 0.0f)
+    {
+        c.aspect = tile_aspect;
+    }
     const auto bounds = scene.bounds_or_all(fv.view.get());
     if (bounds)
     {
@@ -607,7 +655,10 @@ void apply_camera(const Scene& scene, FigureView& fv)
     }
     else if (bounds)
     {
-        c.frame(bounds->first, bounds->second, false); // what this view shows
+        if (!frame_view_tight(scene, *fv.view, bounds->first, c))
+        {
+            c.frame(bounds->first, bounds->second, false); // fallback when view has no mesh vertices
+        }
     }
     c.distance /= spec.zoom;
 }
@@ -1059,6 +1110,12 @@ class Figure
             m_scene->timeline().fps = std::max(*fps, 0.1f);
         }
         m_scene->timeline().playing = play && m_scene->timeline().num_steps() > 1;
+        const logging::Level prev_level = logging::Logger::instance().min_level();
+        if (prev_level > logging::Level::Info)
+        {
+            logging::Logger::instance().set_min_level(logging::Level::Info);
+        }
+        try
         {
             nb::gil_scoped_release release;
             prepare_views();
@@ -1070,6 +1127,12 @@ class Figure
             Application app(config, ExternalSession{runtime.ctx, m_scene, views, m_selection});
             app.run();
         }
+        catch (...)
+        {
+            logging::Logger::instance().set_min_level(prev_level);
+            throw;
+        }
+        logging::Logger::instance().set_min_level(prev_level);
         m_scene->timeline().playing = false; // images show one step
         for (const auto& fv : m_views)
         {
@@ -1096,9 +1159,12 @@ class Figure
             merged.explode.value = std::max(merged.explode.value, s.explode.enabled ? s.explode.gap : 0.0f);
         }
         settle(*m_scene, merged);
+        const int cols = std::max(1, m_columns);
+        const int rows = std::max(1, int((m_views.size() + size_t(cols) - 1) / size_t(cols)));
+        const float tile_aspect = (float(m_width) / float(cols)) / std::max(1.0f, float(m_height) / float(rows));
         for (const auto& fv : m_views)
         {
-            apply_camera(*m_scene, *fv);
+            apply_camera(*m_scene, *fv, tile_aspect);
         }
     }
 
@@ -1375,7 +1441,13 @@ void bind_view(nb::module_& m)
                 case LegendPlacement::Side:
                     return nb::str("right");
                 case LegendPlacement::Overlay:
-                    return nb::str("inside");
+                    return nb::str("bottom-right");
+                case LegendPlacement::OverlayTopRight:
+                    return nb::str("top-right");
+                case LegendPlacement::OverlayTopLeft:
+                    return nb::str("top-left");
+                case LegendPlacement::OverlayBottomLeft:
+                    return nb::str("bottom-left");
                 default:
                     return nb::none();
                 }
@@ -1390,13 +1462,26 @@ void bind_view(nb::module_& m)
                 {
                     f.settings().legend = LegendPlacement::Side;
                 }
-                else if (s == "inside")
+                else if (s == "inside" || s == "bottomright")
                 {
                     f.settings().legend = LegendPlacement::Overlay;
                 }
+                else if (s == "topright")
+                {
+                    f.settings().legend = LegendPlacement::OverlayTopRight;
+                }
+                else if (s == "topleft")
+                {
+                    f.settings().legend = LegendPlacement::OverlayTopLeft;
+                }
+                else if (s == "bottomleft")
+                {
+                    f.settings().legend = LegendPlacement::OverlayBottomLeft;
+                }
                 else
                 {
-                    throw std::invalid_argument("legend: 'right' (beside the view), 'inside' (over it) or None");
+                    throw std::invalid_argument(
+                        "legend: 'right', 'inside' / 'bottom-right', 'top-right', 'top-left', 'bottom-left', or None");
                 }
             })
         .def_prop_rw(

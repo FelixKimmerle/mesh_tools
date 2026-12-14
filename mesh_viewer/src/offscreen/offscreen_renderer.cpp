@@ -113,30 +113,51 @@ RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, 
     }
     const float tile_w = std::floor(size.x / float(columns));
     const float tile_h = std::floor((size.y - title_h) / float(rows));
-    std::vector<ImVec2> view_mins(views.size());
+    // Measure side legend strips first so every 3D view in a row gets the exact same width
+    // (preventing a wider legend label in one tile from shrinking its 3D object).
+    std::vector<float> strips(views.size(), 0.0f);
     for (size_t i = 0; i < views.size(); ++i)
     {
-        const View& view = *views[i];
-        const RenderSettings& settings = view.settings;
-        const ImVec2 tile_min(float(int(i) % columns) * tile_w, title_h + float(int(i) / columns) * tile_h);
-        const ImVec2 tile_max(tile_min.x + tile_w, tile_min.y + tile_h);
-        const float strip =
-            settings.legend == LegendPlacement::Side
-                ? std::floor(std::min(color_legends_width(scene, view, tile_h), tile_w * 0.5f))
-                : 0.0f;
-        const ImVec2 view_min = tile_min;
-        const ImVec2 view_max(tile_max.x - strip, tile_max.y);
-        m_renderers[i]->resize(uint32_t(std::max(1.0f, view_max.x - view_min.x)),
-                               uint32_t(std::max(1.0f, view_max.y - view_min.y)));
-        views[i]->camera.set_aspect(std::max(1.0f, view_max.x - view_min.x) / std::max(1.0f, view_max.y - view_min.y));
-        view_mins[i] = view_min;
-        if (settings.legend == LegendPlacement::Overlay)
+        if (views[i]->settings.legend == LegendPlacement::Side)
         {
-            draw_color_legends(scene, view, view_min, view_max, /*overlay=*/true);
+            strips[i] = std::floor(std::min(color_legends_width(scene, *views[i], tile_h), tile_w * 0.5f));
         }
-        else if (strip > 0.0f)
+    }
+    std::vector<ImVec2> view_mins(views.size());
+    for (int r = 0; r < rows; ++r)
+    {
+        const size_t row_begin = size_t(r * columns);
+        const size_t row_end = std::min(views.size(), size_t((r + 1) * columns));
+        float row_strips = 0.0f;
+        for (size_t i = row_begin; i < row_end; ++i)
         {
-            draw_color_legends(scene, view, ImVec2(view_max.x, view_min.y), tile_max, /*overlay=*/false, light);
+            row_strips += strips[i];
+        }
+        const float view_w = std::floor(std::max(1.0f, (size.x - row_strips) / float(columns)));
+        float x = 0.0f;
+        const float y = title_h + float(r) * tile_h;
+        for (size_t i = row_begin; i < row_end; ++i)
+        {
+            const View& view = *views[i];
+            const RenderSettings& settings = view.settings;
+            const float strip = strips[i];
+            const ImVec2 view_min(x, y);
+            const ImVec2 view_max(x + view_w, y + tile_h);
+            const ImVec2 tile_max(view_max.x + strip, view_max.y);
+            m_renderers[i]->resize(uint32_t(std::max(1.0f, view_max.x - view_min.x)),
+                                   uint32_t(std::max(1.0f, view_max.y - view_min.y)));
+            views[i]->camera.set_aspect(std::max(1.0f, view_max.x - view_min.x) /
+                                        std::max(1.0f, view_max.y - view_min.y));
+            view_mins[i] = view_min;
+            if (is_overlay_legend(settings.legend))
+            {
+                draw_color_legends(scene, view, view_min, view_max, /*overlay=*/true);
+            }
+            else if (strip > 0.0f)
+            {
+                draw_color_legends(scene, view, ImVec2(view_max.x, view_min.y), tile_max, /*overlay=*/false, light);
+            }
+            x = tile_max.x;
         }
     }
     ImGui::End();

@@ -95,8 +95,10 @@ float bar_height(const Scene& scene, const View& view, float area_h, bool overla
         1, std::count_if(scene.objects().begin(), scene.objects().end(), [&](const auto& o) { return shown(*o, view); }) +
                std::count_if(scene.glyph_objects().begin(), scene.glyph_objects().end(),
                              [&](const auto& g) { return shown(*g, view); }));
-    const float share = area_h * (overlay ? 0.7f : 0.9f) / float(count) - 4.0f * m.line - 3.0f * m.margin;
-    return std::clamp(std::min(area_h * (overlay ? 0.35f : 0.6f), share), 40.0f * m.scale, 260.0f * m.scale);
+    const float budget = (overlay && count > 1) ? 0.78f : 0.9f;
+    const float overhead = (count > 1 ? 5.0f : 3.0f) * m.line + 3.0f * m.margin;
+    const float share = area_h * budget / float(count) - overhead;
+    return std::clamp(std::min(area_h * 0.6f, share), 65.0f * m.scale, 260.0f * m.scale);
 }
 
 std::vector<Legend> build_legends(const Scene& scene, const View& view, float bar_h, const Metrics& m)
@@ -205,11 +207,13 @@ std::vector<Legend> build_legends(const Scene& scene, const View& view, float ba
     return legends;
 }
 
-// Places the legends in columns from the right edge `right`, each column stacked up from
-// `bottom` (overlay) or centered in [top, bottom] (strip). Returns the left edge of the result.
-float place(std::vector<Legend>& legends, float right, float top, float bottom, bool overlay, const Metrics& m)
+// Places the legends in columns anchored to the requested corner (overlay) or centered vertically
+// from `anchor_x` going left (strip). Returns the left edge of the result (used for strip width).
+float place(std::vector<Legend>& legends, float anchor_x, float top, float bottom, bool overlay, bool align_top,
+            bool align_left, const Metrics& m)
 {
-    float left = right;
+    float left = anchor_x;
+    float x = anchor_x;
     size_t i = 0;
     while (i < legends.size())
     {
@@ -222,16 +226,30 @@ float place(std::vector<Legend>& legends, float right, float top, float bottom, 
             width = std::max(width, legends[end].size.x);
             ++end;
         }
-        float y = overlay ? bottom : bottom - std::max(0.0f, (bottom - top - height) * 0.5f);
-        for (size_t k = i; k < end; ++k)
+        const float col_x = align_left ? x : x - width;
+        if (overlay && align_top)
         {
-            legends[k].size.x = width; // one width per column: the boxes line up on both sides
-            y -= legends[k].size.y;
-            legends[k].pos = ImVec2(right - legends[k].size.x, y);
-            y -= m.margin;
+            float y = top;
+            for (size_t k = i; k < end; ++k)
+            {
+                legends[k].size.x = width;
+                legends[k].pos = ImVec2(col_x, y);
+                y += legends[k].size.y + m.margin;
+            }
         }
-        left = right - width;
-        right = left - m.margin;
+        else
+        {
+            float y = overlay ? bottom : bottom - std::max(0.0f, (bottom - top - height) * 0.5f);
+            for (size_t k = i; k < end; ++k)
+            {
+                legends[k].size.x = width; // one width per column: the boxes line up on both sides
+                y -= legends[k].size.y;
+                legends[k].pos = ImVec2(col_x, y);
+                y -= m.margin;
+            }
+        }
+        left = std::min(left, col_x);
+        x = align_left ? col_x + width + m.margin : col_x - m.margin;
         i = end;
     }
     return left;
@@ -386,7 +404,7 @@ float color_legends_width(const Scene& scene, const View& view, float view_heigh
     {
         return 0.0f;
     }
-    const float left = place(legends, 0.0f, m.margin, view_height - m.margin, false, m);
+    const float left = place(legends, 0.0f, m.margin, view_height - m.margin, false, false, false, m);
     return -left + 2.0f * m.margin;
 }
 
@@ -396,9 +414,14 @@ void draw_color_legends(const Scene& scene, const View& view, ImVec2 min, ImVec2
     const Metrics m = metrics();
     const float bar_h = bar_height(scene, view, max.y - min.y, overlay, m);
     std::vector<Legend> legends = build_legends(scene, view, bar_h, m);
-    // overlays stay above the status line at the bottom of the view
-    const float bottom = overlay ? max.y - m.margin - m.line * 1.6f : max.y - m.margin;
-    place(legends, max.x - m.margin, min.y + m.margin, bottom, overlay, m);
+    const LegendPlacement p = view.settings.legend;
+    const bool align_top = overlay && (p == LegendPlacement::OverlayTopRight || p == LegendPlacement::OverlayTopLeft);
+    const bool align_left =
+        overlay && (p == LegendPlacement::OverlayTopLeft || p == LegendPlacement::OverlayBottomLeft);
+    // bottom overlays stay above the status line at the bottom of the interactive view
+    const float bottom = overlay && !align_top ? max.y - m.margin - m.line * 1.6f : max.y - m.margin;
+    const float anchor_x = align_left ? min.x + m.margin : max.x - m.margin;
+    place(legends, anchor_x, min.y + m.margin, bottom, overlay, align_top, align_left, m);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (const Legend& l : legends)
     {

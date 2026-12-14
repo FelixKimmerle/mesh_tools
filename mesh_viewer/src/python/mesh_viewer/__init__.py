@@ -14,9 +14,7 @@ color legends included. In a notebook a Figure shows itself as its image.
     fig                      # notebook: the image
     img = fig.render()       # NumPy (h, w, 4) uint8
     fig.save("heart.png")
-
-Design and what comes next (interactive window, several views, highlights of nodes / edges):
-docs/python_viewer.md.
+    fig.show()               # interactive Vulkan window
 """
 from __future__ import annotations
 
@@ -177,10 +175,10 @@ class Figure:
         rows, columns = (1, int(shape)) if isinstance(shape, int) else (int(shape[0]), int(shape[1]))
         object.__setattr__(self, "_fig", _core._Figure(int(size[0]), int(size[1]), rows, columns))
         object.__setattr__(self, "_next_color", 0)
-        # Figures for images keep their own defaults (the app's differ): the legend beside the
-        # view (never over the mesh), no tint of faces seen from behind (inside of open surfaces)
+        # Figures for images keep their own defaults: softer edges, bottom-right overlay legend
+        # (matching the interactive viewer), and no back-face tint on open surfaces.
         self.edge_color = (0.0, 0.0, 0.0, 0.3)
-        self.legend = "right"
+        self.legend = "bottom-right"
         self.back_faces = False
         for key, value in settings.items():
             if key not in _view_settings and key not in ("title", "link_cameras"):

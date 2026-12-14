@@ -154,6 +154,27 @@ void Camera::frame(const Eigen::Vector3f& center, float radius, bool animate)
     m_framed = true;
 }
 
+Camera::FrustumFitter Camera::make_frustum_fitter(const Eigen::Vector3f& center, float margin) const
+{
+    const float tan_y = std::tan(fov_y * 0.5f);
+    const float tan_x = tan_y * std::max(aspect, 1e-3f);
+    return FrustumFitter{
+        .center = center,
+        .r = right(),
+        .u = up(),
+        .back = -forward(),
+        .scale_x = margin / tan_x,
+        .scale_y = margin / tan_y,
+        .max_dist = 0.0f,
+    };
+}
+
+void Camera::frame_distance(const Eigen::Vector3f& center, float dist, bool animate)
+{
+    animate_to(center, std::max(dist, 1e-6f), orientation, animate);
+    m_framed = true;
+}
+
 void Camera::center_on(const Eigen::Vector3f& center, bool animate)
 {
     animate_to(center, distance, orientation, animate);
