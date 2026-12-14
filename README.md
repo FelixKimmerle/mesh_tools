@@ -36,87 +36,51 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 
 | Directory | What it is |
 |-----------|------------|
-| [`mesh_common`](mesh_common) | Shared infrastructure: logging (channels, sinks for terminal / file / UI) and parallel execution helpers (`parallel::for_chunks`, `for_each_index`, `invoke` on `std::jthread`). |
-| [`mesh_io`](mesh_io/README.md) | Mesh data structures, file formats, and a nanobind Python module (`pip` / `uv` installable). Formats: **VTU** (`.vtu`, ascii / binary / appended, zlib, all numeric types, composite cell decomposition), **Legacy VTK** (`.vtk`), **Exodus II** (`.e` / `.exo` / `.ex2` / `.g` / `.gen`, single-step and multi-step time series), **Gmsh** (`.msh` v2.2 & v4.1, ascii & binary), **ParaView PVD** (`.pvd` time series), **STL** (`.stl`), and **Wavefront OBJ** (`.obj`). |
-| [`mesh_proc`](mesh_proc/README.md) | Computational geometry, topology, and filters on top of `mesh_io` (with Eigen), parallel where it matters: outer surface / edge / node extraction, unique entity IDs (`MeshTopology`: original vs induced, adjacency), face triangulation, normals, cell centers / boxes, subsets, BVH + ray intersection, gradient filter, spatially uniform glyph thinning, and surface meshes (generators, refinement and other operations, oriented topology and incidence matrices, homology / cohomology of closed surfaces, linking numbers). Math only — no graphics dependencies. |
-| [`mesh_bem`](mesh_bem/README.md) | Boundary element methods on surface meshes (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature), H-matrices with ACA and GMRES, solvers for scalar transmission problems and 2D / 3D eddy currents (conductors with holes through surface cohomology), field evaluation, CLI, Python module, and an optional GPU offload (one source for HIP and CUDA). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). |
-| [`mesh_viewer`](mesh_viewer/README.md) | Interactive viewer: dockable panels (Scene, Properties, Settings, Log), streaming Exodus II & PVD time-series playback, complex fields (parts, or played over one period as time steps), back-face tint for orientation checks, processing pipeline (Gradient, Glyphs), exploded view (vertex pulling), CPU ray-tracing / GPU ID-buffer picking, coloring with legends, field-data plots (ImPlot), and Selection+Hover / Whole-Element ID labels. |
+| [`mesh_common`](mesh_common) | Shared logging (terminal / file / UI sinks) and parallel execution helpers (`std::jthread` pools). |
+| [`mesh_io`](mesh_io/README.md) | Core mesh data structures and file I/O (**VTU**, **Legacy VTK**, **Exodus II**, **Gmsh** v2.2/v4.1, **ParaView PVD**, **STL**, **OBJ**), including streaming time series. |
+| [`mesh_proc`](mesh_proc/README.md) | Parallel computational geometry, topology, BVH ray queries, filters (gradient, curl, divergence, glyphs, warp, threshold), surface generators, incidence matrices, surface cohomology, and time-harmonic helpers. Math only — no graphics dependencies. |
+| [`mesh_bem`](mesh_bem/README.md) | Boundary element solvers (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature, H-matrices with ACA + GMRES, 2D / 3D eddy currents and scalar transmission, optional HIP / CUDA offload). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). |
+| [`mesh_viewer`](mesh_viewer/README.md) | Lightweight Vulkan / SDL3 / Dear ImGui viewer: multi-viewport docking, streaming time-series and harmonic playback, live filter pipeline, exploded view, ray-traced / GPU picking, ID labels, and field-data plots. |
 
 ## Python
 
-`pip install .` (or `uv pip install .`) builds `mesh-tools` with four modules (`mesh_io` is pulled in from `mesh-io`) that share one mesh type, `mesh_io.Mesh`:
-
-| module | |
-|---|---|
-| `mesh_io` | read / write meshes and time series (meshio drop-in, below) |
-| `mesh_proc` | geometry, topology and filters: `extract_surface`, `extract_cells`, `triangulate`, `bounds`, `cell_centers`, `mean_edge_length`, `add_gradient`, `field_range`, `topology()` (ids and adjacency of nodes / edges / faces / elements as NumPy arrays); surface meshes: `generate.*` (icosphere, cubesphere, box, torus, circle, annulus, rectangle, uv_sphere), `merge`, `refine_uniform`, `flip_orientation`, `transformed`, `enclosed_volume`, `surface_topology()` (oriented edges, components, genus, incidence matrices for scipy), `surface_cohomology()` (homology loops, cohomology fields), `linking_number`; time-harmonic fields: `real_at_phase`, `harmonic_time_series` (complex fields -> `mesh_io.TimeSeries`), `harmonics_of`, `dft` / `idft` |
-| `mesh_bem` | boundary element solvers; takes `mesh_io.Mesh` objects, gives results back as `mesh_io.Mesh` objects |
-| `mesh_viewer` | images of meshes and results for notebooks and scripts (offscreen, no display needed): `Figure`, coloring, exploded view, camera, highlights, time steps; also the blocking interactive window `show()`; in the pip package ([design](docs/python_viewer.md), [tutorial notebook](TUTORIAL.ipynb)) |
-
-```python
-import mesh_io, mesh_proc, mesh_bem
-
-ring = mesh_io.read("ring.vtu")                      # triangles, dom_minus / dom_plus as cell data
-print(mesh_proc.bounds(ring), mesh_proc.surface_topology(ring).components())   # genus, closed, ...
-sol = mesh_bem.solve_eddy3d(ring, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
-                            coils=[(0, 0, -0.01, 0, 0, 1, 0.08, 100.0)])
-mesh_io.write("ring_result.vtu", sol.to_mesh())      # surface + solution (mesh_bem.load_eddy3d reads it back)
-mesh_io.write("plane.vtu", sol.evaluate_on(mesh_io.read("plane.vtu")))   # H, B, A, E, J at its points
-```
-
-Releases (Linux and Windows x86_64 wheels; see [docs/releasing.md](docs/releasing.md)):
+`mesh-tools` bundles all four modules (`mesh_io`, `mesh_proc`, `mesh_bem`, `mesh_viewer`) and depends on **NumPy** and **SciPy** (`mesh-io` is also available standalone, depending only on NumPy):
 
 ```sh
-pip install mesh-tools   # or: uv add mesh-tools / uv tool install mesh-tools (only the viewer command)
-mesh-viewer heart.vtu    # the viewer as a command (also: python -m mesh_viewer heart.vtu)
+pip install mesh-tools   # full suite + `mesh-viewer` command (also: `python -m mesh_viewer`)
+pip install mesh-io      # lightweight I/O module only
 ```
 
-`mesh-tools` is everything; it pulls in `mesh-io` (the `mesh_io` module, also usable on its own:
-`pip install mesh-io`). From this repository:
+From this repository (or after `./nobcpp release`, set `PYTHONPATH=build/nob/release/python`):
 
 ```sh
-pip install .            # or: uv pip install .  (needs mesh-io of the same version, see docs/releasing.md)
-pip install -e .         # editable, all modules: points at build/nob/release/python
-pip install . --config-settings=gpu=off      # mesh_bem without GPU offload (auto: HIP / CUDA if found)
-pip install . --config-settings=viewer=off   # without mesh_viewer (auto: built if Vulkan is found)
+pip install -e .                             # editable install pointing at build/nob/release/python
+pip install . --config-settings=gpu=off      # mesh_bem without HIP/CUDA offload (auto by default)
+pip install . --config-settings=viewer=off   # without mesh_viewer (auto if Vulkan is found)
 ```
 
-Without installing, after `./nobcpp release`: `PYTHONPATH=build/nob/release/python`. A complete
-example is [`mesh_bem/examples/python/pipeline.py`](mesh_bem/examples/python/pipeline.py).
-
-Every function and class has a docstring with its parameters (`help(mesh_io.read)`,
-`help(mesh_bem.solve_eddy3d)`; `help(mesh_io)` lists the file formats and their options), and
-the packages ship type stubs (`.pyi`): editors complete with signatures and docs, and pyright /
-Pylance, mypy and ty check calls (NumPy arrays as `NDArray[numpy.float64]` etc.). In an editor
-without a Python language server (e.g. Helix with only ruff, a linter), add one: `uv tool
-install ty` (Helix uses it as is) or basedpyright. For an uninstalled build, point the checker at
-`build/nob/release/python` (`MYPYPATH`, pyright's `extraPaths`).
-
-### `mesh_io`
-
-`mesh_io` is a drop-in replacement for `nschloe/meshio` for the most common unstructured-mesh workflows, returning zero-copy NumPy views where possible:
+- **Zero-copy & ownership**: `mesh_io.Mesh` owns the underlying C++ `DynamicMesh` buffers. Reading `mesh.points`, `mesh.cells[i].data`, `mesh.point_data`, or `mesh.cell_data` returns **zero-copy NumPy views** whose `nanobind` owner reference keeps the `Mesh` alive as long as any view is referenced (cell types whose internal node order differs from VTK, such as prism-order quads/hexes, are reordered on access). `mesh_io`, `mesh_proc`, and `mesh_viewer` share this same `mesh_io.Mesh` object across module boundaries without re-packing.
+- **`mesh_bem` ownership**: `mesh_bem` converts an input `mesh_io.Mesh` (or NumPy arrays) into its own compact surface representation tailored for quadrature and H-matrices, and returns results as `mesh_io.Mesh` (`to_mesh()`, `evaluate_on()`), owned NumPy arrays, or SciPy sparse matrices / `LinearOperator`s (`mass_matrix`, `divergence_matrix`, `HMatrix.as_linear_operator()`, etc.).
+- **Offscreen & interactive viewer**: `mesh_viewer.Figure` renders offscreen via Vulkan (no display needed, works in Jupyter notebooks and scripts) and can also launch the interactive window via `fig.show()` ([design](docs/python_viewer.md), [tutorial notebook](TUTORIAL.ipynb)).
+- **Typing & docs**: Every module ships docstrings (`help(...)`) and `.pyi` type stubs for IDE completion and static type checkers (`mypy`, `pyright`, `ty`).
 
 ```python
 import numpy as np
-import mesh_io
+import mesh_io, mesh_proc, mesh_bem
 
-# Single-mesh read / write (supports VTU, VTK, Exodus II, Gmsh, STL, OBJ)
+# Drop-in meshio-compatible read / write and streaming time series (Exodus II, PVD)
 mesh = mesh_io.read("res/heart_coarse.vtu")
-print([(b.type, len(b)) for b in mesh.cells])   # [('tetra', 17821)]
 mesh_io.write("out.vtu", mesh, binary=True, compression="zlib")
 
-# Streaming time series (Exodus II or ParaView PVD)
-with mesh_io.TimeSeriesWriter("sim.exo", compression_level=1) as writer:
-    writer.write_points_cells(mesh.points, mesh.cells)
-    for k, t in enumerate([0.0, 0.5, 1.0]):
-        writer.write_data(t, point_data={"u": np.full(len(mesh.points), t)})
-
-with mesh_io.TimeSeriesReader("sim.exo") as reader:
-    pts, cells = reader.read_points_cells()
-    t1, pd1, cd1 = reader.read_data(1)
+# Same mesh_io.Mesh flows directly into mesh_proc, mesh_bem, and mesh_viewer
+ring = mesh_io.read("ring.vtu")
+print(mesh_proc.bounds(ring), mesh_proc.surface_topology(ring).components())
+sol = mesh_bem.solve_eddy3d(ring, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
+                            coils=[(0, 0, -0.01, 0, 0, 1, 0.08, 100.0)])
+mesh_io.write("ring_result.vtu", sol.to_mesh())
 ```
 
-See [`mesh_io/README.md`](mesh_io/README.md) for the complete Python API, node-order notes, and supported formats.
+See [`mesh_io/README.md`](mesh_io/README.md) for the full I/O API and [`mesh_bem/examples/python/pipeline.py`](mesh_bem/examples/python/pipeline.py) for an end-to-end simulation script.
 
 ## Using `mesh_io` from C++
 

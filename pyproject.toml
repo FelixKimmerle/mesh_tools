@@ -61,6 +61,7 @@ test = [
 package = "mesh-tools"
 dependencies = [
     "numpy>=1.22",
+    "scipy>=1.11",
 ]
 
 [tool.pytest.ini_options]
