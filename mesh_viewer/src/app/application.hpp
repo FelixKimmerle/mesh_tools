@@ -19,6 +19,7 @@
 #include "ui/scene_panel.hpp"
 #include "ui/viewport_panel.hpp"
 #include "vulkan/context.hpp"
+#include "vulkan/image_frame.hpp"
 #include "vulkan/swapchain.hpp"
 
 #include <chrono>
@@ -64,6 +65,11 @@ struct ApplicationConfig
     bool reduced_ui = false;  // start with only the 3D view (a button switches to all panels)
     bool compare = false;     // one 3D view per file in files_to_open, each showing its file, cameras linked
     bool screenshot_window = false; // the batch screenshot is the whole window, not only the 3D view
+    // Batch screenshot / benchmark without any window (window.headless): rendered into an image
+    // like Python's offscreen plots, so nothing shows up on the desktop or takes the focus. The
+    // scene is render-only (Scene::set_interactive(false)): no ray tracing BVH, no exploded view
+    // geometry unless the screenshot shows it.
+    bool offscreen = false;
 };
 
 // What an Application shows when it is not the whole program (Python's Figure.show()): the
@@ -117,6 +123,9 @@ class Application
     void sync_linked_cameras();
     void handle_scene_actions(const ScenePanelActions& actions);
     void handle_event(const SDL_Event& event);
+    // The swapchain's capture, or the offscreen image's: requested now, taken after the next frame.
+    void request_capture();
+    std::optional<Swapchain::Capture> take_capture();
     void update_scene_bounds();
     void load_layout();
     void save_layout() const;
@@ -178,8 +187,11 @@ class Application
     std::optional<std::chrono::steady_clock::time_point> m_busy_since; // the scene busy since (Scene::busy)
     std::unique_ptr<VulkanContext> m_own_vulkan; // null with an ExternalSession
     VulkanContext& m_vulkan;
-    std::unique_ptr<Swapchain> m_swapchain;
+    std::unique_ptr<Swapchain> m_swapchain;    // null offscreen
+    std::unique_ptr<ImageFrame> m_image_frame; // offscreen only: the "window" image
     std::unique_ptr<ImGuiLayer> m_imgui;
+    bool m_offscreen_capture_requested = false;
+    std::optional<Swapchain::Capture> m_offscreen_capture;
     std::shared_ptr<Scene> m_scene;
     RayPicker m_ray_picker;
     std::unique_ptr<GpuPicker> m_gpu_picker;

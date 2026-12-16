@@ -96,9 +96,38 @@ PerCellGeometry::PerCellGeometry(const proc::Mesh64& mesh, const Eigen::Vector3d
     proc::report(progress, "Element size", 0.4f);
     m_mean_edge_length = float(proc::mean_edge_length(mesh));
 
-    proc::report(progress, "Building ray tracing BVH", 0.5f);
-    m_bvh = proc::spatial::Bvh(proc::cell_boxes(mesh, origin)); // boxes contain every shrunk cell
     proc::report(progress, "Done", 1.0f);
+}
+
+const proc::spatial::Bvh& PerCellGeometry::bvh() const
+{
+    std::call_once(m_bvh_once, [&] {
+        // Boxes of the cells' nodes: they contain every shrunk cell (shrinking moves the nodes
+        // towards the center, inside their hull). Cells of blocks that are not drawn are never
+        // hit (the tests skip them): a point at their center keeps the BVH well formed.
+        std::vector<proc::spatial::Aabb> boxes(m_centers.size() / 3);
+        for (const PerCellBlock& b : m_blocks)
+        {
+            parallel::for_each_index(
+                b.num_cells,
+                [&](size_t c) {
+                    proc::spatial::Aabb& box = boxes[b.first_cell + c];
+                    if (!b.drawn)
+                    {
+                        box.extend(center(b.first_cell + uint32_t(c)));
+                        return;
+                    }
+                    const uint32_t* ids = m_connectivity.data() + b.first_connectivity + c * b.nodes_per_cell;
+                    for (uint32_t k = 0; k < b.nodes_per_cell; ++k)
+                    {
+                        box.extend(node(ids[k]));
+                    }
+                },
+                4096);
+        }
+        m_bvh = proc::spatial::Bvh(boxes);
+    });
+    return m_bvh;
 }
 
 uint32_t PerCellGeometry::block_of_cell(uint32_t global_cell) const
@@ -190,7 +219,7 @@ std::optional<FaceGeometry::Hit> PerCellGeometry::closest_hit(const proc::spatia
         best_face = b.first_face + local * static_cast<uint32_t>(b.faces.size()) + hit->face;
         return hit->t; // the BVH only accepts closer hits, so the last one wins
     };
-    const auto hit = m_bvh.closest_hit(ray, test);
+    const auto hit = bvh().closest_hit(ray, test);
     if (!hit)
     {
         return std::nullopt;
@@ -201,7 +230,7 @@ std::optional<FaceGeometry::Hit> PerCellGeometry::closest_hit(const proc::spatia
 bool PerCellGeometry::query_cells(const proc::spatial::Aabb& box,
                                   const std::function<bool(uint32_t, uint32_t)>& visit) const
 {
-    return m_bvh.query(box, [&](uint32_t cell) {
+    return bvh().query(box, [&](uint32_t cell) {
         const PerCellBlock& b = m_blocks[block_of_cell(cell)];
         if (!b.drawn || b.faces.empty())
         {

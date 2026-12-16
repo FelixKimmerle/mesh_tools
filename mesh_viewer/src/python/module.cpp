@@ -816,6 +816,9 @@ class Figure
             throw std::invalid_argument("shape: at least one row and one column of views");
         }
         m_scene = std::make_shared<Scene>(Runtime::get().ctx);
+        // Images only, until show() opens a window: no ray tracing BVH, no exploded view geometry
+        // ahead of time (show() builds what picking needs before the window opens).
+        m_scene->set_interactive(false);
         for (int i = 0; i < rows * columns; ++i)
         {
             m_views.push_back(std::make_shared<FigureView>());
@@ -1125,8 +1128,11 @@ class Figure
             {
                 views.push_back(fv->view);
             }
-            Application app(config, ExternalSession{runtime.ctx, m_scene, views, m_selection});
-            app.run();
+            {
+                Application app(config, ExternalSession{runtime.ctx, m_scene, views, m_selection});
+                app.run(); // the window made the scene interactive (picking, exploded view ready)
+            }
+            m_scene->set_interactive(false); // images again: what is added from now on is render-only
         }
         catch (...)
         {

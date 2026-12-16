@@ -304,9 +304,20 @@ FaceGeometry::Loop MeshGeometry::face_loop(uint32_t face, float shrink) const
     return loop;
 }
 
+const SurfaceBvh* MeshGeometry::bvh() const
+{
+    if (!m_bvh)
+    {
+        return nullptr;
+    }
+    std::call_once(m_bvh->once, [&] { m_bvh->bvh = build_surface_bvh(*this); });
+    return m_bvh->bvh.get();
+}
+
 std::optional<FaceGeometry::Hit> MeshGeometry::closest_hit(const spatial::Ray& ray, float shrink,
                                                            std::span<const uint8_t> visible_blocks) const
 {
+    const SurfaceBvh* bvh = this->bvh();
     if (!bvh)
     {
         return std::nullopt;
@@ -336,6 +347,7 @@ std::optional<FaceGeometry::Hit> MeshGeometry::closest_hit(const spatial::Ray& r
 
 bool MeshGeometry::query_cells(const spatial::Aabb& box, const std::function<bool(uint32_t, uint32_t)>& visit) const
 {
+    const SurfaceBvh* bvh = this->bvh();
     if (!bvh)
     {
         return true;

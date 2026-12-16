@@ -11,7 +11,12 @@ namespace mesh_tools::viewer
 {
 
 Window::Window(const WindowConfig& config)
+    : m_headless(config.headless), m_headless_width(config.width), m_headless_height(config.height)
 {
+    if (m_headless)
+    {
+        return; // no SDL video: nothing can show up, take focus or need a display
+    }
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
     {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
@@ -46,6 +51,10 @@ Window::Window(const WindowConfig& config)
 
 Window::~Window()
 {
+    if (m_headless)
+    {
+        return;
+    }
     if (m_window)
     {
         SDL_DestroyWindow(m_window);
@@ -55,6 +64,10 @@ Window::~Window()
 
 std::vector<const char*> Window::required_vulkan_extensions() const
 {
+    if (m_headless)
+    {
+        return {};
+    }
     Uint32 count = 0;
     const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
     if (!names)
@@ -76,11 +89,19 @@ VkSurfaceKHR Window::create_surface(VkInstance instance) const
 
 bool Window::wait_event(int timeout_ms) const
 {
+    if (m_headless)
+    {
+        return false;
+    }
     return SDL_WaitEventTimeout(nullptr, timeout_ms); // the event stays queued for poll_events()
 }
 
 int Window::poll_events()
 {
+    if (m_headless)
+    {
+        return 0;
+    }
     int count = 0;
     SDL_Event event;
     while (SDL_PollEvent(&event))
@@ -110,17 +131,31 @@ int Window::poll_events()
 
 void Window::show()
 {
+    if (m_headless)
+    {
+        return;
+    }
     SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     SDL_ShowWindow(m_window);
 }
 
 bool Window::is_minimized() const
 {
+    if (m_headless)
+    {
+        return false;
+    }
     return (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0;
 }
 
 void Window::framebuffer_size(int& width, int& height) const
 {
+    if (m_headless)
+    {
+        width = m_headless_width;
+        height = m_headless_height;
+        return;
+    }
     SDL_GetWindowSizeInPixels(m_window, &width, &height);
 }
 

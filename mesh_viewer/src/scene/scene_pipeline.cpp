@@ -344,9 +344,23 @@ void Scene::update_filters()
         // During time series playback filters rerun on every step: keep those out of the info log.
         const bool playback = time_series_playing();
         node.job = std::async(std::launch::async, [job = node.filter->make_job(inputs), progress = node.progress,
-                                                   name = node.name, playback] {
+                                                   name = node.name, playback, bvh = m_interactive] {
             const auto start = std::chrono::steady_clock::now();
             auto outputs = job(*progress);
+            if (bvh) // interactive: output meshes come with their BVH, like imports
+            {
+                for (OutputData& out : outputs)
+                {
+                    if (out.mesh)
+                    {
+                        out.mesh->boundary.build_bvh();
+                        if (out.mesh->cells)
+                        {
+                            out.mesh->cells->build_bvh();
+                        }
+                    }
+                }
+            }
             const double ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             if (playback)

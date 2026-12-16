@@ -35,7 +35,8 @@ struct PreparedMesh
     std::optional<TimeStep> initial_step;
 };
 
-// Summary, outer surface and BVH of a new mesh.
+// Summary and outer surface of a new mesh (its ray tracing BVH is built on first use, see
+// FaceGeometry::build_bvh()).
 PreparedMesh prepare_mesh(std::string name, std::filesystem::path source, proc::Mesh64 mesh,
                           JobProgress* progress = nullptr);
 
@@ -44,10 +45,5 @@ PreparedMesh prepare_mesh(std::string name, std::filesystem::path source, proc::
 // the summary (data ranges) is computed.
 PreparedMesh prepare_same_topology(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& origin,
                                    const MeshGeometry& boundary, std::shared_ptr<const PerCellGeometry> cells);
-
-// Render geometry plus its ray tracing BVH (prebuilt so the first pick is instant),
-// reporting progress in [lo, hi].
-MeshGeometry build_geometry_with_bvh(const proc::Mesh64& mesh, proc::TopologyMode mode, const Eigen::Vector3d& origin,
-                                     JobProgress* progress, float lo, float hi);
 
 } // namespace mesh_tools::viewer

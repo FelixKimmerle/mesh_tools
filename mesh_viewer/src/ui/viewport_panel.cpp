@@ -632,8 +632,19 @@ void draw_status(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& sta
     }
     const float frame_ms = io.Framerate > 0.0f ? 1000.0f / io.Framerate : 0.0f;
     char text[160];
-    std::snprintf(text, sizeof(text), "%.0f FPS  %.2f ms%s%s", io.Framerate, frame_ms, labels,
-                  state.busy ? "  |  working ..." : "");
+    if (state.frame_rate)
+    {
+        std::snprintf(text, sizeof(text), "%.0f FPS  %.2f ms%s%s", io.Framerate, frame_ms, labels,
+                      state.busy ? "  |  working ..." : "");
+    }
+    else if (labels[0] != '\0')
+    {
+        std::snprintf(text, sizeof(text), "%s", labels + 5); // without the leading "  |  "
+    }
+    else
+    {
+        return;
+    }
     const ImVec2 size = ImGui::CalcTextSize(text);
     const ImVec2 pos(view_min.x + 8.0f, view_max.y - size.y - 6.0f);
     ImDrawList* dl = ImGui::GetWindowDrawList();

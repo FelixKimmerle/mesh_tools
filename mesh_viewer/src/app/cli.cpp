@@ -24,6 +24,9 @@ namespace mesh_tools::viewer
 //   --focus                  frame the selection once loaded (the F key), before --zoom
 //   --compare                one 3D view per file (each shows its file), cameras linked
 //   --screenshot-window      --screenshot saves the whole window, not only the 3D view
+//   --offscreen              --screenshot / --benchmark without a window (nothing shows up on the
+//                            desktop or takes the focus; --size in pixels), render-only (no BVH);
+//                            also MESH_VIEWER_OFFSCREEN=1
 //   --zoom <steps>           zoom in by mouse wheel steps after fitting the view
 //   --mouse <fx>,<fy>        assumed mouse position (fractions of the view), e.g. for screenshots
 //   --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh; repeat to
@@ -124,6 +127,10 @@ int run_cli(int argc, const char* const* argv)
             {
                 config.screenshot_window = true;
             }
+            else if (arg == "--offscreen")
+            {
+                config.offscreen = true;
+            }
             else if (arg == "--lock-range")
             {
                 config.lock_color_range = true;
@@ -176,6 +183,8 @@ int run_cli(int argc, const char* const* argv)
                           "  --lock-range             keep the color bar min/max fixed across time steps\n"
                           "  --compare                one 3D view per file (each shows its file), cameras linked\n"
                           "  --screenshot-window      --screenshot saves the whole window, not only the 3D view\n"
+                          "  --offscreen              --screenshot / --benchmark without a window: nothing shows up\n"
+                          "                           or takes the focus (--size in pixels); also MESH_VIEWER_OFFSCREEN=1\n"
                           "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
                           "  --back-faces             tint surface faces seen from behind (orientation check)\n"
                           "                           (with --step k: show step k, paused)\n"
@@ -194,6 +203,24 @@ int run_cli(int argc, const char* const* argv)
             {
                 config.files_to_open.emplace_back(arg);
             }
+        }
+
+        if (const char* env = std::getenv("MESH_VIEWER_OFFSCREEN"); env && std::string_view(env) == "1")
+        {
+            config.offscreen = true;
+        }
+        if (config.offscreen)
+        {
+            if (config.screenshot.empty() && config.benchmark_frames == 0)
+            {
+                if (std::getenv("MESH_VIEWER_OFFSCREEN") == nullptr)
+                {
+                    std::fprintf(stderr, "--offscreen needs --screenshot or --benchmark (nothing to show otherwise)\n");
+                    return 1;
+                }
+                config.offscreen = false; // the variable only affects batch runs: a normal window
+            }
+            config.window.headless = config.offscreen;
         }
 
         Application app(config);

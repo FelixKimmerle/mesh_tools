@@ -16,19 +16,6 @@ proc::ProgressFn sub_progress(JobProgress* progress, float lo, float hi)
 }
 } // namespace
 
-MeshGeometry build_geometry_with_bvh(const proc::Mesh64& mesh, proc::TopologyMode mode, const Eigen::Vector3d& origin,
-                                     JobProgress* progress, float lo, float hi)
-{
-    const float split = lo + 0.8f * (hi - lo);
-    MeshGeometry g = build_mesh_geometry(mesh, mode, origin, sub_progress(progress, lo, split));
-    if (progress)
-    {
-        progress->set("Building ray tracing BVH", split);
-    }
-    g.bvh = build_surface_bvh(g);
-    return g;
-}
-
 PreparedMesh prepare_mesh(std::string name, std::filesystem::path source, proc::Mesh64 mesh, JobProgress* progress)
 {
     PreparedMesh r;
@@ -40,7 +27,8 @@ PreparedMesh prepare_mesh(std::string name, std::filesystem::path source, proc::
     }
     r.info = describe_mesh(mesh);
     r.origin = r.info.bounds.valid() ? r.info.bounds.center() : Eigen::Vector3d::Zero();
-    r.boundary = build_geometry_with_bvh(mesh, proc::TopologyMode::Boundary, r.origin, progress, 0.35f, 1.0f);
+    r.boundary = build_mesh_geometry(mesh, proc::TopologyMode::Boundary, r.origin, sub_progress(progress, 0.35f, 1.0f));
+    r.boundary.enable_bvh(); // pickable: built on first use, or in the background by an interactive scene
     r.mesh = std::make_shared<const proc::Mesh64>(std::move(mesh));
     return r;
 }

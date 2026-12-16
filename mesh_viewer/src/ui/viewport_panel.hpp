@@ -37,6 +37,7 @@ struct ViewportPanelState
     const char* window_name = nullptr;       // the panel (several 3D views); null: "3D Viewport"
     bool* open = nullptr;                    // non-null: the panel has a close button
     View* view = nullptr;                    // what this view shows (legends, per-view coloring); null: everything visible
+    bool frame_rate = true;                  // the status line shows the frame rate (not offscreen: no real frames)
 };
 
 // A left click into the 3D view (not a drag, not on an overlay widget).

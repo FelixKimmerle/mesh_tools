@@ -16,6 +16,9 @@ struct WindowConfig
     std::string title = "mesh_viewer";
     int width = 1280; // logical size, scaled by the display content scale
     int height = 800;
+    // No OS window at all (batch screenshots that must not disturb the desktop): no events,
+    // a fixed framebuffer of width x height pixels, no Vulkan surface. Needs no display.
+    bool headless = false;
 };
 
 // The OS window: owns SDL (init / quit), the SDL_Window and the event pump.
@@ -67,10 +70,16 @@ class Window
     {
         return m_window;
     }
+    bool headless() const
+    {
+        return m_headless;
+    }
 
   private:
     SDL_Window* m_window = nullptr;
     float m_content_scale = 1.0f;
+    bool m_headless = false;
+    int m_headless_width = 0, m_headless_height = 0;
     bool m_should_close = false;
     EventHandler m_event_handler;
 };

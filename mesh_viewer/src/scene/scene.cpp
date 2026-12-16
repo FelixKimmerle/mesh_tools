@@ -34,8 +34,9 @@ Scene::~Scene()
 namespace
 {
 
-// Reads a mesh or time series file and prepares it for the GPU (surface, BVH); any thread.
-PreparedMesh read_and_prepare(const std::filesystem::path& path, JobProgress* progress)
+// Reads a mesh or time series file and prepares it for the GPU (surface; with `bvh` its ray
+// tracing BVH too); any thread.
+PreparedMesh read_and_prepare(const std::filesystem::path& path, JobProgress* progress, bool bvh)
 {
     using clock = std::chrono::steady_clock;
     auto ms = [](clock::time_point a, clock::time_point b) {
@@ -51,8 +52,17 @@ PreparedMesh read_and_prepare(const std::filesystem::path& path, JobProgress* pr
     PreparedMesh r = prepare_mesh(path.filename().string(), path, std::move(loaded.mesh), progress);
     r.time_series = std::move(loaded.time_series);
     r.initial_step = std::move(loaded.step0);
+    if (bvh)
+    {
+        if (progress)
+        {
+            progress->set("Building ray tracing BVH", 0.9f);
+        }
+        r.boundary.build_bvh();
+    }
     const auto t2 = clock::now();
-    viewer_log.info("{}: read in {:.0f} ms, surface + BVH in {:.0f} ms", r.name, ms(t0, t1), ms(t1, t2));
+    viewer_log.info("{}: read in {:.0f} ms, surface{} in {:.0f} ms", r.name, ms(t0, t1), bvh ? " + BVH" : "",
+                    ms(t1, t2));
     return r;
 }
 
@@ -62,13 +72,13 @@ void Scene::import_file(const std::filesystem::path& path)
 {
     viewer_log.info("Loading {} ...", path.string());
     auto progress = std::make_shared<JobProgress>("Loading " + path.filename().string());
-    auto job = [path, progress] { return read_and_prepare(path, progress.get()); };
+    auto job = [path, progress, bvh = m_interactive] { return read_and_prepare(path, progress.get(), bvh); };
     m_imports.push_back({std::async(std::launch::async, std::move(job)), progress});
 }
 
 SceneObject& Scene::load_file(const std::filesystem::path& path)
 {
-    return add_prepared(read_and_prepare(path, nullptr));
+    return add_prepared(read_and_prepare(path, nullptr, m_interactive));
 }
 
 SceneObject& Scene::add_mesh(std::string name, proc::Mesh64 mesh, const Eigen::Vector3d& offset)
@@ -108,8 +118,39 @@ std::unique_ptr<SceneObject> Scene::make_object(PreparedMesh&& r)
     return obj;
 }
 
+void Scene::set_interactive(bool interactive)
+{
+    m_interactive = interactive;
+    if (!interactive)
+    {
+        return;
+    }
+    // What a render-only scene left out: built now (the caller is about to show a window), the
+    // exploded view geometry in the background as after an import.
+    for (const auto& obj : m_objects)
+    {
+        obj->boundary.cpu->build_bvh();
+        if (obj->cells.cpu)
+        {
+            obj->cells.cpu->build_bvh();
+        }
+        else if (obj->reusable_cells)
+        {
+            obj->reusable_cells->build_bvh();
+        }
+        else
+        {
+            start_cell_geometry(*obj); // no-op while one runs: update() adds its BVH then
+        }
+    }
+}
+
 SceneObject& Scene::add_prepared(PreparedMesh&& r, bool prefetch_cells)
 {
+    if (m_interactive)
+    {
+        r.boundary.build_bvh(); // normally done by the job that prepared it (then free)
+    }
     std::unique_ptr<SceneObject> obj = make_object(std::move(r));
 
     for (const auto& block : obj->info.blocks)
@@ -132,7 +173,7 @@ SceneObject& Scene::add_prepared(PreparedMesh&& r, bool prefetch_cells)
     }
 
     m_objects.push_back(std::move(obj));
-    if (prefetch_cells && !m_objects.back()->reusable_cells)
+    if (prefetch_cells && m_interactive && !m_objects.back()->reusable_cells)
     {
         start_cell_geometry(*m_objects.back()); // prefetch: likely ready before the exploded view is used
     }
@@ -170,12 +211,18 @@ void Scene::start_cell_geometry(SceneObject& obj)
     }
     obj.cells_progress = std::make_shared<JobProgress>("Exploded view: " + obj.name);
     obj.pending_cells = std::async(
-        std::launch::async, [mesh = obj.mesh, origin = obj.origin, name = obj.name, progress = obj.cells_progress] {
+        std::launch::async, [mesh = obj.mesh, origin = obj.origin, name = obj.name, progress = obj.cells_progress,
+                             bvh = m_interactive] {
             const auto start = std::chrono::steady_clock::now();
             auto g = std::make_shared<const PerCellGeometry>(
-                *mesh, origin, [&](std::string_view stage, float f) { progress->set(stage, f); });
-            viewer_log.info("{}: per-cell geometry + BVH in {:.0f} ms ({} triangles drawn by vertex pulling)", name,
-                            ms_since(start), g->triangle_count());
+                *mesh, origin, [&](std::string_view stage, float f) { progress->set(stage, 0.8f * f); });
+            if (bvh)
+            {
+                progress->set("Building ray tracing BVH", 0.8f);
+                g->build_bvh();
+            }
+            viewer_log.info("{}: per-cell geometry{} in {:.0f} ms ({} triangles drawn by vertex pulling)", name,
+                            bvh ? " + BVH" : "", ms_since(start), g->triangle_count());
             return std::shared_ptr<const PerCellGeometry>(std::move(g));
         });
 }
@@ -237,6 +284,10 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
             try
             {
                 std::shared_ptr<const PerCellGeometry> cpu = obj->pending_cells.get();
+                if (m_interactive)
+                {
+                    cpu->build_bvh(); // normally done by the job (then free)
+                }
                 const auto start = std::chrono::steady_clock::now();
                 obj->cells.gpu = std::make_unique<GpuCells>(m_ctx, *cpu);
                 viewer_log.info("{}: per-cell geometry uploaded in {:.0f} ms ({:.0f} MB on the GPU)", obj->name,

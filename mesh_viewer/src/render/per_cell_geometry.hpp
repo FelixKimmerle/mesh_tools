@@ -9,6 +9,7 @@
 #include <Eigen/Dense>
 
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -83,6 +84,10 @@ class PerCellGeometry final : public FaceGeometry
     Loop face_loop(uint32_t face, float shrink) const override;
     uint32_t topology_face(uint32_t face, const proc::MeshTopology& topology,
                            const std::vector<uint32_t>* face_ids) const override;
+    void build_bvh() const override
+    {
+        bvh();
+    }
     std::optional<Hit> closest_hit(const proc::spatial::Ray& ray, float shrink,
                                    std::span<const uint8_t> visible_blocks) const override;
     bool query_cells(const proc::spatial::Aabb& box,
@@ -113,7 +118,11 @@ class PerCellGeometry final : public FaceGeometry
     std::vector<uint32_t> m_connectivity;
     std::vector<float> m_centers;
     std::vector<PerCellBlock> m_blocks;
-    proc::spatial::Bvh m_bvh; // over global cell indices
+    // Over global cell indices, from the data above (no mesh needed): built on first use or by
+    // build_bvh() (FaceGeometry::build_bvh()).
+    const proc::spatial::Bvh& bvh() const;
+    mutable std::once_flag m_bvh_once;
+    mutable proc::spatial::Bvh m_bvh;
     size_t m_face_count = 0;
     float m_mean_edge_length = 0.0f;
 };

@@ -51,6 +51,18 @@ class Scene
     explicit Scene(const VulkanContext& ctx);
     ~Scene();
 
+    // Interactive (the default: the app, Python's Figure.show()): everything picking and the
+    // exploded view need is built up front, in the background jobs that prepare a mesh, so a
+    // mesh is shown with its ray tracing BVH ready and the exploded view geometry is
+    // prefetched. Render-only (batch screenshots, Python images): neither is built ahead; the
+    // exploded geometry only when the exploded view is shown, a BVH only if id labels ask for
+    // ray hits (then on first use). Switching to interactive builds what is missing now.
+    void set_interactive(bool interactive);
+    bool interactive() const
+    {
+        return m_interactive;
+    }
+
     // Starts loading a mesh file in the background.
     void import_file(const std::filesystem::path& path);
     // Loads a mesh or time series file now (scripts, Python). Throws if it cannot be read.
@@ -236,6 +248,7 @@ class Scene
     std::vector<std::unique_ptr<FilterNode>> m_filters;
     std::vector<ImportJob> m_imports;
     ObjectId m_next_id = 1;
+    bool m_interactive = true;
     Timeline m_timeline;
     std::vector<std::pair<ObjectId, size_t>> m_timeline_key; // (object, steps) it was built for
 };

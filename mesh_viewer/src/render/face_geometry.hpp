@@ -71,6 +71,12 @@ class FaceGeometry
     virtual bool query_cells(const proc::spatial::Aabb& box,
                              const std::function<bool(uint32_t, uint32_t)>& visit) const = 0;
 
+    // Builds the ray tracing BVH behind closest_hit() / query_cells() now; otherwise the first
+    // query builds it. Thread-safe. Interactive scenes call it in the background right after
+    // adding a mesh, so the first pick is instant; render-only scenes (batch screenshots,
+    // Python images) never pay for it unless id labels need ray hits.
+    virtual void build_bvh() const {}
+
     // Typical element size (node sprites, glyph spacing).
     virtual float mean_edge_length() const = 0;
     virtual size_t triangle_count() const = 0;

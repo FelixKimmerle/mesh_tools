@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -109,13 +110,25 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
             }
         }
     }
-    int width = 0, height = 0;
-    m_window.framebuffer_size(width, height);
-    m_swapchain = std::make_unique<Swapchain>(m_vulkan, m_window.create_surface(m_vulkan.instance()), width, height);
-    m_swapchain->set_clear_color(window_clear_color);
-    m_window.show();
-
-    m_imgui = std::make_unique<ImGuiLayer>(m_window, m_vulkan, *m_swapchain);
+    if (m_window.headless())
+    {
+        if (session)
+        {
+            throw std::runtime_error("an offscreen application cannot show an external session");
+        }
+        m_image_frame = std::make_unique<ImageFrame>(m_vulkan);
+        m_imgui = std::make_unique<ImGuiLayer>(m_vulkan, m_image_frame->render_pass());
+    }
+    else
+    {
+        int width = 0, height = 0;
+        m_window.framebuffer_size(width, height);
+        m_swapchain =
+            std::make_unique<Swapchain>(m_vulkan, m_window.create_surface(m_vulkan.instance()), width, height);
+        m_swapchain->set_clear_color(window_clear_color);
+        m_window.show();
+        m_imgui = std::make_unique<ImGuiLayer>(m_window, m_vulkan, *m_swapchain);
+    }
     m_persist_layout = !session && !config.reduced_ui && config.screenshot.empty() && config.benchmark_frames == 0;
     if (m_persist_layout)
     {
@@ -124,6 +137,9 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     JobProgress::set_show_after_seconds(m_app.progress_delay_ms / 1000.0);
     m_applied_msaa = m_app.msaa_samples;
     m_scene = session ? session->scene : std::make_shared<Scene>(m_vulkan);
+    // A window to interact with needs picking and the exploded view ready (a Python scene may
+    // come from offscreen plotting, which built neither); offscreen only renders.
+    m_scene->set_interactive(!m_window.headless());
     if (session)
     {
         for (const auto& view : session->views)
@@ -333,6 +349,12 @@ int Application::run()
         {
             continue;
         }
+        if (m_window.headless() && m_scene->busy())
+        {
+            // Nobody watches the frames: while background jobs run, don't spin the GPU (and
+            // the CPU cores the jobs and the user's other programs need).
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         frame();
         ++frames;
     }
@@ -393,7 +415,10 @@ void Application::frame()
 
     int width = 0, height = 0;
     m_window.framebuffer_size(width, height);
-    m_swapchain->update(width, height);
+    if (m_swapchain)
+    {
+        m_swapchain->update(width, height);
+    }
     end_phase(Benchmark::Events);
 
     // Pick up finished background jobs (imports, exploded geometry).
@@ -442,7 +467,14 @@ void Application::frame()
     }
     end_phase(Benchmark::SceneJobs);
 
-    m_imgui->begin_frame();
+    if (m_image_frame)
+    {
+        m_imgui->begin_offscreen_frame(float(width), float(height)); // fixed 1/60 s steps
+    }
+    else
+    {
+        m_imgui->begin_frame();
+    }
     draw_ui();
     ImDrawData* draw_data = m_imgui->end_frame();
     end_phase(Benchmark::Ui);
@@ -451,7 +483,7 @@ void Application::frame()
 
     if (draw_data)
     {
-        if (m_swapchain->vsync() != m_app.vsync)
+        if (m_swapchain && m_swapchain->vsync() != m_app.vsync)
         {
             m_swapchain->set_vsync(m_app.vsync);
         }
@@ -463,7 +495,7 @@ void Application::frame()
         phase_start = clock::now();
     }
     m_imgui->render_platform_windows();
-    if (draw_data)
+    if (draw_data && m_swapchain)
     {
         m_swapchain->present();
     }
@@ -614,7 +646,7 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
     const clock::time_point submit_start = clock::now();
     draw_lists_ms = std::chrono::duration<double, std::milli>(submit_start - lists_start).count();
 
-    m_swapchain->render(draw_data, [&](VkCommandBuffer cb) {
+    auto record_views = [&](VkCommandBuffer cb) {
         const clock::time_point start = clock::now();
         for (size_t i = 0; i < m_views.size(); ++i)
         {
@@ -623,7 +655,22 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
                                   slot.view->settings, lists[i].marks);
         }
         record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
-    });
+    };
+    if (m_swapchain)
+    {
+        m_swapchain->render(draw_data, record_views);
+    }
+    else
+    {
+        // Offscreen: the "window" is an image (submitted and read back right away).
+        const auto size = draw_data->DisplaySize;
+        RgbaImage image = m_image_frame->render(uint32_t(size.x), uint32_t(size.y), draw_data, record_views,
+                                                window_clear_color);
+        if (std::exchange(m_offscreen_capture_requested, false))
+        {
+            m_offscreen_capture = Swapchain::Capture{image.width, image.height, std::move(image.rgba)};
+        }
+    }
     submit_ms = std::chrono::duration<double, std::milli>(clock::now() - submit_start).count() - record_ms;
 }
 
@@ -675,7 +722,7 @@ void Application::update_benchmark(bool animating, const std::array<double, Benc
 void Application::handle_screenshots(bool animating)
 {
     // A capture requested last frame: the window image of the frame just rendered.
-    if (auto capture = m_swapchain->take_capture())
+    if (auto capture = take_capture())
     {
         save_screenshot(*capture, m_screenshot_path);
         if (m_screenshot_quit)
@@ -692,7 +739,7 @@ void Application::handle_screenshots(bool animating)
         std::filesystem::create_directories(dir);
         m_screenshot_path =
             dir / std::format("mesh_viewer_{:%Y-%m-%d_%H-%M-%S}.png", std::chrono::floor<std::chrono::seconds>(now));
-        m_swapchain->request_capture();
+        request_capture();
     }
     if (m_batch_screenshot.empty() || m_screenshot_quit)
     {
@@ -713,7 +760,7 @@ void Application::handle_screenshots(bool animating)
     }
     m_screenshot_path = m_batch_screenshot;
     m_screenshot_quit = true;
-    m_swapchain->request_capture();
+    request_capture();
 }
 
 void Application::advance_filter_chain(const std::vector<ObjectId>& added)
@@ -741,6 +788,27 @@ void Application::advance_filter_chain(const std::vector<ObjectId>& added)
     {
         m_filter_chain.clear(); // unknown type (logged): stop the chain
     }
+}
+
+void Application::request_capture()
+{
+    if (m_swapchain)
+    {
+        m_swapchain->request_capture();
+    }
+    else
+    {
+        m_offscreen_capture_requested = true;
+    }
+}
+
+std::optional<Swapchain::Capture> Application::take_capture()
+{
+    if (m_swapchain)
+    {
+        return m_swapchain->take_capture();
+    }
+    return std::exchange(m_offscreen_capture, std::nullopt);
 }
 
 void Application::save_screenshot(const Swapchain::Capture& capture, const std::filesystem::path& path)
@@ -963,6 +1031,7 @@ void Application::draw_ui()
         state.window_name = name.c_str();
         state.open = m_views.size() > 1 ? &slot.open : nullptr; // the last view cannot be closed
         state.view = slot.view.get();
+        state.frame_rate = !m_image_frame;
         const ViewportPanelResult viewport =
             draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
         if (viewport.focused)

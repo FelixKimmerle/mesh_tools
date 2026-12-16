@@ -7,6 +7,7 @@
 #include "core/topology/mesh_topology.hpp"
 #include "face_geometry.hpp"
 
+#include <mutex>
 #include <Eigen/Dense>
 
 #include <algorithm>
@@ -122,8 +123,18 @@ struct MeshGeometry final : FaceGeometry
     std::vector<uint32_t> surface_vertex_face; // face per surface vertex
     std::vector<uint32_t> surface_vertex_node; // mesh node per surface vertex
 
-    // Optional acceleration structure over the surface triangles (build_surface_bvh()).
-    std::shared_ptr<const SurfaceBvh> bvh;
+    // Acceleration structure over the surface triangles (build_surface_bvh()), built on first
+    // use (see FaceGeometry::build_bvh()) and shared by copies of this geometry. Without
+    // enable_bvh() there is none: closest_hit() / query_cells() find nothing (e.g. glyphs).
+    void enable_bvh()
+    {
+        m_bvh = std::make_shared<LazyBvh>();
+    }
+    const SurfaceBvh* bvh() const;
+    void build_bvh() const override
+    {
+        bvh();
+    }
 
     // --- FaceGeometry ---
     size_t face_count() const override
@@ -190,6 +201,14 @@ struct MeshGeometry final : FaceGeometry
         const auto [lo, hi] = std::equal_range(face_cells.begin(), face_cells.end(), cell, less);
         return {size_t(lo - face_cells.begin()), size_t(hi - face_cells.begin())};
     }
+
+  private:
+    struct LazyBvh
+    {
+        std::once_flag once;
+        std::shared_ptr<const SurfaceBvh> bvh;
+    };
+    std::shared_ptr<LazyBvh> m_bvh; // null: no BVH (enable_bvh())
 };
 
 // Builds the render geometry of `mesh`:
