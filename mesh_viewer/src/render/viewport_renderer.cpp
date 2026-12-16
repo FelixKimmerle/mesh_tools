@@ -176,6 +176,7 @@ void ViewportRenderer::record_edges(VkCommandBuffer cb, const FrameContext& fram
     pc.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
 
     const float line_w = std::clamp(settings.edge_width, 1.0f, max_line_width());
+    pc.params[2] = line_w; // dense edges: opacity as for a thinner line (edge_fade.glsl)
     const Pipeline* bound = nullptr;
     for (const auto& item : items)
     {

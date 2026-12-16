@@ -15,6 +15,7 @@ void main()
     CellVertex v = edge_vertex(blocks[uint(gl_InstanceIndex)], uint(gl_VertexIndex));
     vec4 clip = pc.mvp * vec4(shrink_to(v.position, v.center, pc.params.x), 1.0);
     vec4 other = pc.mvp * vec4(shrink_to(v.other, v.center, pc.params.x), 1.0);
-    out_alpha = edge_alpha(clip, other, pc.params.y, pc.depth.zw);
+    vec4 center = pc.mvp * vec4(v.center, 1.0);
+    out_alpha = edge_alpha(clip, other, center, pc.params.y, pc.params.z, pc.depth.zw);
     gl_Position = faded_position(clip, out_alpha);
 }

@@ -7,7 +7,7 @@ layout(push_constant) uniform Push
     vec4 light_dir; // xyz: direction towards the light (model space), w: surface opacity
     vec4 color;     // uniform color (edges / nodes / solid surface / highlight)
     vec4 params;    // x: shrink factor (outline: width px), y: point size (edges: fade-out length px),
-                    // z: surfaces: lighting (+1) and back-face tint (+2), w: surface color map row
+                    // z: surfaces: lighting (+1) and back-face tint (+2), edges: line width px, w: surface color map row
                     // (-1 block colors, -2 solid)
     vec4 depth;     // x: projection(2,3), y: pull towards the camera (fraction of distance;
                     //    surfaces: pixel size at eye depth 1),

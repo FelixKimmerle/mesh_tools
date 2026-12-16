@@ -140,8 +140,9 @@ struct RenderSettings
     float node_min_size = 2.0f; // px, nodes smaller than this fade out
     float edge_width = 1.5f;    // px (needs the wideLines device feature for > 1)
     // Edges shorter than this on screen fade out (fully gone at half of it), so dense
-    // meshes don't turn into a black mass of lines when zoomed out (edges of 1-3 px
-    // already cover the surface; also halves the edge cost then). 0: all edges.
+    // meshes don't turn into a black mass of lines when zoomed out (also halves the edge
+    // cost then). Above it, dense edges are drawn fainter, as thinner lines, so they never
+    // darken more than ~30 % of the surface (edge_fade.glsl). 0: all edges, opaque.
     // Not applied without the surface (wireframe).
     float edge_min_length = 6.0f; // px
 

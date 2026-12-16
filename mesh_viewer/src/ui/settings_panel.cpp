@@ -160,8 +160,9 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     ImGui::BeginDisabled(max_width <= 1.0f);
     ImGui::SliderFloat("Edge width", &s.edge_width, 1.0f, std::min(max_width, 8.0f), "%.1f px");
     ImGui::SliderFloat("Hide edges below", &s.edge_min_length, 0.0f, 8.0f, "%.1f px");
-    widgets::item_tooltip("Edges shorter than this on screen fade out (gone at half of it), so dense meshes\n"
-                          "stay readable when zoomed out. 0 draws every edge. Off while the surface is hidden.");
+    widgets::item_tooltip("Edges shorter than this on screen fade out (gone at half of it), and dense edges\n"
+                          "are drawn fainter, like thinner lines, so zoomed out meshes stay readable and\n"
+                          "even. 0 draws every edge, opaque. Off while the surface is hidden.");
     ImGui::EndDisabled();
     if (max_width <= 1.0f)
     {

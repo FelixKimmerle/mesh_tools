@@ -66,6 +66,7 @@ inline VertexInputLayout edge_vertex_layout()
 //            params.w = >= 0 color map row | -1 block colors | -2 solid color,
 //            depth.y = pixel size at eye depth 1, depth.zw = (range_min, 1 / span)
 //   Edges:   color = edge/wireframe color, params.y = min screen length fade (px, 0 = off),
+//            params.z = line width (px, dense edges fade like a thinner line),
 //            depth.y = camera pull (marks only), depth.zw = half viewport size (px)
 //   Nodes:   color = node color, params.y = max point size (px),
 //            depth.y = camera pull, depth.z = world diameter * px_per_world (0 = fixed), depth.w = min fade size (px)
