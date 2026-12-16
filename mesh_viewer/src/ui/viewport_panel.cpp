@@ -225,6 +225,15 @@ void draw_id_labels(const IdLabelResult& labels, const IdLabelSettings& settings
             dl->AddLine(to_imvec(view_min, e.a), to_imvec(view_min, e.b), IM_COL32(90, 225, 255, 235), 2.2f);
         }
     }
+    // Magnified copies of elements too small for their labels (the edge labels sit on them):
+    // light lines with a dark halo, readable on any surface; interior edges fainter.
+    for (const OverlayEdge& e : labels.magnified_edges)
+    {
+        const ImVec2 a = to_imvec(view_min, e.a), b = to_imvec(view_min, e.b);
+        dl->AddLine(a, b, dark(e.surface ? 0.55f : 0.3f), 3.0f);
+        dl->AddLine(a, b, e.surface ? IM_COL32(235, 235, 235, 215) : IM_COL32(235, 235, 235, 110),
+                    e.surface ? 1.4f : 1.0f);
+    }
     // Leader lines for radially fanned labels (drawn beneath all badges).
     for (const IdLabel& label : labels.labels)
     {

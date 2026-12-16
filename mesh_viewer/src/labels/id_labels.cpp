@@ -170,6 +170,7 @@ struct Candidate
     float depth = std::numeric_limits<float>::infinity();
     float room = std::numeric_limits<float>::infinity();
     bool check_occlusion = false;
+    uint32_t group = 0; // the selected / hovered element (or face) it labels (selection modes)
 };
 
 struct CandidateKey
@@ -298,6 +299,23 @@ class LabelPass
         constexpr float toolbar_clearance_px = 32.0f;
         return p.x() >= 0.0f && p.y() >= toolbar_clearance_px && p.x() <= m_req.viewport.x() &&
                p.y() <= m_req.viewport.y();
+    }
+
+    // Where magnified label layouts may go: inside the view, below the toolbar, above the
+    // inspect card (draw_inspect_card(): its rows, padding and distance to the bottom).
+    Eigen::AlignedBox2f layout_area() const
+    {
+        float bottom = 24.0f;
+        if (m_result.inspect && m_req.inspect_line_height > 0.0f)
+        {
+            const InspectInfo& info = *m_result.inspect;
+            const int rows = int(!info.title.empty()) + int(!info.surface_face.empty()) +
+                             int(!info.faces_line.empty()) + int(!info.edges_line.empty()) +
+                             int(!info.nodes_line.empty());
+            const float line = m_req.inspect_line_height;
+            bottom = std::max(bottom, 16.0f + float(rows) * (line + 2.0f) + line + 14.0f + 8.0f);
+        }
+        return {Eigen::Vector2f(24.0f, 48.0f), Eigen::Vector2f(m_req.viewport.x() - 24.0f, m_req.viewport.y() - bottom)};
     }
 
     bool project_loop(const LabelSource& src, const FaceGeometry::Loop& loop, std::vector<Eigen::Vector2f>& screen,
@@ -485,11 +503,13 @@ class LabelPass
 
         const proc::CellRef copy = m_req.shrink < 1.0f ? cell : proc::CellRef{0, 0};
         const Eigen::Vector2f face_center = polygon_centroid(screen);
+        const uint32_t group = begin_group();
 
         // Highlight the hovered surface face edges directly in the 2D overlay.
         for (uint32_t k = 0; k < loop.size; ++k)
         {
             m_result.hover_wireframe.push_back({screen[k], screen[(k + 1) % loop.size], true});
+            m_group_edges[group].push_back({screen[k], screen[(k + 1) % loop.size], true});
         }
 
         if (m_settings.nodes)
@@ -585,6 +605,7 @@ class LabelPass
         }
 
         const proc::CellRef copy = m_req.shrink < 1.0f ? cell : proc::CellRef{0, 0};
+        const uint32_t group = begin_group();
         const proc::MeshTopology* topo = src.topology.get();
         const auto elem_screen_opt = m_project(transform_point(src.model, cell_center));
         Eigen::Vector2f elem_screen = elem_screen_opt ? elem_screen_opt->screen : Eigen::Vector2f::Zero();
@@ -622,23 +643,26 @@ class LabelPass
                     }
                 }
             }
-            // If this is a hovered whole element (base_tier == 1), draw its 3D wireframe overlay.
-            if (base_tier == 1)
+            // Its edges on screen: the magnified copy (if its labels need one), and the 3D
+            // wireframe overlay of a hovered whole element (base_tier == 1).
+            for (uint32_t e : topo->element_edges(elem))
             {
-                for (uint32_t e : topo->element_edges(elem))
+                if (e == no_id)
                 {
-                    if (e == no_id)
+                    continue;
+                }
+                const auto [a, b] = topo->edge_nodes(e);
+                auto ita = proj_node.find(a);
+                auto itb = proj_node.find(b);
+                if (ita != proj_node.end() && itb != proj_node.end())
+                {
+                    const bool is_surf =
+                        surface_edges.empty() || surface_edges.contains(e) || topo->edge_is_original(e);
+                    const OverlayEdge edge{ita->second.screen, itb->second.screen, is_surf};
+                    m_group_edges[group].push_back(edge);
+                    if (base_tier == 1)
                     {
-                        continue;
-                    }
-                    const auto [a, b] = topo->edge_nodes(e);
-                    auto ita = proj_node.find(a);
-                    auto itb = proj_node.find(b);
-                    if (ita != proj_node.end() && itb != proj_node.end())
-                    {
-                        const bool is_surf =
-                            surface_edges.empty() || surface_edges.contains(e) || topo->edge_is_original(e);
-                        m_result.hover_wireframe.push_back({ita->second.screen, itb->second.screen, is_surf});
+                        m_result.hover_wireframe.push_back(edge);
                     }
                 }
             }
@@ -1077,6 +1101,35 @@ class LabelPass
         place_candidates(/*enforce_fit=*/true);
     }
 
+    // ---- Groups (selection modes): the labels of one element, laid out together ----
+
+    // Starts the group of the next candidates; returns its index.
+    uint32_t begin_group()
+    {
+        m_group = static_cast<uint32_t>(m_group_edges.size());
+        m_group_edges.emplace_back();
+        m_group_parent.push_back(m_group);
+        return m_group;
+    }
+    uint32_t group_root(uint32_t g)
+    {
+        while (m_group_parent[g] != g)
+        {
+            m_group_parent[g] = m_group_parent[m_group_parent[g]];
+            g = m_group_parent[g];
+        }
+        return g;
+    }
+    void unite_groups(uint32_t a, uint32_t b)
+    {
+        a = group_root(a);
+        b = group_root(b);
+        if (a != b)
+        {
+            m_group_parent[std::max(a, b)] = std::min(a, b);
+        }
+    }
+
     // ---- Shared Candidate Merging & O(1) Grid Placement ----
 
     void add_candidate(const Candidate& c, proc::CellRef copy)
@@ -1090,10 +1143,15 @@ class LabelPass
         if (inserted)
         {
             m_candidates.push_back(c);
+            m_candidates.back().group = m_group;
         }
         else
         {
             Candidate& prev = m_candidates[it->second];
+            if (!m_group_parent.empty())
+            {
+                unite_groups(prev.group, m_group); // a shared node / edge / face: one layout
+            }
             prev.room = std::min(prev.room, c.room);
             prev.surface = prev.surface || c.surface;
             prev.tier = std::min(prev.tier, c.tier);
@@ -1183,13 +1241,18 @@ class LabelPass
             return a.id < b.id;
         });
 
-        const size_t max_labels = static_cast<size_t>(std::max(m_settings.max_labels, 1));
         OccupancyGrid grid(m_req.viewport, std::max(m_font * 2.0f, 20.0f));
-        // For focused inspection (1-4 hovered/selected elements), fan overlapping labels radially
-        // outward with thin leader lines so every node, edge, face, and cell ID remains visible!
+        // Selected / hovered elements (a few dozen labels): every id stays visible, on a magnified
+        // copy of the element when it is too small on screen (place_magnified()). Everywhere mode and
+        // large selections: labels that do not fit are left out.
+        if (!enforce_fit && !m_group_edges.empty() && order.size() <= 64)
+        {
+            place_magnified(order, grid);
+            return;
+        }
         const bool allow_nudge = !enforce_fit && order.size() <= 64;
         size_t fallback_dir_idx = 0;
-
+        const size_t max_labels = static_cast<size_t>(std::max(m_settings.max_labels, 1));
         for (size_t idx : order)
         {
             if (m_result.labels.size() >= max_labels)
@@ -1217,15 +1280,329 @@ class LabelPass
             {
                 continue;
             }
+            nudge_label(c, c.center, c.group_center, grid, fallback_dir_idx);
+        }
+    }
 
-            nudge_label(c, grid, fallback_dir_idx);
+    // Lays out the labels of each cluster of selected / hovered elements on a copy of the cluster
+    // magnified about its center C: label i at C + s (anchor_i - C) + T. The shape stays the
+    // element's (a triangle's node labels form a triangle, edge labels sit on its edges, the
+    // element id on its centroid), with s the smallest scale at which none of its labels overlap:
+    // exact per pair (their offset s (a_i - a_j) only grows with s, so overlap is an interval
+    // [0, s_ij)), so the layout moves continuously while zooming. s = 1 (no copy) whenever the
+    // labels fit on the element itself. T keeps the copy inside the view.
+    // Clusters: elements sharing a node / edge / face (adjacent selected cells: one patch), and
+    // elements whose layouts would overlap (magnified together, like one lens over that area, so
+    // their relative positions stay right too). What still collides (two nodes projected onto the
+    // same spot) is nudged.
+    struct ClusterLayout
+    {
+        std::vector<size_t> members; // candidates, in priority order
+        std::vector<uint32_t> groups;
+        Eigen::Vector2f center = Eigen::Vector2f::Zero();
+        std::vector<Eigen::Vector2f> offset; // anchor - center, per member
+        float scale = 1.0f;
+        Eigen::Vector2f shift = Eigen::Vector2f::Zero();
+        Eigen::AlignedBox2f bounds; // of its label boxes (with the gap)
+        float scale_limit = std::numeric_limits<float>::infinity(); // lowered when copies do not fit side by side
+    };
+
+    void layout_cluster(ClusterLayout& L) const
+    {
+        const Eigen::AlignedBox2f area = layout_area();
+        const std::vector<size_t>& m = L.members;
+
+        // Center: the middle of its labels' own anchors, so the copy is centered on the element(s)
+        // whatever else was computed (scaling about any point keeps the shape).
+        Eigen::AlignedBox2f anchors;
+        for (size_t idx : m)
+        {
+            anchors.extend(m_candidates[idx].center);
+        }
+        L.center = anchors.center();
+        L.offset.resize(m.size());
+        float reach_label = 0.0f;
+        for (size_t i = 0; i < m.size(); ++i)
+        {
+            L.offset[i] = m_candidates[m[i]].center - L.center;
+            Obb b{};
+            make_label(m_candidates[m[i]], m_candidates[m[i]].center, b, true);
+            reach_label = std::max(reach_label, b.half.norm());
+        }
+        // (with a gap between the labels: packed edge to edge they read as one blob)
+        const float gap = 0.35f * m_font;
+        auto box_at = [&](size_t i, float s, const Eigen::Vector2f& t) {
+            Obb b{};
+            make_label(m_candidates[m[i]], L.center + s * L.offset[i] + t, b, true);
+            b.half.array() += 0.5f * gap;
+            return b;
+        };
+
+        // Largest scale: the copy inside the view (and a generous size for its labels).
+        Eigen::AlignedBox2f rel;
+        for (const auto& o : L.offset)
+        {
+            rel.extend(o);
+        }
+        const Eigen::Vector2f extent = rel.sizes();
+        const Eigen::Vector2f room = area.sizes() - Eigen::Vector2f::Constant(2.0f * reach_label);
+        float scale_cap = L.scale_limit; // elements may be sub-pixel: no fixed limit
+        for (int d = 0; d < 2; ++d)
+        {
+            if (extent[d] > 1e-3f)
+            {
+                scale_cap = std::min(scale_cap, std::max(room[d], 0.0f) / extent[d]);
+            }
+        }
+        const float size_cap = 5.0f * m_font * std::sqrt(float(m.size())) + 4.0f * reach_label;
+        if (extent.maxCoeff() > 1e-3f)
+        {
+            scale_cap = std::min(scale_cap, size_cap / extent.maxCoeff());
+        }
+        scale_cap = std::max(scale_cap, 1.0f);
+
+        // Smallest scale at which no two labels overlap, leaving out pairs whose anchors are far
+        // closer together than the labels' typical spacing (two nodes projected almost onto each
+        // other: an edge pointing at the camera; a face and its 2D cell). Separating those would
+        // blow the copy up for a few labels; they are nudged instead.
+        const float spacing = extent.maxCoeff() / std::sqrt(float(m.size()));
+        const float outlier = std::max(0.15f * spacing, 1e-5f); // relative: elements may be sub-pixel
+        float scale = 1.0f;
+        const Eigen::Vector2f zero = Eigen::Vector2f::Zero();
+        for (size_t i = 0; i < m.size(); ++i)
+        {
+            for (size_t j = i + 1; j < m.size(); ++j)
+            {
+                if ((L.offset[i] - L.offset[j]).norm() < outlier)
+                {
+                    continue;
+                }
+                if (!intersect(box_at(i, 1.0f, zero), box_at(j, 1.0f, zero)))
+                {
+                    continue;
+                }
+                if (!intersect(box_at(i, scale, zero), box_at(j, scale, zero)))
+                {
+                    continue; // already apart at the scale so far
+                }
+                float lo = scale, hi = scale_cap;
+                if (intersect(box_at(i, hi, zero), box_at(j, hi, zero)))
+                {
+                    scale = scale_cap; // does not fit: as large as it may get
+                    continue;
+                }
+                for (int it = 0; it < 24 && hi - lo > 1e-3f * lo; ++it)
+                {
+                    const float mid = 0.5f * (lo + hi);
+                    (intersect(box_at(i, mid, zero), box_at(j, mid, zero)) ? lo : hi) = mid;
+                }
+                scale = hi;
+            }
+        }
+        L.scale = scale;
+
+        // Shift that brings the copy into the view.
+        Eigen::AlignedBox2f b;
+        for (const auto& o : L.offset)
+        {
+            b.extend(L.center + scale * o);
+        }
+        const Eigen::Vector2f lo = area.min() + Eigen::Vector2f::Constant(reach_label);
+        const Eigen::Vector2f hi = area.max() - Eigen::Vector2f::Constant(reach_label);
+        L.shift = Eigen::Vector2f::Zero();
+        if (scale > 1.0f)
+        {
+            for (int d = 0; d < 2; ++d)
+            {
+                if (b.min()[d] < lo[d])
+                {
+                    L.shift[d] = lo[d] - b.min()[d];
+                }
+                else if (b.max()[d] > hi[d])
+                {
+                    L.shift[d] = hi[d] - b.max()[d];
+                }
+            }
+        }
+        L.bounds.setEmpty();
+        for (size_t i = 0; i < m.size(); ++i)
+        {
+            const Obb ob = box_at(i, scale, L.shift);
+            const Eigen::Vector2f u = ob.axis, v(-ob.axis.y(), ob.axis.x());
+            const Eigen::Vector2f h = (u * ob.half.x()).cwiseAbs() + (v * ob.half.y()).cwiseAbs();
+            L.bounds.extend(ob.center - h);
+            L.bounds.extend(ob.center + h);
+        }
+    }
+
+    // Separate copies (disjoint elements) that overlap push each other apart, both by half, along
+    // the axis they overlap least on, staying in the view. Copies that are not magnified (labels
+    // on their elements) do not move.
+    // Returns whether copies still overlap (they do not fit side by side).
+    bool separate_clusters(std::vector<ClusterLayout>& clusters) const
+    {
+        const Eigen::AlignedBox2f area = layout_area();
+        const Eigen::Vector2f lo = area.min(), hi = area.max();
+        auto movable = [](const ClusterLayout& L) { return L.scale > 1.0f || L.shift.norm() > 0.5f; };
+        auto move = [&](ClusterLayout& L, Eigen::Vector2f d) {
+            for (int k = 0; k < 2; ++k) // stay in the view
+            {
+                d[k] = std::clamp(d[k], lo[k] - L.bounds.min()[k], hi[k] - L.bounds.max()[k]);
+            }
+            L.shift += d;
+            L.bounds.translate(d);
+        };
+        for (int iteration = 0; iteration < 32; ++iteration)
+        {
+            bool moved = false;
+            for (size_t a = 0; a < clusters.size(); ++a)
+            {
+                for (size_t b = a + 1; b < clusters.size(); ++b)
+                {
+                    ClusterLayout& A = clusters[a];
+                    ClusterLayout& B = clusters[b];
+                    if (!A.bounds.intersects(B.bounds) || (!movable(A) && !movable(B)))
+                    {
+                        continue;
+                    }
+                    const Eigen::Vector2f overlap =
+                        A.bounds.max().cwiseMin(B.bounds.max()) - A.bounds.min().cwiseMax(B.bounds.min());
+                    const int axis = overlap.x() < overlap.y() ? 0 : 1;
+                    const float side = A.bounds.center()[axis] <= B.bounds.center()[axis] ? -1.0f : 1.0f;
+                    Eigen::Vector2f d = Eigen::Vector2f::Zero();
+                    d[axis] = side * (overlap[axis] + 2.0f);
+                    if (movable(A) && movable(B))
+                    {
+                        move(A, 0.5f * d);
+                        move(B, -0.5f * d);
+                    }
+                    else if (movable(A))
+                    {
+                        move(A, d);
+                    }
+                    else
+                    {
+                        move(B, -d);
+                    }
+                    moved = true;
+                }
+            }
+            if (!moved)
+            {
+                return false;
+            }
+        }
+        for (size_t a = 0; a < clusters.size(); ++a)
+        {
+            for (size_t b = a + 1; b < clusters.size(); ++b)
+            {
+                if (clusters[a].bounds.intersects(clusters[b].bounds) &&
+                    (movable(clusters[a]) || movable(clusters[b])))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void place_magnified(const std::vector<size_t>& order, OccupancyGrid& grid)
+    {
+        const size_t max_labels = static_cast<size_t>(std::max(m_settings.max_labels, 1));
+        const uint32_t groups = static_cast<uint32_t>(m_group_edges.size());
+
+        // Clusters (union-find over the groups: elements sharing an entity).
+        std::vector<ClusterLayout> clusters;
+        {
+            std::unordered_map<uint32_t, size_t> index; // root -> cluster
+            for (size_t idx : order)
+            {
+                const uint32_t root = group_root(m_candidates[idx].group);
+                const auto [it, inserted] = index.try_emplace(root, clusters.size());
+                if (inserted)
+                {
+                    clusters.emplace_back();
+                }
+                clusters[it->second].members.push_back(idx);
+            }
+            for (uint32_t g = 0; g < groups; ++g)
+            {
+                if (const auto it = index.find(group_root(g)); it != index.end())
+                {
+                    clusters[it->second].groups.push_back(g);
+                }
+            }
+            for (ClusterLayout& L : clusters)
+            {
+                layout_cluster(L);
+            }
+        }
+        // Copies that do not fit side by side (a small view, many selections) get smaller until
+        // they do: a few touching labels read better than a tangle of nudged ones.
+        for (int round = 0; round < 10 && separate_clusters(clusters); ++round)
+        {
+            for (ClusterLayout& L : clusters)
+            {
+                if (L.scale > 1.0f)
+                {
+                    L.scale_limit = std::max(1.0f, 0.85f * L.scale);
+                }
+                layout_cluster(L);
+            }
+        }
+
+        size_t fallback_dir_idx = 0;
+        for (const ClusterLayout& L : clusters)
+        {
+            const bool magnified = L.scale > 1.0f || L.shift.norm() > 0.5f;
+            bool outline = false;
+            if (magnified)
+            {
+                for (uint32_t g : L.groups)
+                {
+                    for (const OverlayEdge& e : m_group_edges[g])
+                    {
+                        m_result.magnified_edges.push_back({L.center + L.scale * (e.a - L.center) + L.shift,
+                                                            L.center + L.scale * (e.b - L.center) + L.shift,
+                                                            e.surface});
+                        outline = true;
+                    }
+                }
+            }
+            for (size_t i = 0; i < L.members.size(); ++i)
+            {
+                if (m_result.labels.size() >= max_labels)
+                {
+                    return;
+                }
+                const Candidate& c = m_candidates[L.members[i]];
+                const Eigen::Vector2f pos = L.center + L.scale * L.offset[i] + L.shift;
+                Obb b{};
+                IdLabel label = make_label(c, pos, b, true);
+                if (grid.overlaps(b))
+                {
+                    nudge_label(c, pos, L.center + L.shift, grid, fallback_dir_idx);
+                    continue;
+                }
+                grid.insert(b);
+                if (magnified)
+                {
+                    label.anchor = c.center;
+                    // Nodes point to where they are; the other labels sit on the outline (without one: all).
+                    label.has_leader = c.kind == EntityKind::Node || !outline;
+                }
+                m_result.labels.push_back(std::move(label));
+            }
         }
     }
 
     // Radially pushes an overlapping label outward from its element/face group center, adding a leader line.
-    void nudge_label(const Candidate& c, OccupancyGrid& grid, size_t& fallback_dir_idx)
+    // `from`: where it would sit (its entity, or its spot on a magnified copy), `group_center`:
+    // pushed away from there. The leader line always points to the entity itself.
+    void nudge_label(const Candidate& c, const Eigen::Vector2f& from, const Eigen::Vector2f& group_center,
+                     OccupancyGrid& grid, size_t& fallback_dir_idx)
     {
-        Eigen::Vector2f base_dir = c.center - c.group_center;
+        Eigen::Vector2f base_dir = from - group_center;
         const float dlen = base_dir.norm();
         if (dlen > 2.0f)
         {
@@ -1237,9 +1614,8 @@ class LabelPass
             base_dir = {std::cos(angle), std::sin(angle)};
         }
 
-        // Keep nudged labels away from the edges and the top toolbar (48 px).
-        constexpr float edge_margin_px = 24.0f;
-        constexpr float top_margin_px = 48.0f;
+        // Keep nudged labels away from the edges, the top toolbar and the inspect card.
+        const Eigen::AlignedBox2f area = layout_area();
         constexpr float angle_offsets[] = {0.0f, 0.35f, -0.35f, 0.70f, -0.70f, 1.10f, -1.10f, 1.57f, -1.57f};
         for (int ring = 1; ring <= 6; ++ring)
         {
@@ -1249,10 +1625,8 @@ class LabelPass
                 const float cs = std::cos(da), sn = std::sin(da);
                 const Eigen::Vector2f dir(base_dir.x() * cs - base_dir.y() * sn,
                                           base_dir.x() * sn + base_dir.y() * cs);
-                const Eigen::Vector2f pos = c.center + dir * dist;
-                if (pos.x() < edge_margin_px || pos.y() < top_margin_px ||
-                    pos.x() > m_req.viewport.x() - edge_margin_px ||
-                    pos.y() > m_req.viewport.y() - edge_margin_px)
+                const Eigen::Vector2f pos = from + dir * dist;
+                if (!area.contains(pos))
                 {
                     continue;
                 }
@@ -1270,7 +1644,8 @@ class LabelPass
         }
     }
 
-    IdLabel make_label(const Candidate& c, const Eigen::Vector2f& pos, Obb& out_box) const
+    // `on_edge`: pos lies on the edge (itself or its magnified copy): aligned with it if set.
+    IdLabel make_label(const Candidate& c, const Eigen::Vector2f& pos, Obb& out_box, bool on_edge = false) const
     {
         IdLabel label;
         label.kind = c.kind;
@@ -1294,7 +1669,7 @@ class LabelPass
         case EntityKind::Edge: {
             const Eigen::Vector2f half = 0.5f * label.text_size + Eigen::Vector2f::Constant(pad);
             label.half_box = half;
-            if (m_settings.edge_aligned && (pos - c.center).squaredNorm() < 1.0f)
+            if (m_settings.edge_aligned && (on_edge || (pos - c.center).squaredNorm() < 1.0f))
             {
                 const float tip_len = tip_length * 2.0f * half.y();
                 Eigen::Vector2f u = c.direction;
@@ -1340,6 +1715,12 @@ class LabelPass
     IdLabelResult m_result;
     std::vector<Candidate> m_candidates;
     std::unordered_map<CandidateKey, size_t, KeyHash> m_index;
+
+    // Selection modes: one group per labeled element / face (begin_group()), with its edges on
+    // screen (for the magnified copy) and the groups that share an entity with it.
+    uint32_t m_group = 0;
+    std::vector<std::vector<OverlayEdge>> m_group_edges;
+    std::vector<uint32_t> m_group_parent; // union-find: groups sharing entities are laid out together
 };
 
 } // namespace

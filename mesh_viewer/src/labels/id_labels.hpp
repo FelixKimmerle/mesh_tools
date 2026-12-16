@@ -82,6 +82,9 @@ struct IdLabelRequest
     // Label font metrics per unit of font size (monospaced pixel font).
     float glyph_width = 0.6f;
     float glyph_height = 1.0f;
+    // Text line height of the inspect card at the bottom of the view (0: none): magnified
+    // label layouts keep clear of it.
+    float inspect_line_height = 0.0f;
 };
 
 // Screen-space wireframe edge for highlighting the hovered surface face or whole element.
@@ -96,6 +99,9 @@ struct IdLabelResult
 {
     std::vector<IdLabel> labels;              // in priority order (highest priority first)
     std::vector<OverlayEdge> hover_wireframe; // edges of the hovered face or whole 3D element
+    // Selected / hovered elements too small for their labels are labeled on a magnified copy
+    // (same shape, scaled about their center): its edges, which the edge labels sit on.
+    std::vector<OverlayEdge> magnified_edges;
     std::optional<InspectInfo> inspect;       // structured readout of hovered / selected element
     bool waiting_for_topology = false;
     double milliseconds = 0.0;

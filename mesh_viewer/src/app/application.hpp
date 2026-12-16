@@ -56,6 +56,7 @@ struct ApplicationConfig
     std::string labels;
     bool labels_everywhere = false;
     bool labels_element = false;         // hover shows whole 3D element instead of only surface face
+    bool labels_hover = false;           // label the selection and what is under the (--mouse) mouse
     std::vector<uint64_t> select_cells; // select these cells of block 0 of the first loaded mesh
     bool focus = false;                  // frame the selection once loaded (like the F key)
     std::optional<Eigen::Vector2f> mouse;

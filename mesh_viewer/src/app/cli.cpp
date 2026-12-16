@@ -19,6 +19,7 @@ namespace mesh_tools::viewer
 //   --size <W>x<H>           window size (logical pixels), e.g. 2560x1600 for bigger screenshots
 //   --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)
 //   --labels-everywhere      camera-only zoomed-in id labels across the view
+//   --labels-hover           also label what is under the mouse (see --mouse), not only the selection
 //   --labels-element         hover shows the whole 3D element (all faces/edges/nodes) instead of only the surface face
 //   --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)
 //   --focus                  frame the selection once loaded (the F key), before --zoom
@@ -78,6 +79,10 @@ int run_cli(int argc, const char* const* argv)
             else if (arg == "--labels-everywhere")
             {
                 config.labels_everywhere = true;
+            }
+            else if (arg == "--labels-hover")
+            {
+                config.labels_hover = true;
             }
             else if (arg == "--labels-element")
             {
@@ -172,6 +177,7 @@ int run_cli(int argc, const char* const* argv)
                           "  --size <W>x<H>           window size (logical pixels), e.g. 1600x1000\n"
                           "  --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)\n"
                           "  --labels-everywhere      camera-only zoomed-in id labels across the view\n"
+                          "  --labels-hover           also label what is under the mouse (see --mouse)\n"
                           "  --labels-element         hover shows the whole element instead of only the surface face\n"
                           "  --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)\n"
                           "  --focus                  frame the selection once loaded (the F key), before --zoom\n"

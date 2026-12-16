@@ -16,22 +16,31 @@ float segment_distance(const Eigen::Vector2f& p, const Eigen::Vector2f& a, const
 
 Eigen::Vector2f polygon_centroid(std::span<const Eigen::Vector2f> p)
 {
-    float area = 0.0f;
+    if (p.empty())
+    {
+        return Eigen::Vector2f::Zero();
+    }
+    // Relative to the first point: with absolute screen coordinates (hundreds of pixels) the
+    // products x * y cancel in float to an error as large as a small polygon's whole area,
+    // putting the centroid of a sub-pixel face pixels away from it.
+    const Eigen::Vector2f o = p[0];
+    float area = 0.0f, extent = 0.0f;
     Eigen::Vector2f c = Eigen::Vector2f::Zero(), mean = Eigen::Vector2f::Zero();
     for (size_t i = 0; i < p.size(); ++i)
     {
-        const Eigen::Vector2f& a = p[i];
-        const Eigen::Vector2f& b = p[(i + 1) % p.size()];
+        const Eigen::Vector2f a = p[i] - o;
+        const Eigen::Vector2f b = p[(i + 1) % p.size()] - o;
         const float cross = a.x() * b.y() - b.x() * a.y();
         area += cross;
         c += (a + b) * cross;
         mean += a;
+        extent = std::max(extent, a.cwiseAbs().maxCoeff());
     }
-    if (std::abs(area) < 1e-6f)
+    if (std::abs(area) <= 1e-6f * extent * extent) // degenerate (relative: faces may be sub-pixel)
     {
-        return mean / float(std::max<size_t>(p.size(), 1));
+        return o + mean / float(p.size());
     }
-    return c / (3.0f * area);
+    return o + c / (3.0f * area);
 }
 
 bool intersect(const Obb& a, const Obb& b)

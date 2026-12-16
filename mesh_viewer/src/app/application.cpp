@@ -174,6 +174,10 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     {
         settings().labels.scope = IdLabelSettings::Scope::Everywhere;
     }
+    if (config.labels_hover)
+    {
+        settings().labels.scope = IdLabelSettings::Scope::SelectionAndHover;
+    }
     if (config.labels_element)
     {
         settings().labels.hover_target = IdLabelSettings::Target::WholeElement;
@@ -1246,6 +1250,7 @@ void Application::update_id_labels(ViewSlot& slot, const ViewportPanelResult& vi
     const ImVec2 glyph = ImGuiLayer::label_font()->CalcTextSizeA(100.0f, FLT_MAX, 0.0f, "0000");
     request.glyph_width = glyph.x / 400.0f;
     request.glyph_height = glyph.y / 100.0f;
+    request.inspect_line_height = ImGui::GetTextLineHeight(); // draw_inspect_card()
     if (slot.label_cache.changed(request))
     {
         slot.labels = compute_id_labels(request);
