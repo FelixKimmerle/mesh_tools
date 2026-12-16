@@ -113,6 +113,7 @@ class Camera
 
     bool m_anim_active = false;
     bool m_framed = false; // the distance is a fit (frame / fit / preset), not the user's
+    bool m_keep_direction = false; // the running animation keeps the orientation (focus / center)
     float m_anim_time = 0.0f;
     float m_anim_duration = 0.35f;
     Eigen::Vector3f m_from_target, m_to_target;

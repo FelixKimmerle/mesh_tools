@@ -240,6 +240,22 @@ void Camera::animate_to(const Eigen::Vector3f& new_target, float new_distance,
     m_to_orientation = new_orientation;
     m_anim_time = 0.0f;
     m_anim_active = true;
+    // Same view direction (focus / center): the pivot may still be an old focus point far behind
+    // the new target (orbiting and zooming keep it). Lerping that pivot while the distance shrinks
+    // dives towards the old point first and then backs out. Move the pivot along the view ray to
+    // the new target's depth instead (the same camera, nothing jumps): then the target only moves
+    // sideways and the camera travels monotonically.
+    m_keep_direction = orientation.angularDistance(new_orientation) < 1e-4f;
+    if (m_keep_direction)
+    {
+        const Eigen::Vector3f eye = position();
+        const float depth = (new_target - eye).dot(forward());
+        if (depth > 1e-6f)
+        {
+            m_from_target = eye + forward() * depth;
+            m_from_distance = depth;
+        }
+    }
 }
 
 bool Camera::update(float dt)
@@ -250,9 +266,18 @@ bool Camera::update(float dt)
     }
     m_anim_time += dt;
     const float t = smoothstep01(m_anim_time / m_anim_duration);
-    target = m_from_target + (m_to_target - m_from_target) * t;
     // Interpolate distance logarithmically so zooming feels uniform.
     distance = m_from_distance * std::pow(m_to_distance / m_from_distance, t);
+    // Remaining sideways offset of the target. Zooming in: shrinks with the distance as well, so
+    // the new target moves steadily towards the screen center instead of first drifting outwards
+    // (a fixed world step looks ever larger the closer the camera gets). Zooming out / panning:
+    // linear in world space.
+    float remaining = 1.0f - t;
+    if (m_keep_direction)
+    {
+        remaining *= std::min(1.0f, distance / m_from_distance);
+    }
+    target = m_to_target + (m_from_target - m_to_target) * remaining;
     orientation = m_from_orientation.slerp(t, m_to_orientation).normalized();
     if (m_anim_time >= m_anim_duration)
     {
