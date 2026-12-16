@@ -69,7 +69,7 @@ inline VertexInputLayout edge_vertex_layout()
 //            params.z = line width (px, dense edges fade like a thinner line),
 //            depth.y = camera pull (marks only), depth.zw = half viewport size (px)
 //   Nodes:   color = node color, params.y = max point size (px),
-//            depth.y = camera pull, depth.z = world diameter * px_per_world (0 = fixed), depth.w = min fade size (px)
+//            depth.y = camera pull, depth.z = diameter / element size * px_per_world (0 = fixed), depth.w = min fade size (px)
 struct DrawPushConstants
 {
     std::array<float, 16> mvp;      // column-major

@@ -170,7 +170,7 @@ void draw_settings_panel(RenderSettings& s, const ViewportRenderer& renderer, co
     }
     ImGui::BeginDisabled(!ctx.enabled_features().largePoints);
     ImGui::SliderFloat("Node size", &s.node_scale, 0.05f, 1.0f, "%.2f x edge");
-    widgets::item_tooltip("Node diameter relative to the mean edge length: nodes scale with zooming\n"
+    widgets::item_tooltip("Node diameter relative to the edge length of its element: nodes scale with zooming\n"
                           "like the elements, up to the maximum size.");
     ImGui::SliderFloat("Max node size", &s.node_max_size, 1.0f, 16.0f, "%.0f px");
     ImGui::SliderFloat("Hide nodes below", &s.node_min_size, 0.0f, 8.0f, "%.1f px");

@@ -132,10 +132,10 @@ struct RenderSettings
     ExplodeControl explode;
     IdLabelSettings labels;
 
-    // Nodes are sized in world space (a fraction of the mean edge length), so they
+    // Nodes are sized in world space (a fraction of their element's edge length), so they
     // scale with zooming like the elements; clamped to node_max_size and faded out below
     // node_min_size so dense meshes don't drown in nodes when zoomed out.
-    float node_scale = 0.25f;   // node diameter / mean edge length
+    float node_scale = 0.25f;   // node diameter / edge length of its element
     float node_max_size = 8.0f; // px, upper limit of the node size
     float node_min_size = 2.0f; // px, nodes smaller than this fade out
     float edge_width = 1.5f;    // px (needs the wideLines device feature for > 1)

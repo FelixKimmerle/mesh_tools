@@ -42,7 +42,7 @@ struct SurfaceVertex
 };
 
 // Vertex of edges (line list) and nodes (point list). `other` is the other end of
-// the edge (its screen length fades out sub-pixel edges); nodes: the node itself.
+// the edge (edge_fade.glsl); nodes: the node itself.
 struct WireVertex
 {
     std::array<float, 3> position;

@@ -223,9 +223,10 @@ void ViewportRenderer::record_nodes(VkCommandBuffer cb, const FrameContext& fram
     {
         set_object_transform(pc, frame.view_proj, frame.light_world, item.model);
         const float model_scale = item.model.topLeftCorner<3, 3>().col(0).norm();
-        const float edge = item.faces ? item.faces->mean_edge_length() * model_scale : 0.0f;
-        // No edge length (e.g. a point cloud): fixed size.
-        pc.depth[2] = edge > 0.0f ? settings.node_scale * explode_factor * edge * px_per_world_at_depth_1 : 0.0f;
+        // The shader multiplies by the node's element size (model space, node_sprite.glsl).
+        // No edges at all (e.g. a point cloud): fixed size.
+        const bool has_edges = item.faces && item.faces->mean_edge_length() > 0.0f;
+        pc.depth[2] = has_edges ? settings.node_scale * explode_factor * model_scale * px_per_world_at_depth_1 : 0.0f;
         const Pipeline& p = item.cells ? m_cell_node_pipeline : m_node_pipeline;
         if (bound != &p)
         {

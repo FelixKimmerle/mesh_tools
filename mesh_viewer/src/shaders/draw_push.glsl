@@ -11,6 +11,6 @@ layout(push_constant) uniform Push
                     // (-1 block colors, -2 solid)
     vec4 depth;     // x: projection(2,3), y: pull towards the camera (fraction of distance;
                     //    surfaces: pixel size at eye depth 1),
-                    // zw: surfaces: scalar min, 1 / (max - min); nodes: px diameter at depth 1,
+                    // zw: surfaces: scalar min, 1 / (max - min); nodes: px diameter per model unit of element size at depth 1,
                     //     fade size px; edges: half the viewport size px
 } pc;
