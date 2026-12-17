@@ -39,7 +39,7 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 | [`mesh_common`](mesh_common) | Shared logging (terminal / file / UI sinks) and parallel execution helpers (`std::jthread` pools). |
 | [`mesh_io`](mesh_io/README.md) | Core mesh data structures and file I/O (**VTU**, **Legacy VTK**, **Exodus II**, **Gmsh** v2.2/v4.1, **ParaView PVD**, **STL**, **OBJ**), including streaming time series. |
 | [`mesh_proc`](mesh_proc/README.md) | Parallel computational geometry, topology, BVH ray queries, filters (gradient, curl, divergence, glyphs, warp, threshold), surface generators, incidence matrices, surface cohomology, and time-harmonic helpers. |
-| [`mesh_bem`](mesh_bem/README.md) | Boundary element solvers (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature, H-matrices with ACA + GMRES, 2D / 3D eddy currents and scalar transmission, optional HIP / CUDA offload). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). |
+| [`mesh_bem`](mesh_bem/README.md) | Boundary element solvers (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature, H-matrices with ACA + GMRES, 2D eddy currents and scalar transmission, 3D eddy currents as explicit drivers in two formulations (H-ψ and the E-based BEM–BEM coupling E-φ, cross-checked against each other), optional HIP / CUDA offload). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). |
 | [`mesh_viewer`](mesh_viewer/README.md) | Lightweight Vulkan / SDL3 / Dear ImGui viewer: multi-viewport docking, streaming time-series and harmonic playback, live filter pipeline, exploded view, ray-traced / GPU picking, ID labels, and field-data plots. |
 
 ## Python
@@ -75,8 +75,9 @@ mesh_io.write("out.vtu", mesh, binary=True, compression="zlib")
 # Same mesh_io.Mesh flows directly into mesh_proc, mesh_bem, and mesh_viewer
 ring = mesh_io.read("ring.vtu")
 print(mesh_proc.bounds(ring), mesh_proc.surface_topology(ring).components())
-sol = mesh_bem.solve_eddy3d(ring, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
-                            coils=[(0, 0, -0.01, 0, 0, 1, 0.08, 100.0)])
+from mesh_bem.drivers import eddy3d_hpsi      # the formulation written out step by step (also eddy3d_ephi)
+scene = mesh_bem.EddyScene(50, [dict(domain=1, sigma=5.8e7)], coils=[(0, 0, -0.01, 0, 0, 1, 0.08, 100.0)])
+sol = eddy3d_hpsi.run(ring, scene)
 mesh_io.write("ring_result.vtu", sol.to_mesh())
 ```
 

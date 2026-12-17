@@ -323,9 +323,15 @@ $partial_r A = 0$ at $r = b$; error $10^(-4)$. Cylinder in a transverse field (s
 interior field matches the Bessel solution to 1 %. Example 5 prints $R_"ac" slash R_"dc"$ from
 10 Hz to 100 kHz against the exact curve.
 
-= Eddy currents in 3D <sec-eddy3d>
+= Eddy currents in 3D: H-ψ <sec-eddy3d>
 
 == Model
+
+mesh_bem has two 3D eddy current formulations, each written out as a *driver* (@sec-software):
+*H-ψ* (this chapter; `drivers/eddy3d_hpsi`) works with a magnetic scalar potential in the air,
+*E-φ* (@sec-ephi; `drivers/eddy3d_ephi`) with the electric field on both sides. @sec-compare
+compares them. Both produce the same formulation-neutral result, the surface traces
+$n times E$ and $H_t$ (`eddy/solution.hpp`), from which all fields, losses and coil signals follow.
 
 In the eddy current approximation (displacement currents neglected) with time factor $e^(i omega t)$:
 $ curl E = -i omega mu H, quad curl H = sigma E "(conductor)", quad curl H = 0 "(air)" . $
@@ -361,7 +367,7 @@ term $alpha m m^T$ with $m_i = integral phi_i$ fixes the mean.
 
 The full system for unknowns $(e, psi)$ is
 $ mat(E_c, -i omega mu_c (1/2 T + M_c) D_0; i/(omega mu_0) (1/2 M + K)^T D_v, W + alpha m m^T) mat(e; psi) = mat(-i omega mu_c (1/2 T + M_c) h_s; -(1/2 M + K)^T q_s) $
-(`solver/eddy3d.cpp`), where $D_v$ maps RWG coefficients to the P0 divergence.
+(`drivers/eddy3d_hpsi.cpp`), where $D_v$ maps RWG coefficients to the P0 divergence.
 
 == Surface impedance condition
 
@@ -383,7 +389,7 @@ $a slash delta = 1, 3, 10, 30$).
 == Fields away from the surface
 
 Once the traces are known, the fields anywhere follow from representation formulas
-(`sample_eddy3d`). In the air, for any topology,
+(`sample_fields` in `eddy/solution.hpp`; formulation-neutral). In the air, for any topology,
 $ H = H_s + curl cal(S)(n times H_r) - nabla cal(S)(n dot H_r), quad
   A = A_s + mu_0 cal(S)(n times H) + i/omega curl cal(S)(e), quad B = curl A = mu_0 H, $
 with the Laplace single layer $cal(S)$ (the second form follows from the normal field coupling, see
@@ -435,14 +441,16 @@ cross-section equals the net current $I$ through it, so $psi$ would be multivalu
 air field becomes
 $ h = h_s - D_0 psi + sum_a I_a Z_a $
 with one unknown current $I_a$ per handle and *closed, non-exact* edge cochains $Z_a$ (cohomology
-generators). How mesh_bem finds them, without a volume mesh (`topology/cohomology.cpp`):
+generators). How mesh_bem finds them, without a volume mesh (mesh_proc `core/surface/cohomology.cpp`):
 
 + *Homology loops* by the tree–cotree decomposition @eppstein: a spanning tree of the primal graph, a
   spanning tree of the dual graph avoiding tree edges; the $2g$ remaining edges close one loop each.
 + *Dual cochains* $z_i$ with $z_i ("loop"_j) = delta_(i j)$: 1 on the leftover edge $i$, 0 on the
   others and on tree edges; cotree edges follow from closedness, peeling the dual tree from its leaves.
 + *Inside or outside?* Of the $2g$ loops, $g$ bound a surface inside the solid (meridians: current
-  loops) and $g$ outside (longitudes: around the holes). Push the loops slightly inside ($gamma^-$)
+  loops) and $g$ outside (longitudes: around the holes). Steps 1–2 use only the connectivity
+  (mesh_proc `surface_cohomology`); this step depends on the embedding — the same mesh with other
+  coordinates can swap meridians and longitudes — and uses the geometry (`classify_loops`). Push the loops slightly inside ($gamma^-$)
   and outside ($gamma^+$) and compute the linking numbers $L_(i j) = "lk"(gamma_i^-, gamma_j^+)$
   (exact polygon formula @kleninlangowski). A loop bounding inside spans a surface that no outside
   loop crosses, so the inside-bounding loops are the left null space of $L$ and the outside-bounding
@@ -468,6 +476,140 @@ $I = -i omega mu_0 H_0 pi R^2 slash (R_"dc" + i omega L)$, $L = mu_0 R (ln(8R sl
 agrees within 4 % (the polygonal cross-section of the mesh accounts for most of it) and the losses
 within 1.3 %. Without the cohomology unknown the ring current would be forced to zero.
 
+= Eddy currents in 3D: E-φ <sec-ephi>
+
+The E-based BEM–BEM coupling of Hiptmair @hiptmair2007 (eq. 38, 46–47), as implemented in BETL by
+Kielhorn @kielhorn2014 (eq. 15–16), extended to conductors with holes by the cohomology
+columns. Driver: `drivers/eddy3d_ephi` (C++) and `mesh_bem/drivers/eddy3d_ephi.py` (Python), the
+same steps in both languages.
+
+== Model
+
+The electric field is the primary unknown on both sides: in the conductor
+$curl curl E + kappa^2 E = 0$ with $kappa^2 = i omega mu_c sigma$, in the air the reaction field
+satisfies $curl curl E_r = 0$, $div E_r = 0$; $E$ is a (scaled) vector potential, $E = -i omega A$ in
+the temporal gauge @hiptmair2007. With the traces $gamma_t u = n times (u times n)$ and
+$gamma_N u = (curl u) times n$ the transmission conditions are
+$gamma_t^+ E_r - gamma_t^- E = -gamma_t^+ E_s$ and
+$1/mu_0 gamma_N^+ E_r - 1/mu_c gamma_N^- E = -1/mu_0 gamma_N^+ E_s$. In mesh_bem's kernel
+convention $G = e^(i k r) slash (4 pi r)$ the conductor has $k = i kappa$ (`wavenumber_from_k2(-1j * w * mu * sigma)`).
+
+== Calderón identities and the coupled problem
+
+The interior and exterior Calderón identities (Hiptmair (36)–(37)) involve the Maxwell single layer
+$A$, double layer $C$ and its adjoint $B = -C^T$, and the hypersingular $N$; tested with
+divergence-free surface currents the terms with $nabla_Gamma V$ of the exterior identity vanish.
+Subtracting the identities and inserting the transmission conditions gives for
+$u = gamma_t^- E$ and $lambda = 1/mu_c gamma_N^- E$ (Hiptmair (38)):
+$ lr(⟨ (1/mu_0 N^0 + 1/mu_c N^kappa) u, v ⟩) + lr(⟨ (B^0 + B^kappa) lambda, v ⟩) = f(v), $
+$ lr(⟨ mu, (C^0 + C^kappa) u ⟩) + lr(⟨ mu, (mu_0 A^0 + mu_c A^kappa) lambda ⟩) = g(mu) $
+for all $v in H_perp^(-1 slash 2)(curl_Gamma)$ and divergence-free $mu$. The source field is smooth in
+the conductor and satisfies $curl curl E_s = 0$ there, so its own interior identities simplify the
+right-hand side to $f(v) = 1/mu_0 ⟨ gamma_N E_s, v ⟩$ and
+$g(mu) = ⟨ mu, gamma_t E_s ⟩$. With $E_s = -i omega mu_0 A_s$ ($curl A_s = H_s$):
+$ mu_0 f(w_i) = i omega mu_0 integral_Gamma H_s dot f_i, quad
+  g(f_m) = -i omega mu_0 integral_Gamma A_s dot f_m $
+for the Whitney functions $w_i = n times f_i$ and the RWG functions $f_m$ (`tangential_load`).
+
+*Ellipticity on the whole space* (Hiptmair, Theorem 12): the bilinear form is elliptic on
+$H_perp^(-1 slash 2)(curl_Gamma) times H_parallel^(-1 slash 2)(div_Gamma 0, Gamma)$, *including* the
+$2g$-dimensional space of harmonic (cohomology) surface fields. A conforming Galerkin method with all
+of them is quasi-optimal; the combinations that are not needed physically get (asymptotically)
+vanishing weight from the solve itself. No classification of the loops into inside / outside
+bounding is needed — the contrast to @sec-cohomology.
+
+== Discretisation
+
+*Spaces.* $u$ in the Whitney edge functions $w_j = n times f_j$ (the RWG dofs read as circulations),
+$lambda$ in the divergence-free RWG fields
+$ lambda = curl_Gamma phi + sum_k alpha_k iota_k  arrow.r.double  bold(lambda) = T phi + Z alpha = tilde(T) mat(phi; alpha), quad tilde(T) = mat(T, Z) $
+with $T$ the surface gradient of P1 (`gradient_matrix`; $curl_Gamma phi = nabla_Gamma phi times n$
+has the same RWG coefficients as $nabla_Gamma phi$ has circulations) and $Z$ the $2g$ dual cochains
+of the tree–cotree basis as RWG coefficients (`cochain_matrix`): closed as circulations, divergence
+free as currents. This is BETL's "sparse vectors on the right and bottom of the system".
+
+*Operators in mesh_bem's forms.* With $R u = n times u$ (so $R w_j = -f_j$) and
+$curl_Gamma u = -div_Gamma(R u)$:
+$ N^0 = D^T V_0 D, quad N^kappa = kappa^2 A^kappa = -"EFIE"_k, quad C = "MFIE", \
+  A^0 = V_"vec,0", quad A^kappa = V_"vec",k + kappa^(-2) D^T V_k D = "EFIE"_k slash k^2 $
+($D$ the RWG divergence, $V$ the P0 single layer, $V_"vec"$ the vector single layer — Laplace at
+$k = 0$, Helmholtz at $k$ — and "EFIE", "MFIE" the forms of `assembly/forms.hpp`). The sign of $C$
+follows the test / trial orientation of the MFIE form; it was fixed by inserting accurate H-ψ traces
+into both rows (residual $2 dot 10^(-3)$ with $C = "MFIE"$, 0.44 with the opposite sign). The $k = 0$
+operators couple all conductors (the air), the $k_c$ ones act within conductor $c$.
+
+*System.* With $lambda' = mu_0 lambda$ (Kielhorn's scaling, $mu_r = mu_c slash mu_0$):
+$ mat(N^0 + N^kappa slash mu_r, -"MFIE"^T tilde(T); tilde(T)^T "MFIE", tilde(T)^T (A^0 + mu_r A^kappa) tilde(T) + alpha m m^T) mat(u; y) = mat(i omega mu_0 ⟨ H_s, f_i ⟩; -i omega mu_0 tilde(T)^T ⟨ A_s, f_m ⟩) $
+with one mean-value term per connected surface ($phi$ is defined up to a constant on each). Dense:
+LU; H-matrices: GMRES with the near-field preconditioner (the stabilisation contributes its diagonal
+to the near field).
+
+*Traces.* $n times E = n times sum u_j w_j = -sum u_j f_j$, so $e = -u$; and
+$lambda = 1/mu_c (curl E) times n = i omega n times H$ with the RWG coefficients of $n times H$ being
+$-h$, so $h = i/(omega mu_0) tilde(T) y$. These go into the same `EddySolution` as H-ψ's traces.
+
+== Validation
+
+- Sphere in a uniform field: $O(h^2)$ to the Landau–Lifshitz dipole like H-ψ (reaction field 14 %,
+  3.8 %, 0.97 %, 0.24 % at 80–5120 triangles), losses $1.6195 dot 10^(-6)$ W vs exact $1.6222 dot 10^(-6)$ W.
+- Kielhorn's sphere ($a = 5$ cm, $sigma = 2 dot 10^6$ S/m, $mu_r = 10$, 10 kHz, loop $R = 6.5$ cm,
+  1 kA): 547.8 / 608.0 / 621.4 W at 128 / 512 / 2048 triangles; Kielhorn @kielhorn2014 reports
+  515.5 / 589.5 / 621.0 W, the multipole solution gives 626.3 W.
+- Thin ring in an axial field (genus 1): matches H-ψ (fields to $2 dot 10^(-3)$) and approaches the RL
+  circuit model with refinement.
+- Thingi10K mesh 68814 (two bodies, genus 9 + 1): H-ψ stops in the loop classification, E-φ solves
+  it (2532 unknowns, 8 s).
+
+Not yet in the E-φ drivers: the surface impedance condition, driven rings (a prescribed net current
+fixes the weight of the cohomology field winding around the ring, Hiptmair Remark 2 — the only place
+E-φ would need the classification) and voltage-driven wires.
+
+= H-ψ and E-φ compared <sec-compare>
+
+#table(
+  columns: (auto, 1fr, 1fr),
+  stroke: 0.4pt,
+  inset: 5pt,
+  [], [*H-ψ* (@sec-eddy3d)], [*E-φ* (@sec-ephi)],
+  [air], [magnetic scalar potential $psi$ (P1), exterior Laplace identity], [vector potential (E), exterior Maxwell identity at $k = 0$],
+  [conductor], [Maxwell–Calderón, unknown $e = n times E$ (RWG); or impedance condition], [interior Calderón at $k_c$, unknown $u = gamma_t E$ (Whitney)],
+  [unknowns], [$n_"RWG" + n_"P1" + g$], [$n_"RWG" + n_"P1" + 2g$],
+  [topology], [cohomology *and* classification (linking numbers of pushed loops: geometric, can fail on thin walls and sharp edges), Faraday loops in the air], [cohomology from the connectivity only; all $2g$ fields, no classification],
+  [operators], [W (or $C_d^T V_0 C_d$), K, EFIE, MFIE, line functionals], [$V_0$, $V_"vec,0"$, MFIE ($k = 0$ and $k_c$), EFIE],
+  [cost], [fewer dense blocks; cheapest with the impedance condition], [about 2× the H-ψ assembly on the same mesh (more operator pairs), same order],
+  [extras], [impedance condition, driven rings, voltage-driven wires], [—],
+)
+
+*Cross-check.* The two formulations share no unknowns and different operators, so their agreement
+is evidence (not proof) that both are right. `drivers/eddy3d_compare` solves a scene with both and
+compares only gauge-invariant quantities ($E$ in the air is not unique in the eddy current model):
+$n times E$ and $H_t$ on the surfaces (L2), the losses, $B$ in the air, $E$ and $J$ just inside, the
+EMF of receiver loops and the net current through each hole (the circulation of $H$ around the tube,
+which reproduces H-ψ's own current unknowns to $10^(-16)$). Under uniform refinement the differences
+shrink at the discretisation rate:
+
+#table(
+  columns: (auto, auto, auto, auto),
+  stroke: 0.4pt,
+  inset: 5pt,
+  [ring $R = 10$ cm, $r = 1$ cm, 10 Hz], [32 × 8], [refined once], [rate],
+  [$n times E$ (surface L2)], [$1.14 dot 10^(-2)$], [$4.13 dot 10^(-3)$], [1.46],
+  [$H_t$ (surface L2)], [$9.22 dot 10^(-3)$], [$4.02 dot 10^(-3)$], [1.20],
+  [losses], [$1.69 dot 10^(-2)$], [$6.53 dot 10^(-3)$], [1.37],
+  [$B$ (air points)], [$1.80 dot 10^(-4)$], [$6.18 dot 10^(-5)$], [1.54],
+  [$E$, $J$ (inside points)], [$1.14 dot 10^(-2)$], [$3.90 dot 10^(-3)$], [1.54],
+  [handle current], [$1.13 dot 10^(-2)$], [$3.92 dot 10^(-3)$], [1.53],
+)
+
+On the sphere the two agree better than either agrees with the exact solution
+($2.5 dot 10^(-6)$ vs $2.4 dot 10^(-3)$ for the reaction field at 5120 triangles). $B dot n$ from the
+cell-wise divergence of $n times E$ is reported too but converges slowly: its L2 norm is not
+controlled by either formulation's energy norm.
+
+*When to use which.* H-ψ for small skin depths (impedance condition), driven rings and wire
+circuits; E-φ for conductors with complicated topology (many handles, thin walls, CAD meshes with
+slivers), where the classification of the loops is fragile, and as an independent check.
+
 = Software design <sec-software>
 
 == Where templates stop
@@ -484,13 +626,36 @@ unit per kernel family (`assembly/inst_*.cpp`), which nobcpp compiles in paralle
 recompiles one file. Eigen is included only by `linalg/dense_eigen_*.cpp`. A clean release build
 of the library takes about 40 s on 4 cores; an incremental change to one kernel 3–5 s.
 
-== Data flow
+== Building blocks and drivers
 
-Everything is data driven: a mesh plus options in, a mesh plus named fields out
-(`io/fields.hpp`). The solvers are free functions (`solve_eddy2d`, `solve_eddy3d`,
-`solve_transmission`) taking configuration structs; the command layer (`app/commands.cpp`) maps
-command line options, JSON files and Python keyword arguments onto them. Meshes are read and
-written with mesh_io (VTU) from mesh_tools.
+A simulation is a *driver*: a script (Python) or a function with the same steps (C++) that
+composes the formulation from building blocks, so every step is visible and can be changed:
+
++ *scene* — the mesh (mesh_io; edited with mesh_proc: transforms, rotations, merges, raw
+  connectivity), bodies and orientation (from domain tags or from the geometry,
+  `mesh_proc.solid_bodies`), materials, sources (coils as line meshes, uniform fields, wires) and
+  the physical constants (`EddyScene`, $mu_0$ included);
++ *spaces and topology* — `Surface`, P0 / P1 / RWG, `surface_cohomology` (and `classify_loops`
+  where a formulation needs it);
++ *operators* — `assemble(kind, test, trial, k, compression)` for every boundary integral operator
+  with its kernel, sparse couplings (`gradient_matrix`, `divergence_matrix`, `mass`,
+  `cochain_matrix`);
++ *compression* — `Dense()` or `HMatrix(eps, eta, leaf_size, max_rank, aca_min_size)`: the H-matrix
+  fills its admissible blocks by ACA with QR / SVD recompression;
++ *system* — operators compose without copies (`+`, `-`, scalar `*`, `@`, `.T`, `block`, `rank_one`;
+  `linalg/linear_operator.hpp`): the composed operator applies its parts, the near field of the
+  parts feeds the preconditioner;
++ *solver* — `lu_factor`, or `gmres` with `preconditioner` (near-field ILU / LU);
++ *result* — the surface traces as a formulation-neutral `EddySolution` (`eddy/solution.hpp`):
+  losses, fields anywhere, receiver coils, save / load.
+
+In Python the operators are handles to the C++ objects (H-matrices never cross into Python); the
+drivers `mesh_bem.drivers.eddy3d_hpsi`, `eddy3d_ephi` and `eddy3d_compare` have `run(...)` and a
+command line, and their C++ twins (`drivers/eddy3d_hpsi.cpp`, `drivers/eddy3d_ephi.cpp`;
+`mesh_bem.cpp_drivers` in Python, `mesh_bem eddy3d --formulation hpsi|ephi` on the command line)
+agree with them to rounding. Tests, the scaling study and the examples call the drivers. The 2D
+eddy current and transmission solvers are still free functions (`solve_eddy2d`,
+`solve_transmission`). Meshes are read and written with mesh_io (VTU).
 
 == Profiling
 
@@ -542,6 +707,7 @@ Next steps, in the order of their expected gain:
 
 = Limitations and next steps
 
+- E-φ: impedance condition, driven rings and voltage-driven wires are only in H-ψ so far.
 - Conductors must be surrounded by air in 3D (touching conductors with different $sigma$ need the
   multi-trace version of the Maxwell part); permeable non-conducting regions in 3D are not modelled
   yet (the transmission solver handles them in the magnetostatic limit).

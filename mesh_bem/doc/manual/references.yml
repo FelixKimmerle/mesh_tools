@@ -137,3 +137,21 @@ hiptmairostrowski:
     title: Journal of Engineering Mathematics
     volume: 51
   date: 2005
+hiptmair2007:
+  type: chapter
+  title: Boundary element methods for eddy current computation
+  author: Hiptmair, Ralf
+  parent:
+    type: book
+    title: "Boundary Element Analysis: Mathematical Aspects and Applications"
+    editor: [Schanz, Martin, Steinbach, Olaf]
+    publisher: Springer
+    volume: 29
+  page-range: 213-248
+  date: 2007
+kielhorn2014:
+  type: report
+  title: Implementing the BEM-BEM coupling for linear eddy currents ... in a nutshell
+  author: Kielhorn, Lars
+  publisher: Seminar for Applied Mathematics, ETH Zurich
+  date: 2014-04-07

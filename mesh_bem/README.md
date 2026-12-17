@@ -35,11 +35,20 @@ incremental.
     formulation), Laplace or Helmholtz per domain, incident fields, floating constants.
   - `solve_eddy2d`: 2D eddy currents (multiple conductors, holes, current or voltage driven,
     uniform fields, line currents): impedance, losses, A and J anywhere.
-  - `solve_eddy3d`: 3D eddy currents (E–ψ formulation: Maxwell–Calderón in the conductors, scalar
-    potential in the air), uniform fields and circular coils, **conductors with holes** through surface
-    cohomology (tree–cotree + linking numbers) and Faraday constraints. Per conductor optionally the
-    **surface impedance condition** (no conductor operators; model error 6 % at a/δ = 3, 0.1 % at
-    a/δ = 10 against the full model; 3x faster on a 1280-triangle sphere).
+- **3D eddy currents as drivers** (every step written out; Python `mesh_bem.drivers.*` with a
+  command line, the same steps in C++ `src/mesh_bem/drivers/*`, also `mesh_bem eddy3d --formulation`):
+  - `eddy3d_hpsi`: Maxwell–Calderón in the conductors, magnetic scalar potential ψ in the air,
+    **conductors with holes** through surface cohomology (tree–cotree + classification by linking
+    numbers) and Faraday constraints. Per conductor optionally the **surface impedance condition**
+    (model error 6 % at a/δ = 3, 0.1 % at a/δ = 10 against the full model), driven rings,
+    voltage-driven wires.
+  - `eddy3d_ephi`: the E-based BEM–BEM coupling (Hiptmair 2007, Kielhorn 2014): all 2g cohomology
+    fields as unknowns, **no inside/outside classification** — solves conductors where the
+    classification fails (thin walls, CAD slivers).
+  - `eddy3d_compare`: both on one scene, compared on gauge-invariant quantities, with convergence
+    rates of the differences.
+  - Both return the formulation-neutral `EddySolution` (surface traces): losses, fields anywhere,
+    receiver coils, save / load.
 - **Topology** of surface meshes: components, Euler characteristic, genus, homology generators,
   inside/outside classification of loops, cohomology fields — from mesh_proc, like the mesh
   generators and operations (`mesh/proc_bridge` converts the solver mesh).
@@ -146,44 +155,46 @@ Look at results with mesh_tools' `mesh_viewer` (or ParaView): `mesh_viewer ring_
 `./nobcpp release`. Every function taking a mesh also takes a `mesh_io.Mesh` (domains from the cell
 data `dom_minus` / `dom_plus`, or `region`; `mesh_bem.from_mesh_io(mesh, dom_minus=..., ...)` for
 other names), and results come back as `mesh_io.Mesh` objects: `sol.to_mesh()` (the surface with
-the solution, `mesh_bem.load_eddy3d(mesh)` takes it back) and `sol.evaluate_on(mesh)` (a copy of
+the solution, `mesh_bem.load_solution(mesh)` takes it back) and `sol.evaluate_on(mesh)` (a copy of
 any mesh with the fields at its points). The whole pipeline (mesh_io, mesh_proc, mesh_bem, viewer):
 [`examples/python/pipeline.py`](examples/python/pipeline.py).
 
 ```python
 import mesh_bem, mesh_io, mesh_proc, numpy as np
 
-mesh = mesh_proc.generate.icosphere(0.05, 3)      # any mesh_io.Mesh
-V = mesh_bem.assemble("single_layer", mesh, "P0", "P0")          # dense NumPy matrix
-H = mesh_bem.HMatrix("V", mesh, eps=1e-6); print(H.compression)
+from mesh_bem.drivers import eddy3d_hpsi, eddy3d_ephi
 
-sol = mesh_bem.solve_eddy3d(mesh, frequency=2000, conductors=[dict(domain=1, sigma=1e6)],
-                         coils=[(0, 0, 0.1, 0, 0, 1, 0.075, 1.0)])
+mesh = mesh_proc.generate.icosphere(0.05, 3)      # any mesh_io.Mesh (tags, or bodies from the geometry)
+scene = mesh_bem.EddyScene(2000, [dict(domain=1, sigma=1e6)], coils=[(0, 0, 0.1, 0, 0, 1, 0.075, 1.0)])
+sol = eddy3d_hpsi.run(mesh, scene)                # or eddy3d_ephi.run(...); mesh_bem.cpp_drivers.* in C++
 print(sol["conductors"][0]["loss_W"])
 f = sol.fields(np.array([[0, 0, 0.15], [0.01, 0, 0]]))     # H, B, A (air), E, J (inside)
 print(sol.coil_circle((0, 0, 0.12), (0, 0, 1), 0.05))       # receiver: flux, EMF
-sol.save("sphere_result.vtu"); again = mesh_bem.load_eddy3d("sphere_result.vtu")
+sol.save("sphere_result.vtu"); again = mesh_bem.load_solution("sphere_result.vtu")
 mesh_bem.time_series("sphere_result.vtu", "sphere_t", steps=24)
 
 print(mesh_bem.run("eddy2d", mesh="tube.vtu", frequency=50, conductor=["domain=1,sigma=5.8e7,current=1"]))
 print(mesh_bem.profile_report())
 ```
 
-Excitation of `solve_eddy3d`: `uniform_H`, circular `coils`, `wires=[dict(points, current | voltage,
+Excitation (`mesh_bem.EddyScene`): `uniform_H`, circular `coils`, `wires=[dict(points, current | voltage,
 radius, resistance)]` (closed wire loops of any shape, `mesh_bem.wire_loops(line_mesh)` from a line
 mesh; voltage-driven wires get their current from V = R I + iω Φ), and driven rings
 (`dict(domain=..., current=I, axis=...)`). `sol.fields(pts, part="total" | "reaction" | "source")`.
-Python only for now: the command line tool knows `uniform_H` and circular coils.
+Voltage-driven wires: C++ H-ψ driver (`mesh_bem.cpp_drivers.eddy3d_hpsi`); the command line tool
+knows `uniform_H` and circular coils.
 
-Operator-level API (your own formulation from the library's pieces; C++:
-`src/mesh_bem/api/operators.hpp`, Eigen views in `api/eigen.hpp`):
+Building blocks (your own formulation from the library's pieces, as the drivers do; C++:
+`src/mesh_bem/api/operators.hpp`, `linalg/linear_operator.hpp`):
 
 ```python
 surf = mesh_bem.Surface(mesh); P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()
-E = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k)          # dense NumPy
-Vh = mesh_bem.assemble_hmatrix("V", P0, P0).as_linear_operator()
-T, D = mesh_bem.gradient_matrix(P1, RWG), mesh_bem.divergence_matrix(RWG, P0)  # scipy.sparse
-hs = mesh_bem.edge_circulations(RWG, lambda x: H(x)); Z = mesh_bem.handle_fields(RWG)["fields"]
+hm = mesh_bem.HMatrix(eps=1e-6)                                  # or mesh_bem.Dense()
+E = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k, compression=hm)   # an Operator (C++)
+T, D = mesh_bem.gradient_matrix(P1, RWG), mesh_bem.divergence_matrix(RWG, P0)  # sparse Operators
+Z = mesh_bem.cochain_matrix(mesh_proc.surface_cohomology(mesh), RWG)   # cohomology as RWG
+S = mesh_bem.block([[E, E @ T], [T.T @ E, T.T @ E @ T + mesh_bem.rank_one(m, m)]])  # composed in C++
+x, info = mesh_bem.gmres(S, b, M=mesh_bem.preconditioner(S, "ilu"))   # or mesh_bem.lu_factor(S).solve(b)
 ```
 
 ### Examples
@@ -225,7 +236,10 @@ src/mesh_bem/   the library (#include <mesh_bem/...>, namespace mesh_tools::bem)
                 layer potentials
   hmatrix/      cluster tree, block partition, ACA, H-matrix
   linalg/       dense matrices (Eigen backed), sparse, operator algebra, GMRES
-  solver/       transmission (STF), eddy2d, eddy3d
+  solver/       transmission (STF), eddy2d
+  eddy/         EddyScene, EddySolution: formulation-neutral 3D eddy current results
+  drivers/      eddy3d_hpsi, eddy3d_ephi (formulations composed from the building blocks)
+  reference/    analytic solutions (sphere in a field / coil, thin ring)
   sources/      uniform fields, loop coils (field and vector potential)
   io/           VTU via mesh_io, fields, JSON
   app/          command layer shared by CLI and Python
