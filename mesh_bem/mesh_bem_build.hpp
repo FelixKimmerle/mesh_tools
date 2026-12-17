@@ -298,12 +298,14 @@ inline MeshBemTargets add_mesh_bem(nob::Scope s, const MeshIoTargets& io, const 
     {
         out.python = add_python_module(s, io.py, "mesh_bem_python", "mesh_bem/_core", "src/python");
         out.python->link(out.core);
+        // the package with its subpackages (mesh_bem.drivers)
         std::vector<fs::path> py_files;
-        for (const auto& e : fs::directory_iterator(s.path("src/python/mesh_bem")))
+        const fs::path package = s.path("src/python/mesh_bem");
+        for (const auto& e : fs::recursive_directory_iterator(package))
         {
             if (e.is_regular_file() && e.path().extension() == ".py")
             {
-                py_files.push_back(e.path().filename());
+                py_files.push_back(fs::relative(e.path(), package));
             }
         }
         std::sort(py_files.begin(), py_files.end());

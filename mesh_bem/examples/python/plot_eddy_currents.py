@@ -92,7 +92,7 @@ p.screenshot(f"{out}/eddy2d_proximity.png")
 R, r, f3 = 0.05, 0.01, 1000.0
 coil = (0, 0, 0.02, 0, 0, 1, 0.05, 1.0)
 t = time.time()
-s3 = mesh_bem.solve_eddy3d(mesh_proc.generate.torus(R, r, 48, 16), f3, [dict(domain=1, sigma=sigma)], coils=[coil])
+s3 = eddy3d_hpsi.run(mesh_proc.generate.torus(R, r, 48, 16), mesh_bem.EddyScene(f3, [dict(domain=1, sigma=sigma)], coils=[coil]))
 print(f"3D solve {time.time() - t:.2f}s, genus {s3['genus']}, ring current {s3['handle_currents']}, losses {s3['conductors']}")
 s3.save(f"{out}/ring.vtu")
 ring = pv.read(f"{out}/ring.vtu")

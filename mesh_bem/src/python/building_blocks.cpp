@@ -310,11 +310,35 @@ void bind_building_blocks(nb::module_& m)
         "blocks"_a);
     m.def(
         "rank_one",
-        [](CArray1 u, CArray1 v) { return wrap(rank_one(to_vector(u), to_vector(v))); }, "u"_a, "v"_a,
-        "The rank-one operator u v^T (e.g. the mean-value stabilisation alpha alpha^T).");
+        [](CArray1 u, CArray1 v, bool diagonal_near_field) {
+            auto r = rank_one(to_vector(u), to_vector(v));
+            if (!diagonal_near_field)
+            {
+                return wrap(r);
+            }
+            // the diagonal u_i v_i as its near field (keeps a near-field preconditioner of a
+            // stabilised singular operator regular)
+            auto op = std::make_shared<LinearOperator<cplx>>(*r);
+            op->near_field = [uu = to_vector(u), vv = to_vector(v)] {
+                SparseEntries<cplx> e;
+                e.rows = int(uu.size()), e.cols = int(vv.size());
+                for (size_t i = 0; i < std::min(uu.size(), vv.size()); ++i)
+                {
+                    if (uu[i] * vv[i] != cplx(0))
+                    {
+                        e.add(int(i), int(i), uu[i] * vv[i]);
+                    }
+                }
+                return e;
+            };
+            return wrap(op);
+        },
+        "u"_a, "v"_a, "diagonal_near_field"_a = false,
+        "The rank-one operator u v^T (e.g. the mean-value stabilisation alpha alpha^T); diagonal_near_field: "
+        "its diagonal counts as near field (for near-field preconditioners of stabilised operators).");
     m.def(
         "_op_dense",
-        [](nb::ndarray<const cplx, nb::ndim<2>, nb::device::cpu> a) {
+        [](nb::ndarray<const cplx, nb::ndim<2>, nb::device::cpu> a, bool near_field) {
             auto M = std::make_shared<Matrix<cplx>>(int(a.shape(0)), int(a.shape(1)));
             for (size_t j = 0; j < a.shape(1); ++j)
             {
@@ -323,9 +347,14 @@ void bind_building_blocks(nb::module_& m)
                     (*M)(int(i), int(j)) = a(i, j);
                 }
             }
-            return wrap(dense_operator<cplx>(M));
+            auto op = std::make_shared<LinearOperator<cplx>>(*dense_operator<cplx>(M));
+            if (near_field) // all nonzero entries (small dense couplings, e.g. handle rows / columns)
+            {
+                op->near_field = [M] { return dense_near_field(*M, 0.0); };
+            }
+            return wrap(op);
         },
-        "a"_a);
+        "a"_a, "near_field"_a = false);
     m.def(
         "_op_sparse",
         [](int rows, int cols, nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig> r,

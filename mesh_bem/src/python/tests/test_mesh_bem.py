@@ -7,6 +7,7 @@ import pytest
 
 import mesh_bem  # noqa: E402  (PYTHONPATH=build/nob/<profile>/python)
 import mesh_proc  # noqa: E402
+from mesh_bem.drivers import eddy3d_hpsi  # noqa: E402
 
 
 def test_mesh_roundtrip(tmp_path):
@@ -53,7 +54,7 @@ def test_eddy2d_round_wire():
 
 def test_eddy3d_sphere_and_topology():
     m = mesh_proc.generate.icosphere(0.05, 2)
-    r = mesh_bem.solve_eddy3d(m, 2000.0, [dict(domain=1, sigma=1e6)], uniform_H=(0, 0, 1))
+    r = eddy3d_hpsi.run(m, mesh_bem.EddyScene(2000.0, [dict(domain=1, sigma=1e6)], uniform_H=(0, 0, 1)))
     assert r["conductors"][0]["loss_W"] > 0
     t = mesh_proc.generate.torus(1.0, 0.3, 24, 8)
     assert mesh_proc.surface_topology(t).components()[0]["genus"] == 1
@@ -63,7 +64,7 @@ def test_eddy3d_sphere_and_topology():
 
 def test_eddy3d_free_space_evaluation(tmp_path):
     m = mesh_proc.generate.icosphere(0.05, 2)
-    sol = mesh_bem.solve_eddy3d(m, 2000.0, [dict(domain=1, sigma=1e6)], coils=[(0, 0, 0.1, 0, 0, 1, 0.075, 1.0)])
+    sol = eddy3d_hpsi.run(m, mesh_bem.EddyScene(2000.0, [dict(domain=1, sigma=1e6)], coils=[(0, 0, 0.1, 0, 0, 1, 0.075, 1.0)]))
     pts = np.array([[0.0, 0.0, 0.15], [0.01, 0.0, 0.0]])
     f = sol.fields(pts)
     assert list(f["domain"]) == [0, 1]
@@ -71,7 +72,7 @@ def test_eddy3d_free_space_evaluation(tmp_path):
     c = sol.coil_circle((0, 0, 0.12), (0, 0, 1), 0.05)
     path = str(tmp_path / "r.vtu")
     sol.save(path)
-    again = mesh_bem.load_eddy3d(path)
+    again = mesh_bem.load_solution(path)
     assert np.allclose(again.fields(pts)["H"], f["H"])
     assert abs(again.coil_circle((0, 0, 0.12), (0, 0, 1), 0.05)["flux"] - c["flux"]) < 1e-12 * abs(c["flux"])
 

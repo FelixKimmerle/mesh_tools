@@ -6,7 +6,7 @@ Physical benchmark:
   Freq:   omega = 2 * pi * 1e4 rad/s (f = 1e4 Hz), mu_0 = 4 * pi * 1e-7 N/A^2
   Meshes: octasphere levels 2, 3, 4, 5 -> 128, 512, 2048, 8192 triangles
 
-Tests both the high-level `solve_eddy3d` solver and the low-level operator API
+Tests the H-psi drivers (Python and C++) and the low-level operator API
 (`Surface`, `assemble`, `mass`, `gradient_matrix`, `divergence_matrix`),
 with both analytical circular-loop Biot-Savart (`loop_coil_field`) and discrete line-mesh
 Biot-Savart (`line_mesh_coil_field` / `wire_loops`).
@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 import mesh_bem
+from mesh_bem.drivers import eddy3d_hpsi
 import mesh_proc
 
 MU0 = 4.0 * np.pi * 1e-7
@@ -226,23 +227,19 @@ def test_biot_savart_analytical_vs_line_mesh():
 
 
 def test_sphere_loop_low_level_vs_eddy3d():
-    """Fast check (128 elements): low-level operator API matches solve_eddy3d for both coil models."""
+    """Fast check (128 elements): low-level operator API matches the H-psi drivers for both coil models."""
     mesh = mesh_proc.generate.octasphere(A_SPHERE, 2)
     H_loop = mesh_bem.loop_coil_field((0, 0, 0), (0, 0, 1), R_COIL, I_COIL)
     coil_mesh = mesh_proc.generate.circle(R_COIL, 256)
     H_line = mesh_bem.line_mesh_coil_field(coil_mesh, I_COIL)
     wire_pts = mesh_bem.wire_loops(coil_mesh)[0]
 
-    sol_loop = mesh_bem.solve_eddy3d(
-        mesh, FREQ, [dict(domain=1, sigma=SIGMA, mu_r=MU_R)],
-        coils=[(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, R_COIL, I_COIL)],
-        solver=dict(hmatrix=False),
-    )
-    sol_wire = mesh_bem.solve_eddy3d(
-        mesh, FREQ, [dict(domain=1, sigma=SIGMA, mu_r=MU_R)],
-        wires=[dict(points=wire_pts, current=I_COIL)],
-        solver=dict(hmatrix=False),
-    )
+    sol_loop = eddy3d_hpsi.run(mesh, mesh_bem.EddyScene(
+        FREQ, [dict(domain=1, sigma=SIGMA, mu_r=MU_R)], coils=[(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, R_COIL, I_COIL)]),
+        compression=mesh_bem.Dense())
+    sol_wire = mesh_bem.cpp_drivers.eddy3d_hpsi(mesh, mesh_bem.EddyScene(
+        FREQ, [dict(domain=1, sigma=SIGMA, mu_r=MU_R)], wires=[dict(points=wire_pts, current=I_COIL)]),
+        solver=dict(hmatrix=False))
     low_loop = solve_e_psi_low_level(mesh, H_loop)
     low_line = solve_e_psi_low_level(mesh, H_line)
 
@@ -272,11 +269,9 @@ def test_sphere_loop_convergence_study():
         mesh = mesh_proc.generate.octasphere(A_SPHERE, level)
         use_hm = level >= 4
         solver_opts = dict(hmatrix=use_hm, aca_eps=1e-6, tol=1e-6) if use_hm else dict(hmatrix=False)
-        sol = mesh_bem.solve_eddy3d(
-            mesh, FREQ, [dict(domain=1, sigma=SIGMA, mu_r=MU_R)],
-            coils=[(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, R_COIL, I_COIL)],
-            solver=solver_opts,
-        )
+        sol = mesh_bem.cpp_drivers.eddy3d_hpsi(mesh, mesh_bem.EddyScene(
+            FREQ, [dict(domain=1, sigma=SIGMA, mu_r=MU_R)], coils=[(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, R_COIL, I_COIL)]),
+            solver=solver_opts)
         P_bem = sol["conductors"][0]["loss_W"]
         err_P = abs(P_bem - P_exact) / P_exact
         H_r_bem = sol.fields(EVAL_POINTS, part="reaction")["H"]

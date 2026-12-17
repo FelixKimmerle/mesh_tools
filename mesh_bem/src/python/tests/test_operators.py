@@ -1,8 +1,8 @@
 """The operator-level API: spaces, Galerkin matrices, sparse couplings, field data.
 
 The main check rebuilds the library's E-psi eddy current formulation (solver/eddy3d_solve.cpp)
-from the pieces in Python and compares it with solve_eddy3d: the pieces are enough to write
-such a formulation outside the library.
+from the pieces in Python and compares it with the C++ H-psi driver: the pieces are enough to
+write such a formulation outside the library.
 """
 import numpy as np
 import pytest
@@ -86,7 +86,7 @@ def test_handle_fields_torus():
 
 @pytest.mark.parametrize("sigma", [1e6])
 def test_rebuild_e_psi_formulation(sigma):
-    """The E-psi system of solve_eddy3d (one conductor, genus 0), assembled here:
+    """The H-psi system (one conductor, genus 0), assembled here:
 
         [ E                    -i w mu (1/2 T + M) G ] [e  ]   [ -i w mu (1/2 T + M) h_s ]
         [ i/(w mu0) B D         W + a m m^T          ] [psi] = [ -B q_s                  ]
@@ -99,7 +99,7 @@ def test_rebuild_e_psi_formulation(sigma):
     f = 2000.0
     w = 2 * np.pi * f
     mu = MU0
-    sol = mesh_bem.solve_eddy3d(mesh, f, [dict(domain=1, sigma=sigma)], uniform_H=(0, 0, 1))
+    sol = mesh_bem.cpp_drivers.eddy3d_hpsi(mesh, mesh_bem.EddyScene(f, [dict(domain=1, sigma=sigma)], uniform_H=(0, 0, 1)))
     ref = sol.coefficients
 
     surf = mesh_bem.Surface(mesh)

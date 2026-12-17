@@ -5,9 +5,10 @@ adds a few helpers. Meshes can be mesh_io.Mesh objects everywhere, results come 
 mesh_io.Mesh objects (``to_mesh()``, ``evaluate_on()``):
 
     import mesh_io, mesh_bem
-    mesh = mesh_io.read("ring.vtu")           # dom_minus / dom_plus (or region) as cell data
-    sol = mesh_bem.solve_eddy3d(mesh, frequency=50, conductors=[dict(domain=1, sigma=3.5e7)],
-                                uniform_H=(0, 0, 1))
+    from mesh_bem.drivers import eddy3d_hpsi
+    mesh = mesh_io.read("ring.vtu")           # domain tags, or bodies from the geometry
+    scene = mesh_bem.EddyScene(50, [dict(domain=1, sigma=3.5e7)], uniform_H=(0, 0, 1))
+    sol = eddy3d_hpsi.run(mesh, scene)        # the driver: every step written out in Python
     print(sol["conductors"][0]["loss_W"])
     mesh_io.write("ring_result.vtu", sol.to_mesh())
 """
@@ -73,8 +74,10 @@ def _is_sparse(x):
     return sp.issparse(x)
 
 
-def as_operator(x):
-    """An Operator from an Operator, a scipy.sparse matrix (kept sparse) or a 2D array (dense)."""
+def as_operator(x, near_field=False):
+    """An Operator from an Operator, a scipy.sparse matrix (kept sparse) or a 2D array (dense; with
+    near_field=True its nonzero entries count as near field, e.g. small dense coupling blocks that a
+    near-field preconditioner must see)."""
     if isinstance(x, Operator):
         return x
     if _is_sparse(x):
@@ -83,7 +86,7 @@ def as_operator(x):
                                _np.ascontiguousarray(c.data, dtype=complex))
     a = _np.asarray(x)
     if a.ndim == 2:
-        return core._op_dense(_np.asarray(a, dtype=complex))
+        return core._op_dense(_np.asarray(a, dtype=complex), near_field)
     raise TypeError(f"cannot make an Operator from {type(x).__name__} with ndim {a.ndim}")
 
 
@@ -162,9 +165,10 @@ Operator.to_scipy = _to_scipy
 Operator.as_linear_operator = _as_linear_operator
 
 
-def block(blocks):
-    """Block operator from a nested list; entries are Operators, scipy.sparse or 2D arrays, None = zero."""
-    return core._op_block([[None if b is None else as_operator(b) for b in row] for row in blocks])
+def block(blocks, near_field=False):
+    """Block operator from a nested list; entries are Operators, scipy.sparse or 2D arrays, None = zero
+    (near_field: dense array blocks count as near field, see as_operator)."""
+    return core._op_block([[None if b is None else as_operator(b, near_field) for b in row] for row in blocks])
 
 
 def hstack(ops):
@@ -175,6 +179,23 @@ def hstack(ops):
 def vstack(ops):
     """[A; B; ...] on top of each other (same number of columns)."""
     return block([[o] for o in ops])
+
+
+def _solution_from_traces(scene, rwg, p0, p1, e, h, hs, qs, psi=None, loop_currents=None, loop_axes=(),
+                          loop_conductor=(), unknowns=0, iterations=0):
+    c = lambda x: _np.ascontiguousarray([] if x is None else x, dtype=complex)  # noqa: E731
+    return core._solution_from_traces(scene, list(rwg), p0, p1, c(e), c(h), c(hs), c(qs), c(psi), c(loop_currents),
+                                      [tuple(map(float, a)) for a in loop_axes], [int(i) for i in loop_conductor],
+                                      int(unknowns), int(iterations))
+
+
+EddySolution = core.EddySolution
+EddySolution.from_traces = staticmethod(_solution_from_traces)
+EddySolution.from_traces.__doc__ = """A solution from the surface traces a driver computed: one RWG space per
+conductor (on one surface) with p0 / p1 of that surface, e = n x E and h = tangential H (edge circulations,
+including the source) per RWG dof of all conductors, the source data hs (edge circulations) and qs (H_s . n per
+cell); optionally psi, the handle currents and their axes / conductors. Losses, normal trace and output fields
+are computed (formulation-neutral); fields(), coil(), save(), evaluate_on() then work as for any solution."""
 
 
 def surface_curl_matrices(p1, p0):
@@ -189,7 +210,7 @@ def surface_curl_matrices(p1, p0):
 
 def wire_loops(mesh, cell_type="line"):
     """The closed loops of a line mesh (mesh_io.Mesh / meshio-like, e.g. a gmsh curve) as a list of
-    (n, 3) point arrays, for solve_eddy3d(wires=[dict(points=loop, current=...)]).
+    (n, 3) point arrays, for mesh_bem.EddyScene(wires=[dict(points=loop, current=...)]).
 
     Every node must have exactly two line cells (closed loops, no branches). The direction of a
     loop is that of its first line cell."""

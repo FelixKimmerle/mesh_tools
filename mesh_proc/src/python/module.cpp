@@ -344,6 +344,25 @@ void bind_surface(nb::module_& m)
         },
         "axis"_a, "angle"_a, "3x3 rotation matrix: `angle` radians (right-handed) about `axis`.");
     m.def(
+        "pushed_loop",
+        [](const DynamicMesh& mesh, nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> nodes,
+           double offset) {
+            const Mesh64 m64 = to64(mesh);
+            const auto t = proc::build_surface_topology(m64);
+            proc::EdgeLoop l;
+            l.nodes.assign(nodes.data(), nodes.data() + nodes.shape(0));
+            const auto pts = proc::pushed_loop(m64, t, l, offset);
+            std::vector<double> out;
+            for (const auto& p : pts)
+            {
+                out.insert(out.end(), {p.x(), p.y(), p.z()});
+            }
+            return to_numpy(std::move(out), {pts.size(), 3});
+        },
+        "mesh"_a, "nodes"_a, "offset"_a,
+        "The closed loop through `nodes` moved off the surface along the area-weighted vertex normals by "
+        "`offset` times the local mesh size (positive: along the normals, e.g. into the air).");
+    m.def(
         "solid_bodies",
         [](const DynamicMesh& mesh) {
             const Mesh64 m64 = to64(mesh);

@@ -22,6 +22,7 @@
 #include <mesh_bem/io/time_series.hpp>
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
+#include <mesh_bem/quadrature/rules.hpp>
 #include <mesh_bem/solver/eddy2d.hpp>
 #include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
@@ -168,7 +169,7 @@ struct Eddy2DSolution
     Eddy2DResult result;
 };
 
-struct Eddy3DSolution
+struct PyEddySolution
 {
     EddyScene cfg;
     EddySolution result;
@@ -269,7 +270,7 @@ nb::dict summary2d(const Eddy2DSolution& s)
     return out;
 }
 
-nb::dict summary3d(const Eddy3DSolution& s)
+nb::dict summary3d(const PyEddySolution& s)
 {
     nb::dict out;
     nb::list conds;
@@ -382,13 +383,13 @@ WireSpec wire_from(const nb::dict& d)
     return w;
 }
 
-Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::dict>& conductors,
-                      std::tuple<double, double, double> uniform_H, const std::vector<std::vector<double>>& coils,
-                      const std::vector<nb::dict>& wires, const nb::dict& solver)
+EddyScene make_scene(double frequency, const std::vector<nb::dict>& conductors,
+                     std::tuple<double, double, double> uniform_H, const std::vector<std::vector<double>>& coils,
+                     const std::vector<nb::dict>& wires, double mu0)
 {
-    Eddy3DSolution sol;
-    EddyScene& cfg = sol.cfg;
+    EddyScene cfg;
     cfg.frequency = frequency;
+    cfg.mu0 = mu0;
     for (const auto& c : conductors)
     {
         Conductor3D cd;
@@ -418,17 +419,33 @@ Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::
     const bool driven =
         std::any_of(cfg.conductors.begin(), cfg.conductors.end(), [](const Conductor3D& c) { return c.driven; });
     MESH_BEM_CHECK(!cfg.source_spec.empty() || driven,
-                   "eddy3d: give uniform_H, coils, wires or a conductor with a prescribed current");
+                   "EddyScene: give uniform_H, coils, wires or a conductor with a prescribed current");
     if (!cfg.source_spec.empty())
     {
         cfg.source = cfg.source_spec.field();
         cfg.source_potential = cfg.source_spec.potential();
     }
-    HPsiOptions opt;
-    opt.solver = solver_options_from(solver);
-    sol.result = eddy3d_hpsi(mesh, cfg, opt);
-    cfg = with_solved_wire_currents(cfg, sol.result); // field evaluation with the solved currents
-    return sol;
+    return cfg;
+}
+
+// a scene field (H_s or A_s) at points: (n, 3) complex; zero if the scene has none
+nb::ndarray<nb::numpy, cplx> scene_field(const FieldFn& f, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts)
+{
+    const auto x = points_from(pts);
+    std::vector<CVec3> v(x.size());
+    if (f)
+    {
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            v[i] = f(x[i]);
+        }
+    }
+    return vectors_to_numpy(v);
+}
+
+std::vector<cplx> cvector(nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> a)
+{
+    return std::vector<cplx>(a.data(), a.data() + a.shape(0));
 }
 
 } // namespace
@@ -633,9 +650,9 @@ NB_MODULE(_core, m)
             nb::arg("mesh"),
             doc::Eddy2DSolution_evaluate_on);
 
-    nb::class_<Eddy3DSolution>(m, "Eddy3DSolution", doc::Eddy3DSolution)
+    nb::class_<PyEddySolution>(m, "EddySolution", doc::Eddy3DSolution)
         .def("__getitem__",
-             [](const Eddy3DSolution& s, const std::string& key) -> nb::object {
+             [](const PyEddySolution& s, const std::string& key) -> nb::object {
                  nb::dict summary = summary3d(s);
                  return nb::object(summary[key.c_str()]);
              },
@@ -644,7 +661,7 @@ NB_MODULE(_core, m)
                      doc::Eddy3DSolution_summary)
         .def_prop_ro(
             "coefficients",
-            [](const Eddy3DSolution& s) {
+            [](const PyEddySolution& s) {
                 const auto& r = s.result;
                 nb::dict d;
                 d["e"] = to_numpy(r.e, {r.e.size()});
@@ -660,7 +677,7 @@ NB_MODULE(_core, m)
             doc::Eddy3DSolution_coefficients)
         .def(
             "fields",
-            [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts,
+            [](const PyEddySolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts,
                const std::string& part) {
                 const auto points = points_from(pts);
                 const FieldSample3D f = sample_fields(s.result, s.cfg, points, field_part_from_string(part));
@@ -679,7 +696,7 @@ NB_MODULE(_core, m)
             doc::Eddy3DSolution_fields)
         .def(
             "coil",
-            [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> loop,
+            [](const PyEddySolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> loop,
                int points_per_segment) {
                 const CoilSignal c = coil_signal(s.result, s.cfg, points_from(loop), points_per_segment);
                 nb::dict d;
@@ -694,7 +711,7 @@ NB_MODULE(_core, m)
             doc::Eddy3DSolution_coil)
         .def(
             "coil_circle",
-            [](const Eddy3DSolution& s, std::tuple<double, double, double> c, std::tuple<double, double, double> a,
+            [](const PyEddySolution& s, std::tuple<double, double, double> c, std::tuple<double, double, double> a,
                double radius, int corners) {
                 const CoilSignal sig =
                     coil_signal(s.result, s.cfg,
@@ -712,15 +729,15 @@ NB_MODULE(_core, m)
                     "float, corners: int = 128) -> dict[str, complex]"),
             doc::Eddy3DSolution_coil_circle)
         .def(
-            "save", [](const Eddy3DSolution& s, const std::string& path) { save_solution(path, s.result, s.cfg); },
+            "save", [](const PyEddySolution& s, const std::string& path) { save_solution(path, s.result, s.cfg); },
             nb::arg("path"), doc::Eddy3DSolution_save)
         .def(
             "to_mesh",
-            [](const Eddy3DSolution& s) { return to_mesh_io(*s.result.surface, solution_state(s.result, s.cfg)); },
+            [](const PyEddySolution& s) { return to_mesh_io(*s.result.surface, solution_state(s.result, s.cfg)); },
             doc::Eddy3DSolution_to_mesh)
         .def(
             "evaluate_on",
-            [](const Eddy3DSolution& s, const mesh_tools::DynamicMesh& target, const std::string& part) {
+            [](const PyEddySolution& s, const mesh_tools::DynamicMesh& target, const std::string& part) {
                 const FieldSample3D f = sample_fields(s.result, s.cfg, mesh_points(target), field_part_from_string(part));
                 return with_point_data(target,
                                        {{"H", flatten(f.H)},
@@ -739,28 +756,155 @@ NB_MODULE(_core, m)
                   ", uniform_B: tuple[float, float] = (0.0, 0.0), line_currents: typing.Sequence[tuple[float, float, "
                   "float]] = [], solver: " BEM_OPTS " = {}) -> Eddy2DSolution"),
           doc::solve_eddy2d);
-    m.def("solve_eddy3d", &eddy3d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
-          nb::arg("uniform_H") = std::make_tuple(0.0, 0.0, 0.0), nb::arg("coils") = std::vector<std::vector<double>>{},
-          nb::arg("wires") = std::vector<nb::dict>{}, nb::arg("solver") = nb::dict(),
-          nb::sig("def solve_eddy3d(mesh: " BEM_MESH ", frequency: float, conductors: " BEM_DICTS
-                  ", uniform_H: tuple[float, float, float] = (0.0, 0.0, 0.0), coils: typing.Sequence[typing.Sequence["
-                  "float]] = [], wires: " BEM_DICTS " = [], solver: " BEM_OPTS " = {}) -> Eddy3DSolution"),
-          doc::solve_eddy3d);
+    nb::class_<EddyScene>(m, "EddyScene",
+                          "The physical setup of a 3D eddy current problem: frequency, mu0, conductors (per "
+                          "domain: sigma, mu_r, impedance_bc, current/axis for a driven ring, name) and sources "
+                          "(uniform field, circular coils, wires with prescribed current or voltage).")
+        .def(
+            "__init__",
+            [](EddyScene* self, double frequency, const std::vector<nb::dict>& conductors,
+               std::tuple<double, double, double> uniform_H, const std::vector<std::vector<double>>& coils,
+               const std::vector<nb::dict>& wires, double mu0) {
+                new (self) EddyScene(make_scene(frequency, conductors, uniform_H, coils, wires, mu0));
+            },
+            nb::arg("frequency"), nb::arg("conductors"), nb::arg("uniform_H") = std::make_tuple(0.0, 0.0, 0.0),
+            nb::arg("coils") = std::vector<std::vector<double>>{}, nb::arg("wires") = std::vector<nb::dict>{},
+            nb::arg("mu0") = mu0,
+            nb::sig("def __init__(self, frequency: float, conductors: " BEM_DICTS
+                    ", uniform_H: tuple[float, float, float] = (0.0, 0.0, 0.0), coils: typing.Sequence[typing.Sequence["
+                    "float]] = [], wires: " BEM_DICTS " = [], mu0: float = 1.2566370614359173e-06) -> None"))
+        .def_ro("frequency", &EddyScene::frequency)
+        .def_ro("mu0", &EddyScene::mu0)
+        .def_prop_ro("omega", [](const EddyScene& s) { return 2 * pi * s.frequency; })
+        .def_prop_ro(
+            "conductors",
+            [](const EddyScene& s) {
+                nb::list out;
+                for (const auto& c : s.conductors)
+                {
+                    nb::dict d;
+                    d["domain"] = c.domain, d["sigma"] = c.sigma, d["mu_r"] = c.mu_r, d["impedance_bc"] = c.impedance_bc;
+                    d["name"] = c.name, d["driven"] = c.driven, d["current"] = c.current;
+                    d["axis"] = nb::make_tuple(c.axis[0], c.axis[1], c.axis[2]);
+                    out.append(d);
+                }
+                return out;
+            },
+            "the conductors as dicts (domain, sigma, mu_r, impedance_bc, name, driven, current, axis)")
+        .def_prop_ro("has_source", [](const EddyScene& s) { return bool(s.source); })
+        .def_prop_ro(
+            "wires",
+            [](const EddyScene& s) {
+                nb::list out;
+                for (const auto& w : s.source_spec.wires)
+                {
+                    nb::dict d;
+                    d["voltage_driven"] = w.voltage_driven, d["current"] = w.current, d["name"] = w.name;
+                    out.append(d);
+                }
+                return out;
+            })
+        .def(
+            "H_source", [](const EddyScene& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> p) {
+                return scene_field(s.source, p);
+            },
+            nb::arg("points"), "the source field H_s [A/m] at points (n, 3)")
+        .def(
+            "A_source", [](const EddyScene& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> p) {
+                return scene_field(s.source_potential, p);
+            },
+            nb::arg("points"), "its vector potential A_s with curl A_s = H_s (no mu0) at points (n, 3)");
+
     m.def(
-        "load_eddy3d",
+        "_solution_from_traces",
+        [](const EddyScene& scene, const std::vector<SpacePtr>& rwg, SpacePtr p0, SpacePtr p1,
+           nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> e,
+           nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> h,
+           nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> hs,
+           nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> qs,
+           nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> psi,
+           nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> loop_currents,
+           const std::vector<std::tuple<double, double, double>>& loop_axes, const std::vector<int>& loop_conductor,
+           int unknowns, int iterations) {
+            MESH_BEM_CHECK(!rwg.empty() && rwg.size() == scene.conductors.size(),
+                           "EddySolution.from_traces: one RWG space per conductor");
+            PyEddySolution s;
+            s.cfg = scene;
+            EddySolution& r = s.result;
+            r.surface = std::const_pointer_cast<Mesh>(rwg[0]->mesh);
+            r.p0 = p0, r.p1 = p1, r.rwg = rwg;
+            int off = 0;
+            for (const auto& R : rwg)
+            {
+                MESH_BEM_CHECK(R->mesh == rwg[0]->mesh && R->kind == SpaceKind::RWG,
+                               "EddySolution.from_traces: RWG spaces on one surface");
+                r.rwg_offset.push_back(off);
+                off += R->ndofs;
+            }
+            MESH_BEM_CHECK(int(e.shape(0)) == off && int(h.shape(0)) == off && int(hs.shape(0)) == off,
+                           "EddySolution.from_traces: e, h, hs need one value per RWG dof (all conductors)");
+            MESH_BEM_CHECK(int(qs.shape(0)) == p0->ndofs, "EddySolution.from_traces: qs needs one value per cell");
+            r.e = cvector(e), r.h = cvector(h), r.psi = cvector(psi), r.loop_currents = cvector(loop_currents);
+            r.genus = int(r.loop_currents.size());
+            for (const auto& [x, y, z] : loop_axes)
+            {
+                r.loop_axes.push_back(vec3(x, y, z));
+            }
+            r.loop_conductor = loop_conductor;
+            r.omega = 2 * pi * scene.frequency;
+            r.mu0 = scene.mu0;
+            r.unknowns = unknowns, r.iterations = iterations;
+            finalize_solution(r, scene, cvector(hs), cvector(qs));
+            return s;
+        },
+        nb::arg("scene"), nb::arg("rwg"), nb::arg("p0"), nb::arg("p1"), nb::arg("e"), nb::arg("h"), nb::arg("hs"),
+        nb::arg("qs"), nb::arg("psi"), nb::arg("loop_currents"), nb::arg("loop_axes"), nb::arg("loop_conductor"),
+        nb::arg("unknowns"), nb::arg("iterations"));
+
+    nb::module_ cpp = m.def_submodule("cpp_drivers", "The C++ drivers (same steps as the Python drivers, compiled).");
+    cpp.def(
+        "eddy3d_hpsi",
+        [](const Mesh& mesh, const EddyScene& scene, const nb::dict& solver, double loop_offset) {
+            HPsiOptions opt;
+            opt.solver = solver_options_from(solver);
+            opt.loop_offset = loop_offset;
+            PyEddySolution s;
+            {
+                nb::gil_scoped_release release;
+                s.result = eddy3d_hpsi(mesh, scene, opt);
+            }
+            s.cfg = with_solved_wire_currents(scene, s.result); // field evaluation with the solved currents
+            return s;
+        },
+        nb::arg("mesh"), nb::arg("scene"), nb::arg("solver") = nb::dict(), nb::arg("loop_offset") = 0.01,
+        nb::sig("def eddy3d_hpsi(mesh: " BEM_MESH ", scene: EddyScene, solver: " BEM_OPTS
+                " = {}, loop_offset: float = 0.01) -> EddySolution"),
+        "The H-psi driver in C++ (drivers/eddy3d_hpsi.cpp).");
+
+    m.def(
+        "graded_gauss",
+        [](int n, int levels, double sigma) {
+            const auto& r = quad::graded_gauss(n, levels, sigma);
+            return nb::make_tuple(to_numpy(r.x, {r.x.size()}), to_numpy(r.w, {r.w.size()}));
+        },
+        nb::arg("n"), nb::arg("levels"), nb::arg("sigma") = 0.15,
+        "(x, w) of a Gauss rule on [0, 1] geometrically graded towards x = 0 (levels of n points, ratio sigma).");
+
+    m.def(
+        "load_solution",
         [](const std::string& path) {
             auto [r, cfg] = load_solution(path);
-            return Eddy3DSolution{std::move(cfg), std::move(r)};
+            return PyEddySolution{std::move(cfg), std::move(r)};
         },
-        nb::arg("path"), "a result written by Eddy3DSolution.save / `mesh_bem eddy3d`");
+        nb::arg("path"), "a solution written by EddySolution.save / the command line drivers");
     m.def(
-        "load_eddy3d",
+        "load_solution",
         [](const mesh_tools::DynamicMesh& mesh) {
             auto [surface, fields] = from_mesh_io_with_fields(mesh);
             auto [r, cfg] = load_solution(std::move(surface), fields);
-            return Eddy3DSolution{std::move(cfg), std::move(r)};
+            return PyEddySolution{std::move(cfg), std::move(r)};
         },
-        nb::arg("mesh"), "a result as a mesh_io.Mesh (Eddy3DSolution.to_mesh, or read from a saved file)");
+        nb::arg("mesh"), "a solution as a mesh_io.Mesh (EddySolution.to_mesh, or read from a saved file)");
 
     m.def(
         "run_command",

@@ -13,6 +13,7 @@ import sys
 import numpy as np
 
 import mesh_bem
+from mesh_bem.drivers import eddy3d_hpsi
 import mesh_io
 import mesh_proc
 
@@ -35,12 +36,13 @@ print(f"components {topo.num_components}, genus {topo.components()[0]['genus']},
       f"oriented {topo.consistently_oriented}, volume {mesh_proc.enclosed_volume(ring, 1):.3e} m^3")
 
 # 3. Solve: copper (sigma = 5.8e7 S/m), a 100 A coil of radius 8 cm 1 cm below the ring.
-sol = mesh_bem.solve_eddy3d(ring, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
+scene = mesh_bem.EddyScene(50, [dict(domain=1, sigma=5.8e7)],
                             coils=[(0, 0, -0.01, 0, 0, 1, 0.08, 100.0)])
+sol = eddy3d_hpsi.run(ring, scene)  # the H-psi driver (mesh_bem/drivers/eddy3d_hpsi.py)
 print(f"losses in the ring: {sol['conductors'][0]['loss_W']:.4g} W")
 
 # 4. Results as mesh_io meshes: the surface with the solution (loadable again with
-#    mesh_bem.load_eddy3d), and the fields on a plane through the ring axis.
+#    mesh_bem.load_solution), and the fields on a plane through the ring axis.
 mesh_io.write(os.path.join(out, "ring_result.vtu"), sol.to_mesh())
 
 n = 121
