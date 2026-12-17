@@ -45,6 +45,35 @@ Matrix<cplx> assemble_dense(OperatorKind op, SpacePtr test, SpacePtr trial, cplx
 std::shared_ptr<HMatrix<cplx>> assemble_hmatrix(OperatorKind op, SpacePtr test, SpacePtr trial, cplx k = 0,
                                                 const HMatrixOptions& h = {}, const QuadOptions& quad = {});
 
+// --- how an operator is stored: dense, or an H-matrix (cluster tree, eta-admissibility, ACA
+//     with QR/SVD recompression in the admissible blocks) ---
+struct Compression
+{
+    enum class Kind
+    {
+        Dense,
+        HMatrix
+    };
+    Kind kind = Kind::HMatrix;
+    HMatrixOptions hmatrix{};
+
+    static Compression dense()
+    {
+        return {Kind::Dense, {}};
+    }
+    static Compression hmat(const HMatrixOptions& o = {})
+    {
+        return {Kind::HMatrix, o};
+    }
+};
+
+// the operator as a composable linear operator (linalg/linear_operator.hpp), stored as chosen:
+// dense (apply, apply_transpose, dense) or H-matrix (apply, apply_transpose, near_field)
+OpPtr<cplx> assemble(OperatorKind op, SpacePtr test, SpacePtr trial, cplx k, const Compression& compression,
+                     const QuadOptions& quad = {});
+// triplets (real) as a composable sparse operator
+OpPtr<cplx> sparse(const Triplets& t);
+
 // --- sparse coupling matrices (all spaces on the same mesh and topology) ---
 
 // <phi_i, psi_j> (scalar spaces, RWG . RWG), or <phi_i, psi_j x n> for RWG x RWG `twisted`
@@ -77,6 +106,16 @@ std::vector<cplx> normal_components(const Space& p0, const BatchFieldFn& F);
 std::vector<cplx> tangential_load(const Space& rwg, const BatchFieldFn& F);
 
 // --- topology ---
+
+// the dual cochains of a cohomology basis as RWG coefficients, rwg dofs x 2g: column i holds
+// z_i on the edge of each dof (edges oriented n0 < n1, as gradient_matrix). Read as Whitney
+// circulations the columns are closed, non-exact fields; read as RWG fluxes they are
+// divergence free (the "current sheets" of the E-based eddy current coupling).
+Triplets cochain_matrix(const SurfaceCohomology& coh, const Space& rwg);
+
+// vector potential A of all line (Seg2) cells of a mesh carrying `current`, with curl A = H
+// (no mu0: the physical vector potential is mu0 times this)
+FieldFn line_mesh_coil_potential(const Mesh& line_mesh, cplx current = 1.0);
 
 // The cohomology fields Z_a (one per handle a = 1..g of the closed surface) as edge
 // circulations on the RWG dofs: closed, with period 1 on the inside-bounding loop a and 0

@@ -1,4 +1,5 @@
-// Explicit instantiations: Maxwell (EFIE / MFIE) forms on RWG, complex wave number.
+// Explicit instantiations: Maxwell (EFIE / MFIE) forms and the vector single layer on RWG,
+// complex wave number.
 #include <mesh_bem/assembly/form_evaluator.hpp>
 #include <mesh_bem/assembly/inst.hpp>
 
@@ -17,6 +18,12 @@ EvaluatorPtr<cplx> maxwell3(OperatorKind op, cplx kk, SpacePtr test, SpacePtr tr
     {
         return std::make_shared<FormEvaluator<Form<Helmholtz3, FormKind::MFIE>>>(Form<Helmholtz3, FormKind::MFIE>{k},
                                                                                  test, trial, q);
+    }
+    if (op == OperatorKind::VectorSingleLayer)
+    {
+        // Helmholtz vector single layer G_k phi . psi (A^kappa of the E-based eddy current coupling)
+        return std::make_shared<FormEvaluator<Form<Helmholtz3, FormKind::VSL>>>(Form<Helmholtz3, FormKind::VSL>{k},
+                                                                                test, trial, q);
     }
     throw Error("maxwell3: operator not available");
 }

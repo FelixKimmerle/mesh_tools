@@ -6,6 +6,7 @@
 #include "core/generators/surface_generators.hpp"
 #include "core/field_values.hpp"
 #include "core/harmonic.hpp"
+#include "core/surface/bodies.hpp"
 #include "core/surface/cohomology.hpp"
 #include "core/surface/surface_mesh.hpp"
 #include "core/surface/surface_topology.hpp"
@@ -300,6 +301,46 @@ void test_harmonic()
           "dft: cos -> 1, -0.5 sin(2t) -> 0.5 i, Nyquist cos(3t) -> 1");
 }
 
+void test_solid_bodies()
+{
+    std::cout << "solid bodies\n";
+    // a hollow sphere (cavity oriented out of the solid), a sphere inside its cavity, and a
+    // wrongly oriented sphere next to it
+    const Mesh64 outer = gen::icosphere(1.0, 2);
+    const Mesh64 cavity = flip_orientation(gen::icosphere(0.6, 2));
+    const Mesh64 inner = gen::icosphere(0.3, 2);
+    const Mesh64 away = flip_orientation(gen::icosphere(0.5, 2, {3, 0, 0}));
+    const Mesh64 m = merge(merge(merge(outer, cavity), inner), away);
+    const SurfaceTopology t = build_surface_topology(m);
+    const SolidBodies b = solid_bodies(m, t);
+    check(b.num_bodies == 3, "three bodies (hollow sphere, sphere in its cavity, separate sphere)");
+    check(b.body_of_component == std::vector<int>{0, 0, 1, 2}, "the cavity belongs to the hollow sphere");
+    check(b.depth_of_component == std::vector<int>{0, 1, 2, 0}, "nesting depths");
+    check(b.body_parent == std::vector<int>{-1, 0, -1}, "the inner sphere sits in body 0's cavity");
+    check(!b.component_flipped[0] && !b.component_flipped[1] && !b.component_flipped[2] && b.component_flipped[3],
+          "only the separate sphere is flipped");
+    const double v_outer = std::abs(b.component_volume[0]), v_cavity = std::abs(b.component_volume[1]);
+    check(near(b.body_volume[0], v_outer - v_cavity, 1e-12), "body volume: outer minus cavity");
+    const Mesh64 o = orient_solids(m, t, b);
+    const SolidBodies b2 = solid_bodies(o, build_surface_topology(o));
+    bool any = false;
+    for (bool f : b2.component_flipped)
+    {
+        any = any || f;
+    }
+    check(!any, "orient_solids: all normals out of the solids");
+    check(near(enclosed_volume(o, 3), b.body_volume[2], 1e-12), "orient_solids: domains set, positive volume");
+    // rotation: a quarter turn about x maps y to z
+    const Eigen::Matrix3d R = rotation_matrix({1, 0, 0}, pi / 2);
+    check((R * Eigen::Vector3d(0, 1, 0) - Eigen::Vector3d(0, 0, 1)).norm() < 1e-15, "rotation_matrix");
+    const Mesh64 r = transformed(gen::torus(1.0, 0.3, 24, 8), R, {0, 0, 1});
+    check(near(solid_bodies(r, build_surface_topology(r)).body_volume[0],
+               solid_bodies(gen::torus(1.0, 0.3, 24, 8), build_surface_topology(gen::torus(1.0, 0.3, 24, 8)))
+                   .body_volume[0],
+               1e-12),
+          "a rotation keeps the volume and the orientation");
+}
+
 } // namespace
 
 namespace mesh_tools::test
@@ -311,6 +352,7 @@ int run_surface_tests()
     test_operations();
     test_incidence();
     test_cohomology();
+    test_solid_bodies();
     test_harmonic();
     if (g_failures == 0)
     {

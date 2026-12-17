@@ -114,6 +114,22 @@ template <class T> OpPtr<T> embedded(OpPtr<T> A, std::vector<int> rows_map, std:
             return e;
         };
     }
+    if (A->apply_transpose)
+    {
+        op->apply_transpose = [A, rows_map, cols_map, n](const T* x, T* y) {
+            std::vector<T> xl(rows_map.size()), yl(cols_map.size());
+            for (size_t i = 0; i < rows_map.size(); ++i)
+            {
+                xl[i] = x[rows_map[i]];
+            }
+            A->apply_transpose(xl.data(), yl.data());
+            std::fill(y, y + n, T{});
+            for (size_t j = 0; j < cols_map.size(); ++j)
+            {
+                y[cols_map[j]] += yl[j];
+            }
+        };
+    }
     op->apply = [A, rm = std::move(rows_map), cm = std::move(cols_map), m](const T* x, T* y) {
         std::vector<T> xl(cm.size()), yl(rm.size());
         for (size_t j = 0; j < cm.size(); ++j)
@@ -178,6 +194,26 @@ template <class T> OpPtr<T> sum(std::vector<std::pair<T, OpPtr<T>>> terms)
         }
         return e;
     };
+    bool all_transpose = true;
+    for (auto& t : terms)
+    {
+        all_transpose = all_transpose && bool(t.second->apply_transpose);
+    }
+    if (all_transpose)
+    {
+        op->apply_transpose = [terms, n = op->cols](const T* x, T* y) {
+            std::vector<T> tmp(n);
+            std::fill(y, y + n, T{});
+            for (const auto& [a, A] : terms)
+            {
+                A->apply_transpose(x, tmp.data());
+                for (int j = 0; j < n; ++j)
+                {
+                    y[j] += a * tmp[j];
+                }
+            }
+        };
+    }
     op->apply = [terms = std::move(terms), m = op->rows](const T* x, T* y) {
         std::vector<T> tmp(m);
         std::fill(y, y + m, T{});
@@ -206,6 +242,14 @@ template <class T> OpPtr<T> product(OpPtr<T> A, OpPtr<T> B)
     if (A->near_field && B->near_field)
     {
         op->near_field = [A, B] { return sparse_product(A->near_field(), B->near_field()); };
+    }
+    if (A->apply_transpose && B->apply_transpose)
+    {
+        op->apply_transpose = [A, B](const T* x, T* y) {
+            std::vector<T> tmp(A->cols);
+            A->apply_transpose(x, tmp.data());
+            B->apply_transpose(tmp.data(), y);
+        };
     }
     op->apply = [A, B](const T* x, T* y) {
         std::vector<T> tmp(B->rows);
@@ -299,6 +343,36 @@ template <class T> OpPtr<T> block_operator(std::vector<std::vector<OpPtr<T>>> bl
         }
         return e;
     };
+    bool all_transpose = true;
+    for (auto& row : blocks)
+    {
+        for (auto& b : row)
+        {
+            all_transpose = all_transpose && (!b || bool(b->apply_transpose));
+        }
+    }
+    if (all_transpose)
+    {
+        op->apply_transpose = [blocks, roff, coff, nb, mb](const T* x, T* y) {
+            std::fill(y, y + coff[mb], T{});
+            std::vector<T> tmp;
+            for (size_t i = 0; i < nb; ++i)
+            {
+                for (size_t j = 0; j < mb; ++j)
+                {
+                    if (blocks[i][j])
+                    {
+                        tmp.assign(coff[j + 1] - coff[j], T{});
+                        blocks[i][j]->apply_transpose(x + roff[i], tmp.data());
+                        for (size_t k = 0; k < tmp.size(); ++k)
+                        {
+                            y[coff[j] + k] += tmp[k];
+                        }
+                    }
+                }
+            }
+        };
+    }
     op->apply = [blocks = std::move(blocks), roff, coff, nb, mb](const T* x, T* y) {
         std::fill(y, y + roff[nb], T{});
         std::vector<T> tmp;
@@ -317,6 +391,66 @@ template <class T> OpPtr<T> block_operator(std::vector<std::vector<OpPtr<T>>> bl
                 }
             }
         }
+    };
+    return op;
+}
+
+template <class T> OpPtr<T> transpose(OpPtr<T> A)
+{
+    MESH_BEM_CHECK(bool(A->apply_transpose), "transpose: the operator cannot apply its transpose");
+    auto op = std::make_shared<LinearOperator<T>>();
+    op->rows = A->cols;
+    op->cols = A->rows;
+    op->apply = A->apply_transpose;
+    op->apply_transpose = A->apply;
+    if (A->dense)
+    {
+        op->dense = [A] { return mesh_tools::bem::transpose(A->dense()); };
+    }
+    if (A->near_field)
+    {
+        op->near_field = [A] {
+            SparseEntries<T> part = A->near_field();
+            SparseEntries<T> e;
+            e.rows = part.cols;
+            e.cols = part.rows;
+            e.row = std::move(part.col);
+            e.col = std::move(part.row);
+            e.value = std::move(part.value);
+            return e;
+        };
+    }
+    return op;
+}
+
+template <class T> OpPtr<T> rank_one(std::vector<T> u, std::vector<T> v)
+{
+    auto op = std::make_shared<LinearOperator<T>>();
+    op->rows = int(u.size());
+    op->cols = int(v.size());
+    auto apply = [](const std::vector<T>& a, const std::vector<T>& b, const T* x, T* y) {
+        T s{};
+        for (size_t j = 0; j < b.size(); ++j)
+        {
+            s += b[j] * x[j];
+        }
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            y[i] = a[i] * s;
+        }
+    };
+    op->apply = [u, v, apply](const T* x, T* y) { apply(u, v, x, y); };
+    op->apply_transpose = [u, v, apply](const T* x, T* y) { apply(v, u, x, y); };
+    op->dense = [u, v] {
+        Matrix<T> M(int(u.size()), int(v.size()));
+        for (size_t j = 0; j < v.size(); ++j)
+        {
+            for (size_t i = 0; i < u.size(); ++i)
+            {
+                M(int(i), int(j)) = u[i] * v[j];
+            }
+        }
+        return M;
     };
     return op;
 }
@@ -368,6 +502,8 @@ template <class T> SparseEntries<T> dense_near_field(const Matrix<T>& A, double 
     template OpPtr<T> sum<T>(std::vector<std::pair<T, OpPtr<T>>>);                                                     \
     template OpPtr<T> product<T>(OpPtr<T>, OpPtr<T>);                                                                  \
     template OpPtr<T> block_operator<T>(std::vector<std::vector<OpPtr<T>>>);                                           \
+    template OpPtr<T> transpose<T>(OpPtr<T>);                                                                          \
+    template OpPtr<T> rank_one<T>(std::vector<T>, std::vector<T>);                                                     \
     template Matrix<T> to_dense<T>(const LinearOperator<T>&);
 MESH_BEM_INST(double)
 MESH_BEM_INST(cplx)

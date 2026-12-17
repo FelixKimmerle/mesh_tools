@@ -42,22 +42,13 @@ namespace nb = nanobind;
 using namespace nb::literals;
 using namespace mesh_tools::bem;
 
-void bind_operators(nb::module_& m); // operators.cpp: the operator-level API
+void bind_operators(nb::module_& m);       // operators.cpp: spaces, field data
+void bind_building_blocks(nb::module_& m); // building_blocks.cpp: operators, compression, solvers
 
 namespace
 {
 
 using mesh_tools::python::to_numpy;
-
-template <class T> nb::ndarray<nb::numpy, T> matrix_to_numpy(const Matrix<T>& M)
-{
-    // column-major storage -> NumPy array with Fortran strides
-    auto* data = new std::vector<T>(M.data);
-    nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<T>*>(p); });
-    size_t shape[2] = {size_t(M.rows), size_t(M.cols)};
-    int64_t strides[2] = {1, int64_t(M.rows)};
-    return nb::ndarray<nb::numpy, T>(data->data(), 2, shape, owner, strides);
-}
 
 Mesh mesh_from_arrays(nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> nodes,
                       nb::ndarray<int, nb::ndim<2>, nb::c_contig, nb::device::cpu> cells,
@@ -439,21 +430,6 @@ Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::
     return sol;
 }
 
-OperatorSpec spec_from(const std::string& op, std::complex<double> k, int singular_order)
-{
-    OperatorSpec s;
-    s.op = operator_kind_from_string(op);
-    s.k = k;
-    s.kernel = (k == 0.0 && s.op != OperatorKind::MaxwellEFIE && s.op != OperatorKind::MaxwellMFIE)
-                   ? KernelKind::Laplace
-                   : KernelKind::Helmholtz;
-    if (singular_order > 0)
-    {
-        s.quad.singular = singular_order;
-    }
-    return s;
-}
-
 } // namespace
 
 NB_MODULE(_core, m)
@@ -584,20 +560,6 @@ NB_MODULE(_core, m)
     // (mesh_proc.generate.*, merge, refine_uniform, surface_topology, surface_cohomology, ...)
 
     m.def(
-        "assemble",
-        [](const std::string& op, const Mesh& mesh, const std::string& test, const std::string& trial,
-           std::complex<double> k, int singular_order) {
-            auto mp = share(mesh);
-            auto topo = std::make_shared<Topology>(build_topology(mesh));
-            auto te = make_space(mp, space_kind_from_string(test), {}, topo);
-            auto tr = make_space(mp, space_kind_from_string(trial), {}, topo);
-            return matrix_to_numpy(make_complex_operator(spec_from(op, k, singular_order), te, tr)->dense());
-        },
-        nb::arg("operator"), nb::arg("mesh"), nb::arg("test") = "P0", nb::arg("trial") = "P0",
-        nb::arg("k") = std::complex<double>(0.0), nb::arg("singular_order") = 0,
-        "Dense Galerkin matrix. operator: single_layer, double_layer, adjoint_double_layer, hypersingular, "
-        "maxwell_efie, maxwell_mfie, vector_single_layer (or V, K, Kp, W). k = 0: Laplace.");
-    m.def(
         "space_info",
         [](const Mesh& mesh, const std::string& kind) {
             auto s = make_space(share(mesh), space_kind_from_string(kind));
@@ -608,44 +570,10 @@ NB_MODULE(_core, m)
         },
         nb::arg("mesh"), nb::arg("kind"), "dof count and dof -> node / edge / cell id");
 
-    nb::class_<HMatrix<cplx>>(m, "HMatrix", doc::HMatrix)
-        .def(
-            "__init__",
-            [](HMatrix<cplx>* self, const std::string& op, const Mesh& mesh, const std::string& test,
-               const std::string& trial, std::complex<double> k, double eps, double eta, int leaf) {
-                auto mp = share(mesh);
-                auto topo = std::make_shared<Topology>(build_topology(mesh));
-                auto te = make_space(mp, space_kind_from_string(test), {}, topo);
-                auto tr = make_space(mp, space_kind_from_string(trial), {}, topo);
-                HMatrixOptions o;
-                o.eps = eps;
-                o.eta = eta;
-                o.leaf_size = leaf;
-                new (self) HMatrix<cplx>(make_complex_operator(spec_from(op, k, 0), te, tr), o);
-            },
-            nb::arg("operator"), nb::arg("mesh"), nb::arg("test") = "P0", nb::arg("trial") = "P0",
-            nb::arg("k") = std::complex<double>(0.0), nb::arg("eps") = 1e-6, nb::arg("eta") = 2.0,
-            nb::arg("leaf_size") = 32,
-            nb::sig("def __init__(self, operator: str, mesh: " BEM_MESH ", test: str = 'P0', trial: str = 'P0', k: "
-                    "complex = 0j, eps: float = 1e-06, eta: float = 2.0, leaf_size: int = 32) -> None"),
-            doc::HMatrix_init)
-        .def_prop_ro(
-            "shape", [](const HMatrix<cplx>& H) { return std::make_tuple(H.rows(), H.cols()); }, doc::HMatrix_shape)
-        .def_prop_ro(
-            "compression", [](const HMatrix<cplx>& H) { return H.stats().compression; }, doc::HMatrix_compression)
-        .def_prop_ro(
-            "max_rank", [](const HMatrix<cplx>& H) { return H.stats().max_rank; }, doc::HMatrix_max_rank)
-        .def_prop_ro(
-            "memory_mb", [](const HMatrix<cplx>& H) { return H.stats().bytes / 1048576.0; }, doc::HMatrix_memory_mb)
-        .def("matvec", [](const HMatrix<cplx>& H, nb::ndarray<std::complex<double>, nb::ndim<1>, nb::c_contig> x) {
-            MESH_BEM_CHECK(int(x.shape(0)) == H.cols(), "matvec: size mismatch");
-            std::vector<cplx> y(H.rows());
-            H.apply(x.data(), y.data());
-            return to_numpy(y, {y.size()});
-        }, nb::arg("x"), doc::HMatrix_matvec);
-
     // ------------------------------------------- operator-level API (operators.cpp)
     bind_operators(m);
+    // ------------------------------- building blocks: operators, solvers (building_blocks.cpp)
+    bind_building_blocks(m);
 
     // --------------------------------------------------------------- solvers
     nb::class_<Eddy2DSolution>(m, "Eddy2DSolution", doc::Eddy2DSolution)

@@ -82,7 +82,7 @@ enum class OperatorKind
     Hypersingular,
     MaxwellEFIE,      // sum G (k^2 phi.psi - div phi div psi)        on RWG x RWG
     MaxwellMFIE,      // sum grad_x G . (psi(y) x phi(x))             on RWG x RWG
-    VectorSingleLayer // G phi . psi on RWG x RWG (Laplace)
+    VectorSingleLayer // G phi . psi on RWG x RWG (Laplace or Helmholtz)
 };
 
 struct OperatorSpec

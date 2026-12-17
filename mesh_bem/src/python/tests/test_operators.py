@@ -25,27 +25,28 @@ def test_spaces_and_sparse_identities():
     T = mesh_bem.gradient_matrix(P1, RWG)
     D = mesh_bem.divergence_matrix(RWG, P0)
     # discrete div curl = 0: the rotated gradients have no divergence
-    assert abs(D @ T).max() < 1e-12 * abs(D).max()
+    assert abs((D @ T).dense()).max() < 1e-12 * abs(D.dense()).max()
     # the integrals of the P1 hat functions add up to the area
     area = mesh_bem.basis_integrals(P0).sum()
     assert abs(mesh_bem.basis_integrals(P1).sum() - area) < 1e-12 * area
-    assert abs(mesh_bem.mass(P0, P1).sum() - area) < 1e-12 * area
+    assert abs(mesh_bem.mass(P0, P1).dense().sum() - area) < 1e-12 * area
 
 
 def test_hypersingular_from_surface_curls():
     surf = mesh_bem.Surface(sphere(1.0, 2))
     P0, P1 = surf.P0(), surf.P1()
-    W = mesh_bem.assemble("W", P1, P1).real
-    V0 = mesh_bem.assemble("V", P0, P0).real
-    W2 = sum(C.T @ V0 @ C for C in mesh_bem.surface_curl_matrices(P1, P0))
+    dense = mesh_bem.Dense()
+    W = mesh_bem.assemble("W", P1, P1, compression=dense).dense().real
+    V0 = mesh_bem.assemble("V", P0, P0, compression=dense)
+    W2 = sum(C.T @ V0 @ C for C in mesh_bem.surface_curl_matrices(P1, P0)).dense().real
     assert np.abs(W - W2).max() < 1e-6 * np.abs(W).max()
 
 
 def test_hmatrix_linear_operator():
     surf = mesh_bem.Surface(sphere(1.0, 3))
     P0 = surf.P0()
-    V = mesh_bem.assemble("V", P0, P0)
-    Vh = mesh_bem.assemble_hmatrix("V", P0, P0, eps=1e-8).as_linear_operator()
+    V = mesh_bem.assemble("V", P0, P0, compression=mesh_bem.Dense()).dense()
+    Vh = mesh_bem.assemble("V", P0, P0, compression=mesh_bem.HMatrix(eps=1e-8)).as_linear_operator()
     x = np.random.default_rng(1).standard_normal(P0.ndofs)
     assert np.linalg.norm(Vh @ x - V @ x) < 1e-6 * np.linalg.norm(V @ x)
 
@@ -76,7 +77,7 @@ def test_handle_fields_torus():
     assert c["genus"] == 1 and c["fields"].shape == (1, RWG.ndofs)
     # closed: no circulation around any cell (curl of the field = 0): D applied to the rotated field
     D = mesh_bem.divergence_matrix(RWG, surf.P0())
-    assert abs(D @ c["fields"][0]).max() < 1e-10 * abs(D).max()
+    assert abs(D @ c["fields"][0]).max() < 1e-10 * abs(D.dense()).max()
     # period 1 on the inside-bounding loop (the loops are edge chains: RWG dof = edge here)
     z = np.zeros(surf.num_edges)
     z[RWG.parent_id] = c["fields"][0]
@@ -104,15 +105,16 @@ def test_rebuild_e_psi_formulation(sigma):
     surf = mesh_bem.Surface(mesh)
     P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()
     k = mesh_bem.wavenumber_from_k2(-1j * w * mu * sigma)
-    E = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k)
-    Mf = mesh_bem.assemble("maxwell_mfie", RWG, RWG, k=k)
-    Tw = mesh_bem.mass(RWG, RWG, twisted=True)
+    dense = mesh_bem.Dense()
+    E = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k, compression=dense).dense()
+    Mf = mesh_bem.assemble("maxwell_mfie", RWG, RWG, k=k, compression=dense).dense()
+    Tw = mesh_bem.mass(RWG, RWG, twisted=True).to_scipy()
     Ac = 0.5 * Tw.toarray() + Mf
-    G = mesh_bem.gradient_matrix(P1, RWG)
-    D = mesh_bem.divergence_matrix(RWG, P0)
-    K = mesh_bem.assemble("K", P0, P1)
-    B = (0.5 * mesh_bem.mass(P0, P1).toarray() + K).T
-    W = mesh_bem.assemble("W", P1, P1)
+    G = mesh_bem.gradient_matrix(P1, RWG).to_scipy()
+    D = mesh_bem.divergence_matrix(RWG, P0).to_scipy()
+    K = mesh_bem.assemble("K", P0, P1, compression=dense).dense()
+    B = (0.5 * mesh_bem.mass(P0, P1).dense() + K).T
+    W = mesh_bem.assemble("W", P1, P1, compression=dense).dense()
     m = mesh_bem.basis_integrals(P1)
     alpha = np.abs(np.diag(W)).max() / (m @ m) * len(m)
     uniform = lambda x: np.tile([0.0, 0.0, 1.0], (len(x), 1)).astype(complex)  # noqa: E731
@@ -130,5 +132,5 @@ def test_rebuild_e_psi_formulation(sigma):
     assert np.linalg.norm(psi - ref["psi"]) < 1e-6 * np.linalg.norm(ref["psi"])
 
     # the H-matrix of a block applies like the dense one
-    Eh = mesh_bem.assemble_hmatrix("maxwell_efie", RWG, RWG, k=k, eps=1e-8).as_linear_operator()
+    Eh = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k, compression=mesh_bem.HMatrix(eps=1e-8))
     assert np.linalg.norm(Eh @ e - E @ e) < 1e-5 * np.linalg.norm(E @ e)

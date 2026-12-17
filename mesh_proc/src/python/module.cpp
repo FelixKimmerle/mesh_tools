@@ -14,6 +14,7 @@
 #include "core/harmonic.hpp"
 #include "core/subset.hpp"
 #include "core/surface.hpp"
+#include "core/surface/bodies.hpp"
 #include "core/surface/cohomology.hpp"
 #include "core/surface/surface_mesh.hpp"
 #include "core/surface/surface_topology.hpp"
@@ -26,11 +27,13 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -306,10 +309,81 @@ void bind_surface(nb::module_& m)
         "a"_a, "b"_a, "Disjoint union of two surface meshes (no points merged).");
     m.def(
         "transformed",
-        [](const DynamicMesh& mesh, double scale, std::array<double, 3> shift) {
+        [](const DynamicMesh& mesh, double scale, std::array<double, 3> shift,
+           std::optional<std::array<std::array<double, 3>, 3>> matrix) {
+            if (matrix)
+            {
+                Eigen::Matrix3d A;
+                for (int i = 0; i < 3; ++i)
+                {
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        A(i, j) = scale * (*matrix)[i][j];
+                    }
+                }
+                return proc::transformed(to64(mesh), A, vec(shift)).to_dynamic();
+            }
             return proc::transformed(to64(mesh), scale, vec(shift)).to_dynamic();
         },
-        "mesh"_a, "scale"_a = 1.0, "shift"_a = std::array<double, 3>{0, 0, 0}, "x -> scale x + shift.");
+        "mesh"_a, "scale"_a = 1.0, "shift"_a = std::array<double, 3>{0, 0, 0}, "matrix"_a = nb::none(),
+        "x -> scale x + shift, or with a 3x3 `matrix`: x -> scale (matrix x) + shift (rotations: see rotation()). "
+        "A mirror (det < 0) turns the normals around: follow it with flip_orientation.");
+    m.def(
+        "rotation",
+        [](std::array<double, 3> axis, double angle) {
+            const Eigen::Matrix3d R = proc::rotation_matrix(vec(axis), angle);
+            std::vector<double> out(9);
+            for (int i = 0; i < 3; ++i)
+            {
+                for (int j = 0; j < 3; ++j)
+                {
+                    out[3 * i + j] = R(i, j);
+                }
+            }
+            return to_numpy(std::move(out), {3, 3});
+        },
+        "axis"_a, "angle"_a, "3x3 rotation matrix: `angle` radians (right-handed) about `axis`.");
+    m.def(
+        "solid_bodies",
+        [](const DynamicMesh& mesh) {
+            const Mesh64 m64 = to64(mesh);
+            const auto t = proc::build_surface_topology(m64);
+            const auto b = proc::solid_bodies(m64, t);
+            auto ints = [](const std::vector<int>& v) {
+                return to_numpy(std::vector<int64_t>(v.begin(), v.end()), {v.size()});
+            };
+            nb::dict d;
+            d["num_bodies"] = b.num_bodies;
+            d["body_of_cell"] = ints(b.body_of_cell);
+            d["body_of_component"] = ints(b.body_of_component);
+            d["depth_of_component"] = ints(b.depth_of_component);
+            d["parent_of_component"] = ints(b.parent_of_component);
+            d["component_flipped"] = to_numpy(std::vector<uint8_t>(b.component_flipped.begin(), b.component_flipped.end()),
+                                              {b.component_flipped.size()});
+            d["component_volume"] = to_numpy(b.component_volume, {b.component_volume.size()});
+            d["body_volume"] = to_numpy(b.body_volume, {b.body_volume.size()});
+            d["body_parent"] = ints(b.body_parent);
+            d["outer_component"] = ints(b.outer_component);
+            d["needs_orientation"] = std::any_of(b.component_flipped.begin(), b.component_flipped.end(),
+                                                 [](bool f) { return f; });
+            return d;
+        },
+        "mesh"_a,
+        "Solid bodies of a closed surface from the geometry alone (no domain tags): a component enclosed by an "
+        "even number of others bounds a solid, an odd number a cavity of the solid around it (winding numbers). "
+        "num_bodies; body_of_cell; per component: body, depth, parent (innermost enclosing component), flipped "
+        "(normals into the solid), signed volume; per body: solid volume, parent body (whose cavity contains it), "
+        "outer component; needs_orientation. Cells are numbered over all blocks.");
+    m.def(
+        "orient_solids",
+        [](const DynamicMesh& mesh) {
+            const Mesh64 m64 = to64(mesh);
+            const auto t = proc::build_surface_topology(m64);
+            return proc::orient_solids(m64, t, proc::solid_bodies(m64, t)).to_dynamic();
+        },
+        "mesh"_a,
+        "The mesh with normals out of the solids (flipped components reversed) and the domains set: dom_minus = "
+        "body + 1 on the solid side, dom_plus = 0 (air, including cavities).");
     m.def(
         "with_domains",
         [](const DynamicMesh& mesh, int32_t dm, int32_t dp) {

@@ -208,3 +208,29 @@ def test_dft_round_trip_matches_numpy():
     ref[1:8] *= 2
     assert np.allclose(h, ref)
     assert np.allclose(mesh_proc.idft(h, 16), x)
+
+
+def test_solid_bodies_and_orientation():
+    g = mesh_proc.generate
+    hollow = mesh_proc.merge(g.icosphere(1.0, 2), mesh_proc.flip_orientation(g.icosphere(0.6, 2)))
+    inner = g.icosphere(0.3, 2)
+    away = mesh_proc.flip_orientation(mesh_proc.transformed(g.icosphere(0.5, 2), shift=[3, 0, 0]))
+    m = mesh_proc.merge(mesh_proc.merge(hollow, inner), away)
+    b = mesh_proc.solid_bodies(m)
+    assert b["num_bodies"] == 3
+    assert list(b["body_of_component"]) == [0, 0, 1, 2]
+    assert list(b["body_parent"]) == [-1, 0, -1]
+    assert list(b["component_flipped"]) == [0, 0, 0, 1] and b["needs_orientation"]
+    assert len(b["body_of_cell"]) == sum(len(c.data) for c in m.cells)
+    o = mesh_proc.orient_solids(m)
+    assert not mesh_proc.solid_bodies(o)["needs_orientation"]
+    assert mesh_proc.enclosed_volume(o, 1) == pytest.approx(b["body_volume"][0])
+
+
+def test_rotation():
+    R = mesh_proc.rotation([1, 0, 0], np.pi / 2)
+    assert np.allclose(R @ [0, 1, 0], [0, 0, 1])
+    t = mesh_proc.transformed(mesh_proc.generate.torus(1.0, 0.3, 24, 8), matrix=R, shift=[0, 0, 1])
+    lo, hi = mesh_proc.bounds(t)
+    assert np.allclose(lo, [-1.3, -0.3, -0.3]) and np.allclose(hi, [1.3, 0.3, 2.3])
+    assert not mesh_proc.solid_bodies(t)["needs_orientation"]

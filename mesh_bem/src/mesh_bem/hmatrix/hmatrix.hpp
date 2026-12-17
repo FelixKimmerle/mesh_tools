@@ -134,6 +134,7 @@ template <class T> OpPtr<T> hmatrix_operator(std::shared_ptr<const HMatrix<T>> H
     op->rows = H->rows();
     op->cols = H->cols();
     op->apply = [H](const T* x, T* y) { H->apply(x, y); };
+    op->apply_transpose = [H](const T* x, T* y) { H->apply_transpose(x, y); };
     op->near_field = [H] { return H->near_field(); };
     return op;
 }
@@ -146,6 +147,7 @@ template <class T> OpPtr<T> hmatrix_transpose_operator(std::shared_ptr<const HMa
     op->rows = H->cols();
     op->cols = H->rows();
     op->apply = [H](const T* x, T* y) { H->apply_transpose(x, y); };
+    op->apply_transpose = [H](const T* x, T* y) { H->apply(x, y); };
     op->near_field = [H] { return H->near_field(true); };
     return op;
 }

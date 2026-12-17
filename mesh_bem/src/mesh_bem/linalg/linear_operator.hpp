@@ -8,7 +8,9 @@
 // domain's boundary) into the global numbering.
 #include <mesh_bem/linalg/dense.hpp>
 
+#include <complex>
 #include <functional>
+#include <type_traits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,6 +37,10 @@ template <class T> struct LinearOperator
     int rows = 0, cols = 0;
     // y = A x  (x has `cols` entries, y has `rows` entries, y is overwritten)
     std::function<void(const T* x, T* y)> apply;
+    // optional: y = A^T x (transpose, no conjugation; x has `rows` entries, y has `cols`).
+    // Set by every operator that can provide it and by the combinators whenever all their
+    // parts do; transpose() needs it.
+    std::function<void(const T* x, T* y)> apply_transpose;
     // optional: the matrix itself, built from the structure (dense blocks, sparse factors,
     // sums, products) instead of one matvec per column. Set by the combinators below
     // whenever all their parts provide it.
@@ -53,6 +59,26 @@ template <class T> OpPtr<T> dense_operator(std::shared_ptr<const Matrix<T>> A)
     op->rows = A->rows;
     op->cols = A->cols;
     op->apply = [A](const T* x, T* y) { gemv(*A, x, y); };
+    op->apply_transpose = [A](const T* x, T* y) {
+        if constexpr (std::is_same_v<T, double>)
+        {
+            gemv_h(*A, x, y);
+        }
+        else
+        {
+            // A^T x = conj(A^H conj(x))
+            std::vector<T> xc(x, x + A->rows);
+            for (auto& v : xc)
+            {
+                v = std::conj(v);
+            }
+            gemv_h(*A, xc.data(), y);
+            for (int j = 0; j < A->cols; ++j)
+            {
+                y[j] = std::conj(y[j]);
+            }
+        }
+    };
     op->dense = [A] { return *A; };
     return op;
 }
@@ -81,6 +107,7 @@ template <class T> OpPtr<T> sparse_operator(std::shared_ptr<const SparseMatrix<T
     op->rows = transpose ? A->cols : A->rows;
     op->cols = transpose ? A->rows : A->cols;
     op->apply = [A, transpose](const T* x, T* y) { transpose ? A->apply_transpose(x, y) : A->apply(x, y); };
+    op->apply_transpose = [A, transpose](const T* x, T* y) { transpose ? A->apply(x, y) : A->apply_transpose(x, y); };
     op->dense = [A, transpose] {
         Matrix<T> M(transpose ? A->cols : A->rows, transpose ? A->rows : A->cols);
         for (int i = 0; i < A->rows; ++i)
@@ -126,6 +153,12 @@ template <class T> OpPtr<T> product(OpPtr<T> A, OpPtr<T> B);
 
 // Block operator: blocks[i][j] maps part j of x to part i of y (nullptr = zero block)
 template <class T> OpPtr<T> block_operator(std::vector<std::vector<OpPtr<T>>> blocks);
+
+// A^T (no conjugation); needs A->apply_transpose
+template <class T> OpPtr<T> transpose(OpPtr<T> A);
+
+// u v^T (rank one, e.g. the mean-value stabilisation alpha alpha^T); no near field
+template <class T> OpPtr<T> rank_one(std::vector<T> u, std::vector<T> v);
 
 // Preconditioner from the near field of A: kind "ilu" (incomplete LU with threshold,
 // cheap) or "lu" (sparse LU of the near field, stronger, more memory). Returns nullptr if

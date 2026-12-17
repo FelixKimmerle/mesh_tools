@@ -1,11 +1,9 @@
 // Python bindings of the operator-level API (mesh_bem/api/operators.hpp): spaces on a
-// surface, Galerkin matrices (dense NumPy or H-matrix), the sparse coupling matrices (as
-// COO triplets; the Python package turns them into scipy.sparse) and the data of a field.
+// surface and the data of a prescribed field (coils, circulations, loads). Operators,
+// couplings, compression and solvers: building_blocks.cpp.
 //
 //   surf = mesh_bem.Surface(mesh)                 # mesh_io.Mesh or mesh_bem.Mesh
 //   P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()
-//   V = mesh_bem.assemble("V", P0, P0)            # NumPy (n, n), complex
-//   D = mesh_bem.divergence_matrix(RWG, P0)       # scipy.sparse
 #include "docs.hpp"
 #include <mesh_bem/api/operators.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
@@ -44,15 +42,6 @@ struct Surface
     }
 };
 
-nb::ndarray<nb::numpy, cplx> dense_to_numpy(const Matrix<cplx>& M)
-{
-    auto* data = new std::vector<cplx>(M.data);
-    nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<cplx>*>(p); });
-    size_t shape[2] = {size_t(M.rows), size_t(M.cols)};
-    int64_t strides[2] = {1, int64_t(M.rows)}; // column-major
-    return nb::ndarray<nb::numpy, cplx>(data->data(), 2, shape, owner, strides);
-}
-
 // (data, rows, cols, (m, n)): scipy.sparse.coo_matrix((data, (rows, cols)), shape)
 nb::tuple triplets_to_python(const Triplets& t)
 {
@@ -84,16 +73,6 @@ BatchFieldFn python_field(nb::callable f)
             values[i] = CVec3{p[3 * i], p[3 * i + 1], p[3 * i + 2]};
         }
     };
-}
-
-QuadOptions quad_from(int singular_order)
-{
-    QuadOptions q;
-    if (singular_order > 0)
-    {
-        q.singular = singular_order;
-    }
-    return q;
 }
 
 } // namespace
@@ -163,36 +142,6 @@ void bind_operators(nb::module_& m)
             "Raviart-Thomas / RWG (div-conforming); the same dofs read as edge circulations are the "
             "curl-conforming Whitney space n x RWG");
 
-    m.def(
-        "assemble",
-        [](const std::string& op, SpacePtr test, SpacePtr trial, cplx k, int singular_order) {
-            return dense_to_numpy(assemble_dense(operator_kind_from_string(op), test, trial, k, quad_from(singular_order)));
-        },
-        "operator"_a, "test"_a, "trial"_a, "k"_a = cplx(0.0), "singular_order"_a = 0,
-        "Dense Galerkin matrix (test dofs x trial dofs) of a boundary integral operator, k = 0: Laplace.");
-    m.def(
-        "assemble_hmatrix",
-        [](const std::string& op, SpacePtr test, SpacePtr trial, cplx k, double eps, double eta, int leaf,
-           int singular_order) {
-            HMatrixOptions h;
-            h.eps = eps;
-            h.eta = eta;
-            h.leaf_size = leaf;
-            return assemble_hmatrix(operator_kind_from_string(op), test, trial, k, h, quad_from(singular_order));
-        },
-        "operator"_a, "test"_a, "trial"_a, "k"_a = cplx(0.0), "eps"_a = 1e-6, "eta"_a = 3.0, "leaf_size"_a = 32,
-        "singular_order"_a = 0, "Compressed Galerkin matrix (H-matrix); see HMatrix.as_linear_operator().");
-
-    m.def(
-        "_mass", [](const Space& a, const Space& b, bool twisted) { return triplets_to_python(mass(a, b, twisted)); },
-        "test"_a, "trial"_a, "twisted"_a = false);
-    m.def(
-        "_gradient_matrix", [](const Space& p1, const Space& rwg) { return triplets_to_python(gradient_matrix(p1, rwg)); },
-        "p1"_a, "rwg"_a);
-    m.def(
-        "_divergence_matrix",
-        [](const Space& rwg, const Space& p0) { return triplets_to_python(divergence_matrix(rwg, p0)); }, "rwg"_a,
-        "p0"_a);
     m.def(
         "_surface_curl_matrices",
         [](const Space& p1, const Space& p0) {

@@ -81,6 +81,24 @@ std::shared_ptr<HMatrix<cplx>> assemble_hmatrix(OperatorKind op, SpacePtr test, 
     return std::make_shared<HMatrix<cplx>>(galerkin_operator(op, std::move(test), std::move(trial), k, quad), h);
 }
 
+OpPtr<cplx> assemble(OperatorKind op, SpacePtr test, SpacePtr trial, cplx k, const Compression& compression,
+                     const QuadOptions& quad)
+{
+    if (compression.kind == Compression::Kind::Dense)
+    {
+        return dense_operator(
+            std::make_shared<const Matrix<cplx>>(assemble_dense(op, std::move(test), std::move(trial), k, quad)));
+    }
+    return hmatrix_operator<cplx>(assemble_hmatrix(op, std::move(test), std::move(trial), k, compression.hmatrix, quad));
+}
+
+OpPtr<cplx> sparse(const Triplets& t)
+{
+    std::vector<cplx> v(t.v.begin(), t.v.end());
+    return sparse_operator(std::make_shared<const SparseMatrix<cplx>>(
+        SparseMatrix<cplx>::from_triplets(t.rows, t.cols, t.r, t.c, v)));
+}
+
 Triplets mass(const Space& test, const Space& trial, bool twisted)
 {
     check_same_mesh(test, trial, "mass");
@@ -331,6 +349,42 @@ FieldFn line_mesh_coil_field(const Mesh& line_mesh, cplx current)
     }
     MESH_BEM_CHECK(!segments.empty(), "line_mesh_coil_field: mesh contains no line (Seg2) cells");
     return line_segments_field(std::move(segments), current);
+}
+
+FieldFn line_mesh_coil_potential(const Mesh& line_mesh, cplx current)
+{
+    std::vector<std::pair<Vec3, Vec3>> segments;
+    for (size_t c = 0; c < line_mesh.num_cells(); ++c)
+    {
+        if (line_mesh.types[c] == CellType::Seg2)
+        {
+            segments.emplace_back(line_mesh.nodes[line_mesh.cells[c][0]], line_mesh.nodes[line_mesh.cells[c][1]]);
+        }
+    }
+    MESH_BEM_CHECK(!segments.empty(), "line_mesh_coil_potential: mesh contains no line (Seg2) cells");
+    return line_segments_potential(std::move(segments), current);
+}
+
+Triplets cochain_matrix(const SurfaceCohomology& coh, const Space& rwg)
+{
+    MESH_BEM_CHECK(rwg.kind == SpaceKind::RWG, "cochain_matrix: needs an RWG space");
+    const size_t ne = rwg.topo->edges.size();
+    Triplets t;
+    t.rows = rwg.ndofs;
+    t.cols = int(coh.dual.size());
+    for (size_t i = 0; i < coh.dual.size(); ++i)
+    {
+        MESH_BEM_CHECK(coh.dual[i].value.size() == ne, "cochain_matrix: cohomology of another surface");
+        for (int d = 0; d < rwg.ndofs; ++d)
+        {
+            const double z = coh.dual[i].value[rwg.parent_id[d]];
+            if (z != 0)
+            {
+                t.r.push_back(d), t.c.push_back(int(i)), t.v.push_back(z);
+            }
+        }
+    }
+    return t;
 }
 
 } // namespace mesh_tools::bem

@@ -145,7 +145,8 @@ EvaluatorPtr<cplx> complexify(EvaluatorPtr<double> e)
 
 EvaluatorPtr<cplx> make_complex_operator(const OperatorSpec& spec, SpacePtr test, SpacePtr trial)
 {
-    if (spec.op == OperatorKind::MaxwellEFIE || spec.op == OperatorKind::MaxwellMFIE)
+    if (spec.op == OperatorKind::MaxwellEFIE || spec.op == OperatorKind::MaxwellMFIE ||
+        (spec.op == OperatorKind::VectorSingleLayer && spec.kernel != KernelKind::Laplace))
     {
         return inst::maxwell3(spec.op, spec.k, test, trial, spec.quad);
     }

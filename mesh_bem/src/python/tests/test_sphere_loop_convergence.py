@@ -7,7 +7,7 @@ Physical benchmark:
   Meshes: octasphere levels 2, 3, 4, 5 -> 128, 512, 2048, 8192 triangles
 
 Tests both the high-level `solve_eddy3d` solver and the low-level operator API
-(`Surface`, `assemble`, `assemble_hmatrix`, `mass`, `gradient_matrix`, `divergence_matrix`),
+(`Surface`, `assemble`, `mass`, `gradient_matrix`, `divergence_matrix`),
 with both analytical circular-loop Biot-Savart (`loop_coil_field`) and discrete line-mesh
 Biot-Savart (`line_mesh_coil_field` / `wire_loops`).
 """
@@ -170,15 +170,16 @@ def solve_e_psi_low_level(mesh, H_fn, sigma=SIGMA, mu_r=MU_R, omega=OMEGA):
     surf = mesh_bem.Surface(mesh)
     P0, P1, RWG = surf.P0(), surf.P1(), surf.RWG()
 
-    E = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k)
-    Mf = mesh_bem.assemble("maxwell_mfie", RWG, RWG, k=k)
-    Tw = mesh_bem.mass(RWG, RWG, twisted=True)
+    dense = mesh_bem.Dense()
+    E = mesh_bem.assemble("maxwell_efie", RWG, RWG, k=k, compression=dense).dense()
+    Mf = mesh_bem.assemble("maxwell_mfie", RWG, RWG, k=k, compression=dense).dense()
+    Tw = mesh_bem.mass(RWG, RWG, twisted=True).to_scipy()
     Ac = 0.5 * Tw.toarray() + Mf
-    G = mesh_bem.gradient_matrix(P1, RWG)
-    D = mesh_bem.divergence_matrix(RWG, P0)
-    K = mesh_bem.assemble("K", P0, P1)
-    B = (0.5 * mesh_bem.mass(P0, P1).toarray() + K).T
-    W = mesh_bem.assemble("W", P1, P1)
+    G = mesh_bem.gradient_matrix(P1, RWG).to_scipy()
+    D = mesh_bem.divergence_matrix(RWG, P0).to_scipy()
+    K = mesh_bem.assemble("K", P0, P1, compression=dense).dense()
+    B = (0.5 * mesh_bem.mass(P0, P1).dense() + K).T
+    W = mesh_bem.assemble("W", P1, P1, compression=dense).dense()
     m = mesh_bem.basis_integrals(P1)
     alpha = np.abs(np.diag(W)).max() / (m @ m) * len(m)
 

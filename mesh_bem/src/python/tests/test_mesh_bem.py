@@ -23,18 +23,20 @@ def test_mesh_roundtrip(tmp_path):
 
 def test_single_layer_sphere():
     # unit sphere, constant density: V 1 = 1 on the surface, so 1^T V 1 = int 1 = 4 pi
-    m = mesh_proc.generate.icosphere(1.0, 3)
-    V = mesh_bem.assemble("V", m, "P0", "P0")
+    surf = mesh_bem.Surface(mesh_proc.generate.icosphere(1.0, 3))
+    V = mesh_bem.assemble("V", surf.P0(), surf.P0(), compression=mesh_bem.Dense()).dense()
     one = np.ones(V.shape[1])
     assert abs((one @ V.real @ one) / (4 * np.pi) - 1.0) < 0.01
 
 
 def test_hmatrix_matvec():
-    m = mesh_proc.generate.icosphere(1.0, 3)
-    V = mesh_bem.assemble("V", m)
-    H = mesh_bem.HMatrix("V", m, eps=1e-7)
+    surf = mesh_bem.Surface(mesh_proc.generate.icosphere(1.0, 3))
+    P0 = surf.P0()
+    V = mesh_bem.assemble("V", P0, P0, compression=mesh_bem.Dense()).dense()
+    H = mesh_bem.assemble("V", P0, P0, compression=mesh_bem.HMatrix(eps=1e-7))
+    assert H.hmatrix_stats["compression"] < 1.0
     x = np.random.default_rng(0).standard_normal(V.shape[1]) + 0j
-    assert np.linalg.norm(H.matvec(x) - V @ x) < 1e-5 * np.linalg.norm(V @ x)
+    assert np.linalg.norm(H @ x - V @ x) < 1e-5 * np.linalg.norm(V @ x)
 
 
 def test_eddy2d_round_wire():

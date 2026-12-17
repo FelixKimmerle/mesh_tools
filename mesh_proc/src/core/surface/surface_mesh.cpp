@@ -504,6 +504,47 @@ Mesh64 flip_orientation(const Mesh64& mesh)
     return out;
 }
 
+Mesh64 reoriented(const Mesh64& mesh, std::span<const bool> flip, std::span<const int32_t> dom_minus,
+                  std::span<const int32_t> dom_plus)
+{
+    const auto cells_in = surface_cells(mesh);
+    if (flip.size() != cells_in.size() || dom_minus.size() != cells_in.size() || dom_plus.size() != cells_in.size())
+    {
+        throw std::runtime_error("reoriented: one flag and two domains per cell expected");
+    }
+    std::vector<OutCell> cells;
+    for (size_t k = 0; k < cells_in.size(); ++k)
+    {
+        const auto& [ref, loop] = cells_in[k];
+        CellLoop l = loop;
+        if (flip[k])
+        {
+            auto& v = l.nodes;
+            if (l.num_nodes == 2)
+            {
+                std::swap(v[0], v[1]);
+            }
+            else if (l.num_nodes == 3)
+            {
+                std::swap(v[1], v[2]);
+            }
+            else
+            {
+                std::swap(v[1], v[3]);
+            }
+        }
+        OutCell c = out_cell(mesh, ref, l, 0, false);
+        c.dom_minus = dom_minus[k];
+        c.dom_plus = dom_plus[k];
+        cells.push_back(c);
+    }
+    const Mesh64* src[] = {&mesh};
+    Mesh64 out = assemble(mesh.points, cells, src, true);
+    out.point_data = mesh.point_data;
+    out.field_data = mesh.field_data;
+    return out;
+}
+
 Mesh64 merge(const Mesh64& a, const Mesh64& b)
 {
     if (is_surface_mesh(a) && is_surface_mesh(b) && num_points(a) > 0 && num_points(b) > 0 &&
@@ -562,6 +603,27 @@ Mesh64 transformed(const Mesh64& mesh, double scale, const Eigen::Vector3d& shif
         }
     }
     return out;
+}
+
+Mesh64 transformed(const Mesh64& mesh, const Eigen::Matrix3d& A, const Eigen::Vector3d& shift)
+{
+    Mesh64 out = mesh;
+    for (size_t i = 0; i + 2 < out.points.size(); i += 3)
+    {
+        const Eigen::Vector3d x(out.points[i], out.points[i + 1], out.points[i + 2]);
+        const Eigen::Vector3d y = A * x + shift;
+        out.points[i] = y[0], out.points[i + 1] = y[1], out.points[i + 2] = y[2];
+    }
+    return out;
+}
+
+Eigen::Matrix3d rotation_matrix(const Eigen::Vector3d& axis, double angle)
+{
+    if (axis.norm() == 0)
+    {
+        throw std::runtime_error("rotation_matrix: zero axis");
+    }
+    return Eigen::AngleAxisd(angle, axis.normalized()).toRotationMatrix();
 }
 
 Mesh64 with_domains(const Mesh64& mesh, int32_t dom_minus, int32_t dom_plus)

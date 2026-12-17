@@ -86,11 +86,21 @@ Mesh64 surface_mesh_from_loops(std::span<const Eigen::Vector3d> points, std::spa
 // Every cell reversed; dom_minus / dom_plus swapped.
 Mesh64 flip_orientation(const Mesh64& mesh);
 
+// Cells reversed where flip[c] is set (global cell order), with the given domains on either
+// side of every cell (after reversing).
+Mesh64 reoriented(const Mesh64& mesh, std::span<const bool> flip, std::span<const int32_t> dom_minus,
+                  std::span<const int32_t> dom_plus);
+
 // Disjoint union (no points merged); data present in both meshes with the same type is kept.
 Mesh64 merge(const Mesh64& a, const Mesh64& b);
 
 // Points scaled about the origin, then shifted: x -> scale x + shift.
 Mesh64 transformed(const Mesh64& mesh, double scale, const Eigen::Vector3d& shift);
+// x -> A x + shift (rotation, scaling, shear). A mirror (det A < 0) turns the normals around:
+// follow it with flip_orientation to keep them pointing out.
+Mesh64 transformed(const Mesh64& mesh, const Eigen::Matrix3d& A, const Eigen::Vector3d& shift);
+// rotation by `angle` (radians, right-handed) about the unit `axis` (Rodrigues)
+Eigen::Matrix3d rotation_matrix(const Eigen::Vector3d& axis, double angle);
 
 // The same cells with dom_minus / dom_plus set to the given values everywhere.
 Mesh64 with_domains(const Mesh64& mesh, int32_t dom_minus, int32_t dom_plus);
