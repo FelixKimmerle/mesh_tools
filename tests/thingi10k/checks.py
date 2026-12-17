@@ -1,6 +1,6 @@
 """Per-mesh checks of the Thingi10K harness (run.py starts one process per mesh).
 
-    python checks.py <mesh file> <metadata json> <checks> <cohomology max faces> <cohomology max genus>
+    python checks.py <mesh file> <metadata json> <checks> <cohomology max faces> <cohomology max genus> <classification max genus>
 
 Prints one JSON object: {"checks": {name: {"status", "reason", ...}}, "times": {...}}.
 status is "pass", "fail" or "skip"; run.py turns failures it expects into "xfail".
@@ -64,49 +64,75 @@ def check_topology(m, t, meta):
     return r
 
 
-def check_cohomology(m, t, max_faces, max_genus):
-    if len(t.boundary_edges) or len(t.nonmanifold_edges) or not t.consistently_oriented:
-        return _result("skip", "not a closed, edge-manifold, oriented surface")
-    if t.num_cells > max_faces:
-        return _result("skip", f"more than {max_faces} faces")
-    genus = sum(c["genus"] for c in t.components())
-    if genus > max_genus:  # the linking matrix costs O(genus^2) loop pairs
-        return _result("skip", f"genus {genus} > {max_genus}", genus=genus)
-    try:
-        c = mesh_proc.surface_cohomology(m)
-    except Exception as ex:  # noqa: BLE001 - every library error is a finding
-        return _result("fail", f"{type(ex).__name__}: {ex}", genus=genus)
-    g = c["genus"]
-    if g != genus:
-        return _result("fail", f"genus {g} != {genus} from the Euler characteristics", genus=g)
-    if len(c["generators"]) != 2 * g:
-        return _result("fail", f"{len(c['generators'])} generators for genus {g}", genus=g)
-    if g == 0:
-        return _result("pass", genus=0)
-    ne = t.num_edges
-    chains = np.zeros((2 * g, ne))
-    for i, gen in enumerate(c["generators"]):
-        np.add.at(chains[i], gen["edges"], gen["orient"])
-    # cochains must be closed: zero sum around every face
+def _curl(t):
+    """Circulation of edge cochains z (k, edges) around every face: (k, faces)."""
     rows, cols, vals, shape = t.cell_edge_incidence()
+
     def curl(z):
         out = np.zeros((z.shape[0], shape[0]))
         np.add.at(out.T, rows, (vals[:, None] * z[:, cols].T))
         return out
-    errors = {
-        "dual(generators) - I": np.abs(c["dual"] @ chains.T - np.eye(2 * g)).max(),
-        "curl(dual)": np.abs(curl(c["dual"])).max(),
-        "current_fields(inside) - I": np.abs(c["current_fields"] @ c["inside_chains"].T - np.eye(g)).max(),
-        "current_fields(outside)": np.abs(c["current_fields"] @ c["outside_chains"].T).max(),
-        "curl(current_fields)": np.abs(curl(c["current_fields"])).max(),
-    }
+    return curl
+
+
+def _report(errors, **extra):
     bad = [f"|{k}| = {v:.3g}" for k, v in errors.items() if not v < 1e-8]
-    return _result("fail" if bad else "pass", "; ".join(bad), genus=g)
+    return _result("fail" if bad else "pass", "; ".join(bad), **extra)
+
+
+def check_cohomology(m, t, max_faces, max_genus):
+    """Generators and dual cochains (combinatorial). Returns (result, cohomology or None)."""
+    if len(t.boundary_edges) or len(t.nonmanifold_edges) or not t.consistently_oriented:
+        return _result("skip", "not a closed, edge-manifold, oriented surface"), None
+    if t.num_cells > max_faces:
+        return _result("skip", f"more than {max_faces} faces"), None
+    genus = sum(c["genus"] for c in t.components())
+    if genus > max_genus:  # the dual cochains are dense (2g, edges)
+        return _result("skip", f"genus {genus} > {max_genus}", genus=genus), None
+    try:
+        c = mesh_proc.surface_cohomology(m)
+    except Exception as ex:  # noqa: BLE001 - every library error is a finding
+        return _result("fail", f"{type(ex).__name__}: {ex}", genus=genus), None
+    g = c["genus"]
+    if g != genus:
+        return _result("fail", f"genus {g} != {genus} from the Euler characteristics", genus=g), None
+    if len(c["generators"]) != 2 * g:
+        return _result("fail", f"{len(c['generators'])} generators for genus {g}", genus=g), None
+    if g == 0:
+        return _result("pass", genus=0), c
+    chains = np.zeros((2 * g, t.num_edges))
+    for i, gen in enumerate(c["generators"]):
+        np.add.at(chains[i], gen["edges"], gen["orient"])
+    c["_chains"] = chains
+    r = _report({
+        "dual(generators) - I": np.abs(c["dual"] @ chains.T - np.eye(2 * g)).max(),
+        "curl(dual)": np.abs(_curl(t)(c["dual"])).max(),
+    }, genus=g)
+    return r, (c if r["status"] == "pass" else None)
+
+
+def check_classification(m, t, c, max_genus):
+    """Inside / outside-bounding loops and current fields (geometric), of a valid cohomology c."""
+    g = c["genus"]
+    if g == 0:
+        return _result("pass", genus=0)
+    if g > max_genus:  # the linking matrix costs O(genus^2) loop pairs
+        return _result("skip", f"genus {g} > {max_genus}", genus=g)
+    try:
+        k = mesh_proc.classify_loops(m, {key: v for key, v in c.items() if not key.startswith("_")})
+    except Exception as ex:  # noqa: BLE001 - every library error is a finding
+        return _result("fail", f"{type(ex).__name__}: {ex}", genus=g)
+    Z = k["current_fields"]
+    return _report({
+        "current_fields(inside) - I": np.abs(Z @ k["inside_chains"].T - np.eye(g)).max(),
+        "current_fields(outside)": np.abs(Z @ k["outside_chains"].T).max(),
+        "curl(current_fields)": np.abs(_curl(t)(Z)).max(),
+    }, genus=g)
 
 
 def main():
     path, meta, checks = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3].split(",")
-    coh_max_faces, coh_max_genus = int(sys.argv[4]), int(sys.argv[5])
+    coh_max_faces, coh_max_genus, cls_max_genus = int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
     out = {"checks": {}, "times": {}}
     if not path.lower().endswith(SUPPORTED):
         out["checks"] = {c: _result("skip", "unsupported format") for c in checks}
@@ -127,12 +153,22 @@ def main():
     m = stage("read", lambda: mesh_io.read(path))
     if m is not None and "read" in checks:
         out["checks"]["read"] = check_read(m, meta)
-    if m is not None and ("topology" in checks or "cohomology" in checks):
+    if m is not None and {"topology", "cohomology", "classification"} & set(checks):
         t = stage("surface_topology", lambda: mesh_proc.surface_topology(m))
         if t is not None and "topology" in checks:
             out["checks"]["topology"] = check_topology(m, t, meta)
-        if t is not None and "cohomology" in checks:
-            out["checks"]["cohomology"] = stage("cohomology", lambda: check_cohomology(m, t, coh_max_faces, coh_max_genus))
+        if t is not None and {"cohomology", "classification"} & set(checks):
+            res = stage("cohomology", lambda: check_cohomology(m, t, coh_max_faces, coh_max_genus))
+            res, c = res if res is not None else (None, None)
+            if res is not None and "cohomology" in checks:
+                out["checks"]["cohomology"] = res
+            if "classification" in checks:
+                if c is None:
+                    why = res["reason"] if res is not None and res["status"] == "skip" else "no valid cohomology"
+                    out["checks"].setdefault("classification", _result("skip", why))
+                else:
+                    out["checks"]["classification"] = stage(
+                        "classification", lambda: check_classification(m, t, c, cls_max_genus))
     print(json.dumps(out))
 
 

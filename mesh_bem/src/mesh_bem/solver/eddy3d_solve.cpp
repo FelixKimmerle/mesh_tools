@@ -130,6 +130,7 @@ struct System
 
     std::vector<cplx> hs, qs; // source: edge circulations (per RWG dof), normal components (per cell)
     SurfaceCohomology coh;
+    LoopClassification loops; // of coh.generators
     std::vector<std::vector<cplx>> Z; // handle current fields on the RWG dofs
 
     std::vector<std::vector<OpPtr<cplx>>> blocks; // (ncond + 1)^2 operator blocks
@@ -215,6 +216,7 @@ void handle_fields(System& S)
     {
         profile::Scope s("cohomology");
         S.coh = surface_cohomology(S.mesh(), *S.topo);
+        S.loops = classify_loops(S.mesh(), *S.topo, S.coh);
     }
     S.G = S.coh.genus;
     S.r.genus = S.G;
@@ -225,7 +227,7 @@ void handle_fields(System& S)
         {
             for (int i = 0; i < S.r.rwg[c]->ndofs; ++i)
             {
-                S.Z[a][S.r.rwg_offset[c] + i] = S.coh.current_fields[a].value[S.r.rwg[c]->parent_id[i]];
+                S.Z[a][S.r.rwg_offset[c] + i] = S.loops.current_fields[a].value[S.r.rwg[c]->parent_id[i]];
             }
         }
     }
@@ -514,7 +516,7 @@ void assemble_handles(System& S)
         std::vector<Vec3> pts, dls;
         for (size_t j = 0; j < S.coh.generators.size(); ++j)
         {
-            const int coeff = S.coh.outside_bounding[c][j];
+            const int coeff = S.loops.outside_bounding[c][j];
             if (!coeff)
             {
                 continue;
@@ -541,7 +543,7 @@ void assemble_handles(System& S)
         const auto F = rwg_line_functionals(*R, pts, dls);
         const cplx iwmu0 = cplx(0, S.w * mu0);
         // e: -o_e on the chain edges and -R_curl
-        const Cochain& ch = S.coh.outside_chains[c];
+        const Cochain& ch = S.loops.outside_chains[c];
         for (int k = 0; k < R->ndofs; ++k)
         {
             const int e = R->parent_id[k];
@@ -582,7 +584,7 @@ void handle_orientation_and_drive(System& S)
     for (int a = 0; a < S.G; ++a)
     {
         Vec3 area{};
-        const auto& ch = S.coh.outside_chains[a].value;
+        const auto& ch = S.loops.outside_chains[a].value;
         for (size_t e = 0; e < ch.size(); ++e)
         {
             if (ch[e] != 0)

@@ -149,13 +149,22 @@ def test_surface_cohomology_of_two_tori():
                         mesh_proc.generate.torus(1.0, 0.3, 24, 12, center=(8, 0, 0)))
     c = mesh_proc.surface_cohomology(m)
     assert c["genus"] == 2 and len(c["generators"]) == 4
+    assert set(c) == {"genus", "generators", "dual"}  # combinatorial only
     ne = mesh_proc.surface_topology(m).num_edges
     chains = np.zeros((4, ne))
     for i, g in enumerate(c["generators"]):
         np.add.at(chains[i], g["edges"], g["orient"])
     assert np.allclose(c["dual"] @ chains.T, np.eye(4))
-    assert np.allclose(c["current_fields"] @ c["inside_chains"].T, np.eye(2))
-    assert np.allclose(c["current_fields"] @ c["outside_chains"].T, 0)
+    k = mesh_proc.classify_loops(m, c)
+    assert np.allclose(k["current_fields"] @ k["inside_chains"].T, np.eye(2))
+    assert np.allclose(k["current_fields"] @ k["outside_chains"].T, 0)
+
+
+def test_classify_loops_rejects_another_mesh():
+    torus = mesh_proc.generate.torus(2.0, 0.5, 24, 12)
+    c = mesh_proc.surface_cohomology(torus)
+    with pytest.raises(ValueError):
+        mesh_proc.classify_loops(mesh_proc.generate.torus(2.0, 0.5, 12, 6), c)
 
 
 def test_linking_number():

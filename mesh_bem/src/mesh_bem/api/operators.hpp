@@ -81,7 +81,9 @@ std::vector<cplx> tangential_load(const Space& rwg, const BatchFieldFn& F);
 // The cohomology fields Z_a (one per handle a = 1..g of the closed surface) as edge
 // circulations on the RWG dofs: closed, with period 1 on the inside-bounding loop a and 0
 // on the outside-bounding loops. Together with gradients they span the curl-free tangential
-// fields (discrete Hodge decomposition). Also returns the loops (in `coh`) for Faraday's law.
-std::vector<std::vector<double>> handle_fields(const Space& rwg, SurfaceCohomology* coh = nullptr);
+// fields (discrete Hodge decomposition). Also returns the generators (`coh`) and their
+// classification (`loops`: the outside-bounding loops for Faraday's law).
+std::vector<std::vector<double>> handle_fields(const Space& rwg, SurfaceCohomology* coh = nullptr,
+                                               LoopClassification* loops = nullptr);
 
 } // namespace mesh_tools::bem

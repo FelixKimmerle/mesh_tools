@@ -21,6 +21,13 @@
 // edges; their loops form a homology basis and the dual cochains z_i with
 // z_i(loop_j) = delta_ij are built by peeling the dual tree.
 //
+// Two steps:
+//   surface_cohomology: loops and dual cochains. Purely combinatorial (connectivity and
+//     orientation); cannot fail on a closed, consistently oriented, manifold surface.
+//   classify_loops: which combinations bound inside / outside, and the current fields.
+//     Depends on the embedding (the same mesh with other coordinates can swap the roles
+//     of meridians and longitudes), so it uses the geometry and can fail.
+//
 #include "core/mesh_types.hpp"
 #include "core/surface/surface_topology.hpp"
 
@@ -45,10 +52,17 @@ struct Cochain
 
 struct SurfaceCohomology
 {
-    int genus = 0;                         // total over all components
-    std::vector<EdgeLoop> generators;      // 2g loops (tree–cotree)
-    std::vector<Cochain> dual;             // z_i with z_i(generator_j) = delta_ij
-    std::vector<std::vector<int>> linking; // L_ij (2g x 2g)
+    int genus = 0;                    // total over all components
+    std::vector<EdgeLoop> generators; // 2g loops (tree–cotree)
+    std::vector<Cochain> dual;        // z_i with z_i(generator_j) = delta_ij
+};
+
+// the surface must be closed, manifold and consistently oriented (every component)
+SurfaceCohomology surface_cohomology(const SurfaceTopology& t);
+
+struct LoopClassification
+{
+    std::vector<std::vector<int>> linking; // L_ij = lk(generator_i pushed inside, generator_j pushed outside)
     // classified integer combinations of the generators (g each)
     std::vector<std::vector<int>> inside_bounding;  // "meridians": current loops
     std::vector<std::vector<int>> outside_bounding; // "longitudes": Faraday loops
@@ -59,8 +73,10 @@ struct SurfaceCohomology
     std::vector<Cochain> current_fields;
 };
 
-// all components of `m` must be closed; normals must point out of the solids
-SurfaceCohomology surface_cohomology(const Mesh64& m, const SurfaceTopology& t);
+// classifies the generators of `c` (= surface_cohomology(t)) by linking numbers of pushed-off
+// copies; normals must point out of the solids. Throws if the linking matrix is not that of an
+// embedded surface (pushed copies crossing the surface: thin walls, sharp edges)
+LoopClassification classify_loops(const Mesh64& m, const SurfaceTopology& t, const SurfaceCohomology& c);
 
 // period of a cochain on a chain (sum over edges of coefficient * value)
 double period(const Cochain& z, const Cochain& chain);

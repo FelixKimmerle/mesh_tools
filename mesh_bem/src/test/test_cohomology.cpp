@@ -26,6 +26,7 @@ static void check_surface(const Mesh& m, int genus)
 {
     const auto t = build_topology(m);
     const auto s = surface_cohomology(m, t);
+    const auto l = classify_loops(m, t, s);
     CHECK(s.genus == genus);
     const size_t ne = t.edges.size();
     // dual cochains: closed and z_i(gen_j) = delta_ij
@@ -50,8 +51,8 @@ static void check_surface(const Mesh& m, int genus)
     {
         for (int b = 0; b < genus; ++b)
         {
-            CHECK_NEAR(period(s.current_fields[a], s.inside_chains[b]), a == b ? 1.0 : 0.0, 1e-10);
-            CHECK_NEAR(period(s.current_fields[a], s.outside_chains[b]), 0.0, 1e-10);
+            CHECK_NEAR(period(l.current_fields[a], l.inside_chains[b]), a == b ? 1.0 : 0.0, 1e-10);
+            CHECK_NEAR(period(l.current_fields[a], l.outside_chains[b]), 0.0, 1e-10);
         }
     }
 }
@@ -66,6 +67,7 @@ TEST(cohomology_torus_and_sphere)
     const Mesh m = gen::torus(2.0, 0.6, 24, 10, true);
     const auto t = build_topology(m);
     const auto s = surface_cohomology(m, t);
+    const auto l = classify_loops(m, t, s);
     // build the z axis as a long thin polygon (closed far away)
     std::vector<Vec3> axis = {vec3(0, 0, -50), vec3(0, 0, 50), vec3(100, 0, 50), vec3(100, 0, -50)};
     auto chain_nodes = [&](const std::vector<int>& coeff) {
@@ -82,8 +84,8 @@ TEST(cohomology_torus_and_sphere)
         }
         return nz == 1 ? which : -1;
     };
-    const int mi = chain_nodes(s.inside_bounding[0]);
-    const int lo = chain_nodes(s.outside_bounding[0]);
+    const int mi = chain_nodes(l.inside_bounding[0]);
+    const int lo = chain_nodes(l.outside_bounding[0]);
     if (mi >= 0)
     {
         CHECK_NEAR(linking_number(pushed_loop(m, t, s.generators[mi], 0.0), axis), 0.0, 1e-6);

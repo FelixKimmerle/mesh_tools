@@ -56,7 +56,7 @@ def test_eddy3d_sphere_and_topology():
     t = mesh_proc.generate.torus(1.0, 0.3, 24, 8)
     assert mesh_proc.surface_topology(t).components()[0]["genus"] == 1
     c = mesh_proc.surface_cohomology(t)
-    assert c["genus"] == 1 and len(c["current_fields"]) == 1
+    assert c["genus"] == 1 and len(mesh_proc.classify_loops(t, c)["current_fields"]) == 1
 
 
 def test_eddy3d_free_space_evaluation(tmp_path):

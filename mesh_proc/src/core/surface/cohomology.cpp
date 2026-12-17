@@ -174,7 +174,7 @@ std::vector<std::vector<int>> integer_null_space(std::vector<std::vector<double>
 }
 } // namespace
 
-SurfaceCohomology surface_cohomology(const Mesh64& m, const SurfaceTopology& t)
+SurfaceCohomology surface_cohomology(const SurfaceTopology& t)
 {
     check(t.dim == 3, "surface cohomology needs a surface (triangles / quads)");
     check(t.boundary_edges.empty() && t.nonmanifold_edges.empty(), "surface must be closed and manifold");
@@ -344,11 +344,21 @@ SurfaceCohomology surface_cohomology(const Mesh64& m, const SurfaceTopology& t)
         }
         s.dual.push_back(std::move(z));
     }
+    return s;
+}
+
+LoopClassification classify_loops(const Mesh64& m, const SurfaceTopology& t, const SurfaceCohomology& c)
+{
+    check(c.generators.size() == 2 * size_t(c.genus) && c.dual.size() == c.generators.size(),
+          "classify_loops: needs 2g generators and their dual cochains");
+    LoopClassification s;
+    const size_t ne = t.edges.size();
+    const int genus = c.genus;
 
     // 5. classification by linking numbers of pushed-off copies
-    const int n2 = int(s.generators.size());
+    const int n2 = int(c.generators.size());
     std::vector<std::vector<Eigen::Vector3d>> inner, outer;
-    for (const auto& l : s.generators)
+    for (const auto& l : c.generators)
     {
         inner.push_back(pushed_loop(m, t, l, -0.2));
         outer.push_back(pushed_loop(m, t, l, +0.2));
@@ -368,23 +378,23 @@ SurfaceCohomology surface_cohomology(const Mesh64& m, const SurfaceTopology& t)
     }
     s.inside_bounding = integer_null_space(LT, n2); // x^T L = 0  <=>  L^T x = 0
     s.outside_bounding = integer_null_space(L, n2); // L y = 0
-    check(int(s.inside_bounding.size()) == s.genus && int(s.outside_bounding.size()) == s.genus,
+    check(int(s.inside_bounding.size()) == genus && int(s.outside_bounding.size()) == genus,
           "loop classification failed (unexpected linking matrix)");
     auto chain_of = [&](const std::vector<int>& coeff) {
-        Cochain c;
-        c.value.assign(ne, 0.0);
+        Cochain chain;
+        chain.value.assign(ne, 0.0);
         for (int j = 0; j < n2; ++j)
         {
             if (coeff[j])
             {
-                const Cochain lj = loop_chain(s.generators[j], ne);
+                const Cochain lj = loop_chain(c.generators[j], ne);
                 for (size_t e = 0; e < ne; ++e)
                 {
-                    c.value[e] += coeff[j] * lj.value[e];
+                    chain.value[e] += coeff[j] * lj.value[e];
                 }
             }
         }
-        return c;
+        return chain;
     };
     for (const auto& v : s.inside_bounding)
     {
@@ -397,10 +407,10 @@ SurfaceCohomology surface_cohomology(const Mesh64& m, const SurfaceTopology& t)
 
     // 6. current fields: Z_a = sum_i c_i z_i with prescribed periods. Since
     //    z_i(generator_j) = delta_ij, the period of Z on a combination x is x . c
-    for (int a = 0; a < s.genus; ++a)
+    for (int a = 0; a < genus; ++a)
     {
         std::vector<std::vector<double>> M(n2, std::vector<double>(n2 + 1, 0.0));
-        for (int b = 0; b < s.genus; ++b)
+        for (int b = 0; b < genus; ++b)
         {
             for (int j = 0; j < n2; ++j)
             {
@@ -409,7 +419,7 @@ SurfaceCohomology surface_cohomology(const Mesh64& m, const SurfaceTopology& t)
             M[b][n2] = (a == b) ? 1.0 : 0.0;
             for (int j = 0; j < n2; ++j)
             {
-                M[s.genus + b][j] = s.outside_bounding[b][j];
+                M[genus + b][j] = s.outside_bounding[b][j];
             }
         }
         // Gaussian elimination with partial pivoting
@@ -444,7 +454,7 @@ SurfaceCohomology surface_cohomology(const Mesh64& m, const SurfaceTopology& t)
             const double ci = M[i][n2] / M[i][i];
             for (size_t e = 0; e < ne; ++e)
             {
-                Z.value[e] += ci * s.dual[i].value[e];
+                Z.value[e] += ci * c.dual[i].value[e];
             }
         }
         s.current_fields.push_back(std::move(Z));

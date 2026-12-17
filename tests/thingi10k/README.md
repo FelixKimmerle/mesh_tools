@@ -42,14 +42,16 @@ tier's sample size and face limit.
   Euler characteristic and edge manifoldness. Thingi10K counts components of faces that share a *vertex*,
   while `mesh_proc` joins faces only across edges. The harness compares a vertex-connected count and records
   `mesh_proc`'s count as `edge_connected_components`. The two differ on non-vertex-manifold meshes.
-- **cohomology**: `mesh_proc.surface_cohomology` runs on closed, edge-manifold, oriented surfaces with at most
-  `--cohomology-max-faces` (100k) faces and genus `--cohomology-max-genus` (100). The linking matrix costs
-  O(genus²) loop pairs. The harness checks:
+- **cohomology** (connectivity only): `mesh_proc.surface_cohomology` runs on closed, edge-manifold, oriented
+  surfaces with at most `--cohomology-max-faces` (100k) faces and genus `--cohomology-max-genus` (300; the
+  dual cochains are dense, 2g × edges). The harness checks:
   - the genus against the per-component Euler characteristics;
   - that there are 2g generators;
   - `dual(generator_j) = δ_ij`;
-  - that the dual cochains and current fields are closed (zero around every face);
-  - that the current fields have period 1 on their inside-bounding loop and 0 on the outside-bounding ones.
+  - that the dual cochains are closed (zero around every face).
+- **classification** (geometry): `mesh_proc.classify_loops` on a cohomology that passed, up to genus
+  `--classification-max-genus` (100; the linking matrix costs O(genus²) loop pairs). The harness checks that the
+  current fields are closed, with period 1 on their own inside-bounding loop and 0 on the outside-bounding ones.
 
 ## Expected failures
 
@@ -59,9 +61,12 @@ that now passes. A failing check is `xfail` when:
 - **it is a known failure:** `known_failures.json` maps `check -> mesh id -> error`, and the check fails with
   exactly that error. The recorded error must be a prefix of the reason. A known mesh that fails differently
   (another exception, a wrong result, a crash) is a `fail`, shown with the error it was expected to have.
-- **the mesh can't support the check:** cohomology on meshes that Thingi10K lists as self-intersecting
-  (linking numbers need an embedded surface) or as not vertex-manifold. Any failure is accepted here, except
-  a crash or timeout of the process.
+- **the mesh can't support the check:**
+  - cohomology and classification on meshes that Thingi10K lists as not vertex-manifold (pinched vertices
+    break the genus count);
+  - classification on self-intersecting meshes (linking numbers need an embedded surface).
+
+  Any failure is accepted here, except a crash or timeout of the process.
 
 A known failure that passes is reported as `xpass`: remove it from the file. `--update-known` updates
 `known_failures.json` from the current run:

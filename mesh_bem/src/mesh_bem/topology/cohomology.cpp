@@ -23,7 +23,14 @@ SurfaceCohomology surface_cohomology(const Mesh& m, const Topology&)
 {
     MESH_BEM_CHECK(m.dim == 3, "surface cohomology needs a 3D surface mesh");
     const auto m64 = to_mesh64(m);
-    return proc::surface_cohomology(m64, proc::build_surface_topology(m64));
+    return proc::surface_cohomology(proc::build_surface_topology(m64));
+}
+
+LoopClassification classify_loops(const Mesh& m, const Topology&, const SurfaceCohomology& c)
+{
+    MESH_BEM_CHECK(m.dim == 3, "loop classification needs a 3D surface mesh");
+    const auto m64 = to_mesh64(m);
+    return proc::classify_loops(m64, proc::build_surface_topology(m64), c);
 }
 
 double linking_number(const std::vector<Vec3>& a, const std::vector<Vec3>& b)

@@ -164,7 +164,8 @@ void test_cohomology()
     const Mesh64 m = merge(merge(gen::torus(2.0, 0.5, 24, 12), gen::torus(1.0, 0.3, 24, 12, false, {8, 0, 0})),
                            gen::icosphere(0.5, 2, {0, 8, 0}));
     const SurfaceTopology t = build_surface_topology(m);
-    const SurfaceCohomology s = surface_cohomology(m, t);
+    const SurfaceCohomology s = surface_cohomology(t);
+    const LoopClassification l = classify_loops(m, t, s);
     check(s.genus == 2 && s.generators.size() == 4, "two tori: genus 2, 4 generators");
     const size_t ne = t.edges.size();
     for (size_t i = 0; i < s.dual.size(); ++i)
@@ -179,16 +180,16 @@ void test_cohomology()
     {
         for (int b = 0; b < s.genus; ++b)
         {
-            check(near(period(s.current_fields[a], s.inside_chains[b]), a == b ? 1.0 : 0.0, 1e-10),
+            check(near(period(l.current_fields[a], l.inside_chains[b]), a == b ? 1.0 : 0.0, 1e-10),
                   "current fields: period 1 on their own inside-bounding loop");
-            check(near(period(s.current_fields[a], s.outside_chains[b]), 0.0, 1e-10),
+            check(near(period(l.current_fields[a], l.outside_chains[b]), 0.0, 1e-10),
                   "current fields: period 0 on outside-bounding loops");
         }
     }
     double worst = 0;
     for (size_t c = 0; c < t.num_cells(); ++c)
     {
-        for (const auto& z : s.current_fields)
+        for (const auto& z : l.current_fields)
         {
             double circ = 0;
             for (int k = 0; k < t.loops[c].num_nodes; ++k)

@@ -1,5 +1,5 @@
 {
-  "cohomology": {
+  "classification": {
     "38290": "RuntimeError: loop classification failed (unexpected linking matrix)",
     "38292": "RuntimeError: cohomology: singular period system",
     "38294": "RuntimeError: loop classification failed (unexpected linking matrix)",
@@ -178,6 +178,9 @@
     "1592666": "RuntimeError: loop classification failed (unexpected linking matrix)",
     "1620054": "RuntimeError: cohomology: singular period system",
     "1620057": "RuntimeError: loop classification failed (unexpected linking matrix)"
+  },
+  "cohomology": {
+    "286163": "surface_topology: RuntimeError: not a surface mesh: needs only line cells, or only triangle / quad cells"
   },
   "topology": {
     "286163": "surface_topology: RuntimeError: not a surface mesh: needs only line cells, or only triangle / quad cells"

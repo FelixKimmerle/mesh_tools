@@ -292,22 +292,28 @@ std::vector<cplx> tangential_load(const Space& rwg, const BatchFieldFn& F)
     return out;
 }
 
-std::vector<std::vector<double>> handle_fields(const Space& rwg, SurfaceCohomology* coh_out)
+std::vector<std::vector<double>> handle_fields(const Space& rwg, SurfaceCohomology* coh_out,
+                                               LoopClassification* loops_out)
 {
     MESH_BEM_CHECK(rwg.kind == SpaceKind::RWG, "handle_fields: RWG space expected");
     MESH_BEM_CHECK(rwg.topo->boundary_edges.empty(), "handle_fields: the surface must be closed");
     SurfaceCohomology coh = surface_cohomology(*rwg.mesh, *rwg.topo);
+    LoopClassification loops = classify_loops(*rwg.mesh, *rwg.topo, coh);
     std::vector<std::vector<double>> Z(coh.genus, std::vector<double>(rwg.ndofs));
     for (int a = 0; a < coh.genus; ++a)
     {
         for (int i = 0; i < rwg.ndofs; ++i)
         {
-            Z[a][i] = coh.current_fields[a].value[rwg.parent_id[i]];
+            Z[a][i] = loops.current_fields[a].value[rwg.parent_id[i]];
         }
     }
     if (coh_out)
     {
         *coh_out = std::move(coh);
+    }
+    if (loops_out)
+    {
+        *loops_out = std::move(loops);
     }
     return Z;
 }

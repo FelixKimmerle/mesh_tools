@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-CHECKS = ("read", "topology", "cohomology")
+CHECKS = ("read", "topology", "cohomology", "classification")
 
 # name -> (number of meshes, max faces); None: no limit
 TIERS = {
@@ -71,17 +71,17 @@ def classify(check, i, res, meta, known):
         return
     if status != "fail" or reason.startswith(CRASH):
         return
-    if check == "cohomology":
-        # linking numbers need an embedded surface; pinched vertices break the genus count
-        if int(meta["num_self_intersections"]) > 0:
-            res["status"], res["expected"] = "xfail", "self-intersecting"
-        elif meta["vertex_manifold"] != "1":
-            res["status"], res["expected"] = "xfail", "not vertex-manifold"
+    # pinched vertices break the genus count from the Euler characteristic
+    if check in ("cohomology", "classification") and meta["vertex_manifold"] != "1":
+        res["status"], res["expected"] = "xfail", "not vertex-manifold"
+    # linking numbers need an embedded surface
+    elif check == "classification" and int(meta["num_self_intersections"]) > 0:
+        res["status"], res["expected"] = "xfail", "self-intersecting"
 
 
-def run_one(i, path, meta, checks, coh_max_faces, coh_max_genus, timeout):
+def run_one(i, path, meta, checks, coh_max_faces, coh_max_genus, cls_max_genus, timeout):
     cmd = [sys.executable, str(HERE / "checks.py"), str(path), json.dumps(meta), ",".join(checks),
-           str(coh_max_faces), str(coh_max_genus)]
+           str(coh_max_faces), str(coh_max_genus), str(cls_max_genus)]
     t0 = time.perf_counter()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -110,7 +110,8 @@ def main():
     ap.add_argument("--ids", nargs="+", help="run exactly these file ids")
     ap.add_argument("--checks", default=",".join(CHECKS), help=f"comma separated subset of {','.join(CHECKS)}")
     ap.add_argument("--cohomology-max-faces", type=int, default=100_000)
-    ap.add_argument("--cohomology-max-genus", type=int, default=100)
+    ap.add_argument("--cohomology-max-genus", type=int, default=300, help="(2g, edges) dense dual cochains")
+    ap.add_argument("--classification-max-genus", type=int, default=100, help="O(g^2) linking numbers")
     ap.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
     ap.add_argument("--timeout", type=float, default=120, help="seconds per mesh")
     ap.add_argument("--out", type=Path, help="JSONL results (default build/thingi10k/<tier>.jsonl)")
@@ -151,7 +152,7 @@ def main():
     results = []
     with cf.ThreadPoolExecutor(a.jobs) as pool, open(out_path, "w") as log:
         futures = [pool.submit(run_one, i, files[i], geo[i], checks, a.cohomology_max_faces,
-                               a.cohomology_max_genus, a.timeout) for i in ids]
+                               a.cohomology_max_genus, a.classification_max_genus, a.timeout) for i in ids]
         for done, fut in enumerate(cf.as_completed(futures), 1):
             r = fut.result()
             for c, res in r["checks"].items():
@@ -170,9 +171,9 @@ def main():
             elif done % 50 == 0:
                 print(f"[{done}/{len(ids)}]", flush=True)
 
-    print(f"\n{'check':<12}" + "".join(f"{s:>7}" for s in ("pass", "fail", "xfail", "xpass", "skip")))
+    print(f"\n{"check":<15}" + "".join(f"{s:>7}" for s in ("pass", "fail", "xfail", "xpass", "skip")))
     for c in checks:
-        print(f"{c:<12}" + "".join(f"{counts[c][s]:>7}" for s in ("pass", "fail", "xfail", "xpass", "skip")))
+        print(f"{c:<15}" + "".join(f"{counts[c][s]:>7}" for s in ("pass", "fail", "xfail", "xpass", "skip")))
     if problems:
         print("\nunexpected:")
         for status, c, i, reason in sorted(problems, key=lambda p: (p[1], int(p[2]))):

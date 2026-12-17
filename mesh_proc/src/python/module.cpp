@@ -455,8 +455,8 @@ void bind_surface(nb::module_& m)
         [](const DynamicMesh& mesh) {
             const Mesh64 m64 = to64(mesh);
             const auto t = proc::build_surface_topology(m64);
-            const auto s = proc::surface_cohomology(m64, t);
-            const size_t ne = t.edges.size(), n2 = s.generators.size();
+            const auto s = proc::surface_cohomology(t);
+            const size_t ne = t.edges.size();
             nb::dict d;
             d["genus"] = s.genus;
             nb::list gens;
@@ -470,6 +470,56 @@ void bind_surface(nb::module_& m)
             }
             d["generators"] = gens;
             d["dual"] = cochains_to_numpy(s.dual, ne);
+            return d;
+        },
+        "mesh"_a, nb::sig("def surface_cohomology(mesh: mesh_io.Mesh) -> dict[str, typing.Any]"),
+        "Homology and cohomology of a closed, oriented, manifold surface, from its connectivity only: genus; "
+        "2g generator loops (edges, orient, nodes; tree-cotree); dual cochains (2g, edges) with "
+        "dual[i](generator j) = delta_ij. Edge ids are those of surface_topology(mesh). Which loops bound "
+        "inside or outside the solid depends on the geometry: see classify_loops().");
+    m.def(
+        "classify_loops",
+        [](const DynamicMesh& mesh, const nb::dict& cohomology) {
+            const Mesh64 m64 = to64(mesh);
+            const auto t = proc::build_surface_topology(m64);
+            const size_t ne = t.edges.size();
+            proc::SurfaceCohomology c;
+            c.genus = nb::cast<int>(cohomology["genus"]);
+            using I1 = nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+            auto ints = [](nb::handle h) {
+                const auto a = nb::cast<I1>(h);
+                return std::vector<int64_t>(a.data(), a.data() + a.shape(0));
+            };
+            for (nb::handle h : nb::cast<nb::list>(cohomology["generators"]))
+            {
+                const auto g = nb::cast<nb::dict>(h);
+                proc::EdgeLoop l;
+                l.edges = ints(g["edges"]);
+                const auto o = ints(g["orient"]);
+                l.orient.assign(o.begin(), o.end());
+                l.nodes = ints(g["nodes"]);
+                for (int64_t e : l.edges)
+                {
+                    if (e < 0 || size_t(e) >= ne)
+                    {
+                        throw nb::value_error("classify_loops: generator edge ids do not match this mesh");
+                    }
+                }
+                c.generators.push_back(std::move(l));
+            }
+            const auto dual = nb::cast<nb::ndarray<const double, nb::ndim<2>, nb::c_contig, nb::device::cpu>>(
+                cohomology["dual"]);
+            if (dual.shape(0) != c.generators.size() || dual.shape(1) != ne)
+            {
+                throw nb::value_error("classify_loops: 'dual' must be (2g, edges) for this mesh");
+            }
+            for (size_t i = 0; i < dual.shape(0); ++i)
+            {
+                c.dual.push_back({std::vector<double>(dual.data() + i * ne, dual.data() + (i + 1) * ne)});
+            }
+            const auto s = proc::classify_loops(m64, t, c);
+            const size_t n2 = c.generators.size();
+            nb::dict d;
             d["linking"] = int_matrix(s.linking, n2);
             d["inside_bounding"] = int_matrix(s.inside_bounding, n2);
             d["outside_bounding"] = int_matrix(s.outside_bounding, n2);
@@ -478,13 +528,14 @@ void bind_surface(nb::module_& m)
             d["current_fields"] = cochains_to_numpy(s.current_fields, ne);
             return d;
         },
-        "mesh"_a, nb::sig("def surface_cohomology(mesh: mesh_io.Mesh) -> dict[str, typing.Any]"),
-        "Homology and cohomology of a closed, oriented surface (all components closed, normals out of the "
-        "solids): genus; 2g generator loops (edges, orient, nodes; tree-cotree); dual cochains (2g, edges) "
-        "with dual[i](generator j) = delta_ij; the linking matrix of pushed-off generators; the integer "
-        "combinations of generators bounding inside (meridians) and outside (longitudes) and their chains "
-        "(g, edges); current_fields (g, edges): closed cochains with period 1 on their inside-bounding loop "
-        "and 0 on the outside-bounding ones. Edge ids are those of surface_topology(mesh).");
+        "mesh"_a, "cohomology"_a,
+        nb::sig("def classify_loops(mesh: mesh_io.Mesh, cohomology: dict[str, typing.Any]) -> dict[str, typing.Any]"),
+        "Classifies the generators of surface_cohomology(mesh) by the geometry (normals must point out of the "
+        "solids): the linking matrix of the generators pushed inside / outside; the integer combinations of "
+        "generators bounding inside (meridians) and outside (longitudes) and their chains (g, edges); "
+        "current_fields (g, edges): closed cochains with period 1 on their inside-bounding loop and 0 on the "
+        "outside-bounding ones. Raises RuntimeError if the linking matrix is not that of an embedded surface "
+        "(pushed copies crossing the surface at thin walls or sharp edges).");
     m.def(
         "linking_number",
         [](nb::ndarray<double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu> a,
@@ -786,7 +837,7 @@ Time-harmonic fields
 Topology
     topology (Topology: ids and adjacency of nodes, edges, faces, elements),
     surface_topology (SurfaceTopology: oriented, with components, boundary, incidences),
-    surface_cohomology, linking_number
+    surface_cohomology, classify_loops, linking_number
 Generators (mesh_proc.generate)
     icosphere, cubesphere, uv_sphere, box, torus, circle, annulus, rectangle
 

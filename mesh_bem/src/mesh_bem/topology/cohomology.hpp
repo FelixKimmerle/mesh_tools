@@ -14,11 +14,15 @@ namespace mesh_tools::bem
 using proc::Cochain;
 using proc::EdgeLoop;
 using proc::loop_chain;
+using proc::LoopClassification;
 using proc::period;
 using proc::SurfaceCohomology;
 
-// all components of `m` must be closed; normals must point out of the solids
+// generators and dual cochains (combinatorial); all components of `m` must be closed
 SurfaceCohomology surface_cohomology(const Mesh& m, const Topology& t);
+// inside / outside-bounding combinations and current fields of `c` (geometric: linking
+// numbers); normals must point out of the solids
+LoopClassification classify_loops(const Mesh& m, const Topology& t, const SurfaceCohomology& c);
 
 // exact linking number of two closed polygons
 double linking_number(const std::vector<Vec3>& a, const std::vector<Vec3>& b);

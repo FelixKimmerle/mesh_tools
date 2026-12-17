@@ -279,7 +279,8 @@ void bind_operators(nb::module_& m)
         "handle_fields",
         [](const Space& rwg) {
             SurfaceCohomology coh;
-            const auto Z = handle_fields(rwg, &coh);
+            LoopClassification loops;
+            const auto Z = handle_fields(rwg, &coh, &loops);
             std::vector<double> flat;
             for (const auto& z : Z)
             {
@@ -296,8 +297,8 @@ void bind_operators(nb::module_& m)
                 }
                 return to_numpy(f, {c.size(), rwg.topo->edges.size()});
             };
-            d["inside_loops"] = chains(coh.inside_chains);
-            d["outside_loops"] = chains(coh.outside_chains);
+            d["inside_loops"] = chains(loops.inside_chains);
+            d["outside_loops"] = chains(loops.outside_chains);
             return d;
         },
         "rwg"_a,

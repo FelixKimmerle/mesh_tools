@@ -57,8 +57,10 @@ int main()
     // the loops around a handle: the meridian (bounds a disk inside the ring: current
     // can flow through it) and the longitude (bounds a disk in the hole: Faraday's law)
     const Mesh ring = gen::torus(1.0, 0.3, 40, 12);
-    const SurfaceCohomology loops = surface_cohomology(ring, build_topology(ring));
-    std::printf("torus: genus %d, linking matrix of the pushed-off generators:", loops.genus);
+    const Topology ring_topo = build_topology(ring);
+    const SurfaceCohomology coh = surface_cohomology(ring, ring_topo);
+    const LoopClassification loops = classify_loops(ring, ring_topo, coh);
+    std::printf("torus: genus %d, linking matrix of the pushed-off generators:", coh.genus);
     for (const auto& row : loops.linking)
     {
         std::printf(" [%d %d]", row[0], row[1]);
