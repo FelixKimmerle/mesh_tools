@@ -22,7 +22,7 @@
 // Check: a thin ring behaves like an RL circuit, I = -i omega Phi_coil / (R + i omega L).
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 #include <cstdio>
 
@@ -46,12 +46,12 @@ int main()
     std::printf("%10s %14s %14s %14s\n", "f [Hz]", "|I_ring| BEM", "|I_ring| RL", "losses [W]");
     for (double f : {5.0, 20.0, 50.0, 200.0})
     {
-        Eddy3DConfig config;
+        EddyScene config;
         config.frequency = f;
         config.conductors = {{.domain = 1, .sigma = sigma, .name = "ring"}};
         config.source = loop_coil_field(coil_center, vec3(0, 0, 1), coil_radius, coil_current);
         config.source_potential = coil_A;
-        const Eddy3DResult result = solve_eddy3d(ring, config);
+        const EddySolution result = eddy3d_hpsi(ring, config);
         const double omega = 2 * pi * f;
         const cplx I_circuit = cplx(0, -omega) * flux / cplx(R, omega * L);
         std::printf("%10.0f %14.5f %14.5f %14.5e\n", f, std::abs(result.loop_currents.at(0)), std::abs(I_circuit),

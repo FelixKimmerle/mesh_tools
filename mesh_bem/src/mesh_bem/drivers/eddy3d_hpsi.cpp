@@ -1,5 +1,7 @@
-// solve_eddy3d: assembly and solution of the 3D eddy current problem (E-psi formulation).
-// See eddy3d.hpp for the equations and the manual (chapter "Eddy currents in 3D").
+// The H-psi driver of the 3D eddy current problem: Maxwell-Calderon identities in the
+// conductors, the magnetic scalar potential psi in the air, current fields and Faraday loops for
+// the handles. See eddy3d_hpsi.hpp for the equations and the manual (chapter "Eddy currents in
+// 3D: H-psi").
 //
 // The steps, one function each, share the System below:
 //   1. setup_surfaces      the conductor surfaces (oriented into the air), spaces P1 / P0 / RWG
@@ -11,7 +13,7 @@
 //      full_operator       the block system plus the handle couplings as one operator
 //   5. solve               dense LU, Schur complement (impedance conductors only) or GMRES
 //   6. derived_quantities  dn psi, tangential H, losses;  output_fields  fields for the VTU
-#include "eddy3d.hpp"
+#include "eddy3d_hpsi.hpp"
 
 #include <mesh_bem/api/operators.hpp>
 #include <mesh_bem/assembly/basis.hpp>
@@ -37,20 +39,9 @@ double seconds_since(clock::time_point t)
     return std::chrono::duration<double>(clock::now() - t).count();
 }
 
-OpPtr<cplx> assemble_op(EvaluatorPtr<cplx> e, const SolverOptions& opt)
-{
-    if (opt.hmatrix)
-    {
-        return hmatrix_operator<cplx>(std::make_shared<HMatrix<cplx>>(e, opt.hopt));
-    }
-    return dense_operator<cplx>(std::make_shared<Matrix<cplx>>(e->dense()));
-}
-
 OpPtr<cplx> sparse_op(const Triplets& t, bool transpose = false)
 {
-    std::vector<cplx> v(t.v.begin(), t.v.end());
-    auto A = std::make_shared<SparseMatrix<cplx>>(SparseMatrix<cplx>::from_triplets(t.rows, t.cols, t.r, t.c, v));
-    return sparse_operator<cplx>(A, transpose);
+    return transpose ? mesh_tools::bem::transpose(sparse(t)) : sparse(t);
 }
 
 // W = sum_d C_d^T V0 C_d with C_d the components of the cell-constant surface curls of the
@@ -67,46 +58,6 @@ OpPtr<cplx> laplace_hypersingular_from_single_layer(const Space& p1, const Space
     return sum<cplx>(terms);
 }
 
-// value of a RWG field at the center of each cell (vector per cell)
-std::vector<cplx> rwg_cell_vectors(const Space& s, const std::vector<cplx>& coeff, size_t ncells)
-{
-    std::vector<cplx> out(3 * ncells, 0.0);
-    const Mesh& m = *s.mesh;
-    for (size_t k = 0; k < s.cells.size(); ++k)
-    {
-        const int c = s.cells[k];
-        const LocalBasis lb = local_basis(s, int(k));
-        BasisAt b;
-        CVec3 v{};
-        if (m.types[c] == CellType::Tri3)
-        {
-            const auto g = cell_geo<Tri3>(m, c);
-            const Vec2 xi = vec2(1.0 / 3, 1.0 / 3);
-            eval_basis<Tri3>(lb, xi, g.eval(xi), b);
-        }
-        else
-        {
-            const auto g = cell_geo<Quad4>(m, c);
-            const Vec2 xi = vec2(0.5, 0.5);
-            eval_basis<Quad4>(lb, xi, g.eval(xi), b);
-        }
-        for (int j = 0; j < lb.n; ++j)
-        {
-            if (lb.dof[j] >= 0)
-            {
-                for (int d = 0; d < 3; ++d)
-                {
-                    v[d] += coeff[lb.dof[j]] * b.vec[j][d];
-                }
-            }
-        }
-        for (int d = 0; d < 3; ++d)
-        {
-            out[3 * c + d] = v[d];
-        }
-    }
-    return out;
-}
 } // namespace
 
 namespace
@@ -116,10 +67,13 @@ namespace
 // of n x E per conductor, the air potential at the P1 nodes, the handle currents).
 struct System
 {
-    const Eddy3DConfig& cfg;
-    Eddy3DResult& r;
+    const EddyScene& cfg;
+    const HPsiOptions& opt;
+    EddySolution& r;
     clock::time_point t0 = clock::now();
-    double w = 0; // omega
+    double w = 0;            // omega
+    double mu0 = 0;          // of the scene
+    Compression compression; // how the boundary integral operators are stored
 
     std::shared_ptr<Mesh> surf;
     std::shared_ptr<Topology> topo;
@@ -302,11 +256,9 @@ OpPtr<cplx> stabilised(OpPtr<cplx> W, const std::vector<cplx>& mvec, const std::
 // 4a. the Laplace part (all conductor surfaces together): the psi block, B and the psi rhs
 void assemble_laplace(System& S)
 {
-    const auto& cfg = S.cfg;
     auto& r = S.r;
     const Mesh& m = S.mesh();
-    OperatorSpec ls;
-    ls.quad = cfg.solver.quad;
+    const QuadOptions& quad = S.opt.solver.quad;
     // W: hypersingular operator. H-matrix path on triangles: through the single layer of
     // piecewise constants, W = sum_d C_d^T V0 C_d (integration by parts, Nedelec 1982; C_d
     // the d-th component of the constant surface curl of each P1 hat function per cell).
@@ -315,45 +267,21 @@ void assemble_laplace(System& S)
     OpPtr<cplx> W;
     const bool all_triangles =
         std::all_of(m.types.begin(), m.types.end(), [](CellType t) { return t == CellType::Tri3; });
-    if (cfg.solver.hmatrix && all_triangles)
+    const bool hmatrix = S.compression.kind == Compression::Kind::HMatrix;
+    if (hmatrix && all_triangles)
     {
-        ls.op = OperatorKind::SingleLayer;
-        auto V0 = assemble_op(make_complex_operator(ls, r.p0, r.p0), cfg.solver);
+        auto V0 = assemble(OperatorKind::SingleLayer, r.p0, r.p0, 0.0, S.compression, quad);
         W = laplace_hypersingular_from_single_layer(*r.p1, *r.p0, V0);
     }
     else
     {
-        ls.op = OperatorKind::Hypersingular;
-        W = assemble_op(make_complex_operator(ls, r.p1, r.p1), cfg.solver);
+        W = assemble(OperatorKind::Hypersingular, r.p1, r.p1, 0.0, S.compression, quad);
     }
-    ls.op = OperatorKind::DoubleLayer;
-    std::shared_ptr<HMatrix<cplx>> K_hmatrix; // kept to apply K^T without a second assembly
-    OpPtr<cplx> K;                            // P0 x P1
-    if (cfg.solver.hmatrix)
-    {
-        K_hmatrix = std::make_shared<HMatrix<cplx>>(make_complex_operator(ls, r.p0, r.p1), cfg.solver.hopt);
-        K = hmatrix_operator<cplx>(K_hmatrix);
-    }
-    else
-    {
-        K = assemble_op(make_complex_operator(ls, r.p0, r.p1), cfg.solver);
-    }
+    const OpPtr<cplx> K = assemble(OperatorKind::DoubleLayer, r.p0, r.p1, 0.0, S.compression, quad); // P0 x P1
     const auto M01 = mass_matrix(*r.p0, *r.p1);
-    // B = (1/2 M01 + K)^T : P0 -> P1. Dense: transpose the matrix; H-matrix path: apply the
-    // H-matrix of K transposed (the adjoint double layer K' is the same bilinear form,
-    // <K' t, v> = <t, K v>, so it needs no assembly of its own)
-    Triplets M10 = M01; // the transposed mass matrix
-    std::swap(M10.rows, M10.cols);
-    std::swap(M10.r, M10.c);
-    if (cfg.solver.hmatrix)
-    {
-        S.B = sum<cplx>({{0.5, sparse_op(M10)}, {1.0, hmatrix_transpose_operator<cplx>(K_hmatrix)}});
-    }
-    else
-    {
-        auto KM = sum<cplx>({{0.5, sparse_op(M01)}, {1.0, K}});
-        S.B = dense_operator<cplx>(std::make_shared<Matrix<cplx>>(transpose(to_dense(*KM))));
-    }
+    // B = (1/2 M01 + K)^T : P0 -> P1, applying K transposed (the adjoint double layer K' is the
+    // same bilinear form, <K' t, v> = <t, K v>, so it needs no assembly of its own)
+    S.B = mesh_tools::bem::transpose(sum<cplx>({{0.5, sparse(M01)}, {1.0, K}}));
     std::vector<cplx> mvec(S.nv, 0.0); // integrals of the P1 hat functions
     std::vector<int> comp(S.nv, 0);     // connected surface of each P1 dof
     for (size_t t = 0; t < M01.v.size(); ++t)
@@ -371,7 +299,7 @@ void assemble_conductor(System& S, size_t c)
     auto& r = S.r;
     const double w = S.w;
     const auto& cd = cfg.conductors[c];
-    const double mu = mu0 * cd.mu_r;
+    const double mu = S.mu0 * cd.mu_r;
     const cplx k = wavenumber_from_k2(cplx(0, -w * mu * cd.sigma));
     const auto& R = r.rwg[c];
     const int n = R->ndofs, off = r.rwg_offset[c];
@@ -403,14 +331,8 @@ void assemble_conductor(System& S, size_t c)
     }
     else
     {
-        OperatorSpec ms;
-        ms.quad = cfg.solver.quad;
-        ms.k = k;
-        ms.kernel = KernelKind::Helmholtz;
-        ms.op = OperatorKind::MaxwellEFIE;
-        auto E = assemble_op(make_complex_operator(ms, R, R), cfg.solver);
-        ms.op = OperatorKind::MaxwellMFIE;
-        auto Mf = assemble_op(make_complex_operator(ms, R, R), cfg.solver);
+        const auto E = assemble(OperatorKind::MaxwellEFIE, R, R, k, S.compression, S.opt.solver.quad);
+        const auto Mf = assemble(OperatorKind::MaxwellMFIE, R, R, k, S.compression, S.opt.solver.quad);
         // A_c = 1/2 T + M  (the factor of j);  j = i w mu (h_s - D0 psi)
         auto Ac = sum<cplx>({{0.5, Tw}, {1.0, Mf}});
         const cplx iwmu = cplx(0, w * mu);
@@ -431,8 +353,8 @@ void assemble_conductor(System& S, size_t c)
     }
     // Dv: RWG -> P0, surface divergence (sign / area per cell)
     auto Dv = sparse_op(divergence_matrix(*R, *r.p0));
-    S.blocks[S.ncond][c] = sum<cplx>({{cplx(0, 1.0 / (w * mu0)), product<cplx>(S.B, Dv)}});
-    if (cfg.solver.verbose)
+    S.blocks[S.ncond][c] = sum<cplx>({{cplx(0, 1.0 / (w * S.mu0)), product<cplx>(S.B, Dv)}});
+    if (S.opt.solver.verbose)
     {
         std::printf("  conductor %d: %d RWG dofs, %.2fs\n", cd.domain, n, seconds_since(S.t0));
     }
@@ -446,7 +368,6 @@ void assemble_handles(System& S)
     {
         return;
     }
-    const auto& cfg = S.cfg;
     const auto& r = S.r;
     const Mesh& m = S.mesh();
     const int ne = S.ne, nv = S.nv, G = S.G;
@@ -481,7 +402,7 @@ void assemble_handles(System& S)
     // column of I_a: -D0^T V_vec Z_a, with V_vec the Laplace vector single layer
     OperatorSpec vs;
     vs.op = OperatorKind::VectorSingleLayer;
-    vs.quad = cfg.solver.quad;
+    vs.quad = S.opt.solver.quad;
     auto Vvec = make_complex_operator(vs, R, R);
     for (int a = 0; a < G; ++a)
     {
@@ -510,7 +431,7 @@ void assemble_handles(System& S)
     // Faraday along each outside-bounding loop (pushed into the air):
     //   -sum_loop o_e e_e - R_curl.e + i w mu0 (R_sl.g + oint A_s) = 0,  g = -h
     const auto& gg = quad::graded_gauss(5, 6, 0.2);
-    const auto pushed = pushed_loops(m, S.coh.generators, cfg.loop_offset); // one mesh conversion
+    const auto pushed = pushed_loops(m, S.coh.generators, S.opt.loop_offset); // one mesh conversion
     for (int c = 0; c < G; ++c)
     {
         std::vector<Vec3> pts, dls;
@@ -541,7 +462,7 @@ void assemble_handles(System& S)
             }
         }
         const auto F = rwg_line_functionals(*R, pts, dls);
-        const cplx iwmu0 = cplx(0, S.w * mu0);
+        const cplx iwmu0 = cplx(0, S.w * S.mu0);
         // e: -o_e on the chain edges and -R_curl
         const Cochain& ch = S.loops.outside_chains[c];
         for (int k = 0; k < R->ndofs; ++k)
@@ -648,7 +569,7 @@ std::vector<cplx> rhs_for(const System& S, const std::vector<cplx>& hs, const st
     {
         rhs[S.ne + i] = -tmp[i];
     }
-    const cplx iwmu0 = cplx(0, S.w * mu0);
+    const cplx iwmu0 = cplx(0, S.w * S.mu0);
     for (int a = 0; a < S.G; ++a)
     {
         if (std::find(S.driven_handle.begin(), S.driven_handle.end(), a) != S.driven_handle.end())
@@ -663,7 +584,7 @@ std::vector<cplx> rhs_for(const System& S, const std::vector<cplx>& hs, const st
         if (!S.faraday_pts[a].empty())
         {
             MESH_BEM_CHECK(bool(A), "conductors with holes need the vector potential of the source "
-                                    "(Eddy3DConfig::source_potential or source_spec)");
+                                    "(EddyScene::source_potential or source_spec)");
             cplx flux = 0;
             for (size_t q = 0; q < S.faraday_pts[a].size(); ++q)
             {
@@ -868,7 +789,7 @@ std::vector<std::vector<cplx>> solve(System& S, const LinearOperator<cplx>& A, c
     std::vector<std::vector<cplx>> x;
     const bool all_impedance = std::all_of(cfg.conductors.begin(), cfg.conductors.end(),
                                            [](const Conductor3D& cd) { return cd.impedance_bc; });
-    if (!cfg.solver.hmatrix && all_impedance)
+    if (!S.opt.solver.hmatrix && all_impedance)
     {
         for (const auto& b : rhs)
         {
@@ -876,7 +797,7 @@ std::vector<std::vector<cplx>> solve(System& S, const LinearOperator<cplx>& A, c
         }
         return x;
     }
-    if (!cfg.solver.hmatrix)
+    if (!S.opt.solver.hmatrix)
     {
         profile::Scope solve_scope("densify + LU");
         const auto lu = lu_factor(to_dense(A));
@@ -888,13 +809,13 @@ std::vector<std::vector<cplx>> solve(System& S, const LinearOperator<cplx>& A, c
     }
     profile::Scope solve_scope("GMRES");
     const OpPtr<cplx> preconditioner =
-        near_field_preconditioner(A, cfg.solver.preconditioner, cfg.solver.preconditioner_drop);
+        near_field_preconditioner(A, S.opt.solver.preconditioner, S.opt.solver.preconditioner_drop);
     for (const auto& b : rhs)
     {
         std::vector<cplx> xi;
-        const auto g = gmres(A, b, xi, cfg.solver.gopt, preconditioner.get());
+        const auto g = gmres(A, b, xi, S.opt.solver.gopt, preconditioner.get());
         S.r.iterations = std::max(S.r.iterations, g.iterations);
-        if (cfg.solver.verbose)
+        if (S.opt.solver.verbose)
         {
             std::printf("  gmres: %d iterations, residual %.2e\n", g.iterations, g.residual);
         }
@@ -903,31 +824,17 @@ std::vector<std::vector<cplx>> solve(System& S, const LinearOperator<cplx>& A, c
     return x;
 }
 
-// 6a. derived quantities: dn psi (P0), tangential H as edge circulations, losses per conductor
-// q = dn psi and the tangential H (edge circulations) of a solution (e, psi, loop_currents)
-// for the source data hs, qs
-void fill_traces(const System& S, Eddy3DResult& r, const std::vector<cplx>& hs, const std::vector<cplx>& qs)
+// 6. the tangential H (edge circulations) of a solution (e, psi, loop_currents) for the source
+//    data hs, qs:  h = h_s - D0 psi + sum_a I_a Z_a; the rest is formulation-neutral
+//    (normal_trace, finalize_solution in eddy/solution.hpp)
+void fill_traces(const System& S, EddySolution& r, const std::vector<cplx>& hs, const std::vector<cplx>& qs)
 {
-    const Mesh& m = S.mesh();
-    r.q = qs;
     r.hs = hs;
     r.h.assign(S.ne, 0.0);
     for (size_t c = 0; c < S.ncond; ++c)
     {
         const auto& R = r.rwg[c];
         const int off = r.rwg_offset[c];
-        for (size_t s = 0; s < R->cells.size(); ++s)
-        {
-            const int cell = R->cells[s];
-            const double area = cell_measure(m, cell);
-            for (int j = 0; j < R->nlocal(int(s)); ++j)
-            {
-                if (R->dofs[s][j] >= 0)
-                {
-                    r.q[cell] += cplx(0, 1.0 / (S.w * mu0)) * R->signs[s][j] / area * r.e[off + R->dofs[s][j]];
-                }
-            }
-        }
         for (int i = 0; i < R->ndofs; ++i)
         {
             const auto& ed = S.topo->edges[R->parent_id[i]];
@@ -938,81 +845,7 @@ void fill_traces(const System& S, Eddy3DResult& r, const std::vector<cplx>& hs, 
             }
         }
     }
-}
-
-void derived_quantities(System& S)
-{
-    auto& r = S.r;
-    fill_traces(S, r, S.hs, S.qs);
-    for (size_t c = 0; c < S.ncond; ++c)
-    {
-        const auto& R = r.rwg[c];
-        const int off = r.rwg_offset[c];
-        // losses P = -1/2 Re int e . conj(H_t) = -1/2 Re e^T T conj(g), g = n x H = -h (RWG)
-        const auto Tw = mass_matrix(*R, *R, true);
-        cplx s = 0;
-        for (size_t t = 0; t < Tw.v.size(); ++t)
-        {
-            s += r.e[off + Tw.r[t]] * Tw.v[t] * std::conj(-r.h[off + Tw.c[t]]);
-        }
-        ConductorResult3D cr;
-        cr.domain = S.cfg.conductors[c].domain;
-        cr.name = S.cfg.conductors[c].name;
-        cr.power = -0.5 * s.real();
-        r.conductors.push_back(cr);
-    }
-}
-
-// 6b. output fields on the conductor surfaces (cell centers): psi, dn psi, E_t, H_t, J, B.n
-void output_fields(System& S)
-{
-    auto& r = S.r;
-    const Mesh& m = S.mesh();
-    std::vector<cplx> psin(m.num_nodes(), 0.0);
-    for (int i = 0; i < S.nv; ++i)
-    {
-        psin[r.p1->parent_id[i]] = r.psi[i];
-    }
-    r.fields.push_back(Field::node("psi", psin));
-    std::vector<cplx> Et(3 * m.num_cells(), 0.0), Ht(3 * m.num_cells(), 0.0), J(3 * m.num_cells(), 0.0);
-    for (size_t c = 0; c < S.ncond; ++c)
-    {
-        const auto& R = r.rwg[c];
-        const int off = r.rwg_offset[c];
-        std::vector<cplx> ec(r.e.begin() + off, r.e.begin() + off + R->ndofs);
-        std::vector<cplx> gc(R->ndofs);
-        for (int i = 0; i < R->ndofs; ++i)
-        {
-            gc[i] = -r.h[off + i]; // n x H
-        }
-        const auto ev = rwg_cell_vectors(*R, ec, m.num_cells());
-        const auto gv = rwg_cell_vectors(*R, gc, m.num_cells());
-        for (int cell : R->cells)
-        {
-            const Vec3 nrm = cell_normal(m, cell);
-            const CVec3 e3{{ev[3 * cell], ev[3 * cell + 1], ev[3 * cell + 2]}};
-            const CVec3 g3{{gv[3 * cell], gv[3 * cell + 1], gv[3 * cell + 2]}};
-            const CVec3 et = cross(e3, nrm); // E_t = e x n
-            const CVec3 ht = cross(nrm, g3); // H_t = -n x (n x H) ... = (n x H) x n reversed
-            for (int d = 0; d < 3; ++d)
-            {
-                Et[3 * cell + d] = et[d];
-                Ht[3 * cell + d] = -ht[d];
-                J[3 * cell + d] = S.cfg.conductors[c].sigma * et[d];
-            }
-        }
-    }
-    // B.n = mu0 (H_s.n - dn psi): qs holds H_s.n, r.q holds dn psi
-    std::vector<cplx> Bn(m.num_cells());
-    for (size_t c = 0; c < m.num_cells(); ++c)
-    {
-        Bn[c] = mu0 * (S.qs[c] - r.q[c]);
-    }
-    r.fields.push_back(Field::cell("dn_psi", r.q));
-    r.fields.push_back(Field::cell("E_tangential", Et, 3));
-    r.fields.push_back(Field::cell("H_tangential", Ht, 3));
-    r.fields.push_back(Field::cell("J_surface_density", J, 3));
-    r.fields.push_back(Field::cell("B_normal", Bn));
+    r.q = normal_trace(r, qs);
 }
 
 } // namespace
@@ -1020,7 +853,7 @@ void output_fields(System& S)
 namespace
 {
 // line integral of mu0 A along a closed polygon (4 Gauss points per segment)
-cplx polygon_flux(const FieldFn& A, const std::vector<Vec3>& pts)
+cplx polygon_flux(const FieldFn& A, const std::vector<Vec3>& pts, double mu0)
 {
     if (!A)
     {
@@ -1048,24 +881,27 @@ struct SourcePart
 };
 } // namespace
 
-Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
+EddySolution eddy3d_hpsi(const Mesh& in, const EddyScene& cfg, const HPsiOptions& opt)
 {
-    MESH_BEM_CHECK(in.dim == 3, "solve_eddy3d needs a 3D surface mesh");
+    MESH_BEM_CHECK(in.dim == 3, "eddy3d_hpsi needs a 3D surface mesh");
     if (!cfg.source && !cfg.source_spec.empty())
     {
-        Eddy3DConfig with_source = cfg;
+        EddyScene with_source = cfg;
         with_source.source = cfg.source_spec.field();
         with_source.source_potential = cfg.source_spec.potential();
-        return solve_eddy3d(in, with_source);
+        return eddy3d_hpsi(in, with_source, opt);
     }
     profile::Scope scope("eddy3d");
     const bool any_driven =
         std::any_of(cfg.conductors.begin(), cfg.conductors.end(), [](const Conductor3D& c) { return c.driven; });
-    MESH_BEM_CHECK(bool(cfg.source) || any_driven, "solve_eddy3d needs a source field or a driven conductor");
-    Eddy3DResult r;
+    MESH_BEM_CHECK(bool(cfg.source) || any_driven, "eddy3d_hpsi needs a source field or a driven conductor");
+    EddySolution r;
     r.omega = 2 * pi * cfg.frequency;
-    System S{.cfg = cfg, .r = r};
+    r.mu0 = cfg.mu0;
+    System S{.cfg = cfg, .opt = opt, .r = r};
     S.w = r.omega;
+    S.mu0 = cfg.mu0;
+    S.compression = opt.solver.hmatrix ? Compression::hmat(opt.solver.hopt) : Compression::dense();
 
     // sources: with voltage-driven wires the source is taken from source_spec, split into the
     // prescribed part and one unit current per voltage-driven wire
@@ -1118,7 +954,7 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
     const auto t1 = clock::now();
     const auto xs = solve(S, *A, rhs);
     r.solve_seconds = seconds_since(t1);
-    auto unpack = [&](const std::vector<cplx>& x, Eddy3DResult& out) {
+    auto unpack = [&](const std::vector<cplx>& x, EddySolution& out) {
         out.e.assign(x.begin(), x.begin() + S.ne);
         out.psi.assign(x.begin() + S.ne, x.begin() + S.ne + S.nv);
         out.loop_currents.assign(x.begin() + S.ne + S.nv, x.end());
@@ -1128,10 +964,10 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
     // voltage-driven ones:  V_v = R_v I_v + i w (F_v0 + sum_w F_vw I_w)
     const auto L = wire_inductance(wires);
     const FieldFn A_external = external.potential();
-    Eddy3DConfig no_source = cfg; // reaction part of the receiver coil flux
+    EddyScene no_source = cfg; // reaction part of the receiver coil flux
     no_source.source_potential = nullptr;
-    auto reaction_flux = [&](const Eddy3DResult& res, size_t v) {
-        return eddy3d_coil(res, no_source, wires[v].points).flux_reaction;
+    auto reaction_flux = [&](const EddySolution& res, size_t v) {
+        return coil_signal(res, no_source, wires[v].points).flux_reaction;
     };
     std::vector<cplx> current(wires.size());
     for (size_t i = 0; i < wires.size(); ++i)
@@ -1143,7 +979,7 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
     if (!vdriven.empty())
     {
         const size_t nvd = vdriven.size();
-        std::vector<Eddy3DResult> comp(parts.size(), r);
+        std::vector<EddySolution> comp(parts.size(), r);
         for (size_t k = 0; k < parts.size(); ++k)
         {
             unpack(xs[k], comp[k]);
@@ -1154,7 +990,7 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
         for (size_t i = 0; i < nvd; ++i)
         {
             const size_t v = vdriven[i];
-            cplx F0 = polygon_flux(A_external, wires[v].points) + reaction_flux(comp[0], v);
+            cplx F0 = polygon_flux(A_external, wires[v].points, cfg.mu0) + reaction_flux(comp[0], v);
             for (size_t w = 0; w < wires.size(); ++w)
             {
                 if (!wires[w].voltage_driven)
@@ -1190,15 +1026,15 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
     unpack(x, r);
     S.hs = std::move(hs_total);
     S.qs = std::move(qs_total);
-    derived_quantities(S);
-    output_fields(S);
+    fill_traces(S, r, S.hs, S.qs);
+    finalize_solution(r, cfg, S.hs, S.qs);
     // terminal quantities of all wires (prescribed current or voltage)
     for (size_t v = 0; v < wires.size(); ++v)
     {
         WireResult3D wr;
         wr.name = wires[v].name;
         wr.current = current[v];
-        wr.flux = polygon_flux(A_external, wires[v].points) + reaction_flux(r, v);
+        wr.flux = polygon_flux(A_external, wires[v].points, cfg.mu0) + reaction_flux(r, v);
         for (size_t w = 0; w < wires.size(); ++w)
         {
             wr.flux += L[v][w] * current[w];
@@ -1209,7 +1045,7 @@ Eddy3DResult solve_eddy3d(const Mesh& in, const Eddy3DConfig& cfg)
     return r;
 }
 
-Eddy3DConfig with_solved_wire_currents(Eddy3DConfig cfg, const Eddy3DResult& r)
+EddyScene with_solved_wire_currents(EddyScene cfg, const EddySolution& r)
 {
     for (size_t i = 0; i < cfg.source_spec.wires.size() && i < r.wires.size(); ++i)
     {

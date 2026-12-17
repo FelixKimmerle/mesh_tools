@@ -7,7 +7,7 @@
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/mesh/generators.hpp>
 #include <mesh_bem/solver/eddy2d.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 #include <mesh_bem/topology/cohomology.hpp>
 
 #include <cstdio>
@@ -561,7 +561,7 @@ CoilSpec coil_spec(const std::string& s)
 }
 
 // --probe, --receiver and --field-grid: evaluation of a solved (or loaded) 3D result
-void eddy3d_postprocess(Opts& op, const Eddy3DResult& r, const Eddy3DConfig& cfg, json::Writer& w)
+void eddy3d_postprocess(Opts& op, const EddySolution& r, const EddyScene& cfg, json::Writer& w)
 {
     if (op.has("probe"))
     {
@@ -570,7 +570,7 @@ void eddy3d_postprocess(Opts& op, const Eddy3DResult& r, const Eddy3DConfig& cfg
         {
             pts.push_back(vec3_of(s));
         }
-        const FieldSample3D sample = sample_eddy3d(r, cfg, pts);
+        const FieldSample3D sample = sample_fields(r, cfg, pts);
         w.begin_array("probes");
         for (size_t i = 0; i < pts.size(); ++i)
         {
@@ -600,7 +600,7 @@ void eddy3d_postprocess(Opts& op, const Eddy3DResult& r, const Eddy3DConfig& cfg
             MESH_BEM_CHECK(v.size() >= 7, "--receiver cx,cy,cz,ax,ay,az,radius[,corners]");
             const int corners = v.size() > 7 ? int(v[7]) : 128;
             const CoilSignal sig =
-                eddy3d_coil(r, cfg, circle_polygon(vec3(v[0], v[1], v[2]), vec3(v[3], v[4], v[5]), v[6], corners));
+                coil_signal(r, cfg, circle_polygon(vec3(v[0], v[1], v[2]), vec3(v[3], v[4], v[5]), v[6], corners));
             w.begin_object().field("receiver", s);
             write_complex(w, "flux_source_Wb", sig.flux_source);
             write_complex(w, "flux_reaction_Wb", sig.flux_reaction);
@@ -636,7 +636,7 @@ void eddy3d_postprocess(Opts& op, const Eddy3DResult& r, const Eddy3DConfig& cfg
                 grid.add_cell(CellType::Quad4, {c, c + 1, c + n + 2, c + n + 1}, 1, 0);
             }
         }
-        const FieldSample3D sample = sample_eddy3d(r, cfg, pts);
+        const FieldSample3D sample = sample_fields(r, cfg, pts);
         auto flat = [](const std::vector<CVec3>& vs) {
             std::vector<cplx> out;
             for (const auto& x : vs)
@@ -661,7 +661,7 @@ void eddy3d_postprocess(Opts& op, const Eddy3DResult& r, const Eddy3DConfig& cfg
 std::string cmd_eddy3d(Opts& op)
 {
     const Mesh mesh = read_mesh(op.required("mesh"), read_options(op));
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = op.num("frequency", 50.0);
     for (const auto& s : op.all("conductor"))
     {
@@ -688,12 +688,13 @@ std::string cmd_eddy3d(Opts& op)
     MESH_BEM_CHECK(!cfg.source_spec.empty(), "eddy3d: give a source (--uniform-H hx,hy,hz or --coil ...)");
     cfg.source = cfg.source_spec.field();
     cfg.source_potential = cfg.source_spec.potential();
-    cfg.solver = solver_options(op);
-    Eddy3DResult r = solve_eddy3d(mesh, cfg);
+    HPsiOptions opt;
+    opt.solver = solver_options(op);
+    EddySolution r = eddy3d_hpsi(mesh, cfg, opt);
     add_magnitudes(r.fields);
     const std::string out = op.str("out", "eddy3d.vtu");
     // the result file is self-contained: `mesh_bem evaluate --result out.vtu` works on it later
-    save_eddy3d(out, r, cfg, write_options(op));
+    save_solution(out, r, cfg, write_options(op));
 
     json::Writer w;
     w.begin_object().field("written", out).field("frequency", cfg.frequency).field("unknowns", double(r.unknowns));
@@ -735,7 +736,7 @@ std::string cmd_time_series(Opts& op)
 std::string cmd_evaluate(Opts& op)
 {
     const std::string path = op.required("result");
-    const auto [r, cfg] = load_eddy3d(path);
+    const auto [r, cfg] = load_solution(path);
     json::Writer w;
     w.begin_object().field("result", path).field("frequency", cfg.frequency).field("genus", double(r.genus));
     eddy3d_postprocess(op, r, cfg, w);

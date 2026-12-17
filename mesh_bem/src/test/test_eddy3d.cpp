@@ -4,7 +4,7 @@
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/mesh/generators.hpp>
 #include <mesh_bem/quadrature/rules.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 using namespace mesh_tools::bem;
 
@@ -53,15 +53,15 @@ SLOW_TEST(eddy3d_sphere_uniform_field)
     double prev = 0;
     for (int level : {1, 2, 3})
     {
-        Eddy3DConfig cfg;
+        EddyScene cfg;
         cfg.frequency = f;
         cfg.conductors = {{.domain = 1, .sigma = sigma}};
         cfg.source = uniform_field(CVec3{{0.0, 0.0, H0}});
         const Mesh mesh = gen::icosphere(a, level);
-        const auto r = solve_eddy3d(mesh, cfg);
+        const auto r = eddy3d_hpsi(mesh, cfg);
         // D from the far field psi(0,0,z) = D / z^2
         const double z = 4 * a;
-        const cplx Dfar = eddy3d_air_potential(r, {vec3(0, 0, z)})[0] * z * z;
+        const cplx Dfar = air_potential(r, {vec3(0, 0, z)})[0] * z * z;
         // analytic loss: P = (1/2) w mu0 Im(...) from the dipole: P = -2 pi w mu0 H0 Im(D)
         const double Pex = -2 * pi * w * mu0 * H0 * Dex.imag();
         const double err = std::abs(Dfar - Dex) / std::abs(Dex);
@@ -132,12 +132,12 @@ SLOW_TEST(eddy3d_sphere_loop_coil)
     double prev = 0;
     for (int level : {1, 2, 3})
     {
-        Eddy3DConfig cfg;
+        EddyScene cfg;
         cfg.frequency = f;
         cfg.conductors = {{.domain = 1, .sigma = sigma}};
         cfg.source = loop_coil_field(vec3(0, 0, z0), vec3(0, 0, 1), R, 1.0);
-        const auto r = solve_eddy3d(gen::icosphere(a, level), cfg);
-        const cplx psi = eddy3d_air_potential(r, {vec3(0, 0, zt)})[0];
+        const auto r = eddy3d_hpsi(gen::icosphere(a, level), cfg);
+        const cplx psi = air_potential(r, {vec3(0, 0, zt)})[0];
         const double err = std::abs(psi - psi_exact) / std::abs(psi_exact);
         std::printf("    level %d: psi_r = %.5e %+.5ei (series %.5e %+.5ei), rel err %.2e\n", level, psi.real(),
                     psi.imag(), psi_exact.real(), psi_exact.imag(), err);
@@ -164,7 +164,7 @@ SLOW_TEST(eddy3d_ring_in_axial_field)
     const double Pex = 0.5 * Rdc * std::norm(Iex);
     std::printf("    r/delta = %.2f, circuit model: |I| = %.4f A, arg %.4f, P = %.4e W\n",
                 rr * std::sqrt(w * mu0 * sigma / 2), std::abs(Iex), std::arg(Iex), Pex);
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = f;
     cfg.conductors = {{.domain = 1, .sigma = sigma}};
     cfg.source = uniform_field(CVec3{{0.0, 0.0, H0}});
@@ -175,7 +175,7 @@ SLOW_TEST(eddy3d_ring_in_axial_field)
     for (int nu : {32, 48})
     {
         const Mesh mesh = gen::torus(Rr, rr, nu, nu / 4, true);
-        const auto r = solve_eddy3d(mesh, cfg);
+        const auto r = eddy3d_hpsi(mesh, cfg);
         CHECK(r.genus == 1);
         const cplx I = r.loop_currents.at(0);
         // the sign of I depends on the orientation of the meridian found by the topology
@@ -194,11 +194,11 @@ SLOW_TEST(eddy3d_ring_in_axial_field)
 TEST(profile_report)
 {
     profile::reset();
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = 1000;
     cfg.conductors = {{.domain = 1, .sigma = 1e6}};
     cfg.source = uniform_field(CVec3{{0.0, 0.0, 1.0}});
-    solve_eddy3d(gen::icosphere(0.05, 1), cfg);
+    eddy3d_hpsi(gen::icosphere(0.05, 1), cfg);
     const auto s = profile::sections();
     CHECK(!s.empty());
     std::printf("%s", profile::report().c_str());
@@ -214,16 +214,16 @@ SLOW_TEST(eddy3d_field_evaluation_and_receiver_coil)
     const cplx k = wavenumber_from_k2(cplx(0, -w * mu0 * sigma));
     const cplx ka = k * a;
     const cplx D = -0.5 * a * a * a * H0 * (1.0 - 3.0 / (ka * ka) + 3.0 / (ka * std::tan(ka)));
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = f;
     cfg.conductors = {{.domain = 1, .sigma = sigma}};
     cfg.source = uniform_field(CVec3{{0.0, 0.0, H0}});
     cfg.source_potential = uniform_field_potential(CVec3{{0.0, 0.0, H0}});
-    const auto r = solve_eddy3d(gen::icosphere(a, 3), cfg);
+    const auto r = eddy3d_hpsi(gen::icosphere(a, 3), cfg);
 
     // H outside
     const std::vector<Vec3> pts = {vec3(0, 0, 3 * a), vec3(0.04, -0.03, 0.06), vec3(-0.09, 0.02, -0.01)};
-    const auto s = sample_eddy3d(r, cfg, pts);
+    const auto s = sample_fields(r, cfg, pts);
     double worst = 0;
     for (size_t i = 0; i < pts.size(); ++i)
     {
@@ -260,7 +260,7 @@ SLOW_TEST(eddy3d_field_evaluation_and_receiver_coil)
             p.push_back(x0 + e);
             p.push_back(x0 - e);
         }
-        const auto q = sample_eddy3d(r, cfg, p);
+        const auto q = sample_fields(r, cfg, p);
         auto dA = [&](int comp, int dir) { return (q.A[1 + 2 * dir][comp] - q.A[2 + 2 * dir][comp]) / (2 * h); };
         const CVec3 curlA{{dA(2, 1) - dA(1, 2), dA(0, 2) - dA(2, 0), dA(1, 0) - dA(0, 1)}};
         double e = 0, nrm = 0;
@@ -276,7 +276,7 @@ SLOW_TEST(eddy3d_field_evaluation_and_receiver_coil)
     // receiver coil coaxial above the sphere: dipole flux mu0 m R^2 / (2 (R^2 + z^2)^(3/2))
     {
         const double R = 2 * a, z = 3 * a;
-        const auto sig = eddy3d_coil(r, cfg, circle_polygon(vec3(0, 0, z), vec3(0, 0, 1), R, 256));
+        const auto sig = coil_signal(r, cfg, circle_polygon(vec3(0, 0, z), vec3(0, 0, 1), R, 256));
         const cplx flux_r = mu0 * 4.0 * pi * D * R * R / (2.0 * std::pow(R * R + z * z, 1.5));
         // the polygon has slightly less area than the circle
         const double polygon_area = 0.5 * 256 * R * R * std::sin(2 * pi / 256);
@@ -295,7 +295,7 @@ SLOW_TEST(eddy3d_field_evaluation_and_receiver_coil)
         const cplx C = (H0 + 2.0 * D / (a * a * a)) * a * w * mu0 / (cplx(0, 2) * j1(k * a));
         const std::vector<Vec3> inside = {vec3(0.01, 0.0, 0.004), vec3(0.0, 0.03, 0.01), vec3(-0.04, 0.0, 0.0),
                                           vec3(0.02, 0.02, -0.03)};
-        const auto q = sample_eddy3d(r, cfg, inside);
+        const auto q = sample_fields(r, cfg, inside);
         double worst = 0;
         for (size_t i = 0; i < inside.size(); ++i)
         {
@@ -340,13 +340,13 @@ SLOW_TEST(eddy3d_impedance_bc_vs_full)
         double power[2], seconds[2];
         for (int sibc = 0; sibc < 2; ++sibc)
         {
-            Eddy3DConfig cfg;
+            EddyScene cfg;
             cfg.frequency = f;
             cfg.conductors = {{.domain = 1, .sigma = sigma, .impedance_bc = bool(sibc)}};
             cfg.source = uniform_field(CVec3{{0.0, 0.0, H0}});
-            const auto r = solve_eddy3d(sphere, cfg);
+            const auto r = eddy3d_hpsi(sphere, cfg);
             const double z = 4 * a;
-            Dnum[sibc] = eddy3d_air_potential(r, {vec3(0, 0, z)})[0] * z * z;
+            Dnum[sibc] = air_potential(r, {vec3(0, 0, z)})[0] * z * z;
             power[sibc] = r.conductors[0].power;
             seconds[sibc] = r.assembly_seconds + r.solve_seconds;
         }
@@ -381,12 +381,12 @@ TEST(eddy3d_ring_impedance_bc_inductive_limit)
     const double L_ext = mu0 * Rr * (std::log(8 * Rr / rr) - 2.0);
     const double R_ac = 2 * pi * Rr / (sigma * 2 * pi * rr * delta); // current in a skin layer
     const cplx I_model = cplx(0, -w * mu0 * H0 * pi * Rr * Rr) / cplx(R_ac, w * L_ext);
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = f;
     cfg.conductors = {{.domain = 1, .sigma = sigma, .impedance_bc = true}};
     cfg.source = uniform_field(CVec3{{0.0, 0.0, H0}});
     cfg.source_potential = uniform_field_potential(CVec3{{0.0, 0.0, H0}});
-    const auto r = solve_eddy3d(gen::torus(Rr, rr, 48, 12, true), cfg);
+    const auto r = eddy3d_hpsi(gen::torus(Rr, rr, 48, 12, true), cfg);
     const cplx I = r.loop_currents.at(0);
     const cplx Is = std::abs(I + I_model) < std::abs(I - I_model) ? -I : I;
     std::printf("    f = %.0f Hz: I = %.4f %+.4fi, thin ring model %.4f %+.4fi, %.2fs\n", f, Is.real(), Is.imag(),
@@ -400,7 +400,7 @@ TEST(eddy3d_ring_impedance_bc_inductive_limit)
 // up to their (weak) interaction.
 TEST(eddy3d_two_separate_conductors)
 {
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = 2000;
     cfg.conductors = {{.domain = 1, .sigma = 1e6}, {.domain = 2, .sigma = 1e6}};
     cfg.source_spec.uniform_H = CVec3{{0.0, 0.0, 1.0}};
@@ -416,10 +416,10 @@ TEST(eddy3d_two_separate_conductors)
         both.add_cell(b.types[c], cell, b.dom_minus[c], b.dom_plus[c]);
     }
     both.nodes.insert(both.nodes.end(), b.nodes.begin(), b.nodes.end());
-    const auto r = solve_eddy3d(both, cfg);
-    Eddy3DConfig one = cfg;
+    const auto r = eddy3d_hpsi(both, cfg);
+    EddyScene one = cfg;
     one.conductors = {{.domain = 1, .sigma = 1e6}};
-    const auto r1 = solve_eddy3d(a, one);
+    const auto r1 = eddy3d_hpsi(a, one);
     const double p0 = r.conductors[0].power, p1 = r.conductors[1].power, ps = r1.conductors[0].power;
     std::printf("    losses %.8e / %.8e W, alone %.8e W\n", p0, p1, ps);
     CHECK(std::abs(p0 - p1) < 1e-8 * p0);

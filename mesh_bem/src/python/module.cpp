@@ -11,7 +11,7 @@
 //   import mesh_bem
 //   mesh = mesh_bem.icosphere(1.0, 3)
 //   V = mesh_bem.assemble("single_layer", mesh, "P0", "P0")         # dense NumPy matrix
-//   r = mesh_bem.solve_eddy3d(mesh, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
+//   r = mesh_bem.eddy3d_hpsi(mesh, frequency=50, conductors=[dict(domain=1, sigma=5.8e7)],
 //                          uniform_H=(0, 0, 1))
 #include "docs.hpp"
 #include <algorithm>
@@ -23,7 +23,7 @@
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/solver/eddy2d.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 #include <mesh.hpp>
 #include <nb_numpy.hpp>
@@ -170,8 +170,8 @@ struct Eddy2DSolution
 
 struct Eddy3DSolution
 {
-    Eddy3DConfig cfg;
-    Eddy3DResult result;
+    EddyScene cfg;
+    EddySolution result;
 };
 
 std::vector<Vec3> points_from(nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts)
@@ -387,7 +387,7 @@ Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::
                       const std::vector<nb::dict>& wires, const nb::dict& solver)
 {
     Eddy3DSolution sol;
-    Eddy3DConfig& cfg = sol.cfg;
+    EddyScene& cfg = sol.cfg;
     cfg.frequency = frequency;
     for (const auto& c : conductors)
     {
@@ -424,8 +424,9 @@ Eddy3DSolution eddy3d(const Mesh& mesh, double frequency, const std::vector<nb::
         cfg.source = cfg.source_spec.field();
         cfg.source_potential = cfg.source_spec.potential();
     }
-    cfg.solver = solver_options_from(solver);
-    sol.result = solve_eddy3d(mesh, cfg);
+    HPsiOptions opt;
+    opt.solver = solver_options_from(solver);
+    sol.result = eddy3d_hpsi(mesh, cfg, opt);
     cfg = with_solved_wire_currents(cfg, sol.result); // field evaluation with the solved currents
     return sol;
 }
@@ -662,7 +663,7 @@ NB_MODULE(_core, m)
             [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts,
                const std::string& part) {
                 const auto points = points_from(pts);
-                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, points, field_part_from_string(part));
+                const FieldSample3D f = sample_fields(s.result, s.cfg, points, field_part_from_string(part));
                 nb::dict d;
                 d["domain"] = to_numpy(f.domain, {points.size()});
                 d["H"] = vectors_to_numpy(f.H);
@@ -680,7 +681,7 @@ NB_MODULE(_core, m)
             "coil",
             [](const Eddy3DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> loop,
                int points_per_segment) {
-                const CoilSignal c = eddy3d_coil(s.result, s.cfg, points_from(loop), points_per_segment);
+                const CoilSignal c = coil_signal(s.result, s.cfg, points_from(loop), points_per_segment);
                 nb::dict d;
                 d["flux_source"] = c.flux_source;
                 d["flux_reaction"] = c.flux_reaction;
@@ -696,7 +697,7 @@ NB_MODULE(_core, m)
             [](const Eddy3DSolution& s, std::tuple<double, double, double> c, std::tuple<double, double, double> a,
                double radius, int corners) {
                 const CoilSignal sig =
-                    eddy3d_coil(s.result, s.cfg,
+                    coil_signal(s.result, s.cfg,
                                 circle_polygon(vec3(std::get<0>(c), std::get<1>(c), std::get<2>(c)),
                                                vec3(std::get<0>(a), std::get<1>(a), std::get<2>(a)), radius, corners));
                 nb::dict d;
@@ -711,16 +712,16 @@ NB_MODULE(_core, m)
                     "float, corners: int = 128) -> dict[str, complex]"),
             doc::Eddy3DSolution_coil_circle)
         .def(
-            "save", [](const Eddy3DSolution& s, const std::string& path) { save_eddy3d(path, s.result, s.cfg); },
+            "save", [](const Eddy3DSolution& s, const std::string& path) { save_solution(path, s.result, s.cfg); },
             nb::arg("path"), doc::Eddy3DSolution_save)
         .def(
             "to_mesh",
-            [](const Eddy3DSolution& s) { return to_mesh_io(*s.result.surface, eddy3d_state(s.result, s.cfg)); },
+            [](const Eddy3DSolution& s) { return to_mesh_io(*s.result.surface, solution_state(s.result, s.cfg)); },
             doc::Eddy3DSolution_to_mesh)
         .def(
             "evaluate_on",
             [](const Eddy3DSolution& s, const mesh_tools::DynamicMesh& target, const std::string& part) {
-                const FieldSample3D f = sample_eddy3d(s.result, s.cfg, mesh_points(target), field_part_from_string(part));
+                const FieldSample3D f = sample_fields(s.result, s.cfg, mesh_points(target), field_part_from_string(part));
                 return with_point_data(target,
                                        {{"H", flatten(f.H)},
                                         {"B", flatten(f.B)},
@@ -748,7 +749,7 @@ NB_MODULE(_core, m)
     m.def(
         "load_eddy3d",
         [](const std::string& path) {
-            auto [r, cfg] = load_eddy3d(path);
+            auto [r, cfg] = load_solution(path);
             return Eddy3DSolution{std::move(cfg), std::move(r)};
         },
         nb::arg("path"), "a result written by Eddy3DSolution.save / `mesh_bem eddy3d`");
@@ -756,7 +757,7 @@ NB_MODULE(_core, m)
         "load_eddy3d",
         [](const mesh_tools::DynamicMesh& mesh) {
             auto [surface, fields] = from_mesh_io_with_fields(mesh);
-            auto [r, cfg] = load_eddy3d(std::move(surface), fields);
+            auto [r, cfg] = load_solution(std::move(surface), fields);
             return Eddy3DSolution{std::move(cfg), std::move(r)};
         },
         nb::arg("mesh"), "a result as a mesh_io.Mesh (Eddy3DSolution.to_mesh, or read from a saved file)");

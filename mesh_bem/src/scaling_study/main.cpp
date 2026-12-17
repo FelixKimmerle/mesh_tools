@@ -9,7 +9,7 @@
 #include <mesh_bem/core/profile.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 #include <chrono>
 #include <cstdio>
@@ -41,19 +41,20 @@ int main(int argc, char** argv)
     const double P_exact = -2 * pi * omega * mu0 * H0 * D_exact.imag();
 
     const Mesh sphere = gen::icosphere(a, level);
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = frequency;
     cfg.conductors = {{.domain = 1, .sigma = sigma, .impedance_bc = model == "sibc"}};
     cfg.source_spec.uniform_H = CVec3{{0.0, 0.0, H0}};
-    cfg.solver.hmatrix = solver == "hmatrix";
-    cfg.solver.hopt.eps = 1e-5;
-    cfg.solver.gopt.tol = 1e-7;
+    HPsiOptions opt;
+    opt.solver.hmatrix = solver == "hmatrix";
+    opt.solver.hopt.eps = 1e-5;
+    opt.solver.gopt.tol = 1e-7;
 
     const auto t0 = std::chrono::steady_clock::now();
-    const Eddy3DResult r = solve_eddy3d(sphere, cfg);
+    const EddySolution r = eddy3d_hpsi(sphere, cfg, opt);
     const double total = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const double z = 4 * a;
-    const cplx D = eddy3d_air_potential(r, {vec3(0, 0, z)})[0] * z * z;
+    const cplx D = air_potential(r, {vec3(0, 0, z)})[0] * z * z;
     std::printf("%s,%s,%d,%d,%zu,%d,%.4f,%.4f,%.4f,%.1f,%.4e,%.4e,%d\n", model.c_str(), solver.c_str(), level,
                 omp_get_max_threads(), sphere.num_cells(), r.unknowns, r.assembly_seconds, r.solve_seconds, total,
                 profile::peak_rss_mb(), std::abs(D - D_exact) / std::abs(D_exact),

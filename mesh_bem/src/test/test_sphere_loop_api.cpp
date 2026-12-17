@@ -16,7 +16,7 @@
 #include <mesh_bem/api/operators.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -252,12 +252,13 @@ TEST(sphere_loop_low_level_api_fast)
     CHECK(std::sqrt(bs_err / bs_nrm) < 1e-3);
 
     const Mesh sphere = gen::octasphere(kSphereRadius, 2); // 128 triangles
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = kFreq;
     cfg.conductors = {{.domain = 1, .sigma = kSigma, .mu_r = kMuR}};
     cfg.source = H_loop;
-    cfg.solver.hmatrix = false;
-    const auto sol_loop = solve_eddy3d(sphere, cfg);
+    HPsiOptions opt;
+    opt.solver.hmatrix = false;
+    const auto sol_loop = eddy3d_hpsi(sphere, cfg, opt);
     const auto low_loop = solve_low_level_dense(sphere, H_loop);
 
     CHECK(rel_diff_vec(low_loop.e, sol_loop.e) < 1e-6);
@@ -296,19 +297,20 @@ SLOW_TEST(sphere_loop_convergence_low_level_and_eddy3d)
     for (int level : {2, 3, 4, 5})
     {
         const Mesh sphere = gen::octasphere(kSphereRadius, level);
-        Eddy3DConfig cfg;
+        EddyScene cfg;
         cfg.frequency = kFreq;
         cfg.conductors = {{.domain = 1, .sigma = kSigma, .mu_r = kMuR}};
         cfg.source = H_loop;
-        cfg.solver.hmatrix = (level >= 4);
-        cfg.solver.hopt.eps = 1e-6;
-        cfg.solver.gopt.tol = 1e-6;
+        HPsiOptions opt;
+        opt.solver.hmatrix = (level >= 4);
+        opt.solver.hopt.eps = 1e-6;
+        opt.solver.gopt.tol = 1e-6;
 
-        const auto sol = solve_eddy3d(sphere, cfg);
+        const auto sol = eddy3d_hpsi(sphere, cfg, opt);
         const double P_bem = sol.conductors[0].power;
         const double err_P = std::abs(P_bem - exact.power) / exact.power;
 
-        const auto sample = sample_eddy3d(sol, cfg, eval_pts, FieldPart::Reaction);
+        const auto sample = sample_fields(sol, cfg, eval_pts, FieldPart::Reaction);
         double hr_e = 0.0, hr_n = 0.0;
         for (size_t i = 0; i < eval_pts.size(); ++i)
         {

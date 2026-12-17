@@ -54,18 +54,17 @@ struct Conductor3D
     Vec3 axis{{0.0, 0.0, 1.0}};
 };
 
-struct Eddy3DConfig
+struct EddyScene
 {
     double frequency = 50.0;
     std::vector<Conductor3D> conductors;
     int air_domain = 0;
     FieldFn source; // H_s in A/m
     // optional data description of the source; if set (and `source` is empty) it defines
-    // source / source_potential, and it is stored with saved results (save_eddy3d)
+    // source / source_potential, and it is stored with saved results (save_solution)
     SourceSpec source_spec;
-    FieldFn source_potential;  // A_s with curl A_s = H_s; needed if a conductor has holes
-    double loop_offset = 0.01; // Faraday loops are pushed this far (x local mesh size) into the air
-    SolverOptions solver{};
+    FieldFn source_potential; // A_s with curl A_s = H_s; needed if a conductor has holes
+    double mu0 = bem::mu0;    // vacuum permeability [H/m]
 };
 
 struct ConductorResult3D
@@ -83,7 +82,7 @@ struct WireResult3D
     cplx voltage = 0; // terminal voltage R I + i omega flux [V]
 };
 
-struct Eddy3DResult
+struct EddySolution
 {
     MeshPtr surface; // conductor boundaries, normals pointing into the air
     SpacePtr p1, p0;
@@ -102,16 +101,26 @@ struct Eddy3DResult
     std::vector<WireResult3D> wires; // terminal quantities of the wire sources (source_spec.wires)
     Fields fields;
     double omega = 0;
+    double mu0 = bem::mu0; // of the scene that was solved
     int unknowns = 0, iterations = 0;
     double assembly_seconds = 0, solve_seconds = 0;
 };
 
-Eddy3DResult solve_eddy3d(const Mesh& mesh, const Eddy3DConfig& cfg);
+// Formulation-neutral completion of a solution: a driver sets the surfaces and spaces, e (n x E
+// per conductor, RWG) and h (tangential H including the source, as edge circulations per RWG dof;
+// optionally psi, loop_currents, ...). finalize_solution stores the source data hs / qs, the
+// normal trace q = H_s.n + i/(omega mu0) div_Gamma e (P0), the losses per conductor and the
+// output fields on the surfaces (psi if set, E_tangential, H_tangential, J_surface_density,
+// B_normal). Everything else (sample_fields, coil_signal, save_solution) needs only these.
+std::vector<cplx> normal_trace(const EddySolution& r, const std::vector<cplx>& qs);
+void finalize_solution(EddySolution& r, const EddyScene& scene, const std::vector<cplx>& hs,
+                       const std::vector<cplx>& qs);
+
 // cfg with the wire currents of a solution (voltage-driven wires), for evaluating its fields
-Eddy3DConfig with_solved_wire_currents(Eddy3DConfig cfg, const Eddy3DResult& r);
+EddyScene with_solved_wire_currents(EddyScene cfg, const EddySolution& r);
 
 // reaction potential psi at points in the air (simply connected air only)
-std::vector<cplx> eddy3d_air_potential(const Eddy3DResult& r, const std::vector<Vec3>& points);
+std::vector<cplx> air_potential(const EddySolution& r, const std::vector<Vec3>& points);
 
 // Fields at arbitrary points off the surfaces ("free space evaluation" of a result):
 //   air:        H = H_s + H_r,  H_r = curl S(n x H_r) - grad S(n . H_r)      (any topology)
@@ -135,7 +144,7 @@ enum class FieldPart
     Source
 };
 FieldPart field_part_from_string(const std::string& s); // "total", "reaction", "source"
-FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& points,
+FieldSample3D sample_fields(const EddySolution& r, const EddyScene& cfg, const std::vector<Vec3>& points,
                             FieldPart part = FieldPart::Total);
 
 // A receiver coil: a closed polygon in the air. flux = oint A . dl (source and reaction
@@ -144,20 +153,20 @@ struct CoilSignal
 {
     cplx flux_source = 0, flux_reaction = 0, flux = 0, emf = 0;
 };
-CoilSignal eddy3d_coil(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& loop,
+CoilSignal coil_signal(const EddySolution& r, const EddyScene& cfg, const std::vector<Vec3>& loop,
                        int points_per_segment = 4);
 
 // Results as self-contained files: the VTU of the conductor surfaces with the output fields
 // plus the solution coefficients, the materials and the source (as VTU field data), so that
 // fields and receiver coils can be evaluated later without solving again. Needs
 // cfg.source_spec (sources given only as functions cannot be stored).
-void save_eddy3d(const std::string& path, const Eddy3DResult& r, const Eddy3DConfig& cfg,
+void save_solution(const std::string& path, const EddySolution& r, const EddyScene& cfg,
                  const MeshWriteOptions& options = {});
-std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(const std::string& path);
-// The same in memory: the output fields plus the state save_eddy3d stores (VTU field data),
+std::pair<EddySolution, EddyScene> load_solution(const std::string& path);
+// The same in memory: the output fields plus the state save_solution stores (VTU field data),
 // and a result from such a mesh + fields (`what` names it in error messages).
-Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg);
-std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& fields,
+Fields solution_state(const EddySolution& r, const EddyScene& cfg);
+std::pair<EddySolution, EddyScene> load_solution(Mesh mesh, const Fields& fields,
                                                   const std::string& what = "the mesh");
 
 // a circle as a closed polygon with n corners (counter-clockwise about axis)

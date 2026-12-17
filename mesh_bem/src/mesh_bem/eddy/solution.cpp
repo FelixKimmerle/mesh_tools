@@ -1,4 +1,4 @@
-#include "eddy3d.hpp"
+#include "solution.hpp"
 
 #include <mesh_bem/assembly/basis.hpp>
 #include <mesh_bem/assembly/fast_potential.hpp>
@@ -50,6 +50,48 @@ double winding_number(const Mesh& m, const std::vector<std::pair<int, int>>& bou
     return total / (4 * pi);
 }
 
+// value of a RWG field at the center of each cell (vector per cell)
+std::vector<cplx> rwg_cell_vectors(const Space& s, const std::vector<cplx>& coeff, size_t ncells)
+{
+    std::vector<cplx> out(3 * ncells, 0.0);
+    const Mesh& m = *s.mesh;
+    for (size_t k = 0; k < s.cells.size(); ++k)
+    {
+        const int c = s.cells[k];
+        const LocalBasis lb = local_basis(s, int(k));
+        BasisAt b;
+        CVec3 v{};
+        if (m.types[c] == CellType::Tri3)
+        {
+            const auto g = cell_geo<Tri3>(m, c);
+            const Vec2 xi = vec2(1.0 / 3, 1.0 / 3);
+            eval_basis<Tri3>(lb, xi, g.eval(xi), b);
+        }
+        else
+        {
+            const auto g = cell_geo<Quad4>(m, c);
+            const Vec2 xi = vec2(0.5, 0.5);
+            eval_basis<Quad4>(lb, xi, g.eval(xi), b);
+        }
+        for (int j = 0; j < lb.n; ++j)
+        {
+            if (lb.dof[j] >= 0)
+            {
+                for (int d = 0; d < 3; ++d)
+                {
+                    v[d] += coeff[lb.dof[j]] * b.vec[j][d];
+                }
+            }
+        }
+        for (int d = 0; d < 3; ++d)
+        {
+            out[3 * c + d] = v[d];
+        }
+    }
+    return out;
+}
+
+
 void add_into(std::vector<CVec3>& acc, const std::vector<CVec3>& v, cplx factor)
 {
     for (size_t i = 0; i < acc.size(); ++i)
@@ -62,7 +104,7 @@ void add_into(std::vector<CVec3>& acc, const std::vector<CVec3>& v, cplx factor)
 }
 
 // the air-side potentials: H_r and A_r at points
-void air_fields(const Eddy3DResult& r, const std::vector<Vec3>& pts, std::vector<CVec3>& Hr, std::vector<CVec3>& Ar)
+void air_fields(const EddySolution& r, const std::vector<Vec3>& pts, std::vector<CVec3>& Hr, std::vector<CVec3>& Ar)
 {
     Hr.assign(pts.size(), CVec3{});
     Ar.assign(pts.size(), CVec3{});
@@ -73,7 +115,7 @@ void air_fields(const Eddy3DResult& r, const std::vector<Vec3>& pts, std::vector
     const double w = r.omega;
     // all Laplace potentials of the air in one fast evaluation:
     //   H_r = curl S(n x H_r) - grad S(n . H_r)
-    //   A   = mu0 S(n x H) + (i / w) curl S(e)        (e = n x E on the conductor side)
+    //   A   = r.mu0 S(n x H) + (i / w) curl S(e)        (e = n x E on the conductor side)
     using K = FieldPotential;
     std::vector<std::vector<cplx>> coeffs;
     coeffs.reserve(3 * r.rwg.size() + 1);
@@ -96,7 +138,7 @@ void air_fields(const Eddy3DResult& r, const std::vector<Vec3>& pts, std::vector
         target.push_back({&Hr, 1.0});
         coeffs.push_back(std::move(g_total));
         terms.push_back({K::VectorSingleLayer, &R, &coeffs.back()});
-        target.push_back({&Ar, mu0});
+        target.push_back({&Ar, r.mu0});
         coeffs.push_back(std::move(e));
         terms.push_back({K::CurlVectorSingleLayer, &R, &coeffs.back()});
         target.push_back({&Ar, cplx(0, 1.0 / w)});
@@ -135,7 +177,7 @@ FieldPart field_part_from_string(const std::string& s)
     throw Error("unknown field part '" + s + "' (total, reaction, source)");
 }
 
-FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& points,
+FieldSample3D sample_fields(const EddySolution& r, const EddyScene& cfg, const std::vector<Vec3>& points,
                             FieldPart part)
 {
     const double with_source = part == FieldPart::Reaction ? 0.0 : 1.0;
@@ -189,8 +231,8 @@ FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, cons
             for (int d = 0; d < 3; ++d)
             {
                 out.H[idx[k]][d] = with_source * Hs[d] + with_reaction * Hr[k][d];
-                out.B[idx[k]][d] = mu0 * out.H[idx[k]][d];
-                out.A[idx[k]][d] = with_source * mu0 * As[d] + with_reaction * Ar[k][d];
+                out.B[idx[k]][d] = r.mu0 * out.H[idx[k]][d];
+                out.A[idx[k]][d] = with_source * r.mu0 * As[d] + with_reaction * Ar[k][d];
             }
         }
     }
@@ -212,7 +254,7 @@ FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, cons
         {
             continue;
         }
-        const double mu = mu0 * cd.mu_r;
+        const double mu = r.mu0 * cd.mu_r;
         const cplx k = wavenumber_from_k2(cplx(0, -w * mu * cd.sigma));
         const auto& R = *r.rwg[c];
         const int off = r.rwg_offset[c];
@@ -274,7 +316,7 @@ FieldSample3D sample_eddy3d(const Eddy3DResult& r, const Eddy3DConfig& cfg, cons
                 for (int d = 0; d < 3; ++d)
                 {
                     const cplx Hd = part == FieldPart::Source ? Hs[d] : out.H[idx[q]][d] - Hs[d];
-                    const cplx Bd = part == FieldPart::Source ? mu0 * Hs[d] : out.B[idx[q]][d] - mu0 * Hs[d];
+                    const cplx Bd = part == FieldPart::Source ? r.mu0 * Hs[d] : out.B[idx[q]][d] - r.mu0 * Hs[d];
                     out.H[idx[q]][d] = Hd;
                     out.B[idx[q]][d] = Bd;
                 }
@@ -299,7 +341,7 @@ std::vector<Vec3> circle_polygon(Vec3 center, Vec3 axis, double radius, int n)
     return pts;
 }
 
-CoilSignal eddy3d_coil(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std::vector<Vec3>& loop,
+CoilSignal coil_signal(const EddySolution& r, const EddyScene& cfg, const std::vector<Vec3>& loop,
                        int points_per_segment)
 {
     MESH_BEM_CHECK(loop.size() >= 3, "a coil needs at least 3 corners");
@@ -323,7 +365,7 @@ CoilSignal eddy3d_coil(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std
         const CVec3 As = cfg.source_potential ? cfg.source_potential(pts[i]) : CVec3{};
         for (int d = 0; d < 3; ++d)
         {
-            sig.flux_source += mu0 * As[d] * dls[i][d];
+            sig.flux_source += r.mu0 * As[d] * dls[i][d];
             sig.flux_reaction += Ar[i][d] * dls[i][d];
         }
     }
@@ -332,7 +374,7 @@ CoilSignal eddy3d_coil(const Eddy3DResult& r, const Eddy3DConfig& cfg, const std
     return sig;
 }
 
-std::vector<cplx> eddy3d_air_potential(const Eddy3DResult& r, const std::vector<Vec3>& points)
+std::vector<cplx> air_potential(const EddySolution& r, const std::vector<Vec3>& points)
 {
     // exterior representation with n pointing into the air: psi = D(psi) - S(dn psi)
     const auto potentials = evaluate_vector_potentials(
@@ -351,23 +393,24 @@ std::vector<cplx> eddy3d_air_potential(const Eddy3DResult& r, const std::vector<
 namespace mesh_tools::bem
 {
 
-void save_eddy3d(const std::string& path, const Eddy3DResult& r, const Eddy3DConfig& cfg,
+void save_solution(const std::string& path, const EddySolution& r, const EddyScene& cfg,
                  const MeshWriteOptions& options)
 {
-    write_mesh(path, *r.surface, eddy3d_state(r, cfg), options);
+    write_mesh(path, *r.surface, solution_state(r, cfg), options);
 }
 
-Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg_in)
+Fields solution_state(const EddySolution& r, const EddyScene& cfg_in)
 {
-    const Eddy3DConfig cfg = with_solved_wire_currents(cfg_in, r); // voltage-driven wires: their current
+    const EddyScene cfg = with_solved_wire_currents(cfg_in, r); // voltage-driven wires: their current
     MESH_BEM_CHECK(!cfg.source_spec.empty() || !cfg.source,
-                   "save_eddy3d: the source must be given as Eddy3DConfig::source_spec to be stored");
+                   "save_solution: the source must be given as EddyScene::source_spec to be stored");
     Fields fields = r.fields;
     auto global = [&](const std::string& name, std::vector<double> v, int nc = 1) {
         fields.push_back(Field::global("mesh_bem_" + name, std::move(v), nc));
     };
     global("format_version", {1.0});
     global("frequency", {cfg.frequency});
+    global("mu0", {cfg.mu0});
     global("air_domain", {double(cfg.air_domain)});
     std::vector<double> conductors;
     for (const auto& c : cfg.conductors)
@@ -430,21 +473,25 @@ Fields eddy3d_state(const Eddy3DResult& r, const Eddy3DConfig& cfg_in)
     return fields;
 }
 
-std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(const std::string& path)
+std::pair<EddySolution, EddyScene> load_solution(const std::string& path)
 {
     auto [mesh, fields] = read_mesh_and_fields(path);
-    return load_eddy3d(std::move(mesh), fields, "'" + path + "'");
+    return load_solution(std::move(mesh), fields, "'" + path + "'");
 }
 
-std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& fields, const std::string& what)
+std::pair<EddySolution, EddyScene> load_solution(Mesh mesh, const Fields& fields, const std::string& what)
 {
     auto global = [&](const std::string& name) -> const Field& {
         const Field* f = find_field(fields, "mesh_bem_" + name, Field::Location::Global);
-        MESH_BEM_CHECK(f, "load_eddy3d: " + what + " has no mesh_bem_" + name + " (not written by save_eddy3d?)");
+        MESH_BEM_CHECK(f, "load_solution: " + what + " has no mesh_bem_" + name + " (not written by save_solution?)");
         return *f;
     };
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = global("frequency").real.at(0);
+    if (const Field* m0 = find_field(fields, "mesh_bem_mu0", Field::Location::Global))
+    {
+        cfg.mu0 = m0->real.at(0);
+    }
     cfg.air_domain = int(global("air_domain").real.at(0));
     const auto& cond = global("conductors").real;
     for (size_t i = 0; i + 2 < cond.size(); i += 3)
@@ -497,8 +544,9 @@ std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& field
     cfg.source = cfg.source_spec.field();
     cfg.source_potential = cfg.source_spec.potential();
 
-    Eddy3DResult r;
+    EddySolution r;
     r.omega = 2 * pi * cfg.frequency;
+    r.mu0 = cfg.mu0;
     auto surf = std::make_shared<Mesh>(std::move(mesh));
     r.surface = surf;
     auto topo = std::make_shared<Topology>(build_topology(*surf));
@@ -534,7 +582,7 @@ std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& field
     const auto& h_saved = global("h").complex;
     const auto& hs_saved = global("hs").complex;
     MESH_BEM_CHECK(int(e_saved.size()) == ne && edges.size() == 2 * e_saved.size(),
-                   "load_eddy3d: the saved coefficients do not match the mesh");
+                   "load_solution: the saved coefficients do not match the mesh");
     r.e.assign(ne, 0.0);
     r.h.assign(ne, 0.0);
     r.hs.assign(ne, 0.0);
@@ -543,14 +591,14 @@ std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& field
         // (std::minmax of temporaries would return dangling references)
         const int node_a = int(edges[2 * k]), node_b = int(edges[2 * k + 1]);
         const auto it = position_of_edge.find({std::min(node_a, node_b), std::max(node_a, node_b)});
-        MESH_BEM_CHECK(it != position_of_edge.end(), "load_eddy3d: unknown edge in the saved coefficients");
+        MESH_BEM_CHECK(it != position_of_edge.end(), "load_solution: unknown edge in the saved coefficients");
         r.e[it->second] = e_saved[k];
         r.h[it->second] = h_saved[k];
         r.hs[it->second] = hs_saved[k];
     }
     const Field* psi = find_field(fields, "psi", Field::Location::Node);
     const Field* q = find_field(fields, "dn_psi", Field::Location::Cell);
-    MESH_BEM_CHECK(psi && q, "load_eddy3d: psi / dn_psi missing");
+    MESH_BEM_CHECK(psi && q, "load_solution: psi / dn_psi missing");
     r.psi.resize(r.p1->ndofs);
     for (int i = 0; i < r.p1->ndofs; ++i)
     {
@@ -570,6 +618,111 @@ std::pair<Eddy3DResult, Eddy3DConfig> load_eddy3d(Mesh mesh, const Fields& field
         }
     }
     return {std::move(r), std::move(cfg)};
+}
+
+std::vector<cplx> normal_trace(const EddySolution& r, const std::vector<cplx>& qs)
+{
+    // Faraday's law on the surface: mu0 H.n = i/omega div_Gamma(n x E), so the reaction part of
+    // H.n is -i/(omega mu0) div e and q = H_s.n - H.n = H_s.n + i/(omega mu0) div_Gamma e
+    const Mesh& m = *r.surface;
+    std::vector<cplx> q = qs;
+    for (size_t c = 0; c < r.rwg.size(); ++c)
+    {
+        const auto& R = r.rwg[c];
+        const int off = r.rwg_offset[c];
+        for (size_t s = 0; s < R->cells.size(); ++s)
+        {
+            const int cell = R->cells[s];
+            const double area = cell_measure(m, cell);
+            for (int j = 0; j < R->nlocal(int(s)); ++j)
+            {
+                if (R->dofs[s][j] >= 0)
+                {
+                    q[cell] += cplx(0, 1.0 / (r.omega * r.mu0)) * R->signs[s][j] / area * r.e[off + R->dofs[s][j]];
+                }
+            }
+        }
+    }
+    return q;
+}
+
+void finalize_solution(EddySolution& r, const EddyScene& scene, const std::vector<cplx>& hs,
+                       const std::vector<cplx>& qs)
+{
+    const Mesh& m = *r.surface;
+    r.hs = hs;
+    r.q = normal_trace(r, qs);
+    // losses P = -1/2 Re int e . conj(H_t) = -1/2 Re e^T T conj(g), g = n x H = -h (RWG)
+    r.conductors.clear();
+    for (size_t c = 0; c < r.rwg.size(); ++c)
+    {
+        const auto& R = r.rwg[c];
+        const int off = r.rwg_offset[c];
+        const auto Tw = mass_matrix(*R, *R, true);
+        cplx s = 0;
+        for (size_t t = 0; t < Tw.v.size(); ++t)
+        {
+            s += r.e[off + Tw.r[t]] * Tw.v[t] * std::conj(-r.h[off + Tw.c[t]]);
+        }
+        ConductorResult3D cr;
+        cr.domain = scene.conductors[c].domain;
+        cr.name = scene.conductors[c].name;
+        cr.power = -0.5 * s.real();
+        r.conductors.push_back(cr);
+    }
+    // output fields on the surfaces (cell centres): psi (if the formulation has it), E_t, H_t, J, B.n
+    r.fields.clear();
+    if (!r.psi.empty())
+    {
+        std::vector<cplx> psin(m.num_nodes(), 0.0);
+        for (int i = 0; i < r.p1->ndofs; ++i)
+        {
+            psin[r.p1->parent_id[i]] = r.psi[i];
+        }
+        r.fields.push_back(Field::node("psi", psin));
+    }
+    std::vector<cplx> Et(3 * m.num_cells(), 0.0), Ht(3 * m.num_cells(), 0.0), J(3 * m.num_cells(), 0.0);
+    for (size_t c = 0; c < r.rwg.size(); ++c)
+    {
+        const auto& R = r.rwg[c];
+        const int off = r.rwg_offset[c];
+        std::vector<cplx> ec(r.e.begin() + off, r.e.begin() + off + R->ndofs);
+        std::vector<cplx> gc(R->ndofs);
+        for (int i = 0; i < R->ndofs; ++i)
+        {
+            gc[i] = -r.h[off + i]; // n x H
+        }
+        const auto ev = rwg_cell_vectors(*R, ec, m.num_cells());
+        const auto gv = rwg_cell_vectors(*R, gc, m.num_cells());
+        for (int cell : R->cells)
+        {
+            const Vec3 nrm = cell_normal(m, cell);
+            const CVec3 e3{{ev[3 * cell], ev[3 * cell + 1], ev[3 * cell + 2]}};
+            const CVec3 g3{{gv[3 * cell], gv[3 * cell + 1], gv[3 * cell + 2]}};
+            const CVec3 et = cross(e3, nrm); // E_t = e x n
+            const CVec3 ht = cross(nrm, g3); // n x (n x H) = -H_t
+            for (int d = 0; d < 3; ++d)
+            {
+                Et[3 * cell + d] = et[d];
+                Ht[3 * cell + d] = -ht[d];
+                J[3 * cell + d] = scene.conductors[c].sigma * et[d];
+            }
+        }
+    }
+    // B.n = mu0 (H_s.n - q)
+    std::vector<cplx> Bn(m.num_cells());
+    for (size_t c = 0; c < m.num_cells(); ++c)
+    {
+        Bn[c] = r.mu0 * (qs[c] - r.q[c]);
+    }
+    if (!r.psi.empty())
+    {
+        r.fields.push_back(Field::cell("dn_psi", r.q));
+    }
+    r.fields.push_back(Field::cell("E_tangential", Et, 3));
+    r.fields.push_back(Field::cell("H_tangential", Ht, 3));
+    r.fields.push_back(Field::cell("J_surface_density", J, 3));
+    r.fields.push_back(Field::cell("B_normal", Bn));
 }
 
 } // namespace mesh_tools::bem

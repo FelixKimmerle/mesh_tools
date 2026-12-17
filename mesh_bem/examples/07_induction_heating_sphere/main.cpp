@@ -22,7 +22,7 @@
 #include <mesh_bem/core/profile.hpp>
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 #include <cstdio>
 
@@ -38,13 +38,13 @@ int main()
     std::printf("%10s %10s %14s\n", "f [Hz]", "r/delta", "losses [W]");
     for (double f : {50.0, 200.0, 1e3, 5e3, 2e4})
     {
-        Eddy3DConfig config;
+        EddyScene config;
         config.frequency = f;
         config.conductors = {{.domain = 1, .sigma = sigma}};
         config.source = loop_coil_field(vec3(0, 0, coil_height), vec3(0, 0, 1), coil_radius, coil_current);
         config.source_potential =
             loop_coil_potential(vec3(0, 0, coil_height), vec3(0, 0, 1), coil_radius, coil_current);
-        const Eddy3DResult result = solve_eddy3d(sphere, config);
+        const EddySolution result = eddy3d_hpsi(sphere, config);
         const double omega = 2 * pi * f;
         std::printf("%10.0f %10.2f %14.5e\n", f, radius * std::sqrt(omega * mu0 * sigma / 2),
                     result.conductors[0].power);

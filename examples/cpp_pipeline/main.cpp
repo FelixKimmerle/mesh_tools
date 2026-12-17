@@ -15,7 +15,7 @@
 
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/mesh/proc_bridge.hpp>
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 #include <cstdio>
 
@@ -39,18 +39,18 @@ int main()
 
     // 4. solve: 50 Hz, a 100 A circular coil of radius 8 cm, 1 cm below the ring
     const bem::Mesh solver_mesh = bem::from_mesh_io(loaded); // the domains come from dom_minus / dom_plus
-    bem::Eddy3DConfig config;
+    bem::EddyScene config;
     config.frequency = 50.0;
     config.conductors = {{.domain = 1, .sigma = 5.8e7, .name = "ring"}};
     config.source_spec.coils = {{.center = bem::vec3(0, 0, -0.01), .axis = bem::vec3(0, 0, 1), .radius = 0.08,
                                  .current = 100.0}};
-    const bem::Eddy3DResult result = bem::solve_eddy3d(solver_mesh, config);
+    const bem::EddySolution result = bem::eddy3d_hpsi(solver_mesh, config);
     std::printf("losses %.4g W, ring current |I| = %.4g A, %d unknowns, %.2f s\n", result.conductors[0].power,
                 std::abs(result.loop_currents.at(0)), result.unknowns,
                 result.assembly_seconds + result.solve_seconds);
 
-    // 5. results: the complex amplitudes (one VTU, loadable again with load_eddy3d) ...
-    bem::save_eddy3d("ring_result.vtu", result, config);
+    // 5. results: the complex amplitudes (one VTU, loadable again with load_solution) ...
+    bem::save_solution("ring_result.vtu", result, config);
     // ... and one period as 24 real time steps in one Exodus II file
     const proc::Mesh64 amplitudes = bem::to_mesh_io(*result.surface, result.fields).cast<int64_t, double>();
     const proc::TimeSeries64 series = proc::harmonic_time_series(amplitudes, 24, 1, config.frequency);

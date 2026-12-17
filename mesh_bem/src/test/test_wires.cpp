@@ -1,7 +1,7 @@
 // Thin wire sources: Biot–Savart field and vector potential of polygons, inductance matrix.
 #include "test.hpp"
 
-#include <mesh_bem/solver/eddy3d.hpp>
+#include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 using namespace mesh_tools::bem;
 
@@ -100,11 +100,11 @@ SLOW_TEST(eddy3d_loop_current_orientation)
     const double w = 2 * pi * ring.f, H0 = 1.0;
     // EMF counter-clockwise about +z: -i w mu0 H0 pi R^2
     const cplx Iex = cplx(0, -w * mu0 * H0 * pi * ring.R * ring.R) / cplx(ring.Rdc(), w * ring.L());
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = ring.f;
     cfg.conductors = {{.domain = 1, .sigma = ring.sigma}};
     cfg.source_spec.uniform_H = CVec3{{0.0, 0.0, H0}};
-    const auto r = solve_eddy3d(ring.mesh(), cfg);
+    const auto r = eddy3d_hpsi(ring.mesh(), cfg);
     const cplx Iz = r.loop_currents.at(0) * dot(r.loop_axes.at(0), vec3(0, 0, 1));
     std::printf("    I about +z = %.4f %+.4fi (circuit %.4f %+.4fi)\n", Iz.real(), Iz.imag(), Iex.real(), Iex.imag());
     CHECK(std::abs(Iz - Iex) < 0.1 * std::abs(Iex));
@@ -117,13 +117,13 @@ SLOW_TEST(eddy3d_loop_current_orientation)
 SLOW_TEST(eddy3d_driven_ring)
 {
     const Ring ring;
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = ring.f;
     cfg.conductors = {{.domain = 1, .sigma = ring.sigma, .driven = true, .current = 2.0, .axis = vec3(0, 0, -1)}};
-    const auto r = solve_eddy3d(ring.mesh(), cfg);
+    const auto r = eddy3d_hpsi(ring.mesh(), cfg);
     const double s = dot(r.loop_axes.at(0), vec3(0, 0, -1)) > 0 ? 1.0 : -1.0;
     CHECK(std::abs(s * r.loop_currents.at(0) - 2.0) < 1e-10);
-    const auto f = sample_eddy3d(r, cfg, {vec3(0, 0, 0)});
+    const auto f = sample_fields(r, cfg, {vec3(0, 0, 0)});
     std::printf("    H_z(0) = %.4f %+.4fi (thin ring %.4f), P = %.4e W (1/2 R_dc I^2 %.4e)\n", f.H[0][2].real(),
                 f.H[0][2].imag(), -2.0 / (2 * ring.R), r.conductors[0].power, 0.5 * ring.Rdc() * 4.0);
     CHECK_NEAR(f.H[0][2].real(), -2.0 / (2 * ring.R), 0.02 * 2.0 / (2 * ring.R));
@@ -141,12 +141,12 @@ SLOW_TEST(eddy3d_wire_coil_current_and_voltage)
     coil.radius = 1e-3;
     coil.resistance = 0.01;
     coil.current = 1.0;
-    Eddy3DConfig cfg;
+    EddyScene cfg;
     cfg.frequency = ring.f;
     cfg.conductors = {{.domain = 1, .sigma = ring.sigma}};
     cfg.source_spec.wires = {coil};
     const Mesh mesh = ring.mesh();
-    const auto r1 = solve_eddy3d(mesh, cfg);
+    const auto r1 = eddy3d_hpsi(mesh, cfg);
     const cplx V1 = r1.wires.at(0).voltage;
     // transformer model (thin ring at its centre line)
     WireSpec centre;
@@ -164,7 +164,7 @@ SLOW_TEST(eddy3d_wire_coil_current_and_voltage)
     cfg.source_spec.wires[0].voltage_driven = true;
     cfg.source_spec.wires[0].voltage = V1;
     cfg.source_spec.wires[0].current = 0.0;
-    const auto r2 = solve_eddy3d(mesh, cfg);
+    const auto r2 = eddy3d_hpsi(mesh, cfg);
     std::printf("    voltage drive: I = %.8f %+.8fi, ring %.5e / %.5e\n", r2.wires[0].current.real(),
                 r2.wires[0].current.imag(), std::abs(r2.loop_currents[0]), std::abs(r1.loop_currents[0]));
     CHECK(std::abs(r2.wires[0].current - 1.0) < 1e-6);

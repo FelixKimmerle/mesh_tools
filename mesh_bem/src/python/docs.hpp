@@ -114,7 +114,7 @@ Eddy2DSolution
 
 // ------------------------------------------------------------------------------ solutions
 
-inline constexpr const char* Eddy3DSolution = R"(A solved 3D eddy current problem (from solve_eddy3d() or load_eddy3d()).
+inline constexpr const char* Eddy3DSolution = R"(A solved 3D eddy current problem (from solve_eddy3d() or load_solution()).
 
 ``sol["key"]`` reads ``sol.summary["key"]``.
 )";
@@ -173,10 +173,10 @@ radius : float
 corners : int, default 128
     The polygon approximating the circle.
 )";
-inline constexpr const char* Eddy3DSolution_save = "Saves the result as a self-contained .vtu file (fields and solver state), for load_eddy3d().";
+inline constexpr const char* Eddy3DSolution_save = "Saves the result as a self-contained .vtu file (fields and solver state), for load_solution().";
 inline constexpr const char* Eddy3DSolution_to_mesh =
     "The conductor surfaces with the result fields (complex arrays) and the solver state as a mesh_io.Mesh: "
-    "what save() writes; load_eddy3d() takes it back.";
+    "what save() writes; load_solution() takes it back.";
 inline constexpr const char* Eddy3DSolution_evaluate_on = R"(The fields on the points of another mesh.
 
 Parameters
