@@ -68,3 +68,23 @@ SLOW_TEST(eddy3d_ephi_ring_matches_hpsi)
     CHECK(std::sqrt(diff / ref) < 5e-3);
     CHECK_NEAR(e.conductors[0].power, h.conductors[0].power, 0.02 * h.conductors[0].power);
 }
+
+TEST(eddy3d_ephi_impedance_condition_matches_hpsi)
+{
+    // the surface impedance condition (a / delta ~ 54): the same model as H-psi's, so the formulations
+    // agree to the discretisation error, while the full model differs by the model error
+    EddyScene scene;
+    scene.frequency = 5000.0;
+    scene.conductors = {{.domain = 1, .sigma = 5.8e7, .impedance_bc = true}};
+    scene.source = uniform_field(CVec3{{0.0, 0.0, 1.0}});
+    scene.source_potential = uniform_field_potential(CVec3{{0.0, 0.0, 1.0}});
+    EddyScene full = scene;
+    full.conductors[0].impedance_bc = false;
+    const Mesh mesh = gen::icosphere(0.05, 3);
+    const double e = eddy3d_ephi(mesh, scene).conductors[0].power;
+    const double h = eddy3d_hpsi(mesh, scene).conductors[0].power;
+    const double f = eddy3d_ephi(mesh, full).conductors[0].power;
+    std::printf("    losses: E-phi IBC %.6e, H-psi IBC %.6e, E-phi full %.6e\n", e, h, f);
+    CHECK(std::abs(e - h) < 2e-5 * h);
+    CHECK(std::abs(e - f) > 1e-4 * f && std::abs(e - f) < 1e-2 * f);
+}

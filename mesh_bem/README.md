@@ -44,7 +44,9 @@ incremental.
     voltage-driven wires.
   - `eddy3d_ephi`: the E-based BEM–BEM coupling (Hiptmair 2007): all 2g cohomology
     fields as unknowns, **no inside/outside classification** — solves conductors where the
-    classification fails (thin walls, CAD slivers).
+    classification fails (thin walls, CAD slivers). Per conductor optionally the **surface impedance
+    condition** (the same model as in H-ψ; the full model stays the default for conductors the field
+    penetrates).
   - `eddy3d_compare`: both on one scene, compared on gauge-invariant quantities, with convergence
     rates of the differences.
   - Both return the formulation-neutral `EddySolution` (surface traces): losses, fields anywhere,

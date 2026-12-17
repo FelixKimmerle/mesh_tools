@@ -21,6 +21,15 @@ System (Mylonas (2.44), with N^kappa = -EFIE_k, A^kappa = EFIE_k / k^2, C = MFIE
 (C, the Maxwell double layer <{gamma_t} curl psi_A(R u), mu>, is the "maxwell_mfie" operator with the
 test / trial orientation of mesh_bem; B = -C^T.)
 
+Surface impedance condition (optional per conductor, impedance_bc=True; for skin depths small against the
+conductor): the conductor's own terms are its interior Calderon identities, which reduce to the identity
+terms 1/2 Mx lambda' (first row) and -1/2 Mx u (second row; Mx the twisted mass <f_i, f_j x n>). With the
+Leontovich condition E_t = Z_s n x H, Z_s = sqrt(i w mu_c / sigma), i.e. M e = Z_s Mx h, the first becomes
+local in u:
+
+    [ N0 + i w mu0 / (2 Z_s) M     -MFIE_0^T Tt              ] [ u ]
+    [ Tt^T (MFIE_0 - Mx / 2)        Tt^T A0 Tt + alpha m m^T  ] [ y ]   (no conductor operators k_c)
+
 N0 = D^T V0 D, A0 = vector single layer and the k = 0 MFIE couple all conductors (the air); the
 k_c operators act within each conductor. The right-hand side uses the interior Calderon identities of
 the source field (smooth and curl curl E_s = 0 in the conductors): <gamma_N E_s, v> / mu0 and
@@ -95,20 +104,31 @@ def run(mesh, scene, compression=None, solver="auto", tol=1e-8, preconditioner="
           for c in range(ncond)]
     M0 = [[bem.assemble("maxwell_mfie", rwg[c], rwg[d], compression=compression) for d in range(ncond)]
           for c in range(ncond)]
-    Nk, Ak, Mk = [], [], []
+    # the conductor's own terms: interior Calderon (k_c operators) or the impedance condition
+    N_own, M1_own, M2_own, A_own = [], [], [], []  # N, -MFIE^T (first row), MFIE (second row), A
     for c, cd in enumerate(scene.conductors):
-        k = bem.wavenumber_from_k2(-1j * w * mu0 * cd["mu_r"] * cd["sigma"])
-        E = bem.assemble("maxwell_efie", rwg[c], rwg[c], k=k, compression=compression)
-        Nk.append(-1.0 * E)        # N^kappa = kappa^2 A^kappa = -EFIE_k
-        Ak.append(E / k**2)        # A^kappa = VSL_k + kappa^-2 D^T V_k D = EFIE_k / k^2
-        Mk.append(bem.assemble("maxwell_mfie", rwg[c], rwg[c], k=k, compression=compression))
-        log(f"conductor {cd['domain']}: {rwg[c].ndofs} RWG dofs, {time.perf_counter() - t0:.2f}s")
-    mu_r = [cd["mu_r"] for cd in scene.conductors]
+        mu = mu0 * cd["mu_r"]
+        if cd["impedance_bc"]:
+            Zs = np.sqrt(1j * w * mu / cd["sigma"])
+            N_own.append((1j * w * mu0 / (2 * Zs)) * bem.mass(rwg[c], rwg[c]))  # 1/2 Mx lambda' by M e = Zs Mx h
+            M1_own.append(0)
+            M2_own.append(-0.5 * bem.mass(rwg[c], rwg[c], twisted=True))       # -1/2 Mx u
+            A_own.append(0)
+        else:
+            k = bem.wavenumber_from_k2(-1j * w * mu * cd["sigma"])
+            E = bem.assemble("maxwell_efie", rwg[c], rwg[c], k=k, compression=compression)
+            Mk = bem.assemble("maxwell_mfie", rwg[c], rwg[c], k=k, compression=compression)
+            N_own.append(-1.0 / cd["mu_r"] * E)  # N^kappa / mu_r, N^kappa = kappa^2 A^kappa = -EFIE_k
+            M1_own.append(Mk)
+            M2_own.append(Mk)
+            A_own.append(cd["mu_r"] / k**2 * E)  # mu_r A^kappa, A^kappa = VSL_k + kappa^-2 D^T V_k D = EFIE_k / k^2
+        log(f"conductor {cd['domain']}: {rwg[c].ndofs} RWG dofs{', impedance condition' if cd['impedance_bc'] else ''}, "
+            f"{time.perf_counter() - t0:.2f}s")
     # block operators on the concatenated RWG dofs of all conductors
-    N = bem.block([[D[c].T @ V0 @ D[d] + (Nk[c] / mu_r[c] if c == d else 0) for d in range(ncond)]
-                   for c in range(ncond)])
-    M = bem.block([[M0[c][d] + (Mk[c] if c == d else 0) for d in range(ncond)] for c in range(ncond)])
-    A = bem.block([[A0[c][d] + (mu_r[c] * Ak[c] if c == d else 0) for d in range(ncond)] for c in range(ncond)])
+    N = bem.block([[D[c].T @ V0 @ D[d] + (N_own[c] if c == d else 0) for d in range(ncond)] for c in range(ncond)])
+    M1 = bem.block([[M0[c][d] + (M1_own[c] if c == d else 0) for d in range(ncond)] for c in range(ncond)])
+    M2 = bem.block([[M0[c][d] + (M2_own[c] if c == d else 0) for d in range(ncond)] for c in range(ncond)])
+    A = bem.block([[A0[c][d] + (A_own[c] if c == d else 0) for d in range(ncond)] for c in range(ncond)])
     Ttall = bem.vstack(Tt)
 
     # 5. the system: Mylonas (2.44) with the cohomology columns; constants of phi stabilised --------
@@ -125,7 +145,7 @@ def run(mesh, scene, compression=None, solver="auto", tol=1e-8, preconditioner="
     pad = np.zeros(g2)
     stab = sum(bem.rank_one(alpha * np.r_[np.where(comp == j, m, 0), pad] + 0j, np.r_[np.where(comp == j, m, 0), pad] + 0j,
                             diagonal_near_field=True) for j in np.unique(comp))
-    system = bem.block([[N, -1.0 * (M.T @ Ttall)], [Ttall.T @ M, S + stab]])
+    system = bem.block([[N, -1.0 * (M1.T @ Ttall)], [Ttall.T @ M2, S + stab]])
     b = np.concatenate([np.concatenate(load_H), Ttall.T @ np.concatenate(load_A)])
     t_assembly = time.perf_counter() - t0
 

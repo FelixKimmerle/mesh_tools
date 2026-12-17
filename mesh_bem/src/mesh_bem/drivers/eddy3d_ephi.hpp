@@ -16,6 +16,11 @@
 //                              + alpha m m^T (one constant of phi per surface)
 // The k = 0 operators couple all conductors (the air), the k_c operators act within conductor c.
 // Traces of the formulation-neutral EddySolution: e = n x E = -u, h = i / (omega mu0) Tt y.
+//
+// Surface impedance condition (Conductor3D::impedance_bc, optional per conductor): the conductor's own
+// terms are replaced by what its interior Calderon identities reduce to, 1/2 Mx lambda' (first row)
+// and -1/2 Mx u (second row; Mx the twisted mass), and the Leontovich condition E_t = Z_s n x H,
+// Z_s = sqrt(i omega mu_c / sigma) (M e = Z_s Mx h) turns the first into i omega mu0 / (2 Z_s) M u.
 // Manual: chapter "Eddy currents in 3D: E-phi". Python: mesh_bem.drivers.eddy3d_ephi (same steps).
 #include <mesh_bem/eddy/solution.hpp>
 

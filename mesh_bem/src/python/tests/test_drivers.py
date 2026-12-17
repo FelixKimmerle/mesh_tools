@@ -94,6 +94,39 @@ def test_ephi_ring_needs_no_classification():
     assert e["conductors"][0]["loss_W"] == pytest.approx(h["conductors"][0]["loss_W"], rel=0.02)
 
 
+def test_ephi_impedance_condition_matches_hpsi():
+    """The surface impedance condition in E-phi: the same model as H-psi's impedance condition, so the two
+    converge to each other (much closer than to the full model, which differs by the model error)."""
+    from mesh_bem.drivers import eddy3d_ephi
+    diffs = []
+    for level in (2, 3):
+        m = mesh_proc.generate.icosphere(0.05, level)
+        ibc = bem.EddyScene(5000.0, [dict(domain=1, sigma=5.8e7, impedance_bc=True)], uniform_H=(0, 0, 1))
+        full = bem.EddyScene(5000.0, [dict(domain=1, sigma=5.8e7)], uniform_H=(0, 0, 1))
+        e = eddy3d_ephi.run(m, ibc)["conductors"][0]["loss_W"]
+        h = bem.cpp_drivers.eddy3d_hpsi(m, ibc)["conductors"][0]["loss_W"]
+        f = eddy3d_ephi.run(m, full)["conductors"][0]["loss_W"]
+        diffs.append(abs(e - h) / h)
+        assert 1e-4 < abs(e - f) / f < 3e-2  # a / delta ~ 54: model error (and discretisation) of the IBC
+    assert diffs[1] < 0.3 * diffs[0] and diffs[1] < 2e-5
+
+
+def test_ephi_impedance_condition_python_and_cpp_agree():
+    """Mixed scene: a sphere and a ring (genus 1) with the impedance condition, a sphere with the full model."""
+    from mesh_bem.drivers import eddy3d_ephi
+    g = mesh_proc.generate
+    mesh = mesh_proc.merge(mesh_proc.merge(g.icosphere(0.02, 1, [-0.03, 0, 0], inside=1),
+                                           g.torus(0.06, 0.008, 24, 6, inside=2)),
+                           g.icosphere(0.015, 1, [0.03, 0, 0], inside=3))
+    scene = bem.EddyScene(5000.0, [dict(domain=1, sigma=5.8e7, impedance_bc=True),
+                                   dict(domain=2, sigma=3e7, impedance_bc=True), dict(domain=3, sigma=1e6)],
+                          coils=[(0, 0, 0.04, 0, 0, 1, 0.05, 10.0)])
+    py, cpp = eddy3d_ephi.run(mesh, scene, compression=bem.Dense()), bem.cpp_drivers.eddy3d_ephi(mesh, scene)
+    for key in ("e", "h"):
+        a, b = py.coefficients[key], cpp.coefficients[key]
+        assert np.linalg.norm(a - b) < 1e-12 * np.linalg.norm(b)
+
+
 @pytest.mark.parametrize("case", ["sphere_uniform", "ring_axial"])
 def test_ephi_python_and_cpp_drivers_agree(case):
     from mesh_bem.drivers import eddy3d_ephi

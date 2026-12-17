@@ -86,8 +86,7 @@ EddySolution eddy3d_ephi(const Mesh& in, const EddyScene& cfg_in, const EPhiOpti
                    "eddy3d_ephi needs a source field and its vector potential");
     for (const auto& c : cfg.conductors)
     {
-        MESH_BEM_CHECK(!c.driven && !c.impedance_bc, "eddy3d_ephi: driven rings and the impedance condition are "
-                                                     "not implemented (use eddy3d_hpsi)");
+        MESH_BEM_CHECK(!c.driven, "eddy3d_ephi: driven rings are not implemented (use eddy3d_hpsi)");
     }
     for (const auto& w : cfg.source_spec.wires)
     {
@@ -166,13 +165,35 @@ EddySolution eddy3d_ephi(const Mesh& in, const EddyScene& cfg_in, const EPhiOpti
 
     // 4. operators: the air (k = 0, all conductors together) and each conductor (k_c) -------------
     const auto V0 = assemble(OperatorKind::SingleLayer, r.p0, r.p0, 0.0, compression, quad);
-    std::vector<std::vector<OpPtr<cplx>>> Nb(ncond, std::vector<OpPtr<cplx>>(ncond)), Mb = Nb, Ab = Nb;
+    // M1: the MFIE of the first row (-M1^T Tt), M2: of the second row (Tt^T M2); they differ only for
+    // conductors with the impedance condition
+    std::vector<std::vector<OpPtr<cplx>>> Nb(ncond, std::vector<OpPtr<cplx>>(ncond)), M1b = Nb, M2b = Nb, Ab = Nb;
     for (size_t c = 0; c < ncond; ++c)
     {
         const auto& cd = cfg.conductors[c];
-        const cplx k = wavenumber_from_k2(cplx(0, -w * mu0 * cd.mu_r * cd.sigma));
-        const auto E = assemble(OperatorKind::MaxwellEFIE, r.rwg[c], r.rwg[c], k, compression, quad);
-        const auto Mk = assemble(OperatorKind::MaxwellMFIE, r.rwg[c], r.rwg[c], k, compression, quad);
+        const double mu = mu0 * cd.mu_r;
+        // the conductor's own terms: interior Calderon (k_c operators) or the impedance condition, whose
+        // interior identities reduce to 1/2 Mx lambda' (first row; by M e = Zs Mx h a local term in u)
+        // and -1/2 Mx u (second row)
+        OpPtr<cplx> N_own, M1_own, M2_own, A_own;
+        if (cd.impedance_bc)
+        {
+            const cplx Zs = std::sqrt(cplx(0, w * mu / cd.sigma));
+            N_own = sum<cplx>({{cplx(0, w * mu0) / (2.0 * Zs), sparse(mass(*r.rwg[c], *r.rwg[c]))}});
+            M2_own = sum<cplx>({{-0.5, sparse(mass(*r.rwg[c], *r.rwg[c], true))}});
+        }
+        else
+        {
+            const cplx k = wavenumber_from_k2(cplx(0, -w * mu * cd.sigma));
+            const auto E = assemble(OperatorKind::MaxwellEFIE, r.rwg[c], r.rwg[c], k, compression, quad);
+            const auto Mk = assemble(OperatorKind::MaxwellMFIE, r.rwg[c], r.rwg[c], k, compression, quad);
+            N_own = sum<cplx>({{-1.0 / cd.mu_r, E}});         // N^kappa / mu_r = -EFIE_k / mu_r
+            M1_own = M2_own = Mk;
+            A_own = sum<cplx>({{cd.mu_r / (k * k), E}}); // mu_r A^kappa = mu_r EFIE_k / k^2
+        }
+        auto plus = [](const OpPtr<cplx>& a, const OpPtr<cplx>& own) {
+            return own ? sum<cplx>({{1.0, a}, {1.0, own}}) : a;
+        };
         for (size_t d = 0; d < ncond; ++d)
         {
             const auto A0 = assemble(OperatorKind::VectorSingleLayer, r.rwg[c], r.rwg[d], 0.0, compression, quad);
@@ -180,22 +201,25 @@ EddySolution eddy3d_ephi(const Mesh& in, const EddyScene& cfg_in, const EPhiOpti
             const auto N0 = product<cplx>(transpose(D[c]), product<cplx>(V0, D[d]));
             if (c == d)
             {
-                Nb[c][c] = sum<cplx>({{1.0, N0}, {-1.0 / cd.mu_r, E}}); // N0 + N^kappa / mu_r
-                Mb[c][c] = sum<cplx>({{1.0, M0}, {1.0, Mk}});
-                Ab[c][c] = sum<cplx>({{1.0, A0}, {cd.mu_r / (k * k), E}}); // A0 + mu_r A^kappa
+                Nb[c][c] = plus(N0, N_own);
+                M1b[c][c] = plus(M0, M1_own);
+                M2b[c][c] = plus(M0, M2_own);
+                Ab[c][c] = plus(A0, A_own);
             }
             else
             {
-                Nb[c][d] = N0, Mb[c][d] = M0, Ab[c][d] = A0;
+                Nb[c][d] = N0, M1b[c][d] = M2b[c][d] = M0, Ab[c][d] = A0;
             }
         }
         if (opt.solver.verbose)
         {
-            std::printf("  conductor %d: %d RWG dofs, %.2fs\n", cd.domain, r.rwg[c]->ndofs,
+            std::printf("  conductor %d: %d RWG dofs%s, %.2fs\n", cd.domain, r.rwg[c]->ndofs,
+                        cd.impedance_bc ? ", impedance condition" : "",
                         std::chrono::duration<double>(clock::now() - t0).count());
         }
     }
-    const auto N = block_operator<cplx>(Nb), M = block_operator<cplx>(Mb), A = block_operator<cplx>(Ab);
+    const auto N = block_operator<cplx>(Nb), M1 = block_operator<cplx>(M1b), M2 = block_operator<cplx>(M2b),
+               A = block_operator<cplx>(Ab);
     std::vector<std::vector<OpPtr<cplx>>> tt_rows;
     for (const auto& t : Tt)
     {
@@ -232,8 +256,8 @@ EddySolution eddy3d_ephi(const Mesh& in, const EddyScene& cfg_in, const EPhiOpti
     }
     const auto stab = mean_value_stabilisation(m, comp, topo->num_components, scale / mm * nv, g2);
     const auto system = block_operator<cplx>(
-        {{N, sum<cplx>({{-1.0, product<cplx>(transpose(M), Ttall)}})},
-         {product<cplx>(transpose(Ttall), M), sum<cplx>({{1.0, S}, {1.0, stab}})}});
+        {{N, sum<cplx>({{-1.0, product<cplx>(transpose(M1), Ttall)}})},
+         {product<cplx>(transpose(Ttall), M2), sum<cplx>({{1.0, S}, {1.0, stab}})}});
     std::vector<cplx> b = concat(load_H);
     {
         const auto la = concat(load_A);

@@ -568,7 +568,26 @@ $-h$, so $h = i/(omega mu_0) tilde(T) y$. These go into the same `EddySolution` 
 - Thingi10K mesh 68814 (two bodies, genus 9 + 1): H-ψ stops in the loop classification, E-φ solves
   it (2532 unknowns, 8 s).
 
-Not yet in the E-φ drivers: the surface impedance condition, driven rings (a prescribed net current
+== Surface impedance condition
+
+For skin depths small against the conductor, a conductor can carry the Leontovich condition instead of
+its interior Calderón identities (`impedance_bc`, per conductor, off by default; the full model is the
+E-φ coupling above and is needed whenever the field penetrates the conductor noticeably). Its own terms
+in the two rows are, at the exact solution, what its interior identities reduce to: the identity terms
+$ (N^kappa slash mu_r) u - "MFIE"_k^T lambda' = 1/2 M_times lambda', quad
+  tilde(T)^T ("MFIE"_k u + mu_r A^kappa lambda') = -1/2 tilde(T)^T M_times u $
+($M_times$ the twisted mass $⟨f_i, f_j times n⟩$; checked on full solutions, residuals $2 dot 10^(-3)$
+and $10^(-2)$). Without the interior identities only the exterior ones remain; the Leontovich condition
+$E_t = Z_s n times H$, $Z_s = sqrt(i omega mu_c slash sigma)$, in the discrete form of H-ψ
+($M e = Z_s M_times h$) turns the first identity term into a local term in $u$:
+$ mat(N^0 + (i omega mu_0) / (2 Z_s) M, -"MFIE"_0^T tilde(T); tilde(T)^T ("MFIE"_0 - 1/2 M_times), tilde(T)^T A^0 tilde(T) + alpha m m^T) $
+(the conductor's blocks; no operators at $k_c$). Conductors with and without the condition can be
+mixed. Validation: on a sphere at $a slash delta approx 54$ the E-φ and H-ψ impedance solutions
+converge to each other ($4 dot 10^(-5)$, $5 dot 10^(-6)$, $7 dot 10^(-7)$ in the losses at 320, 1280
+and 5120 triangles) while both differ from the full model by its model error (0.2 %); on a ring and on
+mixed scenes the difference to H-ψ equals that of the full models and shrinks with refinement.
+
+Not yet in the E-φ drivers: driven rings (a prescribed net current
 fixes the weight of the cohomology field winding around the ring, Hiptmair Remark 2 — the only place
 E-φ would need the classification) and voltage-driven wires.
 
@@ -580,12 +599,12 @@ E-φ would need the classification) and voltage-driven wires.
   inset: 5pt,
   [], [*H-ψ* (@sec-eddy3d)], [*E-φ* (@sec-ephi)],
   [air], [magnetic scalar potential $psi$ (P1), exterior Laplace identity], [vector potential (E), exterior Maxwell identity at $k = 0$],
-  [conductor], [Maxwell–Calderón, unknown $e = n times E$ (RWG); or impedance condition], [interior Calderón at $k_c$, unknown $u = gamma_t E$ (Whitney)],
+  [conductor], [Maxwell–Calderón, unknown $e = n times E$ (RWG); or impedance condition], [interior Calderón at $k_c$, unknown $u = gamma_t E$ (Whitney); or impedance condition],
   [unknowns], [$n_"RWG" + n_"P1" + g$], [$n_"RWG" + n_"P1" + 2g$],
   [topology], [cohomology *and* classification (linking numbers of pushed loops: geometric, can fail on thin walls and sharp edges), Faraday loops in the air], [cohomology from the connectivity only; all $2g$ fields, no classification],
   [operators], [W (or $C_d^T V_0 C_d$), K, EFIE, MFIE, line functionals], [$V_0$, $V_"vec,0"$, MFIE ($k = 0$ and $k_c$), EFIE],
-  [cost], [fewer dense blocks; cheapest with the impedance condition], [about 2× the H-ψ assembly on the same mesh (more operator pairs), same order],
-  [extras], [impedance condition, driven rings, voltage-driven wires], [—],
+  [cost], [fewer dense blocks; cheapest with the impedance condition], [about 2× the H-ψ assembly on the same mesh (more operator pairs), same order; with the impedance condition no $k_c$ operators],
+  [extras], [driven rings, voltage-driven wires], [—],
 )
 
 *Cross-check.* The two formulations share no unknowns and different operators, so their agreement
@@ -718,7 +737,7 @@ Next steps, in the order of their expected gain:
 
 = Limitations and next steps
 
-- E-φ: impedance condition, driven rings and voltage-driven wires are only in H-ψ so far.
+- E-φ: driven rings and voltage-driven wires are only in H-ψ so far.
 - Conductors must be surrounded by air in 3D (touching conductors with different $sigma$ need the
   multi-trace version of the Maxwell part); permeable non-conducting regions in 3D are not modelled
   yet (the transmission solver handles them in the magnetostatic limit).
