@@ -57,3 +57,37 @@ def test_hpsi_driver_cli(tmp_path):
                       "--uniform-H", "0,0,1", "--out", out])
     loaded = bem.load_solution(out)
     assert abs(loaded.fields(np.array([[0.0, 0.0, 0.2]]), part="reaction")["H"][0, 2]) > 0
+
+
+def test_ephi_sphere_matches_exact_and_hpsi():
+    """E-phi and H-psi converge to the same exact solution; they agree better than either agrees with it."""
+    from mesh_bem.drivers import eddy3d_ephi
+    a, sigma, f = 0.05, 1e6, 2000.0
+    exact = bem.reference.sphere_in_uniform_field(a, sigma, 1.0, 2 * np.pi * f, 1.0)
+    z = np.array([[0.0, 0.0, 4 * a]])
+    Hx = exact.H_reaction(z)[0, 2]
+    errors = []
+    for level in (2, 3):
+        m = mesh_proc.generate.icosphere(a, level)
+        scene = bem.EddyScene(f, [dict(domain=1, sigma=sigma)], uniform_H=(0, 0, 1))
+        e = eddy3d_ephi.run(m, scene, compression=bem.Dense())
+        h = eddy3d_hpsi.run(m, scene, compression=bem.Dense())
+        He, Hh = e.fields(z, part="reaction")["H"][0, 2], h.fields(z, part="reaction")["H"][0, 2]
+        errors.append(abs(He - Hx) / abs(Hx))
+        assert abs(He - Hh) < 0.1 * abs(He - Hx)
+        assert e["conductors"][0]["loss_W"] == pytest.approx(h["conductors"][0]["loss_W"], rel=1e-3)
+    assert errors[1] < 0.3 * errors[0] and errors[1] < 0.015  # O(h^2)
+
+
+def test_ephi_ring_needs_no_classification():
+    """Genus 1: E-phi uses both cohomology fields (no inside / outside classification) and agrees with
+    H-psi (which needs it)."""
+    from mesh_bem.drivers import eddy3d_ephi
+    m = mesh_proc.generate.torus(0.1, 0.01, 48, 12)
+    scene = bem.EddyScene(10.0, [dict(domain=1, sigma=5.8e7)], uniform_H=(0, 0, 1))
+    e = eddy3d_ephi.run(m, scene, compression=bem.Dense())
+    h = eddy3d_hpsi.run(m, scene, compression=bem.Dense())
+    pts = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.05]])
+    Be, Bh = e.fields(pts)["B"], h.fields(pts)["B"]
+    assert np.linalg.norm(Be - Bh) < 5e-3 * np.linalg.norm(Bh)
+    assert e["conductors"][0]["loss_W"] == pytest.approx(h["conductors"][0]["loss_W"], rel=0.02)
