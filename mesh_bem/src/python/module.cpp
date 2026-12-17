@@ -24,6 +24,7 @@
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/quadrature/rules.hpp>
 #include <mesh_bem/solver/eddy2d.hpp>
+#include <mesh_bem/drivers/eddy3d_ephi.hpp>
 #include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
 #include <mesh.hpp>
@@ -880,6 +881,22 @@ NB_MODULE(_core, m)
         nb::sig("def eddy3d_hpsi(mesh: " BEM_MESH ", scene: EddyScene, solver: " BEM_OPTS
                 " = {}, loop_offset: float = 0.01) -> EddySolution"),
         "The H-psi driver in C++ (drivers/eddy3d_hpsi.cpp).");
+    cpp.def(
+        "eddy3d_ephi",
+        [](const Mesh& mesh, const EddyScene& scene, const nb::dict& solver) {
+            EPhiOptions opt;
+            opt.solver = solver_options_from(solver);
+            PyEddySolution s;
+            {
+                nb::gil_scoped_release release;
+                s.result = eddy3d_ephi(mesh, scene, opt);
+            }
+            s.cfg = scene;
+            return s;
+        },
+        nb::arg("mesh"), nb::arg("scene"), nb::arg("solver") = nb::dict(),
+        nb::sig("def eddy3d_ephi(mesh: " BEM_MESH ", scene: EddyScene, solver: " BEM_OPTS " = {}) -> EddySolution"),
+        "The E-phi driver in C++ (drivers/eddy3d_ephi.cpp).");
 
     m.def(
         "graded_gauss",

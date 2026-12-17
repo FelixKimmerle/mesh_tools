@@ -7,6 +7,7 @@
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/mesh/generators.hpp>
 #include <mesh_bem/solver/eddy2d.hpp>
+#include <mesh_bem/drivers/eddy3d_ephi.hpp>
 #include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 #include <mesh_bem/topology/cohomology.hpp>
 
@@ -688,16 +689,33 @@ std::string cmd_eddy3d(Opts& op)
     MESH_BEM_CHECK(!cfg.source_spec.empty(), "eddy3d: give a source (--uniform-H hx,hy,hz or --coil ...)");
     cfg.source = cfg.source_spec.field();
     cfg.source_potential = cfg.source_spec.potential();
-    HPsiOptions opt;
-    opt.solver = solver_options(op);
-    EddySolution r = eddy3d_hpsi(mesh, cfg, opt);
+    // the driver: H-psi (scalar potential in the air, default) or E-phi (E-based BEM-BEM coupling)
+    const std::string formulation = op.str("formulation", "hpsi");
+    EddySolution r;
+    if (formulation == "hpsi")
+    {
+        HPsiOptions opt;
+        opt.solver = solver_options(op);
+        r = eddy3d_hpsi(mesh, cfg, opt);
+    }
+    else if (formulation == "ephi")
+    {
+        EPhiOptions opt;
+        opt.solver = solver_options(op);
+        r = eddy3d_ephi(mesh, cfg, opt);
+    }
+    else
+    {
+        throw Error("eddy3d: --formulation hpsi or ephi, not '" + formulation + "'");
+    }
     add_magnitudes(r.fields);
     const std::string out = op.str("out", "eddy3d.vtu");
     // the result file is self-contained: `mesh_bem evaluate --result out.vtu` works on it later
     save_solution(out, r, cfg, write_options(op));
 
     json::Writer w;
-    w.begin_object().field("written", out).field("frequency", cfg.frequency).field("unknowns", double(r.unknowns));
+    w.begin_object().field("written", out).field("formulation", formulation).field("frequency", cfg.frequency);
+    w.field("unknowns", double(r.unknowns));
     w.field("genus", double(r.genus))
         .field("assembly_seconds", r.assembly_seconds)
         .field("solve_seconds", r.solve_seconds)
@@ -813,6 +831,7 @@ commands:
   eddy3d        --mesh m.vtu --frequency f --conductor domain=1,sigma=5.8e7,mu_r=1[,impedance=1] (repeat)
                 (impedance=1: surface impedance condition, for skin depth << size)
                 [--uniform-H hx,hy,hz] [--coil cx,cy,cz,ax,ay,az,radius,current] (repeat)
+                [--formulation hpsi|ephi]  (the driver: drivers/eddy3d_hpsi or drivers/eddy3d_ephi)
                 + evaluation options below; the result file stores the solution for `evaluate`
   evaluate      --result r.vtu (written by eddy3d) + evaluation options:
                 --probe x,y,z (repeat): H, B and A (air) or E, J (conductor) at the point

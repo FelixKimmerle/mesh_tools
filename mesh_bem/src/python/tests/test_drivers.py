@@ -91,3 +91,15 @@ def test_ephi_ring_needs_no_classification():
     Be, Bh = e.fields(pts)["B"], h.fields(pts)["B"]
     assert np.linalg.norm(Be - Bh) < 5e-3 * np.linalg.norm(Bh)
     assert e["conductors"][0]["loss_W"] == pytest.approx(h["conductors"][0]["loss_W"], rel=0.02)
+
+
+@pytest.mark.parametrize("case", ["sphere_uniform", "ring_axial"])
+def test_ephi_python_and_cpp_drivers_agree(case):
+    from mesh_bem.drivers import eddy3d_ephi
+    make_mesh, make_scene, _ = CASES[case]
+    mesh, scene = make_mesh(), make_scene()
+    py = eddy3d_ephi.run(mesh, scene, compression=bem.Dense())
+    cpp = bem.cpp_drivers.eddy3d_ephi(mesh, scene)
+    a, b = py.coefficients, cpp.coefficients
+    assert np.linalg.norm(a["e"] - b["e"]) < 1e-12 * np.linalg.norm(b["e"])
+    assert np.linalg.norm(a["h"] - b["h"]) < 1e-12 * np.linalg.norm(b["h"])
