@@ -111,10 +111,12 @@ def test_compare_driver_differences_shrink():
     from mesh_bem.drivers import eddy3d_compare
     scene = bem.EddyScene(2000.0, [dict(domain=1, sigma=1e6)], uniform_H=(0.2, 0, 1))
     rows, rates = eddy3d_compare.convergence(mesh_proc.generate.icosphere(0.05, 2), scene, refine=1)
-    for key in ["n_x_E (surface L2)", "H_t (surface L2)", "B (air points)", "E (inside points)"]:
+    for key in ["n_x_E (surface L2)", "H_t (surface L2)", "E (inside points)"]:
         assert rows[-1][key] < rows[0][key] < 0.02, key
-    # the losses already agree to ~1e-4: both approach the same value, not necessarily monotonically
+    # losses and the far field already agree to ~1e-4 / ~1e-6: both approach the same values, not
+    # necessarily monotonically at that level
     assert max(r["losses"] for r in rows) < 1e-3
+    assert max(r["B (air points)"] for r in rows) < 1e-4
     ring = bem.EddyScene(10.0, [dict(domain=1, sigma=5.8e7)], uniform_H=(0, 0.3, 1))
     m, hp, ep = eddy3d_compare.compare(mesh_proc.generate.torus(0.1, 0.01, 32, 8), ring, compression=bem.Dense())
     assert m["handle currents"] < 0.02 and m["H-psi currents vs its unknowns"] < 1e-12
