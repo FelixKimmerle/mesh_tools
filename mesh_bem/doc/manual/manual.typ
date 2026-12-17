@@ -454,7 +454,13 @@ generators). How mesh_bem finds them, without a volume mesh (mesh_proc `core/sur
   and outside ($gamma^+$) and compute the linking numbers $L_(i j) = "lk"(gamma_i^-, gamma_j^+)$
   (exact polygon formula @kleninlangowski). A loop bounding inside spans a surface that no outside
   loop crosses, so the inside-bounding loops are the left null space of $L$ and the outside-bounding
-  ones the right null space (Alexander duality, see @grosskotiuga).
+  ones the right null space (Alexander duality, see @grosskotiuga). On real meshes (thin walls, long
+  sliver triangles) the simple push along vertex normals can land on the wrong side; then the loops
+  are pushed again adaptively — angle-weighted normals, at most 0.3 times the shortest incident edge
+  and the local wall thickness, halved until every pushed point is on its side (parity of ray
+  crossings) and no pushed segment crosses the surface. On Thingi10K this classifies 163 of the 178
+  meshes where the simple push failed; the rest have sharp edges where no vertex-based push stays on
+  its side — E-φ (@sec-ephi) needs no classification at all.
 + *Current fields* $Z_a$: combinations of the $z_i$ with period 1 on meridian $a$, 0 on the other
   meridians and on all longitudes.
 
