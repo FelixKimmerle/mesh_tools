@@ -17,7 +17,7 @@
 // busbars_grid.vtu in mesh_viewer, color by J_abs.
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/eddy2d.hpp>
+#include <mesh_bem/drivers/eddy2d.hpp>
 
 #include <cstdio>
 
@@ -47,11 +47,11 @@ int main()
             p[1] -= (height + gap) / 2;
         }
         auto mesh = std::make_shared<Mesh>(merge(a, b));
-        Eddy2DConfig config;
+        Eddy2DScene config;
         config.frequency = frequency;
         config.conductors = {{.domain = 1, .sigma = sigma, .value = 1.0, .name = "go"},
                              {.domain = 2, .sigma = sigma, .value = -1.0, .name = "return"}};
-        const Eddy2DResult result = solve_eddy2d(mesh, config);
+        const Eddy2DSolution result = eddy2d(mesh, config);
         // loop impedance: (V1 - V2) / I
         const cplx Z = result.conductors[0].voltage - result.conductors[1].voltage;
         std::printf("%10.1f %14.4f %14.2f\n", gap * 1e3, Z.real() / R_dc_pair, Z.imag() / (2 * pi * frequency) * 1e9);

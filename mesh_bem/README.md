@@ -30,11 +30,11 @@ incremental.
   a 3D ring in 5 s, 72 000 points of a 2D problem in 3 s). 3D results are self-contained files
   (solution + materials + source as VTU field data) that can be evaluated later.
 - **Time domain**: complex results → time steps over a period (VTU series + `.pvd`).
-- **Solvers**
-  - `solve_transmission`: scalar transmission problems on any number of domains (single-trace
+- **2D and transmission drivers** (Python `mesh_bem.drivers.*`, C++ `src/mesh_bem/drivers/*`, the same steps):
+  - `transmission_stf`: scalar transmission problems on any number of domains (single-trace
     formulation), Laplace or Helmholtz per domain, incident fields, floating constants.
-  - `solve_eddy2d`: 2D eddy currents (multiple conductors, holes, current or voltage driven,
-    uniform fields, line currents): impedance, losses, A and J anywhere.
+  - `eddy2d`: 2D eddy currents (multiple conductors, holes, current or voltage driven,
+    uniform fields, line currents) as a transmission problem: impedance, losses, A and J anywhere.
 - **3D eddy currents as drivers** (every step written out; Python `mesh_bem.drivers.*` with a
   command line, the same steps in C++ `src/mesh_bem/drivers/*`, also `mesh_bem eddy3d --formulation`):
   - `eddy3d_hpsi`: Maxwell–Calderón in the conductors, magnetic scalar potential ψ in the air,
@@ -237,9 +237,11 @@ src/mesh_bem/   the library (#include <mesh_bem/...>, namespace mesh_tools::bem)
                 layer potentials
   hmatrix/      cluster tree, block partition, ACA, H-matrix
   linalg/       dense matrices (Eigen backed), sparse, operator algebra, GMRES
-  solver/       transmission (STF), eddy2d
+  transmission/ transmission problem data, TransmissionSolution evaluation, domain_traces
+  eddy2d/       Eddy2DScene, Eddy2DSolution: 2D eddy current sources, results, evaluation
   eddy/         EddyScene, EddySolution: formulation-neutral 3D eddy current results
-  drivers/      eddy3d_hpsi, eddy3d_ephi (formulations composed from the building blocks)
+  drivers/      eddy3d_hpsi, eddy3d_ephi, eddy2d, transmission_stf (formulations composed from the
+                building blocks)
   reference/    analytic solutions (sphere in a field / coil, thin ring)
   sources/      uniform fields, loop coils (field and vector potential)
   io/           VTU via mesh_io, fields, JSON

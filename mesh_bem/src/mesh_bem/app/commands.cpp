@@ -6,7 +6,7 @@
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/eddy2d.hpp>
+#include <mesh_bem/drivers/eddy2d.hpp>
 #include <mesh_bem/drivers/eddy3d_ephi.hpp>
 #include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 #include <mesh_bem/topology/cohomology.hpp>
@@ -433,7 +433,7 @@ std::string cmd_transmission(Opts& op)
                       }});
     }
     MESH_BEM_CHECK(!ex.empty(), "transmission: give an excitation (--uniform g or --point-source x,y,z)");
-    const auto r = solve_transmission(mesh, doms, ex, solver_options(op));
+    const auto r = transmission_stf(mesh, doms, ex, {solver_options(op)});
     Fields f = trace_fields(r, "u", "flux");
     add_magnitudes(f);
     const std::string out = op.str("out", "transmission.vtu");
@@ -448,7 +448,7 @@ std::string cmd_transmission(Opts& op)
 std::string cmd_eddy2d(Opts& op)
 {
     auto mesh = std::make_shared<Mesh>(read_mesh(op.required("mesh"), read_options(op)));
-    Eddy2DConfig cfg;
+    Eddy2DScene cfg;
     cfg.frequency = op.num("frequency", 50.0);
     for (const auto& s : op.all("conductor"))
     {
@@ -481,8 +481,7 @@ std::string cmd_eddy2d(Opts& op)
         cfg.line_currents.push_back(
             {vec3(v[0], v[1], 0), cplx(v[2], v.size() > 3 ? v[3] : 0.0), v.size() > 4 ? int(v[4]) : 0});
     }
-    cfg.solver = solver_options(op);
-    const auto r = solve_eddy2d(mesh, cfg);
+    const auto r = eddy2d(mesh, cfg, {solver_options(op)});
     Fields f = r.fields;
     add_magnitudes(f);
     f.push_back(Field::global("mesh_bem_frequency", std::vector<double>{cfg.frequency}));

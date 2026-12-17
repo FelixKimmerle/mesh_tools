@@ -269,7 +269,9 @@ Testing the *first* row with Neumann test functions and the *second* row with Di
 functions, the identity terms of the two domains at an interface cancel because $S_k$ has opposite
 signs there @vonpetersdorff @claeys. The result is
 $ mat(sum_k alpha_k W_k, sum_k K_k^T S_k; -sum_k S_k K_k, sum_k S_k V_k S_k slash alpha_k) mat(u; lambda) = mat(f_v; f_mu) $
-(`solver/transmission.cpp`). An incident field $u_"inc"$ in the domain of its sources contributes
+(driver `drivers/transmission_stf` in C++, `mesh_bem.drivers.transmission_stf` in Python: per domain
+the block of $A_k$ is assembled on the domain's own boundary and embedded into the skeleton by the
+signed maps of `domain_traces`, $E_k = "diag"(P_1, P_0 S_k)$). An incident field $u_"inc"$ in the domain of its sources contributes
 $f = -chevron.l chevron.l c(u_"inc"), dot chevron.r chevron.r$, because it is "exterior" to that domain:
 $cal(C) c(u_"inc") = 0$.
 
@@ -277,7 +279,7 @@ $cal(C) c(u_"inc") = 0$.
 
 A domain may carry an unknown constant: $u = c_k + w$ with $w$ solving the homogeneous equation.
 The column of $c_k$ is $-(A_k - 1/2)(1, 0)$ and a linear constraint on the flux closes the system.
-The 2D eddy current solver uses it for the applied voltage of each conductor.
+The 2D eddy current driver uses it for the applied voltage of each conductor.
 
 == Validation
 
@@ -659,9 +661,12 @@ In Python the operators are handles to the C++ objects (H-matrices never cross i
 drivers `mesh_bem.drivers.eddy3d_hpsi`, `eddy3d_ephi` and `eddy3d_compare` have `run(...)` and a
 command line, and their C++ twins (`drivers/eddy3d_hpsi.cpp`, `drivers/eddy3d_ephi.cpp`;
 `mesh_bem.cpp_drivers` in Python, `mesh_bem eddy3d --formulation hpsi|ephi` on the command line)
-agree with them to rounding. Tests, the scaling study and the examples call the drivers. The 2D
-eddy current and transmission solvers are still free functions (`solve_eddy2d`,
-`solve_transmission`). Meshes are read and written with mesh_io (VTU).
+agree with them to rounding. The same holds in 2D and for scalar transmission problems:
+`drivers/eddy2d` maps an `Eddy2DScene` to a transmission problem (domains with $alpha$, $k$ and
+floating constants; the sources as incident fields) and calls `drivers/transmission_stf`, the
+single-trace formulation written out from `assemble`, `domain_traces`, `scalar_load` and
+`normal_load`; the results are an `Eddy2DSolution` / `TransmissionSolution` with their evaluation.
+Tests, the scaling study and the examples call the drivers. Meshes are read and written with mesh_io (VTU).
 
 == Profiling
 

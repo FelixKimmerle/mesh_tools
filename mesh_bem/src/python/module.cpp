@@ -23,7 +23,7 @@
 #include <mesh_bem/io/vtu.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/quadrature/rules.hpp>
-#include <mesh_bem/solver/eddy2d.hpp>
+#include <mesh_bem/drivers/eddy2d.hpp>
 #include <mesh_bem/drivers/eddy3d_ephi.hpp>
 #include <mesh_bem/drivers/eddy3d_hpsi.hpp>
 
@@ -163,11 +163,20 @@ SolverOptions solver_options_from(const nb::dict& d)
 // ----------------------------------------------------------------------- solutions
 // A solved problem: the full result (for evaluating fields later) plus its summary.
 // `solution["key"]` reads the summary, so code using the former dict results still works.
-struct Eddy2DSolution
+struct PyEddy2DSolution
 {
     std::shared_ptr<Mesh> mesh;
-    Eddy2DConfig cfg;
-    Eddy2DResult result;
+    Eddy2DScene cfg;
+    Eddy2DSolution result;
+};
+
+// a solved transmission problem: the traces with the data needed to evaluate them
+struct PyTransmissionSolution
+{
+    std::shared_ptr<Mesh> mesh;
+    std::vector<TransmissionDomain> domains;
+    std::vector<Excitation> excitations;
+    TransmissionResult result;
 };
 
 struct PyEddySolution
@@ -250,7 +259,7 @@ nb::ndarray<nb::numpy, cplx> vectors_to_numpy(const std::vector<CVec3>& v)
     return to_numpy(flat, {v.size(), 3});
 }
 
-nb::dict summary2d(const Eddy2DSolution& s)
+nb::dict summary2d(const PyEddy2DSolution& s)
 {
     nb::dict out;
     nb::list conds;
@@ -315,22 +324,23 @@ nb::dict summary3d(const PyEddySolution& s)
     return out;
 }
 
-Eddy2DSolution eddy2d(const Mesh& mesh, double frequency, const std::vector<nb::dict>& conductors,
-                      std::tuple<double, double> uniform_B,
-                      const std::vector<std::tuple<double, double, double>>& line_currents, const nb::dict& solver)
+Eddy2DScene make_scene2d(double frequency, const std::vector<nb::dict>& conductors, std::tuple<double, double> uniform_B,
+                         const std::vector<std::vector<double>>& line_currents, const std::vector<double>& air_mu_r,
+                         double mu0)
 {
-    Eddy2DSolution sol;
-    sol.mesh = share(mesh);
-    Eddy2DConfig& cfg = sol.cfg;
+    Eddy2DScene cfg;
     cfg.frequency = frequency;
+    cfg.mu0 = mu0;
     for (const auto& c : conductors)
     {
         Conductor2D cd;
         cd.domain = nb::cast<int>(c["domain"]);
         cd.sigma = c.contains("sigma") ? nb::cast<double>(c["sigma"]) : cd.sigma;
         cd.mu_r = c.contains("mu_r") ? nb::cast<double>(c["mu_r"]) : 1.0;
+        cd.name = c.contains("name") ? nb::cast<std::string>(c["name"]) : std::string();
         if (c.contains("voltage"))
         {
+            MESH_BEM_CHECK(!c.contains("current"), "conductor: give current or voltage, not both");
             cd.drive = Conductor2D::Drive::Voltage;
             cd.value = nb::cast<std::complex<double>>(c["voltage"]);
         }
@@ -341,13 +351,85 @@ Eddy2DSolution eddy2d(const Mesh& mesh, double frequency, const std::vector<nb::
         cfg.conductors.push_back(cd);
     }
     cfg.uniform_B = vec3(std::get<0>(uniform_B), std::get<1>(uniform_B), 0);
-    for (const auto& [x, y, I] : line_currents)
+    for (const auto& lc : line_currents)
     {
-        cfg.line_currents.push_back({vec3(x, y, 0), I, 0});
+        MESH_BEM_CHECK(lc.size() >= 3, "line current: (x, y, current[, domain])");
+        cfg.line_currents.push_back({vec3(lc[0], lc[1], 0), lc[2], lc.size() > 3 ? int(lc[3]) : 0});
     }
-    cfg.solver = solver_options_from(solver);
-    sol.result = solve_eddy2d(sol.mesh, cfg);
-    return sol;
+    cfg.air_mu_r = air_mu_r;
+    return cfg;
+}
+
+// transmission domains <-> dicts (id, alpha, k, floating_constant, constant, flux)
+TransmissionDomain domain_from(const nb::dict& d)
+{
+    TransmissionDomain t;
+    t.id = nb::cast<int>(d["id"]);
+    t.alpha = d.contains("alpha") ? nb::cast<double>(d["alpha"]) : 1.0;
+    t.k = d.contains("k") ? nb::cast<cplx>(d["k"]) : cplx(0);
+    t.floating_constant = d.contains("floating_constant") && nb::cast<bool>(d["floating_constant"]);
+    if (d.contains("constant") && !d["constant"].is_none())
+    {
+        t.constant = nb::cast<cplx>(d["constant"]);
+    }
+    t.flux = d.contains("flux") ? nb::cast<cplx>(d["flux"]) : cplx(0);
+    return t;
+}
+
+nb::dict domain_dict(const TransmissionDomain& t)
+{
+    nb::dict d;
+    d["id"] = t.id, d["alpha"] = t.alpha, d["k"] = t.k, d["floating_constant"] = t.floating_constant;
+    d["constant"] = t.constant ? nb::cast(*t.constant) : nb::none();
+    d["flux"] = t.flux;
+    return d;
+}
+
+// a Python excitation dict(domain, u, grad) (u: points (n, 3) -> (n,), grad: -> (n, 3)) as an
+// Excitation (calls Python per point: needs the GIL)
+Excitation excitation_from(const nb::dict& d)
+{
+    Excitation e;
+    e.domain = nb::cast<int>(d["domain"]);
+    nb::callable u = nb::cast<nb::callable>(d["u"]), g = nb::cast<nb::callable>(d["grad"]);
+    nb::module_ np = nb::module_::import_("numpy");
+    auto point = [np](const Vec3& x) {
+        return np.attr("array")(nb::make_tuple(nb::make_tuple(x[0], x[1], x[2])), "dtype"_a = np.attr("float64"));
+    };
+    e.u = [u, point, np](const Vec3& x) {
+        return nb::cast<cplx>(np.attr("complex128")(np.attr("ravel")(u(point(x)))[nb::int_(0)]));
+    };
+    e.grad = [g, point, np](const Vec3& x) {
+        nb::object v = np.attr("ravel")(np.attr("asarray")(g(point(x)), "dtype"_a = np.attr("complex128")));
+        return CVec3{nb::cast<cplx>(v[nb::int_(0)]), nb::cast<cplx>(v[nb::int_(1)]), nb::cast<cplx>(v[nb::int_(2)])};
+    };
+    return e;
+}
+
+// an Excitation as a Python dict with batch callables
+nb::dict excitation_dict(const Excitation& e)
+{
+    nb::dict d;
+    d["domain"] = e.domain;
+    d["u"] = nb::cpp_function([f = e.u](nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+        const auto x = points_from(pts);
+        std::vector<cplx> v(x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            v[i] = f(x[i]);
+        }
+        return to_numpy(std::move(v), {x.size()});
+    });
+    d["grad"] = nb::cpp_function([f = e.grad](nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+        const auto x = points_from(pts);
+        std::vector<CVec3> v(x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            v[i] = f(x[i]);
+        }
+        return vectors_to_numpy(v);
+    });
+    return d;
 }
 
 Vec3 vec3_from(const nb::handle& h)
@@ -595,9 +677,9 @@ NB_MODULE(_core, m)
     bind_building_blocks(m);
 
     // --------------------------------------------------------------- solvers
-    nb::class_<Eddy2DSolution>(m, "Eddy2DSolution", doc::Eddy2DSolution)
+    nb::class_<PyEddy2DSolution>(m, "Eddy2DSolution", doc::Eddy2DSolution)
         .def("__getitem__",
-             [](const Eddy2DSolution& s, const std::string& key) -> nb::object {
+             [](const PyEddy2DSolution& s, const std::string& key) -> nb::object {
                  nb::dict summary = summary2d(s);
                  return nb::object(summary[key.c_str()]);
              },
@@ -606,7 +688,7 @@ NB_MODULE(_core, m)
                      doc::Eddy2DSolution_summary)
         .def(
             "fields",
-            [](const Eddy2DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+            [](const PyEddy2DSolution& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
                 const auto points = points_from(pts);
                 const FieldSample2D f = sample_eddy2d(s.result, s.mesh, s.cfg, points);
                 nb::dict d;
@@ -622,7 +704,7 @@ NB_MODULE(_core, m)
             doc::Eddy2DSolution_fields)
         .def(
             "coil",
-            [](const Eddy2DSolution& s, std::tuple<double, double> go, std::tuple<double, double> back) {
+            [](const PyEddy2DSolution& s, std::tuple<double, double> go, std::tuple<double, double> back) {
                 const CoilSignal2D c = eddy2d_coil(s.result, s.mesh, s.cfg, vec3(std::get<0>(go), std::get<1>(go), 0),
                                                    vec3(std::get<0>(back), std::get<1>(back), 0));
                 nb::dict d;
@@ -634,11 +716,11 @@ NB_MODULE(_core, m)
             nb::sig("def coil(self, go: tuple[float, float], back: tuple[float, float]) -> dict[str, complex]"),
             doc::Eddy2DSolution_coil)
         .def(
-            "to_mesh", [](const Eddy2DSolution& s) { return to_mesh_io(*s.mesh, s.result.fields); },
+            "to_mesh", [](const PyEddy2DSolution& s) { return to_mesh_io(*s.mesh, s.result.fields); },
             doc::Eddy2DSolution_to_mesh)
         .def(
             "evaluate_on",
-            [](const Eddy2DSolution& s, const mesh_tools::DynamicMesh& target) {
+            [](const PyEddy2DSolution& s, const mesh_tools::DynamicMesh& target) {
                 const FieldSample2D f = sample_eddy2d(s.result, s.mesh, s.cfg, mesh_points(target));
                 std::vector<cplx> B;
                 B.reserve(3 * f.Bx.size());
@@ -649,7 +731,151 @@ NB_MODULE(_core, m)
                 return with_point_data(target, {{"A", f.A}, {"J", f.J}, {"B", std::move(B)}}, f.domain);
             },
             nb::arg("mesh"),
-            doc::Eddy2DSolution_evaluate_on);
+            doc::Eddy2DSolution_evaluate_on)
+        .def_static(
+            "from_traces",
+            [](const Eddy2DScene& scene, const PyTransmissionSolution& t) {
+                PyEddy2DSolution s;
+                s.mesh = t.mesh;
+                s.cfg = scene;
+                s.result.traces = t.result;
+                s.result.domains = t.domains;
+                s.result.excitations = eddy2d_excitations(scene); // compiled, for the evaluation
+                finalize_eddy2d(s.result, *s.mesh, scene);
+                return s;
+            },
+            nb::arg("scene"), nb::arg("traces"),
+            "A 2D eddy current solution from the TransmissionSolution a driver computed for the scene: "
+            "conductor currents, voltages, impedances, losses and the output fields.");
+
+    nb::class_<Eddy2DScene>(m, "Eddy2DScene",
+                            "The physical setup of a 2D eddy current problem: frequency, mu0, conductors (per domain: "
+                            "sigma, mu_r, current or voltage per metre, name), sources (uniform field, line currents) "
+                            "and optional mu_r of the air domains.")
+        .def(
+            "__init__",
+            [](Eddy2DScene* self, double frequency, const std::vector<nb::dict>& conductors,
+               std::tuple<double, double> uniform_B, const std::vector<std::vector<double>>& line_currents,
+               const std::vector<double>& air_mu_r, double mu0) {
+                new (self) Eddy2DScene(make_scene2d(frequency, conductors, uniform_B, line_currents, air_mu_r, mu0));
+            },
+            nb::arg("frequency"), nb::arg("conductors"), nb::arg("uniform_B") = std::make_tuple(0.0, 0.0),
+            nb::arg("line_currents") = std::vector<std::vector<double>>{}, nb::arg("air_mu_r") = std::vector<double>{},
+            nb::arg("mu0") = mu0,
+            nb::sig("def __init__(self, frequency: float, conductors: " BEM_DICTS
+                    ", uniform_B: tuple[float, float] = (0.0, 0.0), line_currents: typing.Sequence[typing.Sequence["
+                    "float]] = [], air_mu_r: typing.Sequence[float] = [], mu0: float = 1.2566370614359173e-06) -> None"))
+        .def_ro("frequency", &Eddy2DScene::frequency)
+        .def_ro("mu0", &Eddy2DScene::mu0)
+        .def_ro("air_mu_r", &Eddy2DScene::air_mu_r)
+        .def_prop_ro("omega", [](const Eddy2DScene& s) { return 2 * pi * s.frequency; })
+        .def_prop_ro(
+            "conductors",
+            [](const Eddy2DScene& s) {
+                nb::list out;
+                for (const auto& c : s.conductors)
+                {
+                    nb::dict d;
+                    d["domain"] = c.domain, d["sigma"] = c.sigma, d["mu_r"] = c.mu_r, d["name"] = c.name;
+                    d["voltage_driven"] = c.drive == Conductor2D::Drive::Voltage;
+                    d["value"] = c.value; // current [A] or voltage per metre [V/m]
+                    out.append(d);
+                }
+                return out;
+            },
+            "the conductors as dicts (domain, sigma, mu_r, name, voltage_driven, value: current [A] or voltage [V/m])")
+        .def(
+            "excitations",
+            [](const Eddy2DScene& s) {
+                nb::list out;
+                for (const auto& e : eddy2d_excitations(s))
+                {
+                    out.append(excitation_dict(e));
+                }
+                return out;
+            },
+            "the sources as incident fields A_inc of the transmission problem: dicts (domain, u, grad) with "
+            "u(points (n, 3)) -> (n,) and grad(points) -> (n, 3)");
+
+    nb::class_<PyTransmissionSolution>(m, "TransmissionSolution",
+                                       "The traces of a solved scalar transmission problem on the skeleton (u in P1, "
+                                       "lambda = alpha dn u in P0 with the mesh normal, one constant per domain), with "
+                                       "the domains and incident fields needed to evaluate it.")
+        .def_static(
+            "from_traces",
+            [](const Mesh& mesh, SpacePtr p1, SpacePtr p0, const std::vector<nb::dict>& domains,
+               const std::vector<nb::dict>& excitations, nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig> u,
+               nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig> lam, const std::vector<cplx>& constants,
+               int unknowns, int iterations) {
+                MESH_BEM_CHECK(p1->kind == SpaceKind::P1 && p0->kind == SpaceKind::P0,
+                               "TransmissionSolution.from_traces: P1 and P0 spaces of the skeleton");
+                MESH_BEM_CHECK(int(u.shape(0)) == p1->ndofs && int(lam.shape(0)) == p0->ndofs,
+                               "TransmissionSolution.from_traces: u per P1 dof, lam per P0 dof");
+                MESH_BEM_CHECK(constants.size() == domains.size(), "TransmissionSolution.from_traces: one constant per domain");
+                PyTransmissionSolution s;
+                s.mesh = std::const_pointer_cast<Mesh>(p1->mesh);
+                (void)mesh;
+                for (const auto& d : domains)
+                {
+                    s.domains.push_back(domain_from(d));
+                    s.result.domain_ids.push_back(s.domains.back().id);
+                }
+                for (const auto& e : excitations)
+                {
+                    s.excitations.push_back(excitation_from(e));
+                }
+                s.result.p1 = p1, s.result.p0 = p0;
+                s.result.u.assign(u.data(), u.data() + u.shape(0));
+                s.result.lambda.assign(lam.data(), lam.data() + lam.shape(0));
+                s.result.constants = constants;
+                s.result.unknowns = unknowns, s.result.iterations = iterations;
+                return s;
+            },
+            nb::arg("mesh"), nb::arg("p1"), nb::arg("p0"), nb::arg("domains"), nb::arg("excitations"), nb::arg("u"),
+            nb::arg("lam"), nb::arg("constants"), nb::arg("unknowns") = 0, nb::arg("iterations") = 0,
+            "A solution from the traces a driver computed (p1, p0: the skeleton spaces, on the mesh of p1).")
+        .def_prop_ro("u", [](const PyTransmissionSolution& s) { return to_numpy(s.result.u, {s.result.u.size()}); },
+                     nb::rv_policy::move, "the Dirichlet trace (P1)")
+        .def_prop_ro(
+            "lam", [](const PyTransmissionSolution& s) { return to_numpy(s.result.lambda, {s.result.lambda.size()}); },
+            nb::rv_policy::move, "alpha dn u (P0, mesh normal)")
+        .def_prop_ro("constants", [](const PyTransmissionSolution& s) { return s.result.constants; },
+                     "the constant of each domain (0 if it has none)")
+        .def_prop_ro(
+            "domains",
+            [](const PyTransmissionSolution& s) {
+                nb::list out;
+                for (const auto& d : s.domains)
+                {
+                    out.append(domain_dict(d));
+                }
+                return out;
+            })
+        .def_prop_ro("p1", [](const PyTransmissionSolution& s) { return s.result.p1; })
+        .def_prop_ro("p0", [](const PyTransmissionSolution& s) { return s.result.p0; })
+        .def_prop_ro("unknowns", [](const PyTransmissionSolution& s) { return s.result.unknowns; })
+        .def_prop_ro("iterations", [](const PyTransmissionSolution& s) { return s.result.iterations; })
+        .def(
+            "evaluate",
+            [](const PyTransmissionSolution& s, int domain,
+               nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+                const auto v = evaluate_in_domain(s.result, s.mesh, s.domains, s.excitations, domain, points_from(pts));
+                return to_numpy(v, {v.size()});
+            },
+            nb::arg("domain"), nb::arg("points"),
+            "u at points inside `domain` (representation formula + incident field + constant)")
+        .def(
+            "gradient",
+            [](const PyTransmissionSolution& s, int domain,
+               nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> pts) {
+                return vectors_to_numpy(
+                    evaluate_gradient_in_domain(s.result, s.mesh, s.domains, s.excitations, domain, points_from(pts)));
+            },
+            nb::arg("domain"), nb::arg("points"), "grad u at points inside `domain` (2D meshes)")
+        .def(
+            "to_mesh",
+            [](const PyTransmissionSolution& s) { return to_mesh_io(*s.mesh, trace_fields(s.result, "u", "flux")); },
+            "the skeleton with u (point data) and flux = alpha dn u (cell data) as a mesh_io.Mesh");
 
     nb::class_<PyEddySolution>(m, "EddySolution", doc::Eddy3DSolution)
         .def("__getitem__",
@@ -766,13 +992,6 @@ NB_MODULE(_core, m)
             },
             nb::arg("mesh"), nb::arg("part") = "total", doc::Eddy3DSolution_evaluate_on);
 
-    m.def("solve_eddy2d", &eddy2d, nb::arg("mesh"), nb::arg("frequency"), nb::arg("conductors"),
-          nb::arg("uniform_B") = std::make_tuple(0.0, 0.0),
-          nb::arg("line_currents") = std::vector<std::tuple<double, double, double>>{}, nb::arg("solver") = nb::dict(),
-          nb::sig("def solve_eddy2d(mesh: " BEM_MESH ", frequency: float, conductors: " BEM_DICTS
-                  ", uniform_B: tuple[float, float] = (0.0, 0.0), line_currents: typing.Sequence[tuple[float, float, "
-                  "float]] = [], solver: " BEM_OPTS " = {}) -> Eddy2DSolution"),
-          doc::solve_eddy2d);
     nb::class_<EddyScene>(m, "EddyScene",
                           "The physical setup of a 3D eddy current problem: frequency, mu0, conductors (per "
                           "domain: sigma, mu_r, impedance_bc, current/axis for a driven ring, name) and sources "
@@ -817,6 +1036,13 @@ NB_MODULE(_core, m)
                 {
                     nb::dict d;
                     d["voltage_driven"] = w.voltage_driven, d["current"] = w.current, d["name"] = w.name;
+                    d["voltage"] = w.voltage, d["resistance"] = w.resistance, d["radius"] = w.radius;
+                    std::vector<double> flat;
+                    for (const Vec3& x : w.points)
+                    {
+                        flat.insert(flat.end(), {x[0], x[1], x[2]});
+                    }
+                    d["points"] = to_numpy(std::move(flat), {w.points.size(), 3});
                     out.append(d);
                 }
                 return out;
@@ -901,6 +1127,15 @@ NB_MODULE(_core, m)
             r.omega = 2 * pi * scene.frequency;
             r.mu0 = scene.mu0;
             r.unknowns = unknowns, r.iterations = iterations;
+            for (const auto& d : wires)
+            {
+                WireResult3D w;
+                w.name = d.contains("name") ? nb::cast<std::string>(d["name"]) : std::string();
+                w.current = nb::cast<cplx>(d["current"]);
+                w.flux = nb::cast<cplx>(d["flux"]);
+                w.voltage = nb::cast<cplx>(d["voltage"]);
+                r.wires.push_back(w);
+            }
             finalize_solution(r, scene, cvector(hs), cvector(qs));
             return s;
         },
@@ -909,6 +1144,44 @@ NB_MODULE(_core, m)
         nb::arg("unknowns"), nb::arg("iterations"), nb::arg("wires") = std::vector<nb::dict>{});
 
     nb::module_ cpp = m.def_submodule("cpp_drivers", "The C++ drivers (same steps as the Python drivers, compiled).");
+    cpp.def(
+        "transmission_stf",
+        [](const Mesh& mesh, const std::vector<nb::dict>& domains, const std::vector<nb::dict>& excitations,
+           const nb::dict& solver) {
+            PyTransmissionSolution s;
+            s.mesh = share(mesh);
+            for (const auto& d : domains)
+            {
+                s.domains.push_back(domain_from(d));
+            }
+            for (const auto& e : excitations)
+            {
+                s.excitations.push_back(excitation_from(e));
+            }
+            // the excitations may call Python: no GIL release
+            s.result = transmission_stf(s.mesh, s.domains, s.excitations, {solver_options_from(solver)});
+            return s;
+        },
+        nb::arg("mesh"), nb::arg("domains"), nb::arg("excitations"), nb::arg("solver") = nb::dict(),
+        nb::sig("def transmission_stf(mesh: " BEM_MESH ", domains: " BEM_DICTS ", excitations: " BEM_DICTS
+                ", solver: " BEM_OPTS " = {}) -> TransmissionSolution"),
+        "The single-trace driver in C++ (drivers/transmission_stf.cpp).");
+    cpp.def(
+        "eddy2d",
+        [](const Mesh& mesh, const Eddy2DScene& scene, const nb::dict& solver) {
+            PyEddy2DSolution s;
+            s.mesh = share(mesh);
+            s.cfg = scene;
+            const SolverOptions so = solver_options_from(solver);
+            {
+                nb::gil_scoped_release release;
+                s.result = eddy2d(s.mesh, scene, {so});
+            }
+            return s;
+        },
+        nb::arg("mesh"), nb::arg("scene"), nb::arg("solver") = nb::dict(),
+        nb::sig("def eddy2d(mesh: " BEM_MESH ", scene: Eddy2DScene, solver: " BEM_OPTS " = {}) -> Eddy2DSolution"),
+        "The 2D eddy current driver in C++ (drivers/eddy2d.cpp).");
     cpp.def(
         "eddy3d_hpsi",
         [](const Mesh& mesh, const EddyScene& scene, const nb::dict& solver, double loop_offset) {
@@ -1004,19 +1277,3 @@ NB_MODULE(_core, m)
         }
     });
 }
-                    d["voltage"] = w.voltage, d["resistance"] = w.resistance, d["radius"] = w.radius;
-                    std::vector<double> flat;
-                    for (const Vec3& x : w.points)
-                    {
-                        flat.insert(flat.end(), {x[0], x[1], x[2]});
-                    }
-                    d["points"] = to_numpy(std::move(flat), {w.points.size(), 3});
-            for (const auto& d : wires)
-            {
-                WireResult3D w;
-                w.name = d.contains("name") ? nb::cast<std::string>(d["name"]) : std::string();
-                w.current = nb::cast<cplx>(d["current"]);
-                w.flux = nb::cast<cplx>(d["flux"]);
-                w.voltage = nb::cast<cplx>(d["voltage"]);
-                r.wires.push_back(w);
-            }

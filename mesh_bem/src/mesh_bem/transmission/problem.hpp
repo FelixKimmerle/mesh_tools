@@ -1,26 +1,19 @@
 #pragma once
-// Scalar transmission problems on any number of subdomains (2D and 3D), solved with the
-// single-trace formulation (STF).
+// Scalar transmission problems on any number of subdomains (2D and 3D): the problem data, the
+// solution (traces on the skeleton) and its evaluation. The single-trace formulation that solves
+// it is the driver drivers/transmission_stf.{hpp,cpp} (Python: mesh_bem.drivers.transmission_stf).
 //
 // In every domain D_k:      -div(alpha_k grad u) - alpha_k k_k^2 u = 0
 // across every interface:   u continuous,  alpha dn u continuous
 // excitation:               u = u_inc + u_scat in the domain(s) holding the sources
 //
-// Unknowns are the traces on the skeleton (all cells): u in P1 and the flux
-// lambda = alpha dn u in P0 (n = the mesh normal of each cell). Each domain contributes
-// its Calderón identity; testing "Dirichlet rows with Neumann functions" makes the
-// identity terms of the two domains at an interface cancel, leaving the classic STF
-// system ( von Petersdorff 1989; Claeys, Hiptmair, Jerez-Hanckes 2013 ):
-//
-//   [  sum_k a_k W_k        sum_k K_k^T S_k      ] [u     ]   [ f_v  ]
-//   [ -sum_k S_k K_k        sum_k S_k V_k S_k/a_k ] [lambda] = [ f_mu ]
-//
-// with all operators of domain k computed with its outward normal and S_k = diag(+-1)
-// the cell orientation relative to domain k. See mesh_bem/doc/manual (chapter "Transmission problems").
+// The solution is given by the traces on the skeleton (all cells): u in P1 and the flux
+// lambda = alpha dn u in P0 (n = the mesh normal of each cell), plus one constant per domain.
 //
 // "Floating constants": a domain may carry an unknown additive constant c_k (u = c_k +
 // solution of the homogeneous PDE), fixed by a linear constraint on its flux. The 2D eddy
-// current solver uses this for the source voltage of each conductor.
+// current driver uses this for the source voltage of each conductor.
+#include <mesh_bem/api/operators.hpp>
 #include <mesh_bem/assembly/evaluator.hpp>
 #include <mesh_bem/hmatrix/hmatrix.hpp>
 #include <mesh_bem/io/fields.hpp>
@@ -80,9 +73,6 @@ struct TransmissionResult
     int unknowns = 0;
 };
 
-TransmissionResult solve_transmission(MeshPtr mesh, const std::vector<TransmissionDomain>& domains,
-                                      const std::vector<Excitation>& excitations, const SolverOptions& opt = {});
-
 // u at points inside domain `domain_id` (representation formula + incident field + constant)
 std::vector<cplx> evaluate_in_domain(const TransmissionResult& r, MeshPtr mesh,
                                      const std::vector<TransmissionDomain>& domains,
@@ -109,5 +99,18 @@ struct DomainBoundary
     std::vector<int> sign;     // +1: original normal points out of the domain
 };
 DomainBoundary domain_boundary(const Mesh& m, int id);
+
+// The traces of one domain on its own boundary, and how they sit in the skeleton traces:
+// q1, q0 the P1 / P0 spaces of the domain boundary (normals out of the domain), P1 the
+// (skeleton p1 dofs x q1 dofs) 0/1 map, P0 the (skeleton p0 dofs x q0 dofs) map with the sign of
+// each cell (S_k: +1 where the mesh normal points out of the domain). A skeleton P1 / P0
+// coefficient vector restricted to the domain is P1^T u, P0^T lambda.
+struct DomainTraces
+{
+    DomainBoundary boundary;
+    SpacePtr q1, q0;
+    Triplets P1, P0;
+};
+DomainTraces domain_traces(const Space& p1, const Space& p0, int id);
 
 } // namespace mesh_tools::bem

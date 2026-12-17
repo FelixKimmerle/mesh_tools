@@ -29,6 +29,7 @@ import numpy as np  # noqa: E402
 import pyvista as pv  # noqa: E402
 
 import mesh_bem  # noqa: E402
+from mesh_bem.drivers import eddy2d  # noqa: E402
 import mesh_proc  # noqa: E402
 
 pv.OFF_SCREEN = True
@@ -41,7 +42,8 @@ delta = 1 / np.sqrt(np.pi * f * 4e-7 * np.pi * sigma)
 mesh2 = mesh_proc.merge(mesh_proc.generate.circle(a, 160, (-d / 2, 0, 0), 1, 0),
                         mesh_proc.generate.circle(a, 160, (d / 2, 0, 0), 2, 0))
 t = time.time()
-s2 = mesh_bem.solve_eddy2d(mesh2, f, [dict(domain=1, sigma=sigma, current=1.0), dict(domain=2, sigma=sigma, current=-1.0)])
+scene2 = mesh_bem.Eddy2DScene(f, [dict(domain=1, sigma=sigma, current=1.0), dict(domain=2, sigma=sigma, current=-1.0)])
+s2 = eddy2d.run(mesh2, scene2)
 print(f"2D solve {time.time() - t:.2f}s, skin depth {delta * 1e3:.2f} mm, a/delta = {a / delta:.1f}")
 for c in s2["conductors"]:
     print(f"  wire {c['domain']}: impedance {c['impedance_per_m'] * 1e3:.4f} mOhm/m, losses {c['loss_W_per_m'] * 1e3:.3f} mW/m")

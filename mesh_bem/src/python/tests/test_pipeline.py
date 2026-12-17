@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import mesh_bem
-from mesh_bem.drivers import eddy3d_hpsi
+from mesh_bem.drivers import eddy2d, eddy3d_hpsi
 import mesh_io
 import mesh_proc
 
@@ -95,7 +95,7 @@ def test_eddy3d_pipeline(tmp_path):
 
 def test_eddy2d_evaluate_on_grid():
     wire = mesh_proc.generate.circle(0.01, 64)
-    sol = mesh_bem.solve_eddy2d(wire, frequency=1000, conductors=[dict(domain=1, sigma=5.8e7, current=1.0)])
+    sol = eddy2d.run(wire, mesh_bem.Eddy2DScene(1000.0, [dict(domain=1, sigma=5.8e7, current=1.0)]))
     assert type(sol.to_mesh()) is mesh_io.Mesh
     xs = np.linspace(-0.02, 0.02, 9)
     X, Y = np.meshgrid(xs, xs)

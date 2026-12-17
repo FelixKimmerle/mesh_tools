@@ -15,6 +15,7 @@
 #include <mesh_bem/assembly/potential.hpp>
 #include <mesh_bem/linalg/gmres.hpp>
 #include <mesh_bem/reference/analytic.hpp>
+#include <mesh_bem/transmission/problem.hpp>
 
 #include <nb_numpy.hpp>
 
@@ -145,6 +146,46 @@ struct GmresInfo
     std::vector<double> history;
 };
 
+} // namespace
+
+namespace
+{
+// Python field functions as batch functions: f(points (n, 3)) -> (n,) or (n, 3) complex
+nb::ndarray<nb::numpy, double> points_array(std::span<const Vec3> x)
+{
+    std::vector<double> flat(3 * x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        flat[3 * i] = x[i][0], flat[3 * i + 1] = x[i][1], flat[3 * i + 2] = x[i][2];
+    }
+    return to_numpy(std::move(flat), {x.size(), 3});
+}
+
+ScalarBatchFn python_scalar_batch(nb::callable f)
+{
+    return [f](std::span<const Vec3> x, std::span<cplx> values) {
+        nb::module_ np = nb::module_::import_("numpy");
+        auto a = nb::cast<nb::ndarray<cplx, nb::c_contig, nb::device::cpu>>(
+            np.attr("ascontiguousarray")(f(points_array(x)), "dtype"_a = np.attr("complex128")).attr("ravel")());
+        MESH_BEM_CHECK(a.shape(0) == x.size(), "scalar field function must return n values");
+        std::copy(a.data(), a.data() + x.size(), values.begin());
+    };
+}
+
+BatchFieldFn python_vector_batch(nb::callable f)
+{
+    return [f](std::span<const Vec3> x, std::span<CVec3> values) {
+        nb::module_ np = nb::module_::import_("numpy");
+        auto a = nb::cast<nb::ndarray<cplx, nb::c_contig, nb::device::cpu>>(
+            np.attr("ascontiguousarray")(f(points_array(x)), "dtype"_a = np.attr("complex128")));
+        MESH_BEM_CHECK(a.ndim() == 2 && a.shape(0) == x.size() && a.shape(1) == 3,
+                       "field function must return an array of shape (n, 3)");
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            values[i] = CVec3{a.data()[3 * i], a.data()[3 * i + 1], a.data()[3 * i + 2]};
+        }
+    };
+}
 } // namespace
 
 void bind_building_blocks(nb::module_& m)
@@ -377,6 +418,37 @@ void bind_building_blocks(nb::module_& m)
     m.def(
         "divergence_matrix", [](const Space& rwg, const Space& p0) { return wrap(sparse(divergence_matrix(rwg, p0))); },
         "rwg"_a, "p0"_a, "Surface divergence RWG -> P0 (P0 dofs x RWG dofs).");
+    m.def(
+        "domain_traces",
+        [](const Space& p1, const Space& p0, int id) {
+            const DomainTraces d = domain_traces(p1, p0, id);
+            nb::dict out;
+            out["q1"] = d.q1, out["q0"] = d.q0;
+            out["P1"] = wrap(sparse(d.P1)), out["P0"] = wrap(sparse(d.P0));
+            out["cell_ids"] = to_numpy(std::vector<int>(d.boundary.cell_ids), {d.boundary.cell_ids.size()});
+            out["sign"] = to_numpy(std::vector<int>(d.boundary.sign), {d.boundary.sign.size()});
+            return out;
+        },
+        "p1"_a, "p0"_a, "domain"_a,
+        "The traces of one domain on its own boundary (normals out of the domain): dict with q1, q0 (P1 / P0 "
+        "spaces of the boundary), P1 (skeleton P1 x q1, 0/1) and P0 (skeleton P0 x q0, the cell signs) as sparse "
+        "Operators, cell_ids and sign of the boundary cells. Empty spaces if the domain has no boundary.");
+    m.def(
+        "scalar_load",
+        [](const Space& s, nb::callable f) {
+            const auto v = scalar_load(s, python_scalar_batch(f));
+            return to_numpy(v, {v.size()});
+        },
+        "space"_a, "field"_a, "<f, phi_j> for a scalar function f(points (n, 3)) -> (n,) on a P0 / P1 space.");
+    m.def(
+        "normal_load",
+        [](const Space& s, nb::callable F) {
+            const auto v = normal_load(s, python_vector_batch(F));
+            return to_numpy(v, {v.size()});
+        },
+        "space"_a, "field"_a,
+        "<F . n, phi_j> for a vector function F(points (n, 3)) -> (n, 3) on a P0 / P1 space (n the mesh normal; "
+        "for F = grad u the normal derivative).");
     m.def(
         "cochain_matrix",
         [](const nb::dict& cohomology, const Space& rwg) {

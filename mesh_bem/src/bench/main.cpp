@@ -8,7 +8,7 @@
 #include <mesh_bem/hmatrix/hmatrix.hpp>
 #include <mesh_bem/linalg/gmres.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/transmission.hpp>
+#include <mesh_bem/drivers/transmission_stf.hpp>
 
 #include <chrono>
 #include <cstdio>
@@ -91,7 +91,7 @@ void bench_transmission(int level, const char* preconditioner)
     opt.gopt.tol = 1e-8;
     opt.preconditioner = preconditioner;
     const auto t0 = std::chrono::steady_clock::now();
-    const auto r = solve_transmission(mesh, domains, {ex}, opt);
+    const auto r = transmission_stf(mesh, domains, {ex}, {opt});
     std::printf(
         "transmission %-6s %7d unknowns: assembly %6.2fs, solve %6.2fs (%4d GMRES its, residual %.1e), total %.2fs\n",
         preconditioner, r.unknowns, r.assembly_seconds, r.solve_seconds, r.iterations, r.residual, seconds_since(t0));

@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 
 import mesh_bem as bem
+import mesh_io
 import mesh_proc
-from mesh_bem.drivers import eddy3d_hpsi
+from mesh_bem.drivers import eddy2d, eddy3d_hpsi
 
 CASES = {
     "sphere_uniform": (lambda: mesh_proc.generate.icosphere(0.05, 2),
@@ -120,3 +121,54 @@ def test_compare_driver_differences_shrink():
     ring = bem.EddyScene(10.0, [dict(domain=1, sigma=5.8e7)], uniform_H=(0, 0.3, 1))
     m, hp, ep = eddy3d_compare.compare(mesh_proc.generate.torus(0.1, 0.01, 32, 8), ring, compression=bem.Dense())
     assert m["handle currents"] < 0.02 and m["H-psi currents vs its unknowns"] < 1e-12
+
+
+@pytest.mark.parametrize("hmatrix", [False, True])
+def test_eddy2d_python_and_cpp_drivers_agree(hmatrix):
+    """Two wires (one current-, one voltage-driven) in a uniform field with a line current: the Python and
+    C++ 2D drivers do the same arithmetic."""
+    g = mesh_proc.generate
+    mesh = mesh_proc.merge(g.circle(0.004, 48, (-0.006, 0, 0), 1, 0), g.circle(0.004, 48, (0.006, 0, 0), 2, 0))
+    scene = bem.Eddy2DScene(5000.0, [dict(domain=1, sigma=5.8e7, current=1.0), dict(domain=2, sigma=3.5e7, voltage=1e-3)],
+                            uniform_B=(1e-4, 0), line_currents=[[0, 0.02, 2.0]])
+    comp = bem.HMatrix() if hmatrix else bem.Dense()
+    py = eddy2d.run(mesh, scene, compression=comp)
+    cp = bem.cpp_drivers.eddy2d(mesh, scene, solver=dict(hmatrix=hmatrix))
+    for a, b in zip(py["conductors"], cp["conductors"]):
+        for key in ("current", "voltage_per_m", "loss_W_per_m"):
+            assert abs(a[key] - b[key]) <= 1e-10 * abs(b[key])
+    assert abs(py["conductors"][0]["current"] - 1.0) < 1e-10
+    assert abs(py["conductors"][1]["voltage_per_m"] - 1e-3) < 1e-15
+    p = np.array([[0.0, 0.01], [-0.006, 0.001]])
+    f1, f2 = py.fields(p), cp.fields(p)
+    for key in ("A", "J", "Bx", "By"):
+        assert np.allclose(f1[key], f2[key], rtol=1e-10, atol=0)
+
+
+def test_transmission_stf_python_and_cpp_drivers_agree():
+    """Permeable sphere in a uniform field (3D): the interior potential is uniform-gradient,
+    3 / (mu_r + 2) H0 z; Python and C++ single-trace drivers agree."""
+    from mesh_bem.drivers import transmission_stf
+    s = mesh_proc.generate.icosphere(1.0, 2, [0, 0, 0], inside=1)
+    domains = [dict(id=0, alpha=1.0), dict(id=1, alpha=10.0)]
+    ex = transmission_stf.uniform_excitation([0, 0, 1.0])
+    py = transmission_stf.run(s, domains, [ex])
+    cp = bem.cpp_drivers.transmission_stf(s, domains, [ex])
+    for a, b in ((py.u, cp.u), (py.lam, cp.lam)):
+        assert np.abs(a - b).max() < 1e-12 * np.abs(b).max()
+    pts = np.array([[0.0, 0.0, 0.3], [0.2, 0.1, -0.4]])
+    assert np.allclose(py.evaluate(1, pts), 3 / 12 * pts[:, 2], rtol=2e-3)
+    assert type(py.to_mesh()).__name__ == "Mesh"
+
+
+def test_eddy2d_and_transmission_cli(tmp_path, capsys):
+    from mesh_bem.drivers import transmission_stf
+    wire = tmp_path / "wire.vtu"
+    mesh_io.write(str(wire), mesh_proc.generate.circle(0.01, 64))
+    eddy2d.main(["--mesh", str(wire), "--frequency", "1000", "--conductor", "domain=1,sigma=5.8e7,current=1",
+                 "--out", str(tmp_path / "r.vtu")])
+    assert "conductor 1" in capsys.readouterr().out and (tmp_path / "r.vtu").exists()
+    sphere = tmp_path / "s.vtu"
+    mesh_io.write(str(sphere), mesh_proc.generate.icosphere(1.0, 1, [0, 0, 0], inside=1))
+    transmission_stf.main(["--mesh", str(sphere), "--domain", "id=1,alpha=5", "--uniform", "0,0,1"])
+    assert "unknowns" in capsys.readouterr().out

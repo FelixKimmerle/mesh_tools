@@ -28,12 +28,14 @@ std::vector<int> p1_of_node(const Space& p1)
 }
 
 // Calls `f(cell, point geometry, weight)` for the quadrature points of every cell of `s`
-// (triangles: degree 6, quads: 4 x 4 Gauss); `f` sees the slot too.
-template <class F> void for_quadrature_points(const Space& s, F&& f)
+// (segments: Gauss-Legendre `seg` points, triangles: degree `tri`, quads: `sq` x `sq` Gauss);
+// `f` sees the slot too.
+template <class F> void for_quadrature_points(const Space& s, F&& f, int tri_order = 6, int sq_order = 4, int seg_order = 6)
 {
     const Mesh& m = *s.mesh;
-    const auto& tri = quad::triangle(6);
-    const auto& sq = quad::square(4);
+    const auto& tri = quad::triangle(tri_order);
+    const auto& sq = quad::square(sq_order);
+    const auto& seg = quad::gauss_legendre(seg_order);
     for (size_t slot = 0; slot < s.cells.size(); ++slot)
     {
         const int c = s.cells[slot];
@@ -45,15 +47,41 @@ template <class F> void for_quadrature_points(const Space& s, F&& f)
                 f(int(slot), tri.x[q], g.eval(tri.x[q]), tri.w[q], CellType::Tri3);
             }
         }
+        else if (m.types[c] == CellType::Seg2)
+        {
+            const auto g = cell_geo<Seg2>(m, c);
+            for (size_t q = 0; q < seg.size(); ++q)
+            {
+                const Vec2 xi = vec2(seg.x[q], 0);
+                f(int(slot), xi, g.eval(xi), seg.w[q], CellType::Seg2);
+            }
+        }
         else
         {
-            MESH_BEM_CHECK(m.types[c] == CellType::Quad4, "surface cells must be triangles or quads");
+            MESH_BEM_CHECK(m.types[c] == CellType::Quad4, "cells must be segments, triangles or quads");
             const auto g = cell_geo<Quad4>(m, c);
             for (size_t q = 0; q < sq.size(); ++q)
             {
                 f(int(slot), sq.x[q], g.eval(sq.x[q]), sq.w[q], CellType::Quad4);
             }
         }
+    }
+}
+
+// the basis functions of a scalar or vector space at a quadrature point
+void basis_at(const LocalBasis& lb, const Vec2& xi, const PointGeo& p, CellType type, BasisAt& b)
+{
+    if (type == CellType::Tri3)
+    {
+        eval_basis<Tri3>(lb, xi, p, b);
+    }
+    else if (type == CellType::Seg2)
+    {
+        eval_basis<Seg2>(lb, xi, p, b);
+    }
+    else
+    {
+        eval_basis<Quad4>(lb, xi, p, b);
     }
 }
 } // namespace
@@ -189,14 +217,7 @@ std::vector<double> basis_integrals(const Space& s)
     for_quadrature_points(s, [&](int slot, const Vec2& xi, const PointGeo& p, double w, CellType type) {
         const LocalBasis lb = local_basis(s, slot);
         BasisAt b;
-        if (type == CellType::Tri3)
-        {
-            eval_basis<Tri3>(lb, xi, p, b);
-        }
-        else
-        {
-            eval_basis<Quad4>(lb, xi, p, b);
-        }
+        basis_at(lb, xi, p, type, b);
         for (int j = 0; j < lb.n; ++j)
         {
             if (lb.dof[j] >= 0)
@@ -281,6 +302,78 @@ std::vector<cplx> normal_components(const Space& p0, const BatchFieldFn& F)
         flux[i] /= area[i];
     }
     return flux;
+}
+
+namespace
+{
+// the load <g(x), phi_j> of a scalar space, g given at all quadrature points at once
+// (degrees as the former transmission right-hand side: segments 6, triangles 8, quads 5 x 5)
+template <class Values> std::vector<cplx> scalar_space_load(const Space& s, Values&& values)
+{
+    MESH_BEM_CHECK(!s.is_vector(), "scalar space (P0 / P1) expected");
+    std::vector<Vec3> x;
+    std::vector<Vec3> n;
+    for_quadrature_points(
+        s,
+        [&](int, const Vec2&, const PointGeo& p, double, CellType) {
+            x.push_back(p.x);
+            n.push_back(p.n);
+        },
+        8, 5, 6);
+    const std::vector<cplx> g = values(x, n);
+    std::vector<cplx> out(s.ndofs, 0.0);
+    size_t k = 0;
+    for_quadrature_points(
+        s,
+        [&](int slot, const Vec2& xi, const PointGeo& p, double w, CellType type) {
+            const LocalBasis lb = local_basis(s, slot);
+            BasisAt b;
+            basis_at(lb, xi, p, type, b);
+            const cplx gk = g[k++];
+            for (int j = 0; j < lb.n; ++j)
+            {
+                if (lb.dof[j] >= 0)
+                {
+                    out[lb.dof[j]] += w * p.J * gk * b.val[j];
+                }
+            }
+        },
+        8, 5, 6);
+    return out;
+}
+} // namespace
+
+std::vector<cplx> scalar_load(const Space& s, const ScalarBatchFn& f)
+{
+    return scalar_space_load(s, [&](const std::vector<Vec3>& x, const std::vector<Vec3>&) {
+        std::vector<cplx> v(x.size());
+        f(x, v);
+        return v;
+    });
+}
+
+std::vector<cplx> normal_load(const Space& s, const BatchFieldFn& F)
+{
+    return scalar_space_load(s, [&](const std::vector<Vec3>& x, const std::vector<Vec3>& n) {
+        std::vector<CVec3> v(x.size());
+        F(x, v);
+        std::vector<cplx> out(x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            out[i] = v[i][0] * n[i][0] + v[i][1] * n[i][1] + v[i][2] * n[i][2];
+        }
+        return out;
+    });
+}
+
+ScalarBatchFn scalar_batch(std::function<cplx(const Vec3&)> f)
+{
+    return [f = std::move(f)](std::span<const Vec3> x, std::span<cplx> values) {
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            values[i] = f(x[i]);
+        }
+    };
 }
 
 std::vector<cplx> tangential_load(const Space& rwg, const BatchFieldFn& F)

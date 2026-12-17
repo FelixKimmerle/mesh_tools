@@ -3,7 +3,7 @@
 #include <mesh_bem/kernel/bessel.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/transmission.hpp>
+#include <mesh_bem/drivers/transmission_stf.hpp>
 
 using namespace mesh_tools::bem;
 
@@ -34,7 +34,7 @@ TEST(transmission_permeable_sphere)
     for (int level : {2, 3})
     {
         auto mesh = std::make_shared<Mesh>(gen::icosphere(1.0, level));
-        const auto r = solve_transmission(mesh, doms, {ex});
+        const auto r = transmission_stf(mesh, doms, {ex});
         const double err = trace_error(r, *mesh, [&](const Vec3& x) { return cplx(-3 / (mur + 2) * H0 * x[2]); });
         // field at interior points
         const std::vector<Vec3> pts = {vec3(0.1, 0.2, 0.3), vec3(-0.3, 0.1, -0.5)};
@@ -61,7 +61,7 @@ TEST(transmission_dielectric_cylinder_2d)
     std::vector<TransmissionDomain> doms = {{.id = 0, .alpha = 1.0}, {.id = 1, .alpha = er}};
     Excitation ex{0, [](const Vec3& x) { return cplx(-x[0]); }, [](const Vec3&) { return CVec3{{-1.0, 0.0, 0.0}}; }};
     auto mesh = std::make_shared<Mesh>(gen::circle(0.7, 128));
-    const auto r = solve_transmission(mesh, doms, {ex});
+    const auto r = transmission_stf(mesh, doms, {ex});
     const double err = trace_error(r, *mesh, [&](const Vec3& x) { return cplx(-2 / (er + 1) * x[0]); });
     std::printf("    trace error %.2e\n", err);
     CHECK(err < 1e-3);
@@ -100,7 +100,7 @@ SLOW_TEST(transmission_transparent_helmholtz3)
             opt.hmatrix = hm;
             opt.hopt.eps = 1e-7;
             opt.gopt.tol = 1e-8;
-            const auto r = solve_transmission(mesh, doms, {{0, G, dG}}, opt);
+            const auto r = transmission_stf(mesh, doms, {{0, G, dG}}, {opt});
             const double err = trace_error(r, *mesh, G);
             std::printf("    level %d %s: %d unknowns, trace error %.2e, its %d, assembly %.2fs solve %.2fs\n", level,
                         hm ? "H-matrix" : "dense", r.unknowns, err, r.iterations, r.assembly_seconds, r.solve_seconds);
@@ -143,7 +143,7 @@ TEST(transmission_transparent_helmholtz2)
     for (int n : {48, 96, 192})
     {
         auto mesh = std::make_shared<Mesh>(gen::annulus(1.0, 0.5, n, n / 2));
-        const auto r = solve_transmission(mesh, doms, {{0, u, du}});
+        const auto r = transmission_stf(mesh, doms, {{0, u, du}});
         const double err = trace_error(r, *mesh, u);
         std::printf("    n %d: trace error %.2e\n", n, err);
         if (prev)

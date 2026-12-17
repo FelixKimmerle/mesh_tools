@@ -16,14 +16,14 @@
 //   Only the circle is meshed. Inside, u = A - V/(i omega) solves the modified Helmholtz
 //   equation (k^2 = -i omega mu sigma, kernel K0(sqrt(i omega mu sigma) r) / 2 pi); outside
 //   the Laplace kernel -log(r) / 2 pi. The single-trace formulation couples both; V is an
-//   extra unknown fixed by the prescribed current (solver/eddy2d.hpp).
+//   extra unknown fixed by the prescribed current (drivers/eddy2d.hpp).
 //
 // Reference (internal impedance per metre):  Z_i = gamma I0(gamma a) / (2 pi a sigma I1(gamma a)),
 //   gamma = sqrt(i omega mu sigma) (e.g. Ramo, Whinnery, Van Duzer, "Fields and Waves in
 //   Communication Electronics", Sect. 5.17).
 #include <mesh_bem/kernel/bessel.hpp>
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/eddy2d.hpp>
+#include <mesh_bem/drivers/eddy2d.hpp>
 
 #include <cstdio>
 
@@ -37,10 +37,10 @@ int main()
     std::printf("%10s %10s %12s %12s %12s\n", "f [Hz]", "a/delta", "R/R_dc BEM", "R/R_dc exact", "L_int [nH/m]");
     for (double f : {10.0, 50.0, 200.0, 1e3, 5e3, 2e4, 1e5})
     {
-        Eddy2DConfig config;
+        Eddy2DScene config;
         config.frequency = f;
         config.conductors = {{.domain = 1, .sigma = sigma, .value = 1.0}};
-        const Eddy2DResult result = solve_eddy2d(mesh, config);
+        const Eddy2DSolution result = eddy2d(mesh, config);
         const double omega = 2 * pi * f;
         const cplx gamma = std::sqrt(cplx(0, omega * mu0 * sigma));
         cplx i0, i1;

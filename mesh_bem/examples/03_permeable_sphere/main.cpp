@@ -12,11 +12,11 @@
 //   -div(mu grad phi) = 0 in both domains, phi and mu dphi/dn continuous at the surface,
 //   phi -> -H0 z at infinity.  Exact solution inside: H = 3/(mu_r + 2) H0.
 //
-// Formulation: the single-trace formulation (solver/transmission.hpp). Unknowns are the
+// Formulation: the single-trace formulation (drivers/transmission_stf.hpp). Unknowns are the
 //   potential (P1) and the flux mu dphi/dn (P0) on the interface; each domain contributes
 //   its Calderón identity, the identity terms cancel when they are added.
 #include <mesh_bem/mesh/generators.hpp>
-#include <mesh_bem/solver/transmission.hpp>
+#include <mesh_bem/drivers/transmission_stf.hpp>
 
 #include <cstdio>
 
@@ -34,7 +34,7 @@ int main()
     for (int level = 1; level <= 3; ++level)
     {
         auto mesh = std::make_shared<Mesh>(gen::icosphere(1.0, level));
-        const TransmissionResult result = solve_transmission(mesh, domains, {uniform_field});
+        const TransmissionResult result = transmission_stf(mesh, domains, {uniform_field});
         // H_z inside from a central difference of phi at two interior points
         const double h = 0.05;
         const auto phi = evaluate_in_domain(result, mesh, domains, {uniform_field}, 1, {vec3(0, 0, -h), vec3(0, 0, h)});

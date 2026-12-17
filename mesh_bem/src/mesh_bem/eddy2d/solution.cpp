@@ -1,4 +1,4 @@
-#include "eddy2d.hpp"
+#include "solution.hpp"
 
 #include <mesh_bem/core/profile.hpp>
 #include <mesh_bem/kernel/kernels.hpp>
@@ -8,11 +8,9 @@
 namespace mesh_tools::bem
 {
 
-namespace
+const Conductor2D* find_conductor(const Eddy2DScene& scene, int dom)
 {
-const Conductor2D* find_conductor(const Eddy2DConfig& cfg, int dom)
-{
-    for (const auto& c : cfg.conductors)
+    for (const auto& c : scene.conductors)
     {
         if (c.domain == dom)
         {
@@ -21,6 +19,9 @@ const Conductor2D* find_conductor(const Eddy2DConfig& cfg, int dom)
     }
     return nullptr;
 }
+
+namespace
+{
 
 // which domain contains point p (2D): even-odd crossing count per domain boundary
 int locate_2d(const Mesh& m, const Vec3& p)
@@ -51,64 +52,35 @@ int locate_2d(const Mesh& m, const Vec3& p)
 }
 } // namespace
 
-Eddy2DResult solve_eddy2d(MeshPtr mesh, const Eddy2DConfig& cfg)
+std::vector<Excitation> eddy2d_excitations(const Eddy2DScene& scene)
 {
-    profile::Scope scope("eddy2d");
-    const Mesh& m = *mesh;
-    MESH_BEM_CHECK(m.dim == 2, "solve_eddy2d needs a 2D mesh (line segments in the xy-plane)");
-    Eddy2DResult r;
-    r.omega = 2 * pi * cfg.frequency;
-    const double w = r.omega;
-    size_t air_count = 0;
-    for (int d : m.domains())
+    std::vector<Excitation> ex;
+    if (scene.uniform_B[0] != 0 || scene.uniform_B[1] != 0)
     {
-        TransmissionDomain td;
-        td.id = d;
-        if (const auto* c = find_conductor(cfg, d))
-        {
-            const double mu = mu0 * c->mu_r;
-            td.alpha = 1.0 / mu;
-            td.k = wavenumber_from_k2(cplx(0, -w * mu * c->sigma));
-            td.floating_constant = true;
-            if (c->drive == Conductor2D::Drive::Voltage)
-            {
-                td.constant = c->value / cplx(0, w);
-            }
-            else
-            {
-                td.flux = c->value;
-            }
-        }
-        else
-        {
-            const double mur = air_count < cfg.air_mu_r.size() ? cfg.air_mu_r[air_count] : 1.0;
-            ++air_count;
-            td.alpha = 1.0 / (mu0 * mur);
-        }
-        r.domains.push_back(td);
+        const double bx = scene.uniform_B[0], by = scene.uniform_B[1];
+        ex.push_back({0, [=](const Vec3& x) { return cplx(bx * x[1] - by * x[0]); },
+                      [=](const Vec3&) { return CVec3{{-by, bx, 0.0}}; }});
     }
-
-    // excitations in the unbounded air domain 0 (and line currents where they sit)
-    if (cfg.uniform_B[0] != 0 || cfg.uniform_B[1] != 0)
-    {
-        const double bx = cfg.uniform_B[0], by = cfg.uniform_B[1];
-        r.excitations.push_back({0, [=](const Vec3& x) { return cplx(bx * x[1] - by * x[0]); },
-                                 [=](const Vec3&) { return CVec3{{-by, bx, 0.0}}; }});
-    }
-    for (const auto& lc : cfg.line_currents)
+    const double mu = scene.mu0;
+    for (const auto& lc : scene.line_currents)
     {
         const Vec3 p = lc.position;
         const cplx I = lc.current;
-        r.excitations.push_back({lc.domain, [=](const Vec3& x) { return -mu0 * I / (2 * pi) * std::log(norm(x - p)); },
-                                 [=](const Vec3& x) {
-                                     const Vec3 d = x - p;
-                                     const cplx f = -mu0 * I / (2 * pi) / norm2(d);
-                                     return CVec3{{f * d[0], f * d[1], 0.0}};
-                                 }});
+        ex.push_back({lc.domain, [=](const Vec3& x) { return -mu * I / (2 * pi) * std::log(norm(x - p)); },
+                      [=](const Vec3& x) {
+                          const Vec3 d = x - p;
+                          const cplx f = -mu * I / (2 * pi) / norm2(d);
+                          return CVec3{{f * d[0], f * d[1], 0.0}};
+                      }});
     }
+    return ex;
+}
 
-    r.traces = solve_transmission(mesh, r.domains, r.excitations, cfg.solver);
-
+void finalize_eddy2d(Eddy2DSolution& r, const Mesh& m, const Eddy2DScene& cfg)
+{
+    r.omega = 2 * pi * cfg.frequency;
+    const double w = r.omega;
+    r.conductors.clear();
     // conductor quantities from the boundary data
     for (size_t d = 0; d < r.domains.size(); ++d)
     {
@@ -172,16 +144,15 @@ Eddy2DResult solve_eddy2d(MeshPtr mesh, const Eddy2DConfig& cfg)
             }
         }
     }
-    return r;
 }
 
 namespace
 {
-FieldSample2D sample_values(const Eddy2DResult& r, MeshPtr mesh, const Eddy2DConfig& cfg,
+FieldSample2D sample_values(const Eddy2DSolution& r, MeshPtr mesh, const Eddy2DScene& cfg,
                             const std::vector<Vec3>& points);
 } // namespace
 
-FieldSample2D sample_eddy2d(const Eddy2DResult& r, MeshPtr mesh, const Eddy2DConfig& cfg,
+FieldSample2D sample_eddy2d(const Eddy2DSolution& r, MeshPtr mesh, const Eddy2DScene& cfg,
                             const std::vector<Vec3>& points)
 {
     FieldSample2D s = sample_values(r, mesh, cfg, points);
@@ -215,7 +186,7 @@ FieldSample2D sample_eddy2d(const Eddy2DResult& r, MeshPtr mesh, const Eddy2DCon
     return s;
 }
 
-CoilSignal2D eddy2d_coil(const Eddy2DResult& r, MeshPtr mesh, const Eddy2DConfig& cfg, Vec3 go, Vec3 back)
+CoilSignal2D eddy2d_coil(const Eddy2DSolution& r, MeshPtr mesh, const Eddy2DScene& cfg, Vec3 go, Vec3 back)
 {
     const FieldSample2D v = sample_values(r, mesh, cfg, {go, back});
     CoilSignal2D c;
@@ -226,7 +197,7 @@ CoilSignal2D eddy2d_coil(const Eddy2DResult& r, MeshPtr mesh, const Eddy2DConfig
 
 namespace
 {
-FieldSample2D sample_values(const Eddy2DResult& r, MeshPtr mesh, const Eddy2DConfig& cfg,
+FieldSample2D sample_values(const Eddy2DSolution& r, MeshPtr mesh, const Eddy2DScene& cfg,
                             const std::vector<Vec3>& points)
 {
     FieldSample2D s;

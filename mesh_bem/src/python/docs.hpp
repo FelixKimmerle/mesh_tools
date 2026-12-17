@@ -18,103 +18,7 @@ u(t) = Re(u exp(i omega t)); losses are time averages.)";
 
 // ------------------------------------------------------------------------------- solvers
 
-inline constexpr const char* solve_eddy3d = R"(Solves a 3D eddy current problem with boundary elements.
-
-The conductors are closed surfaces of the mesh; air fills the rest of space. Fields come from
-uniform fields, circular coils and polygonal wire loops; rings (genus 1 conductors) may also
-carry a prescribed current.
-
-Parameters
-----------
-mesh : Mesh or mesh_io.Mesh
-    Triangles / quads with the integer cell data ``dom_minus`` / ``dom_plus`` (the domain on
-    each side; the normal points from dom_minus into dom_plus, out of the conductors). Domains
-    not listed in ``conductors`` are air (usually 0).
-frequency : float
-    [Hz]
-conductors : list of dict
-    One dict per conductor domain:
-
-    - ``domain`` (int, required): its domain id
-    - ``sigma`` (float, default 5.8e7): conductivity [S/m]
-    - ``mu_r`` (float, default 1): relative permeability
-    - ``impedance_bc`` (bool, default False): a surface impedance model instead of the full
-      conductor (valid for skin depths much smaller than its size and curvature radii; much
-      cheaper)
-    - ``name`` (str): shown in the results
-    - ``current`` (complex): drives a ring with this net current [A], counter-clockwise about
-      ``axis`` (default (0, 0, 1)); without it the conductor is passive
-uniform_H : (float, float, float), optional
-    A uniform applied field [A/m].
-coils : list of (cx, cy, cz, ax, ay, az, radius, current), optional
-    Thin circular loops: center [m], axis, radius [m], current [A] (counter-clockwise about
-    the axis).
-wires : list of dict, optional
-    Closed polygonal wire loops:
-
-    - ``points`` ((n, 3) array, required): the corners [m] (mesh_bem.wire_loops() makes them
-      from a line mesh)
-    - ``current`` (complex) [A], or ``voltage`` (complex) [V]: then the current follows from
-      V = R I + i omega flux
-    - ``radius`` (float, default 1e-3): wire radius [m] (self inductance)
-    - ``resistance`` (float, default 0): series resistance [Ohm]
-    - ``name`` (str)
-solver : dict, optional
-    - ``hmatrix`` (bool, default False): H-matrices and GMRES instead of dense matrices and
-      LU (for large meshes)
-    - ``aca_eps`` (float, default 1e-6): H-matrix accuracy
-    - ``eta`` (float, default 3): H-matrix admissibility
-    - ``tol`` (float, default 1e-8): GMRES relative residual
-    - ``verbose`` (bool, default False)
-
-Returns
--------
-Eddy3DSolution
-    Losses, handle currents and wire impedances (``summary``), fields anywhere
-    (``fields()``, ``evaluate_on()``), receiver coils (``coil()``), the surface result
-    (``to_mesh()``).
-
-Examples
---------
->>> sol = mesh_bem.solve_eddy3d(mesh_io.read("ring.vtu"), frequency=50,
-...                             conductors=[dict(domain=1, sigma=3.5e7)], uniform_H=(0, 0, 1))
->>> sol["conductors"][0]["loss_W"]
-)";
-
-inline constexpr const char* solve_eddy2d = R"(Solves a 2D eddy current problem (long conductors along z) with boundary elements.
-
-Parameters
-----------
-mesh : Mesh or mesh_io.Mesh
-    Line cells in the z = 0 plane: the conductor outlines, with the integer cell data
-    ``dom_minus`` / ``dom_plus``; domains not listed in ``conductors`` are air (usually 0).
-frequency : float
-    [Hz]
-conductors : list of dict
-    One dict per conductor domain:
-
-    - ``domain`` (int, required)
-    - ``sigma`` (float, default 5.8e7): conductivity [S/m]
-    - ``mu_r`` (float, default 1)
-    - ``current`` (complex): net current [A]; or ``voltage`` (complex): voltage per length
-      [V/m]; neither: passive (only induced currents)
-uniform_B : (float, float), optional
-    A uniform applied field (Bx, By) [T].
-line_currents : list of (x, y, current), optional
-    Filament currents along z in the air [m, m, A].
-solver : dict, optional
-    As for solve_eddy3d (``hmatrix``, ``aca_eps``, ``eta``, ``tol``, ``verbose``).
-
-Returns
--------
-Eddy2DSolution
-    Per conductor current, voltage, impedance and losses per metre (``summary``), fields at
-    points (``fields()``, ``evaluate_on()``).
-)";
-
-// ------------------------------------------------------------------------------ solutions
-
-inline constexpr const char* Eddy3DSolution = R"(A solved 3D eddy current problem (from solve_eddy3d() or load_solution()).
+inline constexpr const char* Eddy3DSolution = R"(A solved 3D eddy current problem (from a driver, EddySolution.from_traces() or load_solution()).
 
 ``sol["key"]`` reads ``sol.summary["key"]``.
 )";
@@ -194,7 +98,7 @@ mesh_io.Mesh
     of every point.
 )";
 
-inline constexpr const char* Eddy2DSolution = R"(A solved 2D eddy current problem (from solve_eddy2d()).
+inline constexpr const char* Eddy2DSolution = R"(A solved 2D eddy current problem (from mesh_bem.drivers.eddy2d.run or mesh_bem.cpp_drivers.eddy2d).
 
 ``sol["key"]`` reads ``sol.summary["key"]``.
 )";

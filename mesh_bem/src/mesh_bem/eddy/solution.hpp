@@ -31,7 +31,7 @@
 // the flux is a line integral of the air vector potential, itself a surface potential of
 // the traces (mesh_bem/doc/manual (chapter "Eddy currents in 3D")).
 #include <mesh_bem/io/vtu.hpp>
-#include <mesh_bem/solver/transmission.hpp>
+#include <mesh_bem/transmission/problem.hpp>
 #include <mesh_bem/sources/field_sources.hpp>
 
 namespace mesh_tools::bem

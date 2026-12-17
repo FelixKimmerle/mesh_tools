@@ -104,6 +104,14 @@ std::vector<cplx> edge_circulations(const Space& rwg, const BatchFieldFn& F, int
 std::vector<cplx> normal_components(const Space& p0, const BatchFieldFn& F);
 // tangential trace n x F x n paired with the RWG functions: <F, f_j> (Galerkin load vector)
 std::vector<cplx> tangential_load(const Space& rwg, const BatchFieldFn& F);
+// a scalar field at many points at once
+using ScalarBatchFn = std::function<void(std::span<const Vec3> x, std::span<cplx> values)>;
+ScalarBatchFn scalar_batch(std::function<cplx(const Vec3&)> f);
+// <f, phi_j> for the functions phi_j of a scalar space (P0 / P1; segments, triangles, quads)
+std::vector<cplx> scalar_load(const Space& s, const ScalarBatchFn& f);
+// <F . n, phi_j>: the normal component of a vector field (for F = grad u the normal derivative,
+// n the mesh normal) paired with the functions of a scalar space
+std::vector<cplx> normal_load(const Space& s, const BatchFieldFn& F);
 
 // --- topology ---
 

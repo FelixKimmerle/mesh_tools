@@ -7,7 +7,7 @@ import pytest
 
 import mesh_bem  # noqa: E402  (PYTHONPATH=build/nob/<profile>/python)
 import mesh_proc  # noqa: E402
-from mesh_bem.drivers import eddy3d_hpsi  # noqa: E402
+from mesh_bem.drivers import eddy2d, eddy3d_hpsi  # noqa: E402
 
 
 def test_mesh_roundtrip(tmp_path):
@@ -47,7 +47,7 @@ def test_eddy2d_round_wire():
     mu0 = 4e-7 * np.pi
     gamma = np.sqrt(1j * w * mu0 * sigma)
     Zi = gamma * iv(0, gamma * a) / (2 * np.pi * a * sigma * iv(1, gamma * a))
-    r = mesh_bem.solve_eddy2d(mesh_proc.generate.circle(a, 128), f, [dict(domain=1, sigma=sigma, current=1.0)])
+    r = eddy2d.run(mesh_proc.generate.circle(a, 128), mesh_bem.Eddy2DScene(f, [dict(domain=1, sigma=sigma, current=1.0)]))
     Z = r["conductors"][0]["impedance_per_m"]
     assert abs(Z.real - Zi.real) / Zi.real < 1e-3
 

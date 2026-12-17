@@ -99,7 +99,7 @@ Open tasks for `mesh_tools`, organized by component.
 ## `mesh_bem`: Boundary Element Solvers
 
 - [ ] **Deduplicate remaining I/O and mesh processing**: audit what mesh I/O (`io/vtu.cpp`, `io/time_series.cpp`, etc.) and mesh processing / geometry / topology code still lives in `mesh_bem` and remove or replace it with calls to `mesh_io` and `mesh_proc`.
-- [ ] **Codebase maintenance (low priority)**: split long driver functions (`HMatrix` constructor in `hmatrix.cpp`, `evaluate_fast` in `fast_potential.cpp`, `solve_transmission` in `transmission.cpp`) when next touched.
+- [ ] **Codebase maintenance (low priority)**: split long driver functions (`HMatrix` constructor in `hmatrix.cpp`, `evaluate_fast` in `fast_potential.cpp`, `transmission_stf` in `drivers/transmission_stf.cpp`) when next touched.
 
 ---
 
