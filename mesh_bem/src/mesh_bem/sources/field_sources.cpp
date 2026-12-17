@@ -188,7 +188,7 @@ FieldFn line_segments_potential(std::vector<std::pair<Vec3, Vec3>> segments, cpl
     };
 }
 
-std::vector<std::vector<double>> wire_inductance(const std::vector<WireSpec>& wires)
+std::vector<std::vector<double>> wire_inductance(const std::vector<WireSpec>& wires, double mu0)
 {
     const size_t n = wires.size();
     std::vector<std::vector<double>> L(n, std::vector<double>(n, 0.0));

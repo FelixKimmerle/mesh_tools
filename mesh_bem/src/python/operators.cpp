@@ -218,6 +218,19 @@ void bind_operators(nb::module_& m)
         "points"_a, "current"_a = cplx(1.0),
         "Biot–Savart magnetic field H(pts) [A/m] of a closed polygonal current loop.");
     m.def(
+        "polygon_coil_potential",
+        [wrap_field_fn](nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> points, cplx current) {
+            MESH_BEM_CHECK(points.shape(1) == 3 && points.shape(0) >= 3, "points must have shape (n >= 3, 3)");
+            std::vector<Vec3> pts(points.shape(0));
+            for (size_t i = 0; i < points.shape(0); ++i)
+            {
+                pts[i] = vec3(points(i, 0), points(i, 1), points(i, 2));
+            }
+            return wrap_field_fn(polygon_coil_potential(std::move(pts), current));
+        },
+        "points"_a, "current"_a = cplx(1.0),
+        "Vector potential A(pts) of a closed polygonal current loop, curl A = H (no mu0).");
+    m.def(
         "line_mesh_coil_field",
         [wrap_field_fn](const Mesh& line_mesh, cplx current) {
             return wrap_field_fn(line_mesh_coil_field(line_mesh, current));

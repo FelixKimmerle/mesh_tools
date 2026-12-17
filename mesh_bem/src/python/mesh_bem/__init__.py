@@ -182,11 +182,11 @@ def vstack(ops):
 
 
 def _solution_from_traces(scene, rwg, p0, p1, e, h, hs, qs, psi=None, loop_currents=None, loop_axes=(),
-                          loop_conductor=(), unknowns=0, iterations=0):
+                          loop_conductor=(), unknowns=0, iterations=0, wires=()):
     c = lambda x: _np.ascontiguousarray([] if x is None else x, dtype=complex)  # noqa: E731
     return core._solution_from_traces(scene, list(rwg), p0, p1, c(e), c(h), c(hs), c(qs), c(psi), c(loop_currents),
                                       [tuple(map(float, a)) for a in loop_axes], [int(i) for i in loop_conductor],
-                                      int(unknowns), int(iterations))
+                                      int(unknowns), int(iterations), [dict(w) for w in wires])
 
 
 EddySolution = core.EddySolution
@@ -194,7 +194,8 @@ EddySolution.from_traces = staticmethod(_solution_from_traces)
 EddySolution.from_traces.__doc__ = """A solution from the surface traces a driver computed: one RWG space per
 conductor (on one surface) with p0 / p1 of that surface, e = n x E and h = tangential H (edge circulations,
 including the source) per RWG dof of all conductors, the source data hs (edge circulations) and qs (H_s . n per
-cell); optionally psi, the handle currents and their axes / conductors. Losses, normal trace and output fields
+cell); optionally psi, the handle currents and their axes / conductors, and the terminal quantities of the wires (dicts
+name, current, flux, voltage). Losses, normal trace and output fields
 are computed (formulation-neutral); fields(), coil(), save(), evaluate_on() then work as for any solution."""
 
 

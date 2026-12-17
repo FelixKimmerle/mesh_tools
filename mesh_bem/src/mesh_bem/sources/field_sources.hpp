@@ -63,7 +63,7 @@ struct WireSpec
 // Inductance matrix [H] of thin closed wires: Neumann's formula between different segments
 // (mu0 times the line integral of the exact segment potential), and for each segment its
 // partial self inductance with uniform current, mu0 l / (2 pi) (ln(2 l / a) - 3/4) (Grover).
-std::vector<std::vector<double>> wire_inductance(const std::vector<WireSpec>& wires);
+std::vector<std::vector<double>> wire_inductance(const std::vector<WireSpec>& wires, double mu0 = bem::mu0);
 
 // A source described by data (so it can be stored with a result): a uniform field plus
 // thin circular coils. field() / potential() give H and A (curl A = H).

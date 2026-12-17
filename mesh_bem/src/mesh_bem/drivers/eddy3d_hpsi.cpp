@@ -962,7 +962,7 @@ EddySolution eddy3d_hpsi(const Mesh& in, const EddyScene& cfg, const HPsiOptions
 
     // wires: inductances, the reaction flux through each wire, the circuit equations of the
     // voltage-driven ones:  V_v = R_v I_v + i w (F_v0 + sum_w F_vw I_w)
-    const auto L = wire_inductance(wires);
+    const auto L = wire_inductance(wires, cfg.mu0);
     const FieldFn A_external = external.potential();
     EddyScene no_source = cfg; // reaction part of the receiver coil flux
     no_source.source_potential = nullptr;

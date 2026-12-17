@@ -181,7 +181,8 @@ Excitation (`mesh_bem.EddyScene`): `uniform_H`, circular `coils`, `wires=[dict(p
 radius, resistance)]` (closed wire loops of any shape, `mesh_bem.wire_loops(line_mesh)` from a line
 mesh; voltage-driven wires get their current from V = R I + iω Φ), and driven rings
 (`dict(domain=..., current=I, axis=...)`). `sol.fields(pts, part="total" | "reaction" | "source")`.
-Voltage-driven wires: C++ H-ψ driver (`mesh_bem.cpp_drivers.eddy3d_hpsi`); the command line tool
+Voltage-driven wires: both H-ψ drivers (by superposition: one solve per wire with unit current, then
+the circuit equations with `scene.wire_inductance()` and the reaction flux); the command line tool
 knows `uniform_H` and circular coils.
 
 Building blocks (your own formulation from the library's pieces, as the drivers do; C++:

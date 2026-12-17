@@ -78,6 +78,23 @@ def test_voltage_driven_coil_and_field_parts(tmp_path):
     assert np.allclose(again.fields(pts, part="source")["H"], src["H"], rtol=1e-9)
 
 
+def test_voltage_driven_wires_python_matches_cpp():
+    """The circuit equations of the Python H-psi driver (superposition of unit wire currents) give the
+    C++ driver's currents, fluxes and losses: one voltage-driven and one current-driven wire."""
+    mesh = mesh_proc.generate.icosphere(0.02, 1, [0, 0, 0], inside=1)
+    wires = [dict(points=circle((0, 0, 0.02), 0.04, 32), voltage=0.3 + 0.1j, resistance=0.05, name="v"),
+             dict(points=circle((0, 0, -0.03), 0.03, 24), current=4.0)]
+    scene = mesh_bem.EddyScene(1000.0, [dict(domain=1, sigma=5.8e7)], uniform_H=(0, 0, 50), wires=wires)
+    a, b = mesh_bem.cpp_drivers.eddy3d_hpsi(mesh, scene), eddy3d_hpsi.run(mesh, scene)
+    for wa, wb in zip(a["wires"], b["wires"]):
+        for key in ("current", "voltage", "flux"):
+            assert abs(wa[key] - wb[key]) < 1e-10 * abs(wa[key])
+    assert abs(b["wires"][0]["voltage"] - (0.3 + 0.1j)) < 1e-12
+    assert abs(a["conductors"][0]["loss_W"] - b["conductors"][0]["loss_W"]) < 1e-10 * a["conductors"][0]["loss_W"]
+    p = np.array([[0.0, 0.0, 0.05]])
+    assert np.allclose(a.fields(p)["H"], b.fields(p)["H"], rtol=1e-10)
+
+
 def test_driven_ring():
     mesh = mesh_proc.generate.torus(0.1, 0.01, 32, 8)
     s = eddy3d_hpsi.run(mesh, mesh_bem.EddyScene(10.0, [dict(domain=1, sigma=5.8e7, current=2.0, axis=(0, 0, 1))]))

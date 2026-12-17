@@ -820,7 +820,37 @@ NB_MODULE(_core, m)
                     out.append(d);
                 }
                 return out;
-            })
+            },
+            "the wires as dicts (points (n, 3), current, voltage_driven, voltage, resistance, radius, name)")
+        .def(
+            "with_wire_currents",
+            [](const EddyScene& s, const std::vector<cplx>& currents) {
+                MESH_BEM_CHECK(currents.size() == s.source_spec.wires.size(),
+                               "with_wire_currents: one current per wire");
+                EddyScene out = s;
+                for (size_t i = 0; i < currents.size(); ++i)
+                {
+                    out.source_spec.wires[i].current = currents[i];
+                }
+                out.source = out.source_spec.field();
+                out.source_potential = out.source_spec.potential();
+                return out;
+            },
+            nb::arg("currents"),
+            "a copy of the scene whose wires carry these currents (voltage-driven ones included): the source "
+            "parts for superposition, and the scene of a solution with solved wire currents")
+        .def(
+            "wire_inductance",
+            [](const EddyScene& s) {
+                const auto L = wire_inductance(s.source_spec.wires, s.mu0);
+                std::vector<double> flat;
+                for (const auto& row : L)
+                {
+                    flat.insert(flat.end(), row.begin(), row.end());
+                }
+                return to_numpy(std::move(flat), {L.size(), L.size()});
+            },
+            "inductance matrix [H] of the wires among themselves (Neumann, thin-wire self terms; the scene's mu0)")
         .def(
             "H_source", [](const EddyScene& s, nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu> p) {
                 return scene_field(s.source, p);
@@ -842,7 +872,7 @@ NB_MODULE(_core, m)
            nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> psi,
            nb::ndarray<const cplx, nb::ndim<1>, nb::c_contig, nb::device::cpu> loop_currents,
            const std::vector<std::tuple<double, double, double>>& loop_axes, const std::vector<int>& loop_conductor,
-           int unknowns, int iterations) {
+           int unknowns, int iterations, const std::vector<nb::dict>& wires) {
             MESH_BEM_CHECK(!rwg.empty() && rwg.size() == scene.conductors.size(),
                            "EddySolution.from_traces: one RWG space per conductor");
             PyEddySolution s;
@@ -876,7 +906,7 @@ NB_MODULE(_core, m)
         },
         nb::arg("scene"), nb::arg("rwg"), nb::arg("p0"), nb::arg("p1"), nb::arg("e"), nb::arg("h"), nb::arg("hs"),
         nb::arg("qs"), nb::arg("psi"), nb::arg("loop_currents"), nb::arg("loop_axes"), nb::arg("loop_conductor"),
-        nb::arg("unknowns"), nb::arg("iterations"));
+        nb::arg("unknowns"), nb::arg("iterations"), nb::arg("wires") = std::vector<nb::dict>{});
 
     nb::module_ cpp = m.def_submodule("cpp_drivers", "The C++ drivers (same steps as the Python drivers, compiled).");
     cpp.def(
@@ -974,3 +1004,19 @@ NB_MODULE(_core, m)
         }
     });
 }
+                    d["voltage"] = w.voltage, d["resistance"] = w.resistance, d["radius"] = w.radius;
+                    std::vector<double> flat;
+                    for (const Vec3& x : w.points)
+                    {
+                        flat.insert(flat.end(), {x[0], x[1], x[2]});
+                    }
+                    d["points"] = to_numpy(std::move(flat), {w.points.size(), 3});
+            for (const auto& d : wires)
+            {
+                WireResult3D w;
+                w.name = d.contains("name") ? nb::cast<std::string>(d["name"]) : std::string();
+                w.current = nb::cast<cplx>(d["current"]);
+                w.flux = nb::cast<cplx>(d["flux"]);
+                w.voltage = nb::cast<cplx>(d["voltage"]);
+                r.wires.push_back(w);
+            }
