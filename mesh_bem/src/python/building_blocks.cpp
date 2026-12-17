@@ -373,7 +373,7 @@ void bind_building_blocks(nb::module_& m)
     m.def(
         "gradient_matrix", [](const Space& p1, const Space& rwg) { return wrap(sparse(gradient_matrix(p1, rwg))); },
         "p1"_a, "rwg"_a,
-        "Surface gradient P1 -> edge circulations (RWG dofs x P1 dofs): psi(n1) - psi(n0); Kielhorn's T^T.");
+        "Surface gradient P1 -> edge circulations (RWG dofs x P1 dofs): psi(n1) - psi(n0) (the matrix T of the E-phi system).");
     m.def(
         "divergence_matrix", [](const Space& rwg, const Space& p0) { return wrap(sparse(divergence_matrix(rwg, p0))); },
         "rwg"_a, "p0"_a, "Surface divergence RWG -> P0 (P0 dofs x RWG dofs).");

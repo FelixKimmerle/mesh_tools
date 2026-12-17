@@ -149,9 +149,9 @@ hiptmair2007:
     volume: 29
   page-range: 213-248
   date: 2007
-kielhorn2014:
-  type: report
-  title: Implementing the BEM-BEM coupling for linear eddy currents ... in a nutshell
-  author: Kielhorn, Lars
-  publisher: Seminar for Applied Mathematics, ETH Zurich
-  date: 2014-04-07
+mylonas2015:
+  type: thesis
+  title: Shape Optimization with Boundary Elements
+  author: Mylonas, Charilaos
+  organization: ETH Zurich (MSc thesis, advisor R. Hiptmair)
+  date: 2015-08

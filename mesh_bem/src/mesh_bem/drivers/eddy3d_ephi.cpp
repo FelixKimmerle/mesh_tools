@@ -203,7 +203,7 @@ EddySolution eddy3d_ephi(const Mesh& in, const EddyScene& cfg_in, const EPhiOpti
     }
     const auto Ttall = block_operator<cplx>(tt_rows); // all RWG dofs x (P1 + 2g)
 
-    // 5. the system: Kielhorn (16) with the cohomology columns; constants of phi stabilised --------
+    // 5. the system: Mylonas (2.44) with the cohomology columns; constants of phi stabilised --------
     const auto S = product<cplx>(transpose(Ttall), product<cplx>(A, Ttall));
     std::vector<cplx> m(nv, 0.0);
     std::vector<int> comp(nv, 0);

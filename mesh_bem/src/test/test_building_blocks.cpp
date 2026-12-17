@@ -197,7 +197,7 @@ TEST(building_blocks_analytic_references)
     const cplx D = -0.5 * a * a * a * (1.0 - 3.0 / (ka * ka) + 3.0 / (ka * std::tan(ka)));
     CHECK(std::abs(s.B[1] - D) < 1e-14 * std::abs(D));
     CHECK_NEAR(s.losses(), -2 * std::numbers::pi * w * mu0 * D.imag(), 1e-12 * s.losses());
-    // Kielhorn's sphere: losses near 624 W (his BEM at 8192 triangles)
+    // permeable sphere in a loop coil: losses 626.3 W (multipole series)
     const auto k = ref::sphere_in_loop_coil(0.05, 2e6, 10.0, 2 * std::numbers::pi * 1e4, 0.065, 0.0, 1e3);
     CHECK(k.losses() > 620 && k.losses() < 630);
     // the reaction field is the gradient of the reaction potential

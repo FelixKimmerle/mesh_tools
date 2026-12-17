@@ -1,8 +1,8 @@
 #pragma once
 // The E-phi driver of the 3D eddy current problem: the E-based BEM-BEM coupling of Hiptmair,
-// "Boundary element methods for eddy current computation" (2007), eq. (38) / (46)-(47), and
-// Kielhorn, "Implementing the BEM-BEM coupling for linear eddy currents ... in a nutshell" (2014),
-// eq. (15)-(16). Frequency domain exp(+i omega t), kappa^2 = i omega mu_c sigma (k = i kappa).
+// "Boundary element methods for eddy current computation" (2007), eq. (38) / (46)-(47); its Galerkin
+// discretisation as in Mylonas, "Shape Optimization with Boundary Elements" (MSc thesis, ETH Zurich,
+// 2015), eq. (2.26)-(2.28), (2.39)-(2.44). Frequency domain exp(+i omega t), kappa^2 = i omega mu_c sigma (k = i kappa).
 //
 // Unknowns on the conductor surfaces (normals into the air):
 //   u       = gamma_t^- E (Whitney edge functions: RWG dofs read as circulations)

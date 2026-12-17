@@ -1,8 +1,8 @@
 """E-phi driver for 3D eddy currents: the E-based BEM-BEM coupling written out from the building blocks.
 
-Hiptmair, "Boundary element methods for eddy current computation" (2007), eq. (38) / (46)-(47), and
-Kielhorn, "Implementing the BEM-BEM coupling for linear eddy currents ... in a nutshell" (2014),
-eq. (15)-(16). Frequency domain, exp(+i w t), conductors in air, kappa^2 = i w mu_c sigma (k = i kappa).
+Hiptmair, "Boundary element methods for eddy current computation" (2007), eq. (38) / (46)-(47); its
+Galerkin discretisation as in Mylonas, "Shape Optimization with Boundary Elements" (MSc thesis, ETH
+Zurich, 2015), eq. (2.26)-(2.28), (2.39)-(2.44). Frequency domain, exp(+i w t), conductors in air, kappa^2 = i w mu_c sigma (k = i kappa).
 
 Unknowns on the conductor surfaces (normals into the air):
 
@@ -12,7 +12,7 @@ Unknowns on the conductor surfaces (normals into the air):
              = T phi + Z alpha:  phi (P1) a surface stream function, alpha one weight per cohomology
                loop of the surfaces (all 2g dual cochains Z: no classification of the loops needed)
 
-System (Kielhorn (16), with N^kappa = -EFIE_k, A^kappa = EFIE_k / k^2, C = MFIE, Tt = [T | Z]):
+System (Mylonas (2.44), with N^kappa = -EFIE_k, A^kappa = EFIE_k / k^2, C = MFIE, Tt = [T | Z]):
 
     [ N0 + N^kappa / mu_r      -MFIE^T Tt                   ] [ u ]   [  i w mu0 <H_s, f_i> ]
     [ Tt^T MFIE                 Tt^T (A0 + mu_r A^kappa) Tt  ] [ y ] = [ -i w mu0 Tt^T <A_s, f_m> ]
@@ -111,7 +111,7 @@ def run(mesh, scene, compression=None, solver="auto", tol=1e-8, preconditioner="
     A = bem.block([[A0[c][d] + (mu_r[c] * Ak[c] if c == d else 0) for d in range(ncond)] for c in range(ncond)])
     Ttall = bem.vstack(Tt)
 
-    # 5. the system: Kielhorn (16) with the cohomology columns; constants of phi stabilised --------
+    # 5. the system: Mylonas (2.44) with the cohomology columns; constants of phi stabilised --------
     S = Ttall.T @ A @ Ttall
     m = bem.basis_integrals(p1)
     comp = _p1_components(mesh, p1)

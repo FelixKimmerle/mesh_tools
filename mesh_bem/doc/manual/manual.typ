@@ -484,8 +484,8 @@ within 1.3 %. Without the cohomology unknown the ring current would be forced to
 
 = Eddy currents in 3D: E-φ <sec-ephi>
 
-The E-based BEM–BEM coupling of Hiptmair @hiptmair2007 (eq. 38, 46–47), as implemented in BETL by
-Kielhorn @kielhorn2014 (eq. 15–16), extended to conductors with holes by the cohomology
+The E-based BEM–BEM coupling of Hiptmair @hiptmair2007 (eq. 38, 46–47), with the Galerkin
+discretisation of Mylonas @mylonas2015 (eq. 2.26–2.28, 2.39–2.44), extended to conductors with holes by the cohomology
 columns. Driver: `drivers/eddy3d_ephi` (C++) and `mesh_bem/drivers/eddy3d_ephi.py` (Python), the
 same steps in both languages.
 
@@ -544,7 +544,7 @@ follows the test / trial orientation of the MFIE form; it was fixed by inserting
 into both rows (residual $2 dot 10^(-3)$ with $C = "MFIE"$, 0.44 with the opposite sign). The $k = 0$
 operators couple all conductors (the air), the $k_c$ ones act within conductor $c$.
 
-*System.* With $lambda' = mu_0 lambda$ (Kielhorn's scaling, $mu_r = mu_c slash mu_0$):
+*System.* With $lambda' = mu_0 lambda$ (the scaling of @mylonas2015, $mu_r = mu_c slash mu_0$):
 $ mat(N^0 + N^kappa slash mu_r, -"MFIE"^T tilde(T); tilde(T)^T "MFIE", tilde(T)^T (A^0 + mu_r A^kappa) tilde(T) + alpha m m^T) mat(u; y) = mat(i omega mu_0 ⟨ H_s, f_i ⟩; -i omega mu_0 tilde(T)^T ⟨ A_s, f_m ⟩) $
 with one mean-value term per connected surface ($phi$ is defined up to a constant on each). Dense:
 LU; H-matrices: GMRES with the near-field preconditioner (the stabilisation contributes its diagonal
@@ -558,9 +558,9 @@ $-h$, so $h = i/(omega mu_0) tilde(T) y$. These go into the same `EddySolution` 
 
 - Sphere in a uniform field: $O(h^2)$ to the Landau–Lifshitz dipole like H-ψ (reaction field 14 %,
   3.8 %, 0.97 %, 0.24 % at 80–5120 triangles), losses $1.6195 dot 10^(-6)$ W vs exact $1.6222 dot 10^(-6)$ W.
-- Kielhorn's sphere ($a = 5$ cm, $sigma = 2 dot 10^6$ S/m, $mu_r = 10$, 10 kHz, loop $R = 6.5$ cm,
-  1 kA): 547.8 / 608.0 / 621.4 W at 128 / 512 / 2048 triangles; Kielhorn @kielhorn2014 reports
-  515.5 / 589.5 / 621.0 W, the multipole solution gives 626.3 W.
+- Permeable sphere in a loop coil ($a = 5$ cm, $sigma = 2 dot 10^6$ S/m, $mu_r = 10$, 10 kHz, loop
+  $R = 6.5$ cm, 1 kA): 547.8 / 608.0 / 621.4 W at 128 / 512 / 2048 triangles; the multipole solution
+  gives 626.3 W.
 - Thin ring in an axial field (genus 1): matches H-ψ (fields to $2 dot 10^(-3)$) and approaches the RL
   circuit model with refinement.
 - Thingi10K mesh 68814 (two bodies, genus 9 + 1): H-ψ stops in the loop classification, E-φ solves

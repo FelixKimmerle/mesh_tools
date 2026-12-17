@@ -42,7 +42,7 @@ incremental.
     numbers) and Faraday constraints. Per conductor optionally the **surface impedance condition**
     (model error 6 % at a/δ = 3, 0.1 % at a/δ = 10 against the full model), driven rings,
     voltage-driven wires.
-  - `eddy3d_ephi`: the E-based BEM–BEM coupling (Hiptmair 2007, Kielhorn 2014): all 2g cohomology
+  - `eddy3d_ephi`: the E-based BEM–BEM coupling (Hiptmair 2007): all 2g cohomology
     fields as unknowns, **no inside/outside classification** — solves conductors where the
     classification fails (thin walls, CAD slivers).
   - `eddy3d_compare`: both on one scene, compared on gauge-invariant quantities, with convergence
