@@ -1,10 +1,15 @@
 #include "cohomology.hpp"
 
+#include "core/spatial/bvh.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -312,15 +317,35 @@ SurfaceCohomology surface_cohomology(const SurfaceTopology& t)
     }
 
     // 4. dual cochains: z_i = 1 on leftover edge i, 0 on the other leftovers and on tree
-    //    edges; cotree edges follow from closedness, peeling the dual tree from its leaves
+    //    edges; cotree edges follow from closedness, peeling the dual tree from its leaves.
+    //    Only the faces on the dual-tree paths from the two faces of leftover edge i to the root
+    //    can get a nonzero parent edge (every other subtree sees only zeros), so each cochain
+    //    costs O(depth of the dual tree), not O(faces).
+    std::vector<int64_t> order_of(nc, 0);
+    for (size_t k = 0; k < face_order.size(); ++k)
+    {
+        order_of[face_order[k]] = int64_t(k);
+    }
+    std::vector<char> on_path(nc, 0);
+    std::vector<int64_t> path;
     for (size_t i = 0; i < leftover.size(); ++i)
     {
         Cochain z;
         z.value.assign(ne, 0.0);
         z.value[leftover[i]] = 1.0;
-        for (size_t k = face_order.size(); k-- > 0;)
+        path.clear();
+        for (int64_t g : t.edge_cells[leftover[i]])
         {
-            const int64_t f = face_order[k];
+            for (int64_t f = g; f >= 0 && !on_path[f]; f = face_parent[f])
+            {
+                on_path[f] = 1;
+                path.push_back(f);
+            }
+        }
+        std::sort(path.begin(), path.end(), [&](int64_t a, int64_t b) { return order_of[a] > order_of[b]; });
+        for (const int64_t f : path)
+        {
+            on_path[f] = 0;
             const int64_t pe = face_parent_edge[f];
             if (pe < 0)
             {
@@ -347,22 +372,316 @@ SurfaceCohomology surface_cohomology(const SurfaceTopology& t)
     return s;
 }
 
+namespace
+{
+// Pushed-off copies of loops for the linking numbers, robust on real meshes (thin walls, long
+// sliver triangles): every node moves along its angle-weighted normal by
+//   eps = 0.3 min(shortest incident edge, distance to the surface along the push direction),
+// then eps is halved at the nodes whose pushed point is on the wrong side (generalised winding
+// number: 1 inside the solids, 0 outside, for normals out of the solids; decided by the parity of
+// ray crossings, exact winding numbers only where two rays disagree) and at both ends of every
+// pushed segment that crosses the surface, until none does. Exact (double) tests; the BVH only
+// culls candidate triangles.
+class PushGeometry
+{
+  public:
+    PushGeometry(const Mesh64& m, const SurfaceTopology& t) : t_(t)
+    {
+        const size_t nv = t.num_nodes;
+        x_.resize(nv);
+        for (size_t v = 0; v < nv; ++v)
+        {
+            x_[v] = {m.points[3 * v], m.points[3 * v + 1], m.points[3 * v + 2]};
+        }
+        normal_.assign(nv, Eigen::Vector3d::Zero());
+        shortest_.assign(nv, std::numeric_limits<double>::infinity());
+        for (size_t c = 0; c < t.num_cells(); ++c)
+        {
+            const auto& l = t.loops[c];
+            auto add = [&](int64_t a, int64_t b, int64_t d) {
+                tri_.push_back({a, b, d});
+                const Eigen::Vector3d fn = (x_[b] - x_[a]).cross(x_[d] - x_[a]);
+                const double len = fn.norm();
+                if (len == 0)
+                {
+                    return;
+                }
+                const int64_t ids[3] = {a, b, d};
+                for (int k = 0; k < 3; ++k)
+                {
+                    const Eigen::Vector3d u = x_[ids[(k + 1) % 3]] - x_[ids[k]], w = x_[ids[(k + 2) % 3]] - x_[ids[k]];
+                    const double angle = std::atan2(u.cross(w).norm(), u.dot(w));
+                    normal_[ids[k]] += angle * fn / len;
+                }
+            };
+            add(l.nodes[0], l.nodes[1], l.nodes[2]);
+            if (l.num_nodes == 4)
+            {
+                add(l.nodes[0], l.nodes[2], l.nodes[3]);
+            }
+        }
+        for (auto& nrm : normal_)
+        {
+            const double len = nrm.norm();
+            if (len > 0)
+            {
+                nrm /= len;
+            }
+        }
+        for (const auto& e : t.edges)
+        {
+            const double len = (x_[e[0]] - x_[e[1]]).norm();
+            shortest_[e[0]] = std::min(shortest_[e[0]], len);
+            shortest_[e[1]] = std::min(shortest_[e[1]], len);
+        }
+        std::vector<spatial::Aabb> boxes(tri_.size());
+        Eigen::Vector3d lo = x_.empty() ? Eigen::Vector3d::Zero() : x_[0], hi = lo;
+        for (const auto& p : x_)
+        {
+            lo = lo.cwiseMin(p), hi = hi.cwiseMax(p);
+        }
+        pad_ = float(1e-6 * (hi - lo).norm());
+        for (size_t i = 0; i < tri_.size(); ++i)
+        {
+            for (int64_t v : tri_[i])
+            {
+                boxes[i].extend(x_[v].cast<float>());
+            }
+            boxes[i].min.array() -= pad_;
+            boxes[i].max.array() += pad_;
+        }
+        bvh_ = spatial::Bvh(boxes);
+    }
+
+    std::vector<Eigen::Vector3d> push(const EdgeLoop& l, double side) const
+    {
+        const size_t n = l.nodes.size();
+        std::vector<Eigen::Vector3d> d(n), p(n);
+        std::vector<double> eps(n);
+        for (size_t k = 0; k < n; ++k)
+        {
+            const int64_t v = l.nodes[k];
+            d[k] = side * normal_[v];
+            eps[k] = 0.3 * std::min(shortest_[v], thickness(v, d[k]));
+        }
+        const double target = side < 0 ? 1.0 : 0.0;
+        for (int round = 0; round < 40; ++round)
+        {
+            for (size_t k = 0; k < n; ++k)
+            {
+                p[k] = x_[l.nodes[k]] + eps[k] * d[k];
+            }
+            std::vector<char> bad(n, 0);
+            bool any = false;
+            for (size_t k = 0; k < n; ++k)
+            {
+                if (inside(p[k]) != (target > 0.5))
+                {
+                    bad[k] = 1, any = true;
+                }
+                const size_t k1 = (k + 1) % n;
+                if (crosses(p[k], p[k1]))
+                {
+                    bad[k] = bad[k1] = 1, any = true;
+                }
+            }
+            if (!any)
+            {
+                break;
+            }
+            for (size_t k = 0; k < n; ++k)
+            {
+                if (bad[k])
+                {
+                    eps[k] *= 0.5;
+                }
+            }
+        }
+        return p;
+    }
+
+  private:
+    // distance from node v along the unit direction d to the surface (incident triangles excluded)
+    double thickness(int64_t v, const Eigen::Vector3d& d) const
+    {
+        spatial::Ray ray;
+        ray.origin = x_[v].cast<float>();
+        ray.direction = d.cast<float>();
+        ray.t_min = 0.0f;
+        const auto hit = bvh_.closest_hit(ray, [&](uint32_t i, const spatial::Ray&) -> std::optional<float> {
+            const auto& tr = tri_[i];
+            if (tr[0] == v || tr[1] == v || tr[2] == v)
+            {
+                return std::nullopt;
+            }
+            const auto t = intersect(x_[v], d, i);
+            return t && *t > 0 ? std::optional<float>(float(*t)) : std::nullopt;
+        });
+        return hit ? double(hit->t) : std::numeric_limits<double>::infinity();
+    }
+
+    // does the open segment a -> b cross a triangle?
+    bool crosses(const Eigen::Vector3d& a, const Eigen::Vector3d& b) const
+    {
+        const Eigen::Vector3d d = b - a;
+        const double len = d.norm();
+        if (len == 0)
+        {
+            return false;
+        }
+        spatial::Aabb box;
+        box.extend(a.cast<float>()), box.extend(b.cast<float>());
+        box.min.array() -= pad_, box.max.array() += pad_;
+        bool hit = false;
+        bvh_.query(box, [&](uint32_t i) {
+            const auto t = intersect(a, d, i);
+            if (t && *t > 1e-12 && *t < 1 - 1e-12)
+            {
+                hit = true;
+                return false;
+            }
+            return true;
+        });
+        return hit;
+    }
+
+    // ray o + t d against triangle i (Moeller-Trumbore, double), t or nullopt
+    std::optional<double> intersect(const Eigen::Vector3d& o, const Eigen::Vector3d& d, size_t i) const
+    {
+        const Eigen::Vector3d& p0 = x_[tri_[i][0]];
+        const Eigen::Vector3d e1 = x_[tri_[i][1]] - p0, e2 = x_[tri_[i][2]] - p0;
+        const Eigen::Vector3d h = d.cross(e2);
+        const double a = e1.dot(h);
+        if (std::abs(a) < 1e-300)
+        {
+            return std::nullopt;
+        }
+        const double f = 1.0 / a;
+        const Eigen::Vector3d sv = o - p0;
+        const double u = f * sv.dot(h);
+        if (u < 0 || u > 1)
+        {
+            return std::nullopt;
+        }
+        const Eigen::Vector3d q = sv.cross(e1);
+        const double w = f * d.dot(q);
+        if (w < 0 || u + w > 1)
+        {
+            return std::nullopt;
+        }
+        return f * e2.dot(q);
+    }
+
+    // inside a solid? Parity of the crossings of two rays (odd: inside; also right for cavities
+    // and bodies in cavities), the winding number where they disagree (grazing rays)
+    bool inside(const Eigen::Vector3d& x) const
+    {
+        const int a = crossings(x, Eigen::Vector3d(0.5377, 0.8279, 0.1603).normalized());
+        const int b = crossings(x, Eigen::Vector3d(-0.3189, 0.2261, 0.9204).normalized());
+        if (a % 2 == b % 2)
+        {
+            return a % 2 == 1;
+        }
+        return winding(x) > 0.5;
+    }
+
+    // number of triangles hit by the ray x + t d, t > 0
+    int crossings(const Eigen::Vector3d& x, const Eigen::Vector3d& d) const
+    {
+        spatial::Ray ray;
+        ray.origin = x.cast<float>();
+        ray.direction = d.cast<float>();
+        int count = 0;
+        double t0 = 0;
+        for (int guard = 0; guard < 100000; ++guard)
+        {
+            const auto hit = bvh_.closest_hit(ray, [&](uint32_t i, const spatial::Ray&) -> std::optional<float> {
+                const auto t = intersect(x, d, i);
+                return t && *t > t0 ? std::optional<float>(float(*t)) : std::nullopt;
+            });
+            if (!hit)
+            {
+                break;
+            }
+            ++count;
+            // the next hit beyond this one (exact t of the hit triangle, to skip it)
+            const double t = intersect(x, d, hit->primitive).value_or(double(hit->t));
+            t0 = t * (1 + 1e-12) + 1e-300;
+            ray.t_min = float(t0);
+        }
+        return count;
+    }
+
+    // generalised winding number of the surface around x (Van Oosterom & Strackee)
+    double winding(const Eigen::Vector3d& x) const
+    {
+        double total = 0;
+        for (const auto& tr : tri_)
+        {
+            const Eigen::Vector3d a = x_[tr[0]] - x, b = x_[tr[1]] - x, c = x_[tr[2]] - x;
+            const double la = a.norm(), lb = b.norm(), lc = c.norm();
+            total += 2 * std::atan2(a.dot(b.cross(c)), la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
+        }
+        return total / (4 * std::numbers::pi);
+    }
+
+    const SurfaceTopology& t_;
+    std::vector<Eigen::Vector3d> x_, normal_;
+    std::vector<double> shortest_;
+    std::vector<std::array<int64_t, 3>> tri_;
+    spatial::Bvh bvh_;
+    float pad_ = 0;
+};
+} // namespace
+
+namespace
+{
+using PushedLoops = std::vector<std::vector<Eigen::Vector3d>>;
+
+// steps 5-6 for given pushed-off copies of the generators (throws if they do not classify)
+LoopClassification classify_pushed(const SurfaceTopology& t, const SurfaceCohomology& c, const PushedLoops& inner,
+                                   const PushedLoops& outer);
+} // namespace
+
 LoopClassification classify_loops(const Mesh64& m, const SurfaceTopology& t, const SurfaceCohomology& c)
 {
     check(c.generators.size() == 2 * size_t(c.genus) && c.dual.size() == c.generators.size(),
           "classify_loops: needs 2g generators and their dual cochains");
-    LoopClassification s;
-    const size_t ne = t.edges.size();
-    const int genus = c.genus;
-
-    // 5. classification by linking numbers of pushed-off copies
-    const int n2 = int(c.generators.size());
-    std::vector<std::vector<Eigen::Vector3d>> inner, outer;
+    // 5. classification by linking numbers of pushed-off copies. First the simple push (vertex
+    //    normals, 0.2 x the mean incident cell size): right on most meshes, and well separated
+    //    copies keep the linking numbers numerically clean. If that does not classify (copies on
+    //    the wrong side: thin walls, slivers), the adaptive, checked push (PushGeometry).
+    PushedLoops inner, outer;
     for (const auto& l : c.generators)
     {
         inner.push_back(pushed_loop(m, t, l, -0.2));
         outer.push_back(pushed_loop(m, t, l, +0.2));
     }
+    try
+    {
+        return classify_pushed(t, c, inner, outer);
+    }
+    catch (const std::runtime_error&)
+    {
+    }
+    const PushGeometry geometry(m, t);
+    for (size_t i = 0; i < c.generators.size(); ++i)
+    {
+        inner[i] = geometry.push(c.generators[i], -1.0);
+        outer[i] = geometry.push(c.generators[i], +1.0);
+    }
+    return classify_pushed(t, c, inner, outer);
+}
+
+namespace
+{
+LoopClassification classify_pushed(const SurfaceTopology& t, const SurfaceCohomology& c, const PushedLoops& inner,
+                                   const PushedLoops& outer)
+{
+    LoopClassification s;
+    const size_t ne = t.edges.size();
+    const int genus = c.genus;
+    const int n2 = int(c.generators.size());
     s.linking.assign(n2, std::vector<int>(n2, 0));
     std::vector<std::vector<double>> L(n2, std::vector<double>(n2)), LT(n2, std::vector<double>(n2));
     for (int i = 0; i < n2; ++i)
@@ -461,5 +780,7 @@ LoopClassification classify_loops(const Mesh64& m, const SurfaceTopology& t, con
     }
     return s;
 }
+
+} // namespace
 
 } // namespace mesh_tools::proc
