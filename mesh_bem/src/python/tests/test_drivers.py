@@ -103,3 +103,18 @@ def test_ephi_python_and_cpp_drivers_agree(case):
     a, b = py.coefficients, cpp.coefficients
     assert np.linalg.norm(a["e"] - b["e"]) < 1e-12 * np.linalg.norm(b["e"])
     assert np.linalg.norm(a["h"] - b["h"]) < 1e-12 * np.linalg.norm(b["h"])
+
+
+def test_compare_driver_differences_shrink():
+    """The two formulations on the same sphere: every gauge-invariant difference is small and shrinks
+    under refinement (both are discretisations of the same fields)."""
+    from mesh_bem.drivers import eddy3d_compare
+    scene = bem.EddyScene(2000.0, [dict(domain=1, sigma=1e6)], uniform_H=(0.2, 0, 1))
+    rows, rates = eddy3d_compare.convergence(mesh_proc.generate.icosphere(0.05, 2), scene, refine=1)
+    for key in ["n_x_E (surface L2)", "H_t (surface L2)", "B (air points)", "E (inside points)"]:
+        assert rows[-1][key] < rows[0][key] < 0.02, key
+    # the losses already agree to ~1e-4: both approach the same value, not necessarily monotonically
+    assert max(r["losses"] for r in rows) < 1e-3
+    ring = bem.EddyScene(10.0, [dict(domain=1, sigma=5.8e7)], uniform_H=(0, 0.3, 1))
+    m, hp, ep = eddy3d_compare.compare(mesh_proc.generate.torus(0.1, 0.01, 32, 8), ring, compression=bem.Dense())
+    assert m["handle currents"] < 0.02 and m["H-psi currents vs its unknowns"] < 1e-12

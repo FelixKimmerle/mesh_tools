@@ -661,6 +661,22 @@ NB_MODULE(_core, m)
         .def_prop_ro("summary", &summary3d, nb::for_getter(nb::sig("def summary(self, /) -> dict[str, typing.Any]")),
                      doc::Eddy3DSolution_summary)
         .def_prop_ro(
+            "spaces",
+            [](const PyEddySolution& s) {
+                nb::dict d;
+                nb::list rwg;
+                for (const auto& R : s.result.rwg)
+                {
+                    rwg.append(R);
+                }
+                d["rwg"] = rwg;
+                d["p0"] = s.result.p0;
+                d["p1"] = s.result.p1;
+                d["mesh"] = to_mesh_io(*s.result.surface, {});
+                return d;
+            },
+            "the spaces of the traces: rwg (one per conductor), p0, p1, and the surface as a mesh_io.Mesh")
+        .def_prop_ro(
             "coefficients",
             [](const PyEddySolution& s) {
                 const auto& r = s.result;
