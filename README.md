@@ -22,15 +22,15 @@ The stack is designed for usability from both **C++ and Python**: all core data 
   - **Linux**: Ubuntu 24.04 (native CI), `manylinux_2_28` x86_64 wheels and standalone viewer, smoke-tested in containers on **Ubuntu 20.04**, **Ubuntu 24.04**, **Debian 12**, **Rocky Linux 8**, **Fedora (latest)**, and **Arch Linux (latest)**.
   - **Windows**: `windows-latest` (x64, `clang-cl`, Vulkan tested on Mesa `lavapipe`).
 
-![Time-series scalar field, vector glyphs, and timeline playback in mesh_viewer](docs/images/heart.png)
+![Time-series scalar field, vector glyphs, and timeline playback in mesh_viewer](docs/images/field_and_glyphs.png)
 
 The exploded view shrinks every cell towards its center so the interior of a volume mesh becomes visible and pickable; side-by-side viewports let you compare the exploded interior with the unexploded X-ray outline:
 
-![Exploded view and unexploded X-ray outline of an interior hexahedron in mesh_viewer](docs/images/heart_exploded.png)
+![Exploded view and unexploded X-ray outline of an interior hexahedron in mesh_viewer](docs/images/exploded_view.png)
 
 Selection and hover ID labels distinguish surface faces from whole 3D elements, with leader-line callouts and an inspector card:
 
-![Selection and hover ID labels on a tetrahedron in mesh_viewer](docs/images/heart_id_labels.png)
+![Selection and hover ID labels on a tetrahedron in mesh_viewer](docs/images/id_labels.png)
 
 ## Components
 
