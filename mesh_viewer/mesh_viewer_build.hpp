@@ -183,6 +183,16 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
         out.viewer->output_name = "mesh_viewer.exe";
     }
     out.viewer->link(out.core);
+    if (target_win)
+    {
+        // the icon and the manifest: rc.exe of the Windows SDK, or LLVM's when cross-compiling
+        const fs::path assets = s.path("assets");
+        const fs::path res = fs::absolute(b.output_dir() / "mesh_viewer.res"); // (else relative to the scope)
+        out.viewer->add_command({nob::target_windows ? "rc" : "llvm-rc", "/nologo", "/i", assets.string(), "/fo",
+                                 res.string(), (assets / "mesh_viewer.rc").string()},
+                                {assets / "mesh_viewer.rc", assets / "mesh_viewer.ico", assets / "mesh_viewer.manifest"}, {res});
+        out.viewer->add_object(res);
+    }
 
     // Offscreen rendering without a window (needs a Vulkan device, no display).
     out.test = s.executable("mesh_viewer_test", "src/test");

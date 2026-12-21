@@ -17,6 +17,9 @@ Window::Window(const WindowConfig& config)
     {
         return; // no SDL video: nothing can show up, take focus or need a display
     }
+    // The Wayland app id / X11 WM_CLASS: desktops match it to the .desktop file of the same name
+    // (packaging/linux) for the icon and name in the dock and task switcher.
+    SDL_SetAppMetadata("mesh_viewer", nullptr, "io.github.felixkimmerle.MeshViewer");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
     {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());

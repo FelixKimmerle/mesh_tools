@@ -1,0 +1,5 @@
+// Windows resources of mesh_viewer.exe, compiled by mesh_viewer_build.hpp with this folder as
+// include folder: the icon that Explorer, shortcuts, the taskbar and the window show (SDL takes the
+// window icon from the exe), and the application manifest (24 = RT_MANIFEST).
+1 ICON "mesh_viewer.ico"
+1 24 "mesh_viewer.manifest"

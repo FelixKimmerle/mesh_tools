@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mesh formats without a type in shared-mime-info (it has STL and OBJ). Exodus's .e and .g are
+     left out: .e is Eiffel source there. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-vtk-vtu">
+    <comment>VTK unstructured grid</comment>
+    <glob pattern="*.vtu"/>
+  </mime-type>
+  <mime-type type="application/x-vtk-legacy">
+    <comment>Legacy VTK file</comment>
+    <glob pattern="*.vtk"/>
+  </mime-type>
+  <mime-type type="application/x-paraview-pvd">
+    <comment>ParaView data collection</comment>
+    <glob pattern="*.pvd"/>
+  </mime-type>
+  <mime-type type="application/x-exodus-mesh">
+    <comment>Exodus II mesh</comment>
+    <glob pattern="*.exo"/>
+    <glob pattern="*.ex2"/>
+  </mime-type>
+  <mime-type type="application/x-gmsh-mesh">
+    <comment>Gmsh mesh</comment>
+    <glob pattern="*.msh"/>
+  </mime-type>
+</mime-info>

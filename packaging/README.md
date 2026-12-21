@@ -15,7 +15,11 @@ compiler and source version), and the exact version pin keeps them together.
 
 The GitHub release also carries the standalone viewer for use without Python:
 `mesh_viewer-windows-x64.zip` and `mesh_viewer-linux-x86_64.tar.gz` (executable, shaders, font,
-licenses; unpack and run). The Linux one is built in the manylinux_2_28 container like the wheels,
+licenses; unpack and run). `mesh_viewer.exe` carries the icon (drawn by
+`mesh_viewer/assets/gen_icon.py`) and opens no console window when started from Explorer, but prints
+to the terminal it is started from; the Linux archive has an `install.sh` that adds the viewer to the
+application menu with its icon and to "Open with" for mesh files (`packaging/linux`;
+`--uninstall` removes it). The Linux one is built in the manylinux_2_28 container like the wheels,
 so it runs on any distro with glibc 2.28 or newer and a Vulkan driver. The Linux cross build for Windows (`./nobcpp release --win`, clang-cl + xwin +
 Wine) stays a local option.
 

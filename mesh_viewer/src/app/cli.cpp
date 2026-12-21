@@ -38,7 +38,7 @@ namespace mesh_tools::viewer
 //   --harmonic <n>           play the complex fields of the first mesh as n time steps per period
 //   --benchmark <frames>     once loaded, orbit the camera for that many frames, log CPU / GPU
 //                            timings per phase and pass, then quit
-int run_cli(int argc, const char* const* argv)
+int run_cli(int argc, const char* const* argv, std::string* fatal_error)
 {
     try
     {
@@ -236,6 +236,10 @@ int run_cli(int argc, const char* const* argv)
     {
         logging::error("Fatal error: {}", e.what());
         logging::Logger::instance().flush();
+        if (fatal_error)
+        {
+            *fatal_error = e.what();
+        }
         return 1;
     }
 }

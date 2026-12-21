@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=mesh_viewer
+GenericName=Mesh Viewer
+Comment=View unstructured meshes, fields and time series
+Exec=mesh_viewer %F
+Icon=io.github.felixkimmerle.MeshViewer
+Terminal=false
+Categories=Science;DataVisualization;
+Keywords=mesh;FEM;BEM;simulation;VTU;VTK;Exodus;Gmsh;STL;
+MimeType=application/x-vtk-vtu;application/x-vtk-legacy;application/x-paraview-pvd;application/x-exodus-mesh;application/x-gmsh-mesh;model/stl;model/obj;
+StartupWMClass=io.github.felixkimmerle.MeshViewer
