@@ -103,9 +103,10 @@ mesh_io and mesh_proc build modules and call
 
 **GPU.** The near field and dense assembly can run on an AMD or NVIDIA GPU from one source
 (`src/gpu/pair_engine.cu`, HIP or CUDA through `src/gpu/gpu_compat.hpp`). `--gpu=auto` (default) builds
-with HIP if ROCm is found (`$ROCM_PATH` or `/opt/rocm`, default arch `gfx1201`), else with CUDA if
-`nvcc` is found (`$CUDA_PATH`, `$CUDA_HOME`, `/opt/cuda`, `/usr/local/cuda` or `PATH`, default arch
-`61`), else without GPU, so no GPU toolkit is ever required. Pascal (`sm_61`, GTX 10xx) needs CUDA 12.x
+with HIP if ROCm is found (`$ROCM_PATH` or `/opt/rocm`; built for the AMD GPU in this machine, without one name
+it with `--gpu-arch=gfx1201` or use `--gpu=cuda` / `--gpu=off`), else with CUDA if
+`nvcc` is found (`$CUDA_PATH`, `$CUDA_HOME`, `/opt/cuda`, `/usr/local/cuda` or `PATH`; built for the
+oldest NVIDIA GPU in this machine, without one for nvcc's default; newer cards run it too), else without GPU, so no GPU toolkit is ever required. Pascal (`sm_61`, GTX 10xx) needs CUDA 12.x
 (CUDA 13 dropped it), e.g. in a micromamba environment:
 `CUDA_PATH=~/micromamba/envs/cuda12 ./nobcpp release --gpu=cuda` (conda's g++ next to `nvcc` is used as
 host compiler, or `--cuda-host-cxx=`; the device code only sees the plain C++17 header

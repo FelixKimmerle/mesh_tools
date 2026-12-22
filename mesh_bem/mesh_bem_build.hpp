@@ -7,12 +7,15 @@
 // Options (./nobcpp help):
 //   --gpu=auto|hip|cuda|off   near-field offload; auto: HIP if ROCm is found, else CUDA if
 //                             nvcc is found, else off (so no GPU toolkit is ever required)
-//   --gpu-arch=               gfx1201, gfx1100, ... (HIP) or 61, 86, ... (CUDA)
+//   --gpu-arch=               gfx1201, gfx1100, ... (HIP, default: the GPU in this machine, an
+//                             error if there is none) or 61, 86, ... (CUDA, default: the GPU in this
+//                             machine, without one nvcc's own default)
 //   --cuda-host-cxx=          host compiler for nvcc (default: $CUDAHOSTCXX, conda's g++ next to nvcc)
 //   --no-openmp               serial assembly / H-matrix
 //   --blas=openblas|mkl       Eigen forwards dense GEMM / LU / QR / SVD to it
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -46,6 +49,50 @@ inline std::string getenv_str(const char* name)
 {
     const char* v = std::getenv(name);
     return v ? v : "";
+}
+
+// Architecture of the first AMD GPU in this machine ("gfx1201"; the one gpu.hpp uses), or "" if
+// ROCm finds none. The tools print one line per GPU.
+inline std::string detect_hip_arch(const std::filesystem::path& rocm)
+{
+    for (const char* tool :
+         {"lib/llvm/bin/amdgpu-arch", "bin/amdgpu-arch", "lib/llvm/bin/offload-arch", "bin/offload-arch"})
+    {
+        if (!std::filesystem::exists(rocm / tool))
+        {
+            continue;
+        }
+        for (const std::string& line : nob::split(nob::run_capture({(rocm / tool).string()}).output, '\n'))
+        {
+            if (line.starts_with("gfx"))
+            {
+                return line.substr(0, line.find_last_not_of(" \t\r") + 1);
+            }
+        }
+    }
+    return "";
+}
+
+// Oldest architecture of the NVIDIA GPUs in this machine ("61" for compute capability 6.1), or ""
+// if there is none. The oldest: newer GPUs run its code too (the driver compiles the embedded PTX
+// at the first start), older ones than the target can't.
+inline std::string detect_cuda_arch()
+{
+    const nob::ProcessResult r = nob::run_capture({"nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"});
+    int oldest = 0;
+    if (r.exit_code == 0)
+    {
+        for (const std::string& line : nob::split(r.output, '\n'))
+        {
+            int major = 0, minor = 0;
+            if (std::sscanf(line.c_str(), "%d.%d", &major, &minor) == 2 && major > 0 &&
+                (oldest == 0 || major * 10 + minor < oldest))
+            {
+                oldest = major * 10 + minor;
+            }
+        }
+    }
+    return oldest ? std::to_string(oldest) : "";
 }
 
 // Adds the .cu language (HIP or CUDA) and returns the static library of the device code, or
@@ -103,7 +150,15 @@ inline std::shared_ptr<nob::Target> add_bem_gpu(nob::Scope s, std::string& gpu)
     {
         if (arch.empty())
         {
-            arch = "gfx1201";
+            arch = detect_hip_arch(rocm);
+        }
+        if (arch.empty())
+        {
+            // no default: kernels for another chip build fine and only fail at run time
+            nob::console().error("mesh_bem: ROCm found at '" + rocm.string() +
+                                 "' but no AMD GPU: name the target with --gpu-arch=gfx1201 (gfx1100, ...), or build "
+                                 "with --gpu=cuda or --gpu=off");
+            std::exit(1);
         }
         b.add_language({.extensions = {".cu"},
                         .compiler = {hipcc.string()},
@@ -118,13 +173,16 @@ inline std::shared_ptr<nob::Target> add_bem_gpu(nob::Scope s, std::string& gpu)
     {
         if (arch.empty())
         {
-            arch = "61"; // GTX 10xx; Pascal needs CUDA 12.x (CUDA 13 dropped it)
+            arch = detect_cuda_arch();
         }
         const fs::path cuda_root = nvcc.parent_path().parent_path();
         // -ccbin goes into the flags: nobcpp recognises nvcc by the last word of the compiler
         // command (to pass -Xcompiler=-fPIC instead of -fPIC)
-        std::vector<std::string> flags = {"-x",  "cu",        "-arch=sm_" + arch,           "-std=c++20",
-                                          "-O3", src_include, "-Wno-deprecated-gpu-targets"};
+        std::vector<std::string> flags = {"-x", "cu", "-std=c++20", "-O3", src_include, "-Wno-deprecated-gpu-targets"};
+        if (!arch.empty())
+        {
+            flags.push_back("-arch=sm_" + arch);
+        }
         std::string ccbin = !host_cxx.empty() ? host_cxx : getenv_str("CUDAHOSTCXX");
         if (ccbin.empty() && fs::exists(nvcc.parent_path() / "x86_64-conda-linux-gnu-g++"))
         {
