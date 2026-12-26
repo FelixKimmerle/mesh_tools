@@ -11,6 +11,8 @@
 #include "scene/scene.hpp"
 #include "tracking/face_models.hpp"
 #include "tracking/head_pose.hpp"
+#include "ui/imgui_layer.hpp"
+#include "vulkan/image_frame.hpp"
 
 #include <cmath>
 #include <format>
@@ -363,8 +365,79 @@ void test_parallax()
     test_tracking();
 }
 
+namespace
+{
+
+// A smooth line gives the same light wherever it lies between the pixels, so it does not shimmer while it moves.
+void test_smooth_lines(const VulkanContext& ctx)
+{
+    std::cout << "parallax: smooth lines do not shimmer\n";
+    constexpr uint32_t size = 64;
+    ImageFrame frame(ctx);
+    ImGuiLayer imgui(ctx, frame.render_pass());
+    ViewportRenderer renderer(ctx);
+    renderer.resize(size, size);
+    RenderSettings settings;
+    Camera camera;
+    camera.set_scene_bounds(Vector3f::Zero(), 1.0f);
+    camera.set_aspect(1.0f);
+    const float pixel = camera.view_height() / float(size);
+    const Eigen::Matrix3f axes = camera.orientation.toRotationMatrix();
+    Buffer vertices(ctx, 2 * sizeof(WireVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    for (const float slope : {0.0f, 0.13f})
+    {
+        for (const bool upright : {true, false})
+        {
+            float least = 1e9f, most = 0.0f;
+            for (int step = 0; step <= 10; ++step)
+            {
+                const auto end = [&](float along) {
+                    const float across = 5.0f + 0.1f * float(step) + slope * along;
+                    const Vector3f p = camera.target + pixel * (upright ? axes * Vector3f(across, along, 0.0f)
+                                                                        : axes * Vector3f(along, across, 0.0f));
+                    return std::array<float, 3>{p.x(), p.y(), p.z()};
+                };
+                const auto a = end(-100.0f), b = end(100.0f);
+                const WireVertex line[] = {{a, a, b}, {b, b, a}};
+                vertices.write(line, sizeof(line));
+                MarkItem mark;
+                mark.vertices = &vertices;
+                mark.count = 2;
+                mark.edges = mark.smooth = true;
+                mark.color = {0.6f, 0.6f, 0.6f, 0.5f};
+                mark.size = 1.5f;
+
+                imgui.begin_offscreen_frame(float(size), float(size));
+                ImDrawData* overlays = imgui.end_frame();
+                const FrameUnderlay view{renderer.image(), {size, size}, {0, 0}};
+                const RgbaImage image = frame.render(
+                    size, size, overlays,
+                    [&](VkCommandBuffer cb) { renderer.record(cb, camera, {}, {}, {}, settings, {&mark, 1}); },
+                    settings.background, {&view, 1});
+                float light = 0.0f;
+                for (uint32_t y = 0; y < size; ++y)
+                {
+                    for (uint32_t x = 0; x < size; ++x)
+                    {
+                        light += std::pow(float(image.rgba[4 * (y * size + x)]) / 255.0f, 2.2f) -
+                                 std::pow(std::round(settings.background[0] * 255.0f) / 255.0f, 2.2f);
+                    }
+                }
+                least = std::min(least, light);
+                most = std::max(most, light);
+            }
+            check(least > 0.0f && most - least < 0.04f * most,
+                  std::format("{} line, slope {}: light {} .. {}", upright ? "upright" : "flat", slope, least, most));
+        }
+    }
+}
+
+} // namespace
+
 void test_parallax_rendering(const VulkanContext& ctx)
 {
+    test_smooth_lines(ctx);
     std::cout << "parallax: picture and picking for eyes beside the window\n";
     constexpr uint32_t width = 320, height = 200;
     Scene scene(ctx);

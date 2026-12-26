@@ -56,6 +56,14 @@ inline VertexInputLayout edge_vertex_layout()
     return l;
 }
 
+// WireVertex pairs, one line per instance: its two ends.
+inline VertexInputLayout line_vertex_layout()
+{
+    return {{{0, 2 * sizeof(WireVertex), VK_VERTEX_INPUT_RATE_INSTANCE}},
+            {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(WireVertex, position)},
+             {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(WireVertex, other)}}};
+}
+
 // Push constants shared by all mesh pipelines (<= 128 bytes, the guaranteed minimum).
 // Must match the `push_constant` block in `shaders/draw_push.glsl`.
 //
@@ -68,6 +76,8 @@ inline VertexInputLayout edge_vertex_layout()
 //   Edges:   color = edge/wireframe color, params.y = min screen length fade (px, 0 = off),
 //            params.z = line width (px, dense edges fade like a thinner line),
 //            depth.y = camera pull (marks only), depth.zw = half viewport size (px)
+//   Smooth lines: light_dir.xyz = background color, color = (rgb, opacity in light), params.z = width (px),
+//            depth.zw = half viewport size (px)
 //   Nodes:   color = node color, params.y = max point size (px),
 //            depth.y = camera pull, depth.z = diameter / element size * px_per_world (0 = fixed), depth.w = min fade size (px)
 struct DrawPushConstants

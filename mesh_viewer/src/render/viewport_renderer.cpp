@@ -6,6 +6,7 @@
 #include "vulkan/context.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -98,6 +99,16 @@ ViewportRenderer::ViewportRenderer(const VulkanContext& ctx, VkSampleCountFlagBi
     m_node_pipeline = node_builder()
                           .shaders(shader_path("node.vert.spv"), shader_path("node.frag.spv"))
                           .vertex_input(wire_vertex_layout())
+                          .build(pass);
+    // The soft edges hide nothing: no depth written, drawn after everything opaque.
+    m_line_pipeline = PipelineBuilder(ctx)
+                          .topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+                          .alpha_blending(true)
+                          .depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
+                          .samples(samples)
+                          .push_constant_size(sizeof(DrawPushConstants))
+                          .shaders(shader_path("line.vert.spv"), shader_path("line.frag.spv"))
+                          .vertex_input(line_vertex_layout())
                           .build(pass);
     m_cell_node_pipeline = node_builder()
                                .shaders(shader_path("cell_node.vert.spv"), shader_path("node.frag.spv"))
@@ -253,6 +264,10 @@ void ViewportRenderer::record_marks(VkCommandBuffer cb, const FrameContext& fram
     const Pipeline* bound = nullptr;
     for (const MarkItem& m : marks)
     {
+        if (m.smooth)
+        {
+            continue; // record_smooth_lines()
+        }
         DrawPushConstants mp{};
         const Eigen::Matrix4f mvp = frame.view_proj * m.model;
         std::copy_n(mvp.data(), 16, mp.mvp.begin());
@@ -283,6 +298,36 @@ void ViewportRenderer::record_marks(VkCommandBuffer cb, const FrameContext& fram
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cb, 0, 1, &vb, &offset);
         vkCmdDraw(cb, m.count, 1, 0, 0);
+    }
+}
+
+void ViewportRenderer::record_smooth_lines(VkCommandBuffer cb, const FrameContext& frame,
+                                           std::span<const MarkItem> marks, const RenderSettings& settings) const
+{
+    bool bound = false;
+    for (const MarkItem& m : marks)
+    {
+        if (!m.smooth)
+        {
+            continue;
+        }
+        if (!std::exchange(bound, true))
+        {
+            m_line_pipeline.bind(cb);
+        }
+        DrawPushConstants pc{};
+        const Eigen::Matrix4f mvp = frame.view_proj * m.model;
+        std::copy_n(mvp.data(), 16, pc.mvp.begin());
+        std::copy_n(settings.background.begin(), 3, pc.light_dir.begin());
+        pc.color = m.color;
+        pc.params[2] = m.size > 0.0f ? m.size : 1.5f;
+        pc.depth[2] = 0.5f * static_cast<float>(m_target.extent().width);
+        pc.depth[3] = 0.5f * static_cast<float>(m_target.extent().height);
+        m_line_pipeline.push_constants(cb, pc);
+        const VkBuffer vb = m.vertices->handle();
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cb, 0, 1, &vb, &offset);
+        vkCmdDraw(cb, 6, m.count / 2, 0, 0);
     }
 }
 
@@ -350,6 +395,11 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     {
         m_glyphs.record(cb, frame.view_proj, frame.light_world, settings.lighting, m_color_maps.set(), glyphs);
         m_timer.mark(cb, "glyphs");
+    }
+    if (!marks.empty())
+    {
+        record_smooth_lines(cb, frame, marks, settings);
+        m_timer.mark(cb, "smooth lines");
     }
     if (settings.show_surface && frame.transparent)
     {

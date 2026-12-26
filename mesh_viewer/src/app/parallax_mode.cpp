@@ -269,8 +269,9 @@ std::optional<MarkItem> ParallaxMode::box(const Camera& camera, float aspect) co
     item.vertices = &m_box;
     item.count = m_box_vertices;
     item.edges = true;
-    item.color = {0.55f, 0.62f, 0.68f, 0.65f * m_parallax.amount()};
-    item.size = 1.0f;
+    item.smooth = true; // the eyes never rest
+    item.color = {0.55f, 0.62f, 0.68f, 0.2f * m_parallax.amount()};
+    item.size = 1.5f;
     item.model = parallax::window_box_model(camera, aspect);
     return item;
 }

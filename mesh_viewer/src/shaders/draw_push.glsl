@@ -4,7 +4,7 @@
 layout(push_constant) uniform Push
 {
     mat4 mvp;
-    vec4 light_dir; // xyz: direction towards the light (model space), w: surface opacity
+    vec4 light_dir; // xyz: direction towards the light (model space; smooth lines: background color), w: surface opacity
     vec4 color;     // uniform color (edges / nodes / solid surface / highlight)
     vec4 params;    // x: shrink factor (outline: width px), y: point size (edges: fade-out length px),
                     // z: surfaces: lighting (+1) and back-face tint (+2), edges: line width px, w: surface color map row

@@ -21,7 +21,10 @@ std::vector<WireVertex> window_box_lines(int cells_across, int cells_deep)
         for (const float side : {-0.5f, 0.5f})
         {
             line({t, side, 0.0f}, {t, side, -1.0f}); // floor and ceiling
-            line({side, t, 0.0f}, {side, t, -1.0f}); // left and right
+            if (i > 0 && i < cells_across)           // (the corners are drawn)
+            {
+                line({side, t, 0.0f}, {side, t, -1.0f}); // left and right
+            }
         }
     }
     for (int i = 0; i < cells_deep; ++i)

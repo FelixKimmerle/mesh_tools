@@ -56,12 +56,15 @@ struct MarkItem
     bool edges = false;               // line list, else points
     std::array<float, 4> color = {1.0f, 0.2f, 0.2f, 1.0f};
     float size = 0.0f; // nodes: diameter, edges: width (px); 0: a default
+    // Edges: soft lines whose brightness does not depend on where they lie between the pixels, so they do not
+    // shimmer while they move (thin lines on the background: grids). The opacity is that of the light.
+    bool smooth = false;
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
 };
 
 // Renders the 3D scene into an offscreen RenderTarget that the UI shows as an image.
 //
-// Draw order: opaque surfaces, edges, nodes, glyphs, transparent surfaces,
+// Draw order: opaque surfaces, edges, nodes, glyphs, smooth lines, transparent surfaces,
 // selection highlight.
 //
 // To add a new kind of geometry (e.g. clipping planes, a grid): write a small
@@ -141,6 +144,8 @@ class ViewportRenderer
     void record_nodes(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
                       const RenderSettings& settings) const;
     void record_marks(VkCommandBuffer cb, const FrameContext& frame, std::span<const MarkItem> marks) const;
+    void record_smooth_lines(VkCommandBuffer cb, const FrameContext& frame, std::span<const MarkItem> marks,
+                             const RenderSettings& settings) const;
 
     const VulkanContext& m_ctx;
     RenderTarget m_target;
@@ -149,6 +154,7 @@ class ViewportRenderer
     Pipeline m_surface_blend_pipeline; // transparent surfaces (opacity < 1)
     Pipeline m_edge_pipeline;
     Pipeline m_node_pipeline;
+    Pipeline m_line_pipeline; // MarkItem::smooth
     // Per-cell geometry (vertex pulling, GpuCells): same passes, no vertex input.
     CellSetLayout m_cell_layout;
     Pipeline m_cell_surface_pipeline; // set 0: color maps, set 1: cells
