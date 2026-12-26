@@ -37,6 +37,7 @@ struct ViewportPanelState
     const char* window_name = nullptr;       // the panel (several 3D views); null: "3D Viewport"
     bool* open = nullptr;                    // non-null: the panel has a close button
     View* view = nullptr;                    // what this view shows (legends, per-view coloring); null: everything visible
+    bool parallax = false;                   // the parallax view is on (toolbar button)
     bool frame_rate = true;                  // the status line shows the frame rate (not offscreen: no real frames)
 };
 
@@ -64,6 +65,7 @@ struct ViewportPanelResult
     std::optional<std::pair<ObjectId, bool>> set_lock_range;
     widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete (hovered / focused)
     bool focused = false;         // the panel has the focus: menus and settings act on this view
+    bool toggle_parallax = false; // toolbar button
     bool open_file = false;       // empty-scene HUD: "Open..." clicked
     bool open_launcher = false;   // empty-scene HUD: "Quick Launch" clicked
 };

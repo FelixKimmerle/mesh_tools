@@ -31,6 +31,8 @@ Controls (3D viewport):
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` | play / pause a loaded time series |
 | `Left` / `Right` or `[` / `]` | previous / next time step |
+| `P` / `Shift+P` | the parallax view: look around the objects by moving your head / its grid box (see Parallax view) |
+| `F11` | fullscreen |
 | `F12` | save a cropped PNG screenshot to `screenshots/` |
 | `Esc` | clear the selection (a second `Esc` quits) |
 | axis triad (top right) | click an axis to look along it |
@@ -49,10 +51,12 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 
 | Folder      | Contents |
 |-------------|----------|
-| `app/`      | `Application` (owns all subsystems, main loop), logging setup, log channels, `Benchmark` (`--benchmark`) |
-| `platform/` | `Window` (SDL init, window, event pump), executable / resource paths |
+| `app/`      | `Application` (owns all subsystems, main loop), `ParallaxMode` (parallax view: connects tracking, displays, UI and rendering) with `OutputWindow` (window on another display), logging setup, log channels, `Benchmark` (`--benchmark`) |
+| `platform/` | `Window` (SDL init, window, event pump), connected displays and their size in mm (EDID), executable / resource paths |
 | `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image), `SampledImageSet` (one sampled image as a descriptor set), `GpuTimer` (GPU time per pass, timestamp queries) |
 | `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
+| `tracking/` | Where the viewers' eyes are, from camera images (library `mesh_viewer_tracking`, no Vulkan or UI, always optimized): `CameraSource` (V4L2, SDL on Windows, recordings), `Network` (runs the two small face networks, AVX2 / SSE2), `FaceModels` (face detector and landmarks: `models/face_models.bin`, built into the executable), head pose, `HeadTracker` (several people, ids), `TrackingService` (its thread) |
+| `parallax/` | The geometry of the parallax view: `room` (displays, camera and eyes in one frame; eye -> `WindowView` of a camera), `EyeFilter` (Kalman filter, prediction), `ParallaxController` (whose eyes each display follows), settings and their file, the grid box |
 | `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap |
@@ -60,7 +64,7 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `offscreen/`| `OffscreenRenderer`: a scene and a `View` (camera + settings) rendered into an image without a window, overlays (legends) included, through the app's ImGui path (`ImageFrame`: offscreen color image + readback); `settle()` |
 | `python/`   | the Python package `mesh_viewer` (`_core` nanobind module + `mesh_viewer/__init__.py`), its tests in `python/tests` |
 | `test/`     | `mesh_viewer_test`: offscreen rendering without a display |
-| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), coloring controls + color legends, shared widgets |
+| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), parallax panel + camera picture, coloring controls + color legends, shared widgets |
 | `shaders/`  | GLSL (`surface`, `edge`, `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`; `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `cells.glsl` vertex pulling, `edge_fade.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (every shader depends on all `.glsl` includes) |
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
@@ -101,6 +105,68 @@ matching per-view color legends), and **visibility**: the Scene panel has one ey
 acts on the view focused last, which the menus and the Settings panel act on too. *View > Link
 cameras* makes all views follow the one you move. `mesh_viewer a.vtu b.vtu --compare` opens one
 view per file, each showing its file, cameras linked.
+
+## Parallax view
+
+`P` (or *Parallax* in the 3D view's toolbar) turns the 3D view into a window: the camera at the display
+follows your eyes, and the scene is drawn for where they are, so you look around the objects by moving
+your head. Off by default; the camera is only open while it is on, and no picture is saved or leaves the
+program. Everything else (rotating, zooming, coloring, time series) works as usual.
+
+It needs a webcam and no other hardware. Two small networks (a face detector and one for face landmarks,
+1.3 MB, built into the viewer) find the faces, the known shape of a face gives the head's position in
+mm, and a filter smooths it and predicts it over the delay of camera and display. This takes a few
+milliseconds of one CPU core per image, no GPU.
+
+`P` also opens the *Parallax* panel with a map of the room and all settings, which are saved per machine
+(`parallax.ini` next to `mesh_viewer.ini`). Hover a setting for what it does.
+
+| Section | Settings |
+|---|---|
+| Effect | *Motion* (1: a real window, more exaggerates), *Depth*, *Behind the glass* (0: the front of the mesh sticks out of the display; 0.5 or more: all of it lies behind). *Box behind the glass* (`Shift+P`): a grid from the edges of the view to behind the scene, which shows what these do. The size of the scene is the zoom, as always |
+| Viewers | whose eyes the view follows when several people are in the picture: *First stays* (default), *Nearest*, *Who looks at it*, *Pinned* (click a face in the camera picture), *Middle of all* |
+| Calibration | camera angle, tilt and place; see below |
+| Following | smoothing, prediction (*Look ahead*), glide |
+| Displays | other displays that show the scene too; see below |
+| Camera | device, picture, rate, how it is mounted, number of people; the camera picture in the 3D view (on by default; the mouse wheel over it changes its size) |
+
+**Setting it up on a machine.** The display's size comes from the display. The camera is assumed to
+be in the middle of the upper edge, looking straight ahead, 62° wide. To check: look at the box with
+*Motion* 1 while you move your head; its front edge stays at the edges of the view, and its walls should
+seem to stand still in the room. If not:
+
+1. Sit so that your eyes are level with the camera and right in front of it, and click *My eyes are level
+   with the camera*: this sets its tilt and turn.
+2. Measure from the camera to your eyes, enter it, and click *is my distance to the camera*: this sets its view
+   angle (laptop cameras are often wider than 62°).
+
+**Placing the camera.** Your face has to stay in the picture, also close to the display. A camera on a monitor at
+chest height should look up by about 15°; on a laptop, open the lid a bit further. Light from the front helps; in
+the dark many cameras halve their frame rate, and the view follows less smoothly.
+
+**The place of the window.** On Wayland a program cannot learn where its window is; the view is then drawn as if
+the window were in the middle of the display. Exact in fullscreen (`F11`; `Ctrl+H` hides the panels), on
+Windows and on X11.
+
+**Several displays.** *Displays > Add a display* opens a window that fills another display. Enter where its middle is
+(mm from the middle of the main display: right, up, towards you) and how far it is turned (*Left of 1* / *Right of 1*
+start with a display of the same size beside the main one). It shows
+
+- *The mesh itself* (default): in the middle of that display, from your angle to it, or
+- *The scene continued*: one scene in the room behind all displays; large scenes run across them.
+
+All displays use the one camera, so this works while your face is in its picture and turned away from it by
+less than about 60°. A picture can only be right for one person at a time. Each display chooses its own (*Follow* there),
+so two people can look at two displays; two people at the same display cannot both see it right.
+
+**Without a camera**: `--eye x,y,z` (mm from the middle of the display: right, up, towards you) draws the view for that
+position, `--camera <file or directory>` plays a recording (`.mjpeg` or a directory of images).
+
+`examples/parallax_scenes.py` makes three scenes to look around in: Mount Everest, the center of Stuttgart, and
+eddy currents above a coil with the field as arrows.
+
+Not there yet: glasses-free 3D needs one picture per eye, which a normal display cannot show, so the depth comes from
+motion only. The camera's lens distortion is ignored.
 
 ## Python
 
@@ -173,7 +239,9 @@ the colors dark; the headlight (`fig.lighting`) is on.
 mesh_viewer [--screenshot out.png] [--size WxH] [--zoom steps] [--explode] [--nodes]
             [--labels nodes,edges,faces,cells] [--labels-everywhere] [--labels-element]
             [--select-cell id] [--mouse fx,fy] [--color field] [--step k] [--lock-range]
-            [--harmonic n] [--back-faces] [--filter Type ...] [--benchmark frames] [mesh files...]
+            [--harmonic n] [--back-faces] [--filter Type ...] [--benchmark frames]
+            [--view +x|-x|+y|-y|+z|-z|iso] [--no-edges] [--fullscreen]
+            [--parallax] [--camera source] [--eye x,y,z] [mesh files...]
 ```
 
 `--screenshot` saves the 3D view with its overlays (labels, legends, toolbar, timeline) as PNG once
@@ -187,7 +255,9 @@ block 0; `--mouse` places a virtual cursor for hover screenshots (fractions of t
 step, and `--lock-range` keeps the color bar range fixed across steps. `--harmonic n` plays the
 complex fields of the first mesh as n time steps per period (with `--step k` / `--screenshot`:
 paused at step k), `--back-faces` tints faces seen from behind (see below). `--filter Gradient --filter Glyphs`
-chains filters on the first mesh (each on the first output of the previous one). Interactively,
+chains filters on the first mesh (each on the first output of the previous one). `--view` looks along an
+axis, `--no-edges` leaves out the mesh's lines, `--fullscreen` fills the display. `--parallax` starts with the
+parallax view, `--camera` with this camera or recording, `--eye` for a fixed eye position. Interactively,
 `F12` saves the 3D view to `screenshots/` next to the executable.
 
 ## Logging

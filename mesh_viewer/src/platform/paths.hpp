@@ -25,6 +25,8 @@ std::filesystem::path log_dir();
 // The layout file (window layout and application settings, AppSettings::save_layout): in the
 // per-user data directory, e.g. ~/.local/share/mesh_viewer/mesh_viewer.ini, %APPDATA%\mesh_viewer\.
 std::filesystem::path layout_file();
+// The settings of the parallax view (camera, displays, calibration), in the same directory.
+std::filesystem::path parallax_file();
 // F12 screenshots: "screenshots/" next to the executable, else the working directory.
 std::filesystem::path screenshot_dir();
 

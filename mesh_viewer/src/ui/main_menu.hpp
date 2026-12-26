@@ -27,12 +27,29 @@ struct MenuActions
     bool toggle_camera_link = false; // View > Link cameras
     bool toggle_explode = false;
     bool toggle_log = false;         // View > Log panel (Ctrl+~)
+    bool toggle_parallax = false;       // View > Parallax view (P)
+    bool toggle_parallax_box = false;   // View > Parallax box (Shift+P)
+    bool toggle_parallax_panel = false; // View > Parallax panel
+    bool toggle_fullscreen = false;     // View > Fullscreen (F11)
     std::optional<ViewPreset> view_preset;
     std::optional<LayoutPreset> reset_layout; // View > Reset layout
 };
 
+// What the menu shows as switched on.
+struct MenuState
+{
+    bool explode = false;
+    bool cameras_linked = false;
+    bool log = false;
+    bool parallax = false;
+    bool parallax_box = false;
+    bool parallax_panel = false;
+    bool fullscreen = false;
+    LayoutPreset layout = LayoutPreset::Compact;
+};
+
 // Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space, Ctrl+~).
-MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible, LayoutPreset layout_preset);
+MenuActions draw_main_menu(const MenuState& state);
 
 // "File -> Open" dialog for every format mesh_io can read (Glasscockpit themed).
 class MeshFileDialog

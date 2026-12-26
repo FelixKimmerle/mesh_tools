@@ -102,6 +102,11 @@ std::filesystem::path layout_file()
     return user_data_dir() / "mesh_viewer.ini";
 }
 
+std::filesystem::path parallax_file()
+{
+    return user_data_dir() / "parallax.ini";
+}
+
 std::filesystem::path screenshot_dir()
 {
     if (g_data_dir.empty() && writable_dir(executable_dir() / "screenshots"))

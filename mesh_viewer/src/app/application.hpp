@@ -2,6 +2,7 @@
 
 #include "benchmark.hpp"
 #include "log/sinks.hpp"
+#include "parallax_mode.hpp"
 #include "picking/gpu_picker.hpp"
 #include "picking/ray_picker.hpp"
 #include "platform/window.hpp"
@@ -43,6 +44,7 @@ struct ApplicationConfig
     std::filesystem::path screenshot;
     bool explode = false;    // start in the exploded view
     bool show_nodes = false; // start with nodes shown
+    bool show_edges = true;  // false: start without the edges
     // Filter types to chain on the first loaded mesh: each one gets the first
     // output of the previous one (e.g. {"Gradient", "Glyphs"}).
     std::vector<std::string> filters;
@@ -60,6 +62,7 @@ struct ApplicationConfig
     std::vector<uint64_t> select_cells; // select these cells of block 0 of the first loaded mesh
     bool focus = false;                  // frame the selection once loaded (like the F key)
     std::optional<Eigen::Vector2f> mouse;
+    std::optional<ViewPreset> view_preset; // look along an axis from the start (default: isometric)
     float zoom = 0.0f;        // mouse wheel steps applied once the view is fitted (screenshots)
     int benchmark_frames = 0; // > 0: orbit for that many frames once loaded, log the timings, quit
     bool log_file = true;     // also log into logs/ next to the executable (not for Python)
@@ -71,6 +74,11 @@ struct ApplicationConfig
     // scene is render-only (Scene::set_interactive(false)): no ray tracing BVH, no exploded view
     // geometry unless the screenshot shows it.
     bool offscreen = false;
+    // The parallax view, on from the start
+    bool parallax = false;
+    std::string camera;                       // tracking::CameraConfig::source, instead of the saved one
+    std::optional<Eigen::Vector3f> fixed_eye; // instead of a camera: the eye in mm from the middle of the display
+    bool fullscreen = false;
 };
 
 // What an Application shows when it is not the whole program (Python's Figure.show()): the
@@ -122,6 +130,7 @@ class Application
     void draw_ui();
     void handle_menu_actions(const MenuActions& actions, bool linked);
     void sync_linked_cameras();
+    std::vector<ParallaxMode::View> parallax_views();
     void handle_scene_actions(const ScenePanelActions& actions);
     void handle_event(const SDL_Event& event);
     // The swapchain's capture, or the offscreen image's: requested now, taken after the next frame.
@@ -196,6 +205,7 @@ class Application
     std::shared_ptr<Scene> m_scene;
     RayPicker m_ray_picker;
     std::unique_ptr<GpuPicker> m_gpu_picker;
+    std::unique_ptr<ParallaxMode> m_parallax;
 
     std::vector<ViewSlot> m_views; // the 3D views (at least one)
     size_t m_active = 0;           // the one menus, settings and keys act on (focused last)

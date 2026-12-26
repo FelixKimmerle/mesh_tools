@@ -1,8 +1,10 @@
 // Offscreen rendering without a window: needs a Vulkan device, no display.
 //   mesh_viewer_test [out_dir]   (out_dir: where the rendered PNGs go, for looking at them)
 
+#include "check.hpp"
 #include "core/generators/surface_generators.hpp"
 #include "offscreen/offscreen_renderer.hpp"
+#include "parallax_test.hpp"
 #include "render/png.hpp"
 #include "scene/harmonic_series.hpp"
 #include "scene/scene.hpp"
@@ -23,17 +25,6 @@ using namespace mesh_tools::viewer;
 
 namespace
 {
-
-int g_failures = 0;
-
-void check(bool condition, const std::string& what)
-{
-    if (!condition)
-    {
-        std::cerr << "FAILED: " << what << "\n";
-        ++g_failures;
-    }
-}
 
 const uint8_t* pixel(const RgbaImage& img, uint32_t x, uint32_t y)
 {
@@ -137,7 +128,10 @@ int run_tests(int argc, char** argv)
         }
     }
 
+    test_parallax();
+
     VulkanContext ctx({}); // no window: no instance extensions
+    test_parallax_rendering(ctx); // (has an ImGui context of its own, so before `renderer`)
     Scene scene(ctx);
     OffscreenRenderer renderer(ctx);
 

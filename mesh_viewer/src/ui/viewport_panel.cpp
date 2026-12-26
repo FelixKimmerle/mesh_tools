@@ -381,7 +381,8 @@ void toggle_button(const char* label, bool& value, const char* tooltip)
 }
 
 // Returns the bottom of the toolbar (it wraps before `max_x`, the triad).
-float draw_toolbar(RenderSettings& settings, SceneObject* active, View* view, ImVec2 view_min, float max_x)
+float draw_toolbar(RenderSettings& settings, const ViewportPanelState& state, ImVec2 view_min, float max_x,
+                   ViewportPanelResult& result)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float em = ImGui::GetFontSize();
@@ -404,6 +405,10 @@ float draw_toolbar(RenderSettings& settings, SceneObject* active, View* view, Im
         ImGui::PopStyleColor();
     }
     widgets::item_tooltip("Toggle the exploded view (Shift+Space)");
+    row.next(button_width("Parallax"));
+    bool parallax = state.parallax;
+    toggle_button("Parallax", parallax, "Look around the objects by moving your head: the camera follows your eyes (P)");
+    result.toggle_parallax = result.toggle_parallax || parallax != state.parallax;
     row.next(ImGui::CalcTextSize("IDs").x, style.ItemSpacing.x * 3.0f);
     ImGui::TextUnformatted("IDs");
     row.next(button_width("Nodes"));
@@ -439,9 +444,9 @@ float draw_toolbar(RenderSettings& settings, SceneObject* active, View* view, Im
     row.next(14.0f * em, style.ItemSpacing.x * 3.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
-    if (active)
+    if (state.active)
     {
-        draw_color_by_combos(*active, view, 14.0f * em, 7.0f * em);
+        draw_color_by_combos(*state.active, state.view, 14.0f * em, 7.0f * em);
     }
     else
     {
@@ -790,7 +795,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
                            ImVec2(view_max.x + strip, view_max.y), /*overlay=*/false);
     }
     const float max_x = triad.left() - ImGui::GetStyle().ItemSpacing.x;
-    const float toolbar_bottom = draw_toolbar(settings, state.active, state.view, view_min, max_x);
+    const float toolbar_bottom = draw_toolbar(settings, state, view_min, max_x, result);
     if (Transport* transport = time_transport(state))
     {
         Timeline* timeline = state.timeline;

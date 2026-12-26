@@ -129,7 +129,8 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 | `Ctrl+A` / `Delete` | select all on the current level / remove the selected meshes |
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` / `Left` / `Right` (`[` / `]`) | play/pause / step through a loaded time series |
-| `F12` | save a cropped PNG screenshot of the 3D view |
+| `P` | parallax view: the camera follows your eyes, look around the objects by moving your head ([more](mesh_viewer/README.md#parallax-view)) |
+| `F11` / `F12` | fullscreen / save a cropped PNG screenshot of the 3D view |
 | axis triad (top right), *View > Camera* | look along an axis or isometric view |
 | toolbar | explode, ID labels, hover mode (Face / Element), coloring of the selected object |
 

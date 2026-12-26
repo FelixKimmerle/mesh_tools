@@ -153,6 +153,21 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     }
     m_gpu_picker = std::make_unique<GpuPicker>(m_vulkan);
 
+    m_parallax = std::make_unique<ParallaxMode>(m_vulkan, m_window, *m_imgui);
+    // Batch runs use the user's settings only if they are about the parallax view, and never save them.
+    const bool batch = !config.screenshot.empty() || config.benchmark_frames > 0;
+    if (!batch || config.parallax || config.fixed_eye)
+    {
+        m_parallax->load_settings(parallax_file(), /*save=*/!batch);
+    }
+    if (!config.camera.empty())
+    {
+        m_parallax->controller().settings.camera.source = config.camera;
+    }
+    m_parallax->controller().fixed_eye = config.fixed_eye;
+    m_parallax->set_enabled(config.parallax || config.fixed_eye);
+    m_window.set_fullscreen(config.fullscreen);
+
     m_window.set_event_handler([this](const SDL_Event& e) { handle_event(e); });
 
     m_batch_screenshot = config.screenshot;
@@ -187,6 +202,10 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     m_pending_zoom = config.zoom;
     m_pending_focus = config.focus;
     settings().show_nodes = config.show_nodes;
+    if (!config.show_edges)
+    {
+        settings().show_edges = false;
+    }
     if (config.tint_back_faces) // (on by default; a figure's show() keeps the figure's setting)
     {
         settings().tint_back_faces = true;
@@ -194,6 +213,11 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     if (config.explode)
     {
         settings().explode.toggle();
+    }
+
+    if (config.view_preset)
+    {
+        camera().set_view(*config.view_preset, /*animate=*/false); // (kept when the files are framed)
     }
 
     m_screenshot_window = config.screenshot_window;
@@ -222,6 +246,10 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
 Application::~Application()
 {
     m_vulkan.wait_idle();
+    for (const ViewSlot& slot : m_views) // (they may be shared with a Python figure)
+    {
+        slot.view->camera.window.reset();
+    }
 }
 
 namespace
@@ -363,6 +391,7 @@ int Application::run()
         ++frames;
     }
     save_layout();
+    m_parallax->save_settings();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     viewer_log.info("Drew {} frames in {:.1f} s{}", frames, seconds, m_app.render_on_demand ? " (render on demand)" : "");
     viewer_log.info("Shutting down");
@@ -371,6 +400,10 @@ int Application::run()
 
 void Application::handle_event(const SDL_Event& event)
 {
+    if (m_parallax->handle_event(event)) // on another display
+    {
+        return;
+    }
     if (event.type == SDL_EVENT_DROP_FILE && event.drop.data && event.drop.data[0] != '\0')
     {
         import_file(std::filesystem::path(event.drop.data));
@@ -379,6 +412,10 @@ void Application::handle_event(const SDL_Event& event)
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12)
     {
         m_screenshot_requested = true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11 && !event.key.repeat)
+    {
+        m_window.set_fullscreen(!m_window.fullscreen());
     }
     // ESC clears the selection first and quits on a second press, unless the user
     // is typing or ESC is meant for the file dialog or quick launcher.
@@ -469,6 +506,7 @@ void Application::frame()
         animating = slot.view->camera.update(dt) || animating;
         animating = slot.view->settings.explode.update(dt) || animating;
     }
+    const bool looking_around = m_parallax->update(dt, parallax_views(), m_active);
     end_phase(Benchmark::SceneJobs);
 
     if (m_image_frame)
@@ -502,6 +540,7 @@ void Application::frame()
     if (draw_data && m_swapchain)
     {
         m_swapchain->present();
+        m_parallax->present_outputs();
     }
     end_phase(Benchmark::Present);
     handle_screenshots(animating);
@@ -509,7 +548,7 @@ void Application::frame()
                      std::chrono::duration<double, std::milli>(clock::now() - frame_start).count());
 
     // Whatever can change the picture next frame keeps drawing (render on demand).
-    const bool active = m_events_this_frame > 0 || animating || m_scene->busy() || m_fit_pending ||
+    const bool active = m_events_this_frame > 0 || animating || looking_around || m_scene->busy() || m_fit_pending ||
                         ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() ||
                         m_screenshot_requested || !m_filter_chain.empty() || m_pending_step.has_value() ||
                         !m_pending_color.empty() || m_pending_focus || m_pending_zoom != 0.0f;
@@ -650,19 +689,36 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
     const clock::time_point submit_start = clock::now();
     draw_lists_ms = std::chrono::duration<double, std::milli>(submit_start - lists_start).count();
 
+    // The marks of the view, and the parallax view's grid box as seen from this camera.
+    const auto marks = [&](const ViewDrawLists& list, const Camera& eye, const ViewportRenderer& renderer) {
+        std::vector<MarkItem> out = list.marks;
+        if (const auto box = m_parallax->box(eye, renderer.aspect()))
+        {
+            out.push_back(*box);
+        }
+        return out;
+    };
     auto record_views = [&](VkCommandBuffer cb) {
         const clock::time_point start = clock::now();
+        m_parallax->record(cb);
         for (size_t i = 0; i < m_views.size(); ++i)
         {
             const ViewSlot& slot = m_views[i];
             slot.renderer->record(cb, slot.view->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
-                                  slot.view->settings, lists[i].marks);
+                                  slot.view->settings, marks(lists[i], slot.view->camera, *slot.renderer));
         }
         record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
     };
     if (m_swapchain)
     {
         m_swapchain->render(draw_data, record_views);
+        // the same scene on the other displays of the parallax view
+        m_parallax->draw_outputs(camera(), static_cast<VkSampleCountFlagBits>(m_app.msaa_samples),
+                                 [&](VkCommandBuffer cb, const ViewportRenderer& renderer, const Camera& eye) {
+                                     const ViewDrawLists& l = lists[m_active];
+                                     renderer.record(cb, eye, l.items, l.glyphs, l.highlight, settings(),
+                                                     marks(l, eye, renderer));
+                                 });
     }
     else
     {
@@ -680,7 +736,7 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
 
 bool Application::is_settled(bool animating) const
 {
-    return !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus &&
+    return !animating && m_parallax->settled() && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus &&
            !m_pending_step.has_value() && m_pending_color.empty();
 }
 
@@ -729,6 +785,7 @@ void Application::handle_screenshots(bool animating)
     if (auto capture = take_capture())
     {
         save_screenshot(*capture, m_screenshot_path);
+        m_parallax->save_captures(m_screenshot_path);
         if (m_screenshot_quit)
         {
             m_window.request_close();
@@ -799,6 +856,7 @@ void Application::request_capture()
     if (m_swapchain)
     {
         m_swapchain->request_capture();
+        m_parallax->request_captures();
     }
     else
     {
@@ -880,7 +938,15 @@ void Application::draw_ui()
     // Reduced: only the 3D view (no menu, no panels); the view's button switches.
     const bool linked = active().view->camera_linked;
     const MenuActions actions =
-        m_reduced_ui ? MenuActions{} : draw_main_menu(settings().explode.enabled, linked, m_show_log, m_dock.preset);
+        m_reduced_ui ? MenuActions{}
+                     : draw_main_menu({.explode = settings().explode.enabled,
+                                       .cameras_linked = linked,
+                                       .log = m_show_log,
+                                       .parallax = m_parallax->enabled(),
+                                       .parallax_box = m_parallax->controller().settings.box,
+                                       .parallax_panel = m_parallax->panel_open,
+                                       .fullscreen = m_window.fullscreen(),
+                                       .layout = m_dock.preset});
     handle_menu_actions(actions, linked);
 
     for (const auto& path : m_file_dialog.draw())
@@ -946,6 +1012,15 @@ void Application::draw_ui()
     {
         view_names.push_back(view_window_name(slot.number, m_views.size()));
         views.push_back(slot.view.get());
+    }
+    // P: the parallax view, from any panel (not while typing)
+    if (ImGui::Shortcut(ImGuiKey_P, ImGuiInputFlags_RouteGlobal))
+    {
+        m_parallax->set_enabled(!m_parallax->enabled());
+    }
+    if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal))
+    {
+        m_parallax->toggle_box();
     }
     // Ctrl+H: only the 3D view <-> the full app (also the button in the view), from anywhere
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_H, ImGuiInputFlags_RouteGlobal))
@@ -1036,11 +1111,16 @@ void Application::draw_ui()
         state.open = m_views.size() > 1 ? &slot.open : nullptr; // the last view cannot be closed
         state.view = slot.view.get();
         state.frame_rate = !m_image_frame;
+        state.parallax = m_parallax->enabled();
         const ViewportPanelResult viewport =
             draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
         if (viewport.focused)
         {
             m_active = i;
+        }
+        if (viewport.toggle_parallax)
+        {
+            m_parallax->set_enabled(!m_parallax->enabled());
         }
         if (viewport.open_file)
         {
@@ -1087,6 +1167,7 @@ void Application::draw_ui()
         }
     }
     sync_linked_cameras();
+    m_parallax->draw_ui(!m_reduced_ui);
 
     focus_viewport_once(m_dock, view_names.front());
 
@@ -1141,6 +1222,22 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     {
         m_show_log = !m_show_log;
     }
+    if (actions.toggle_parallax)
+    {
+        m_parallax->set_enabled(!m_parallax->enabled());
+    }
+    if (actions.toggle_parallax_box)
+    {
+        m_parallax->toggle_box();
+    }
+    if (actions.toggle_parallax_panel)
+    {
+        m_parallax->panel_open = !m_parallax->panel_open;
+    }
+    if (actions.toggle_fullscreen)
+    {
+        m_window.set_fullscreen(!m_window.fullscreen());
+    }
     if (actions.reset_layout)
     {
         m_dock.preset = *actions.reset_layout;
@@ -1166,6 +1263,18 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     {
         camera().set_view(*actions.view_preset);
     }
+}
+
+std::vector<ParallaxMode::View> Application::parallax_views()
+{
+    const ImVec2 window = ImGui::GetMainViewport()->Pos;
+    std::vector<ParallaxMode::View> views;
+    views.reserve(m_views.size());
+    for (ViewSlot& slot : m_views)
+    {
+        views.push_back({&slot.view->camera, slot.origin - Eigen::Vector2f(window.x, window.y), slot.size});
+    }
+    return views;
 }
 
 void Application::sync_linked_cameras()

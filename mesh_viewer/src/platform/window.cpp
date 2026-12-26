@@ -4,18 +4,55 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 
+#include <atomic>
 #include <stdexcept>
 #include <string>
 
 namespace mesh_tools::viewer
 {
 
+namespace
+{
+constexpr Uint32 wake_event = SDL_EVENT_USER + 0x4d56;
+std::atomic<bool> g_wake_pending = false; // at most one in the queue
+} // namespace
+
 Window::Window(const WindowConfig& config)
-    : m_headless(config.headless), m_headless_width(config.width), m_headless_height(config.height)
+    : m_headless(config.headless), m_secondary(config.secondary_on != 0), m_headless_width(config.width),
+      m_headless_height(config.height)
 {
     if (m_headless)
     {
         return; // no SDL video: nothing can show up, take focus or need a display
+    }
+    if (m_secondary)
+    {
+        const int position = static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(config.secondary_on));
+        const SDL_PropertiesID properties = SDL_CreateProperties();
+        SDL_SetStringProperty(properties, SDL_PROP_WINDOW_CREATE_TITLE_STRING, config.title.c_str());
+        SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, config.width);
+        SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, config.height);
+        SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_X_NUMBER, position);
+        SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_Y_NUMBER, position);
+        SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
+                              SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                  SDL_WINDOW_RESIZABLE);
+        m_window = SDL_CreateWindowWithProperties(properties);
+        SDL_DestroyProperties(properties);
+        if (!m_window)
+        {
+            throw std::runtime_error(std::string("cannot open another window: ") + SDL_GetError());
+        }
+        // Borderless on the display it was placed on (Wayland places no windows: SDL asks for
+        // fullscreen on that display).
+        SDL_SetWindowFullscreenMode(m_window, nullptr);
+        SDL_SetWindowFullscreen(m_window, true);
+        m_content_scale = SDL_GetDisplayContentScale(config.secondary_on);
+        if (m_content_scale <= 0.0f)
+        {
+            m_content_scale = 1.0f;
+        }
+        return;
     }
     // The Wayland app id / X11 WM_CLASS: desktops match it to the .desktop file of the same name
     // (packaging/linux) for the icon and name in the dock and task switcher.
@@ -62,7 +99,10 @@ Window::~Window()
     {
         SDL_DestroyWindow(m_window);
     }
-    SDL_Quit();
+    if (!m_secondary)
+    {
+        SDL_Quit();
+    }
 }
 
 std::vector<const char*> Window::required_vulkan_extensions() const
@@ -109,6 +149,11 @@ int Window::poll_events()
     SDL_Event event;
     while (SDL_PollEvent(&event))
     {
+        if (event.type == wake_event)
+        {
+            g_wake_pending = false;
+            continue;
+        }
         ++count;
         if (ImGui::GetCurrentContext())
         {
@@ -138,8 +183,48 @@ void Window::show()
     {
         return;
     }
-    SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    if (!m_secondary)
+    {
+        SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
     SDL_ShowWindow(m_window);
+}
+
+void Window::set_fullscreen(bool fullscreen)
+{
+    if (!m_headless)
+    {
+        SDL_SetWindowFullscreen(m_window, fullscreen);
+    }
+}
+
+bool Window::fullscreen() const
+{
+    return !m_headless && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+bool Window::maximized() const
+{
+    return !m_headless && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MAXIMIZED) != 0;
+}
+
+void Window::wake()
+{
+    if (!g_wake_pending.exchange(true))
+    {
+        SDL_Event event{};
+        event.type = wake_event;
+        if (!SDL_PushEvent(&event))
+        {
+            g_wake_pending = false;
+        }
+    }
+}
+
+SDL_WindowID Window::event_window_id(const SDL_Event& event)
+{
+    SDL_Window* window = SDL_GetWindowFromEvent(&event);
+    return window ? SDL_GetWindowID(window) : 0;
 }
 
 bool Window::is_minimized() const
