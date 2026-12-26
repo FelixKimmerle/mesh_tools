@@ -5,9 +5,14 @@
 // mesh_proc build modules and call:
 //   mesh_tools_build::add_mesh_viewer(b.scope("path/to/mesh_viewer"), common, io_targets, proc_targets);
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -25,6 +30,7 @@ struct MeshViewerOptions
 
 struct MeshViewerTargets
 {
+    std::shared_ptr<nob::Target> tracking; // head tracking for the parallax view
     std::shared_ptr<nob::Target> core;   // everything but main.cpp: the app, the Python module, tests
     std::shared_ptr<nob::Target> viewer; // the app
     std::shared_ptr<nob::Target> test;
@@ -33,6 +39,36 @@ struct MeshViewerTargets
     std::shared_ptr<nob::Target> implot;
     std::shared_ptr<nob::Target> shaders;
 };
+
+// A binary file as a C++ source that defines `<name>_data` (uint64_t words) and `<name>_size` (bytes),
+// so programs do not have to find it at run time. (#embed needs newer compilers; whole words compile
+// much faster than bytes.) Written again only when the file is newer.
+inline std::filesystem::path embed_file(const std::filesystem::path& file, const std::filesystem::path& out,
+                                        const std::string& name_space, const std::string& name)
+{
+    namespace fs = std::filesystem;
+    if (fs::exists(out) && fs::last_write_time(out) > fs::last_write_time(file))
+    {
+        return out;
+    }
+    std::ifstream in(file, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
+    std::vector<std::uint64_t> words((bytes.size() + 7) / 8);
+    std::copy(bytes.begin(), bytes.end(), reinterpret_cast<char*>(words.data()));
+    std::ostringstream text;
+    text << "// generated from " << file.filename().string() << " (mesh_viewer_build.hpp)\n"
+         << "#include <cstddef>\n#include <cstdint>\nnamespace " << name_space << "\n{\nextern const std::uint64_t "
+         << name << "_data[];\nextern const std::size_t " << name << "_size;\nconst std::size_t " << name
+         << "_size = " << bytes.size() << ";\nconst std::uint64_t " << name << "_data[] = {" << std::hex;
+    for (std::size_t i = 0; i < words.size(); ++i)
+    {
+        text << (i % 8 == 0 ? "\n" : "") << "0x" << words[i] << "u,";
+    }
+    text << "\n};\n}\n";
+    fs::create_directories(out.parent_path());
+    std::ofstream(out, std::ios::binary) << text.str();
+    return out;
+}
 
 inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Target> common, const MeshIoTargets& io,
                                          const MeshProcTargets& proc, const MeshViewerOptions& opts = {})
@@ -168,13 +204,26 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
         }
     }
 
+    // Head tracking (parallax view): camera and neural networks. Always optimized, also in debug
+    // builds: 40 times slower it could not follow anybody.
+    out.tracking = s.static_lib("mesh_viewer_tracking");
+    out.tracking->add_sources("src/tracking", {.recursive = true});
+    out.tracking->add_source(embed_file(s.path("src/tracking/models/face_models.bin"),
+                                        fs::absolute(b.build_dir) / "generated" / "face_models.cpp",
+                                        "mesh_tools::viewer::tracking", "face_models"));
+    out.tracking->include_dir("src");
+    out.tracking->system_include_dir(*filedialog_src / "stb"); // stb_image (the camera's JPEG images)
+    out.tracking->flags.opt = nob::Opt::O3;
+    out.tracking->link(common).link(proc.core).link(sdl);
+
     // The viewer without main(): the app, the Python module and the tests link it.
     out.core = s.static_lib("mesh_viewer_core");
-    out.core->add_sources("src", {.recursive = true, .exclude = {"main.cpp", "test/*", "python/*"}});
+    out.core->add_sources("src", {.recursive = true, .exclude = {"main.cpp", "test/*", "python/*", "tracking/*"}});
     out.core->include_dir("src");
     // png.cpp (screenshots) uses zlib directly: link it explicitly instead of relying on it
     // leaking through mesh_io_core.
     out.core->link(common).link(proc.core).link(io.zlib).link(out.imgui).link(out.implot).link(out.shaders);
+    out.core->link(out.tracking);
 
     out.viewer = s.executable("mesh_viewer");
     out.viewer->add_source("src/main.cpp");
