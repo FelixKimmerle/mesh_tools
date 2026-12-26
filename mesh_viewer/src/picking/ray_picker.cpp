@@ -18,16 +18,13 @@ proc::spatial::Ray RayPicker::pixel_ray(const Camera& camera, const Eigen::Vecto
     // Built straight from the camera frame instead of unprojecting with the inverse
     // view-projection: that inverse is badly conditioned in float (scene far from the
     // origin, near plane clamped to far * 1e-4 when zoomed in) and was off by many pixels.
-    const float tan_half = std::tan(camera.fov_y / 2.0f);
-    const float aspect = viewport.x() / viewport.y();
-    const Eigen::Vector3f dir_view(x * aspect * tan_half, -y * tan_half, -1.0f); // view depth 1 per unit t
-    const auto [z_near, z_far] = camera.clip_planes();
+    const Frustum frustum = camera.frustum(viewport.x() / viewport.y());
 
     proc::spatial::Ray ray;
-    ray.origin = camera.position();
-    ray.direction = camera.orientation * dir_view;
-    ray.t_min = z_near; // t = view depth: clip exactly like the rasterizer
-    ray.t_max = z_far;
+    ray.origin = frustum.eye;
+    ray.direction = frustum.ray_direction({x, y}); // view depth 1 per unit t
+    ray.t_min = frustum.z_near;                    // t = view depth: clip exactly like the rasterizer
+    ray.t_max = frustum.z_far;
     return ray;
 }
 

@@ -4,6 +4,8 @@
 #include <Eigen/Geometry>
 
 #include <numbers>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -21,11 +23,49 @@ enum class ViewPreset
     Isometric,
 };
 
+// "iso", "+x", "x", "-x", ... "-z" (looking along that axis).
+std::optional<ViewPreset> parse_view_preset(std::string_view name);
+
+// The pyramid a view shows, in the form everything that projects or casts rays needs it (renderer,
+// picking, labels): the eye, the view axes and the extent of the image at depth 1 in front of the
+// eye. `center` is not zero when the eye does not sit in front of the middle of the image.
+struct Frustum
+{
+    Eigen::Vector3f eye = Eigen::Vector3f::Zero();
+    Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity(); // view -> world (x right, y up, z back)
+    Eigen::Vector2f center = Eigen::Vector2f::Zero();                // middle of the image at depth 1 (x right, y up)
+    Eigen::Vector2f half = Eigen::Vector2f::Ones();                  // half width / height of the image at depth 1
+    float z_near = 0.1f;
+    float z_far = 1.0f;
+
+    Eigen::Matrix4f view_matrix() const;
+    // Vulkan conventions: depth 0..1, y down in clip space.
+    Eigen::Matrix4f projection_matrix() const;
+    // World direction through a point of the image (-1..1, y down as in clip space), scaled so that
+    // the ray parameter is the view depth.
+    Eigen::Vector3f ray_direction(const Eigen::Vector2f& ndc) const;
+};
+
+// The view as a window in space that a viewer looks through (parallax view): the image is a flat
+// rectangle facing the camera's axes, and the eye may be anywhere in front of it. All lengths are in
+// heights of the window.
+struct WindowView
+{
+    Eigen::Vector3f eye = {0.0f, 0.0f, 1.0f}; // relative to the middle of the window: x right, y up, z to the viewer
+    float depth = 0.0f;                       // how far the camera's target lies behind the window
+    float scale = 1.0f;                       // height of the window / Camera::view_height()
+
+    bool operator==(const WindowView&) const = default;
+};
+
 // Orbit camera around `target` with free rotation (no pitch limit).
 //
 // The camera frame is stored as a quaternion (camera -> world); the camera sits
 // at `distance` along its local +Z axis and looks down its local -Z axis.
 // Projection follows Vulkan conventions (depth 0..1, Y down in clip space).
+//
+// With `window` set, target / orientation / distance place a window in the scene (zoom is the scale
+// of the scene behind it), and the eye is the viewer's instead of the orbit position.
 class Camera
 {
   public:
@@ -42,18 +82,33 @@ class Camera
     Eigen::Vector3f scene_center = {0.0f, 0.0f, 0.0f};
     float scene_radius = 1.0f;
 
-    Eigen::Vector3f position() const;
-    Eigen::Vector3f forward() const; // unit vector towards the target
+    std::optional<WindowView> window;
+
+    Eigen::Vector3f position() const; // of the orbit camera (see eye())
+    Eigen::Vector3f eye() const;      // where the scene is seen from: position(), or the viewer's eye with `window`
+    Eigen::Vector3f forward() const;  // unit vector towards the target
     Eigen::Vector3f up() const;      // screen up in world space
     Eigen::Vector3f right() const;   // screen right in world space
 
-    Eigen::Matrix4f view_matrix() const;
-    // View space depths of the near / far clip planes (used by projection_matrix()).
-    std::pair<float, float> clip_planes() const;
-    Eigen::Matrix4f projection_matrix(float aspect) const;
-    Eigen::Matrix4f view_projection(float aspect) const
+    // Height of the scene the view shows at the target's depth (world units).
+    float view_height() const;
+    Eigen::Vector3f window_center() const; // middle of the window in the scene (the target without `window`)
+
+    Frustum frustum(float view_aspect) const;
+    Eigen::Matrix4f view_matrix() const
     {
-        return projection_matrix(aspect) * view_matrix();
+        return frustum(aspect).view_matrix();
+    }
+    // View space depths of the near / far clip planes (used by frustum()).
+    std::pair<float, float> clip_planes() const;
+    Eigen::Matrix4f projection_matrix(float view_aspect) const
+    {
+        return frustum(view_aspect).projection_matrix();
+    }
+    Eigen::Matrix4f view_projection(float view_aspect) const
+    {
+        const Frustum f = frustum(view_aspect);
+        return f.projection_matrix() * f.view_matrix();
     }
 
     // --- Interaction (deltas in pixels / wheel steps); cancel running animations ---

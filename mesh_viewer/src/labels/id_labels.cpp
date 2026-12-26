@@ -69,22 +69,28 @@ struct ProjectedPoint
 // Projects world points to screen space (request units, y down) + positive view depth.
 struct Projector
 {
-    Eigen::Vector3f position;
+    Projector(const Frustum& frustum, const Eigen::Vector2f& viewport)
+        : eye(frustum.eye), to_view(frustum.orientation.conjugate().toRotationMatrix()), center(frustum.center),
+          half(frustum.half), viewport(viewport)
+    {
+    }
+
+    Eigen::Vector3f eye;
     Eigen::Matrix3f to_view;
-    float tan_half = 1.0f;
-    float aspect = 1.0f;
+    Eigen::Vector2f center; // of the image at depth 1
+    Eigen::Vector2f half;
     Eigen::Vector2f viewport;
 
     std::optional<ProjectedPoint> operator()(const Eigen::Vector3f& world) const
     {
-        const Eigen::Vector3f v = to_view * (world - position);
+        const Eigen::Vector3f v = to_view * (world - eye);
         const float depth = -v.z();
         if (depth <= 1e-5f)
         {
             return std::nullopt;
         }
-        const float x = v.x() / (depth * tan_half * aspect);
-        const float y = -v.y() / (depth * tan_half);
+        const float x = (v.x() / depth - center.x()) / half.x();
+        const float y = (center.y() - v.y() / depth) / half.y();
         return ProjectedPoint{{(x + 1.0f) * 0.5f * viewport.x() - 0.5f, (y + 1.0f) * 0.5f * viewport.y() - 0.5f},
                               depth};
     }
@@ -222,8 +228,7 @@ class LabelPass
     explicit LabelPass(const IdLabelRequest& req)
         : m_req(req), m_settings(*req.settings), m_camera(*req.camera),
           m_font(std::max(std::round(m_settings.font_size * req.ui_scale), 6.0f)),
-          m_project{m_camera.position(), m_camera.orientation.conjugate().toRotationMatrix(),
-                    std::tan(m_camera.fov_y / 2.0f), req.viewport.x() / req.viewport.y(), req.viewport}
+          m_project(m_camera.frustum(req.viewport.x() / req.viewport.y()), req.viewport)
     {
         m_inv_models.reserve(req.sources.size());
         for (const LabelSource& src : req.sources)
@@ -1744,6 +1749,7 @@ bool IdLabelCache::changed(const IdLabelRequest& r)
     m_tmp_blocks.clear();
     const Camera& c = *r.camera;
     const IdLabelSettings& s = *r.settings;
+    const WindowView window = c.window.value_or(WindowView{.scale = 0.0f}); // 0: no window
 
     // Only SelectionAndHover depends on the mouse cursor; SelectionOnly and Everywhere
     // stay 100% cached while the mouse moves!
@@ -1766,6 +1772,11 @@ bool IdLabelCache::changed(const IdLabelRequest& r)
                                                c.orientation.y(),
                                                c.orientation.z(),
                                                c.fov_y,
+                                               window.eye.x(),
+                                               window.eye.y(),
+                                               window.eye.z(),
+                                               window.depth,
+                                               window.scale,
                                                float(s.nodes),
                                                float(s.edges),
                                                float(s.faces),

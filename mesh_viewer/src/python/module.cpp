@@ -139,22 +139,9 @@ ComplexPart parse_part(const std::string& part)
 
 std::optional<ViewPreset> parse_view(const std::string& view)
 {
-    const std::string s = normalized(view);
-    if (s == "iso" || s == "isometric")
+    if (const auto preset = parse_view_preset(normalized(view)))
     {
-        return ViewPreset::Isometric;
-    }
-    const std::pair<const char*, ViewPreset> presets[] = {{"+x", ViewPreset::PosX}, {"x", ViewPreset::PosX},
-                                                          {"-x", ViewPreset::NegX}, {"+y", ViewPreset::PosY},
-                                                          {"y", ViewPreset::PosY},  {"-y", ViewPreset::NegY},
-                                                          {"+z", ViewPreset::PosZ}, {"z", ViewPreset::PosZ},
-                                                          {"-z", ViewPreset::NegZ}};
-    for (const auto& [name, preset] : presets)
-    {
-        if (s == name)
-        {
-            return preset;
-        }
+        return preset;
     }
     throw std::invalid_argument("view: 'iso', '+x', '-x', '+y', '-y', '+z' or '-z' (looking along that axis)");
 }

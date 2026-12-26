@@ -296,8 +296,9 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     }
 
     FrameContext frame;
-    frame.proj = camera.projection_matrix(m_target.aspect());
-    frame.view_proj = frame.proj * camera.view_matrix();
+    const Frustum frustum = camera.frustum(m_target.aspect());
+    frame.proj = frustum.projection_matrix();
+    frame.view_proj = frame.proj * frustum.view_matrix();
     frame.light_world = -camera.forward(); // headlight
     frame.shrink = 1.0f - settings.explode_value();
     frame.opacity = std::clamp(settings.surface_opacity, 0.0f, 1.0f);

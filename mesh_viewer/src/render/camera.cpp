@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace mesh_tools::viewer
 {
@@ -30,6 +31,33 @@ Eigen::Quaternionf frame_looking_along(const Eigen::Vector3f& direction, const E
 }
 } // namespace
 
+Eigen::Matrix4f Frustum::view_matrix() const
+{
+    const Eigen::Matrix3f rot_t = orientation.toRotationMatrix().transpose(); // world -> view
+    Eigen::Matrix4f view = Eigen::Matrix4f::Identity();
+    view.topLeftCorner<3, 3>() = rot_t;
+    view.topRightCorner<3, 1>() = -rot_t * eye;
+    return view;
+}
+
+Eigen::Matrix4f Frustum::projection_matrix() const
+{
+    Eigen::Matrix4f proj = Eigen::Matrix4f::Zero();
+    proj(0, 0) = 1.0f / half.x();
+    proj(0, 2) = center.x() / half.x();
+    proj(1, 1) = -1.0f / half.y(); // Vulkan Y-flip
+    proj(1, 2) = -center.y() / half.y();
+    proj(2, 2) = z_far / (z_near - z_far);
+    proj(2, 3) = -(z_far * z_near) / (z_far - z_near);
+    proj(3, 2) = -1.0f;
+    return proj;
+}
+
+Eigen::Vector3f Frustum::ray_direction(const Eigen::Vector2f& ndc) const
+{
+    return orientation * Eigen::Vector3f(center.x() + ndc.x() * half.x(), center.y() - ndc.y() * half.y(), -1.0f);
+}
+
 Camera::Camera()
 {
     set_view(ViewPreset::Isometric, false);
@@ -55,36 +83,63 @@ Eigen::Vector3f Camera::right() const
     return orientation * Eigen::Vector3f::UnitX();
 }
 
-Eigen::Matrix4f Camera::view_matrix() const
+float Camera::view_height() const
 {
-    const Eigen::Matrix3f rot_t = orientation.toRotationMatrix().transpose(); // world -> camera
-    Eigen::Matrix4f view = Eigen::Matrix4f::Identity();
-    view.topLeftCorner<3, 3>() = rot_t;
-    view.topRightCorner<3, 1>() = -rot_t * position();
-    return view;
+    return 2.0f * distance * std::tan(fov_y / 2.0f);
+}
+
+Eigen::Vector3f Camera::window_center() const
+{
+    if (!window)
+    {
+        return target;
+    }
+    return target - forward() * (window->depth * window->scale * view_height());
+}
+
+Eigen::Vector3f Camera::eye() const
+{
+    if (!window)
+    {
+        return position();
+    }
+    return window_center() + orientation * window->eye * (window->scale * view_height());
 }
 
 std::pair<float, float> Camera::clip_planes() const
 {
-    // Tight near / far planes around the scene's bounding sphere keep depth precision.
-    const float d = (position() - scene_center).norm();
+    // Tight near / far planes around the scene's bounding sphere keep depth precision. The planes are
+    // perpendicular to the view axis, so what counts is the sphere's depth, not its distance (with
+    // the distance, the near plane cut into scenes far from the middle of the view).
+    const float depth = (scene_center - eye()).dot(forward());
     const float r = 1.5f * scene_radius;
-    const float z_far = d + r;
-    const float z_near = std::max(d - r, z_far * 1e-3f);
+    const float z_far = std::max(depth + r, r * 1e-3f);
+    float z_near = std::max(depth - r, z_far * 1e-3f);
+    if (window) // things at the window itself (a frame, a box behind it) stay visible
+    {
+        z_near = std::clamp(0.98f * window->eye.z() * window->scale * view_height(), z_far * 1e-3f, z_near);
+    }
     return {z_near, z_far};
 }
 
-Eigen::Matrix4f Camera::projection_matrix(float aspect) const
+Frustum Camera::frustum(float view_aspect) const
 {
-    const auto [z_near, z_far] = clip_planes();
-    const float tan_half = std::tan(fov_y / 2.0f);
-    Eigen::Matrix4f proj = Eigen::Matrix4f::Zero();
-    proj(0, 0) = 1.0f / (aspect * tan_half);
-    proj(1, 1) = -1.0f / tan_half; // Vulkan Y-flip
-    proj(2, 2) = z_far / (z_near - z_far);
-    proj(2, 3) = -(z_far * z_near) / (z_far - z_near);
-    proj(3, 2) = -1.0f;
-    return proj;
+    Frustum f;
+    f.eye = eye();
+    f.orientation = orientation;
+    if (window)
+    {
+        const float depth = std::max(window->eye.z(), 1e-3f);
+        f.half = Eigen::Vector2f(view_aspect, 1.0f) * (0.5f / depth);
+        f.center = -window->eye.head<2>() / depth;
+    }
+    else
+    {
+        const float tan_half = std::tan(fov_y / 2.0f);
+        f.half = {view_aspect * tan_half, tan_half};
+    }
+    std::tie(f.z_near, f.z_far) = clip_planes();
+    return f;
 }
 
 void Camera::orbit(float dx, float dy)
@@ -100,7 +155,7 @@ void Camera::pan(float dx, float dy, float viewport_height)
     m_anim_active = false;
     m_framed = false;
     // Move the target in the view plane so the point under the cursor follows it.
-    const float world_per_pixel = 2.0f * distance * std::tan(fov_y / 2.0f) / std::max(viewport_height, 1.0f);
+    const float world_per_pixel = view_height() / std::max(viewport_height, 1.0f);
     target += (-dx * right() + dy * up()) * world_per_pixel;
 }
 
@@ -183,6 +238,25 @@ void Camera::center_on(const Eigen::Vector3f& center, bool animate)
 void Camera::look_along(const Eigen::Vector3f& direction, const Eigen::Vector3f& up_hint, bool animate)
 {
     animate_to(target, distance, frame_looking_along(direction, up_hint), animate);
+}
+
+std::optional<ViewPreset> parse_view_preset(std::string_view name)
+{
+    static constexpr std::pair<std::string_view, ViewPreset> presets[] = {
+        {"iso", ViewPreset::Isometric}, {"isometric", ViewPreset::Isometric},
+        {"+x", ViewPreset::PosX},       {"x", ViewPreset::PosX},
+        {"-x", ViewPreset::NegX},       {"+y", ViewPreset::PosY},
+        {"y", ViewPreset::PosY},        {"-y", ViewPreset::NegY},
+        {"+z", ViewPreset::PosZ},       {"z", ViewPreset::PosZ},
+        {"-z", ViewPreset::NegZ}};
+    for (const auto& [text, preset] : presets)
+    {
+        if (name == text)
+        {
+            return preset;
+        }
+    }
+    return std::nullopt;
 }
 
 void Camera::set_view(ViewPreset preset, bool animate)
