@@ -312,8 +312,13 @@ bool HeadsetMode::update()
         {
             stop();
             fail(e.what());
+            const auto* unavailable = dynamic_cast<const HeadsetUnavailable*>(&e);
+            if (unavailable && unavailable->reason == HeadsetUnavailable::Reason::Unsuitable)
+            {
+                m_wanted = false; // trying again would change nothing
+            }
         }
-        return m_session || m_problem != before;
+        return m_session || !m_wanted || m_problem != before;
     }
     if (Clock::now() >= m_next_search)
     {

@@ -45,6 +45,12 @@ void status_section(const HeadsetStatus& s)
     if (!s.enabled)
     {
         ImGui::TextDisabled("Off.");
+        if (!s.problem.empty())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, problem_color);
+            widgets::wrapped_text(s.problem);
+            ImGui::PopStyleColor();
+        }
         return;
     }
     if (!s.connected)

@@ -182,7 +182,7 @@ c++ -std=c++20 -o nobcpp nobcpp.cpp
 ./nobcpp release run mesh_io_test
 ```
 
-`--no-exodus` (here or in the full build) skips Exodus II and with it HDF5, netCDF-c and SEACAS, the slowest part of a clean build.
+`--no-exodus` (here or in the full build) skips Exodus II and with it HDF5, netCDF-c and SEACAS, the slowest part of a clean build. `--no-vr` leaves out VR in `mesh_viewer` and with it OpenXR (a few seconds and 0.7 MB).
 
 ### Cross-compiling for Windows from Linux (`clang-cl` + `xwin` + `wine`)
 

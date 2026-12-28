@@ -185,6 +185,9 @@ It works with every headset that has an OpenXR runtime:
 - **Windows with a Meta Quest**: start Meta Horizon Link and set it as the active OpenXR runtime in its
   settings. Other headsets: SteamVR.
 
+Nothing else is needed to build it: OpenXR's loader is fetched and linked statically; `./nobcpp --no-vr` leaves it
+out (`V` then says so).
+
 Start in either order: the viewer looks for the headset every two seconds and says in the *VR* panel what is
 missing, also when the connection is lost in between.
 

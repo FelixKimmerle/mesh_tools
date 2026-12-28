@@ -86,19 +86,24 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
                        {.targets = {"SDL3::SDL3-static"}, .options = std::move(sdl_opts), .build_type = "Release"});
 
     // OpenXR (VR headsets): its loader looks for the headset's runtime only when VR is switched on, so
-    // nothing has to be installed.
-    std::vector<std::string> openxr_opts = {"DYNAMIC_LOADER=OFF", "BUILD_API_LAYERS=OFF", "BUILD_TESTS=OFF",
-                                            "BUILD_CONFORMANCE_TESTS=OFF", "BUILD_WITH_SYSTEM_JSONCPP=OFF"};
-    openxr_opts.insert(openxr_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
-    if (target_win)
+    // nothing has to be installed. Used by headset_session.cpp alone.
+    const bool with_vr = b.flag("vr", true, "mesh_viewer: VR headsets (fetches and builds the OpenXR loader)");
+    std::shared_ptr<nob::Target> openxr;
+    if (with_vr)
     {
-        openxr_opts.push_back("CMAKE_PROJECT_OPENXR_INCLUDE=" +
-                              fs::absolute(s.path("third_party/openxr_static_runtime.cmake")).generic_string());
+        std::vector<std::string> openxr_opts = {"DYNAMIC_LOADER=OFF", "BUILD_API_LAYERS=OFF", "BUILD_TESTS=OFF",
+                                                "BUILD_CONFORMANCE_TESTS=OFF", "BUILD_WITH_SYSTEM_JSONCPP=OFF"};
+        openxr_opts.insert(openxr_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+        if (target_win)
+        {
+            openxr_opts.push_back("CMAKE_PROJECT_OPENXR_INCLUDE=" +
+                                  fs::absolute(s.path("third_party/openxr_static_runtime.cmake")).generic_string());
+        }
+        const auto openxr_src =
+            b.fetch("openxr", {.git = "https://github.com/KhronosGroup/OpenXR-SDK", .ref = "release-1.1.60"});
+        openxr = b.cmake(openxr_src, {.targets = {"OpenXR::openxr_loader"}, .options = std::move(openxr_opts),
+                                      .package = "OpenXR", .build_type = "Release"});
     }
-    const auto openxr_src =
-        b.fetch("openxr", {.git = "https://github.com/KhronosGroup/OpenXR-SDK", .ref = "release-1.1.60"});
-    auto openxr = b.cmake(openxr_src, {.targets = {"OpenXR::openxr_loader"}, .options = std::move(openxr_opts),
-                                       .package = "OpenXR", .build_type = "Release"});
 
     // Vulkan: only the headers. The loader (libvulkan.so.1 / vulkan-1.dll) is opened at run time
     // by volk, so the programs and the Python module load without a Vulkan driver and say what is
@@ -233,12 +238,19 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
 
     // The viewer without main(): the app, the Python module and the tests link it.
     out.core = s.static_lib("mesh_viewer_core");
-    out.core->add_sources("src", {.recursive = true, .exclude = {"main.cpp", "test/*", "python/*", "tracking/*"}});
+    out.core->add_sources("src", {.recursive = true,
+                                  .exclude = {"main.cpp", "test/*", "python/*", "tracking/*",
+                                              with_vr ? "immersive/headset/headset_session_none.cpp"
+                                                      : "immersive/headset/headset_session.cpp"}});
     out.core->include_dir("src");
     // png.cpp (screenshots) uses zlib directly: link it explicitly instead of relying on it
     // leaking through mesh_io_core.
     out.core->link(common).link(proc.core).link(io.zlib).link(out.imgui).link(out.implot).link(out.shaders);
-    out.core->link(out.tracking).link(openxr);
+    out.core->link(out.tracking);
+    if (openxr)
+    {
+        out.core->link(openxr);
+    }
 
     out.viewer = s.executable("mesh_viewer");
     out.viewer->add_source("src/main.cpp");
