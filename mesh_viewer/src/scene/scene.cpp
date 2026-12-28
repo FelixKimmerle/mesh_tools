@@ -1381,6 +1381,7 @@ std::vector<MarkItem> Scene::mark_items(const View& view) const
         item.color = m->color;
         item.size = m->size;
         item.model = obj->model;
+        item.object = obj->id;
         items.push_back(item);
     }
     return items;
@@ -1425,7 +1426,11 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         auto add_range = [&](const GeometrySet& set, uint32_t first, uint32_t count) {
             if (set && count > 0)
             {
-                items.push_back({set.gpu.get(), obj.model, first, count});
+                items.push_back({.mesh = set.gpu.get(),
+                                 .model = obj.model,
+                                 .first_index = first,
+                                 .index_count = count,
+                                 .object = obj.id});
             }
         };
         auto add_cells = [&](int block) {
@@ -1433,6 +1438,7 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
             h.model = obj.model;
             h.cells = obj.cells.gpu.get();
             h.block = block;
+            h.object = obj.id;
             h.visible_blocks = obj.block_visible;
             items.push_back(h);
         };
@@ -1494,6 +1500,7 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         h.model = obj->model;
         h.index_count = m->geometry.gpu->triangle_count() * 3;
         h.fill = m->color;
+        h.object = obj->id;
         items.push_back(h);
     }
     return items;

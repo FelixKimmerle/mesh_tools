@@ -137,7 +137,6 @@ void ViewportRenderer::record_surfaces(VkCommandBuffer cb, const FrameContext& f
     const VkDescriptorSet color_maps_set = m_color_maps.set();
 
     DrawPushConstants pc{};
-    pc.color = settings.surface_color;
     pc.light_dir[3] = frame.opacity;
     pc.params[0] = frame.shrink;
     // Bit flags: 1 = lighting, 2 = back-face tint (see surface.frag).
@@ -157,6 +156,7 @@ void ViewportRenderer::record_surfaces(VkCommandBuffer cb, const FrameContext& f
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 0, 1, &color_maps_set, 0, nullptr);
         }
         set_object_transform(pc, frame.view_proj, frame.light_world, item.model);
+        pc.color = item.color.value_or(settings.surface_color);
         pc.params[3] = float(item.color_map);
         const float span = item.range_max - item.range_min;
         pc.depth[2] = item.range_min;
@@ -331,9 +331,10 @@ void ViewportRenderer::record_smooth_lines(VkCommandBuffer cb, const FrameContex
     }
 }
 
-void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
+void ViewportRenderer::record(VkCommandBuffer cb, const Frustum& eye, std::span<const DrawItem> items,
                               std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
-                              const RenderSettings& settings, std::span<const MarkItem> marks) const
+                              const RenderSettings& settings, std::span<const MarkItem> marks,
+                              std::span<const DrawItem> props) const
 {
     if (!m_target.valid())
     {
@@ -341,10 +342,9 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     }
 
     FrameContext frame;
-    const Frustum frustum = camera.frustum(m_target.aspect());
-    frame.proj = frustum.projection_matrix();
-    frame.view_proj = frame.proj * frustum.view_matrix();
-    frame.light_world = -camera.forward(); // headlight
+    frame.proj = eye.projection_matrix();
+    frame.view_proj = frame.proj * eye.view_matrix();
+    frame.light_world = -eye.forward(); // headlight
     frame.shrink = 1.0f - settings.explode_value();
     frame.opacity = std::clamp(settings.surface_opacity, 0.0f, 1.0f);
     frame.transparent = frame.opacity < 1.0f;
@@ -367,6 +367,16 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Camera& camera, std::spa
     const auto& bg = settings.background;
     m_target.begin(cb, {bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]});
     m_timer.mark(cb, "clear");
+
+    if (!props.empty())
+    {
+        FrameContext plain = frame;
+        plain.shrink = 1.0f;
+        plain.opacity = 1.0f;
+        plain.transparent = false;
+        record_surfaces(cb, plain, props, RenderSettings{.tint_back_faces = false});
+        m_timer.mark(cb, "props");
+    }
 
     // Opaque surfaces first (they fill the depth buffer edges / nodes are tested against).
     // Transparent surfaces last, over the opaque edges / nodes: every surface layer in

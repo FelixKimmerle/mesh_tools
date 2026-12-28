@@ -1,6 +1,6 @@
 #pragma once
 
-#include "parallax/parallax_controller.hpp"
+#include "immersive/parallax/parallax_controller.hpp"
 #include "platform/displays.hpp"
 
 #include <imgui.h>

@@ -582,6 +582,10 @@ std::vector<GlyphDrawItem> Scene::glyph_draw_items(const View& view) const
         item.range_min = s.range.valid() ? float(s.range.min) : 0.0f;
         item.range_max = s.range.valid() ? float(s.range.max) : 1.0f;
         item.color = s.color;
+        if (const FilterNode* producer = find_filter(g->producer); producer && !producer->inputs.empty())
+        {
+            item.object = producer->inputs.front();
+        }
         items.push_back(item);
     }
     return items;

@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -73,6 +75,11 @@ class VulkanContext
         return m_enabled_features;
     }
 
+    // Enabled device extensions. Besides those needed here, all that the runtime of a headset may ask
+    // for to share images with it are enabled if the device has them, so that a headset can be
+    // connected at any time (the device cannot be changed later).
+    bool has_device_extension(std::string_view name) const;
+
     // True if the device can present to a window (VK_KHR_swapchain enabled).
     bool swapchain_support() const
     {
@@ -105,6 +112,7 @@ class VulkanContext
     VkPhysicalDevice m_physical_device = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties m_properties{};
     VkPhysicalDeviceFeatures m_enabled_features{};
+    std::vector<std::string> m_device_extensions;
     VkDevice m_device = VK_NULL_HANDLE;
     uint32_t m_queue_family = UINT32_MAX;
     VkQueue m_queue = VK_NULL_HANDLE;

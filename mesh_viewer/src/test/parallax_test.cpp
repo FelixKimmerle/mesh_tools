@@ -3,9 +3,9 @@
 #include "check.hpp"
 #include "core/generators/surface_generators.hpp"
 #include "offscreen/offscreen_renderer.hpp"
-#include "parallax/eye_filter.hpp"
-#include "parallax/parallax_controller.hpp"
-#include "parallax/window_box.hpp"
+#include "immersive/parallax/eye_filter.hpp"
+#include "immersive/parallax/parallax_controller.hpp"
+#include "immersive/parallax/window_box.hpp"
 #include "picking/ray_picker.hpp"
 #include "platform/displays.hpp"
 #include "scene/scene.hpp"
@@ -413,7 +413,7 @@ void test_smooth_lines(const VulkanContext& ctx)
                 const FrameUnderlay view{renderer.image(), {size, size}, {0, 0}};
                 const RgbaImage image = frame.render(
                     size, size, overlays,
-                    [&](VkCommandBuffer cb) { renderer.record(cb, camera, {}, {}, {}, settings, {&mark, 1}); },
+                    [&](VkCommandBuffer cb) { renderer.record(cb, camera.frustum(renderer.aspect()), {}, {}, {}, settings, {&mark, 1}); },
                     settings.background, {&view, 1});
                 float light = 0.0f;
                 for (uint32_t y = 0; y < size; ++y)

@@ -1,6 +1,6 @@
 #include "parallax_mode.hpp"
 
-#include "parallax/window_box.hpp"
+#include "immersive/parallax/window_box.hpp"
 #include "render/png.hpp"
 #include "ui/panel_names.hpp"
 #include "viewer_log.hpp"

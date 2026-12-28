@@ -323,6 +323,25 @@ void VulkanContext::create_device()
     }
 #endif
 
+    // Images shared with another process (an OpenXR runtime): see has_device_extension(). (By name: the
+    // Windows ones are only declared with the platform's headers.)
+    for (const char* sharing :
+         {"VK_KHR_get_memory_requirements2", "VK_KHR_dedicated_allocation", "VK_KHR_bind_memory2",
+          "VK_KHR_image_format_list", "VK_KHR_external_memory", "VK_KHR_external_semaphore", "VK_KHR_external_fence",
+#ifdef _WIN32
+          "VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32", "VK_KHR_external_fence_win32",
+          "VK_KHR_win32_keyed_mutex"
+#else
+          "VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd", "VK_KHR_external_fence_fd"
+#endif
+         })
+    {
+        if (has_extension(available, sharing))
+        {
+            extensions.push_back(sharing);
+        }
+    }
+
     // Optional features used by the mesh renderer (points > 1px, thick lines, wireframe).
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(m_physical_device, &supported);
@@ -344,6 +363,12 @@ void VulkanContext::create_device()
     info.pEnabledFeatures = &m_enabled_features;
     VK_CHECK(vkCreateDevice(m_physical_device, &info, allocator(), &m_device));
     vkGetDeviceQueue(m_device, m_queue_family, 0, &m_queue);
+    m_device_extensions.assign(extensions.begin(), extensions.end());
+}
+
+bool VulkanContext::has_device_extension(std::string_view name) const
+{
+    return std::find(m_device_extensions.begin(), m_device_extensions.end(), name) != m_device_extensions.end();
 }
 
 void VulkanContext::create_upload_resources()

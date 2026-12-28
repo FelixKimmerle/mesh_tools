@@ -182,7 +182,7 @@ RgbaImage OffscreenRenderer::render(Scene& scene, std::span<View* const> views, 
         [&](VkCommandBuffer cb) {
             for (size_t i = 0; i < views.size(); ++i)
             {
-                m_renderers[i]->record(cb, views[i]->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
+                m_renderers[i]->record(cb, views[i]->camera.frustum(m_renderers[i]->aspect()), lists[i].items, lists[i].glyphs, lists[i].highlight,
                                        views[i]->settings, lists[i].marks);
             }
         },

@@ -37,6 +37,7 @@ struct HighlightItem
     // A tint in this color (alpha: its strength) and no outline (marked cells); none: the
     // selection's fill and outline.
     std::optional<std::array<float, 4>> fill;
+    uint64_t object = 0; // the mesh it belongs to (ObjectId)
 };
 
 // Draws the selection in two layers:

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "output_window.hpp"
-#include "parallax/parallax_controller.hpp"
+#include "immersive/parallax/parallax_controller.hpp"
 #include "platform/displays.hpp"
 #include "render/viewport_renderer.hpp"
 #include "ui/parallax_ui.hpp"

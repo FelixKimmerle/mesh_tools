@@ -704,8 +704,9 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
         for (size_t i = 0; i < m_views.size(); ++i)
         {
             const ViewSlot& slot = m_views[i];
-            slot.renderer->record(cb, slot.view->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
-                                  slot.view->settings, marks(lists[i], slot.view->camera, *slot.renderer));
+            const Camera& eye = slot.view->camera;
+            slot.renderer->record(cb, eye.frustum(slot.renderer->aspect()), lists[i].items, lists[i].glyphs,
+                                  lists[i].highlight, slot.view->settings, marks(lists[i], eye, *slot.renderer));
         }
         record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
     };
@@ -716,8 +717,8 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
         m_parallax->draw_outputs(camera(), static_cast<VkSampleCountFlagBits>(m_app.msaa_samples),
                                  [&](VkCommandBuffer cb, const ViewportRenderer& renderer, const Camera& eye) {
                                      const ViewDrawLists& l = lists[m_active];
-                                     renderer.record(cb, eye, l.items, l.glyphs, l.highlight, settings(),
-                                                     marks(l, eye, renderer));
+                                     renderer.record(cb, eye.frustum(renderer.aspect()), l.items, l.glyphs,
+                                                     l.highlight, settings(), marks(l, eye, renderer));
                                  });
     }
     else

@@ -70,17 +70,17 @@ Eigen::Vector3f Camera::position() const
 
 Eigen::Vector3f Camera::forward() const
 {
-    return orientation * Eigen::Vector3f(0.0f, 0.0f, -1.0f);
+    return shown_orientation() * Eigen::Vector3f(0.0f, 0.0f, -1.0f);
 }
 
 Eigen::Vector3f Camera::up() const
 {
-    return orientation * Eigen::Vector3f::UnitY();
+    return shown_orientation() * Eigen::Vector3f::UnitY();
 }
 
 Eigen::Vector3f Camera::right() const
 {
-    return orientation * Eigen::Vector3f::UnitX();
+    return shown_orientation() * Eigen::Vector3f::UnitX();
 }
 
 float Camera::view_height() const
@@ -99,6 +99,10 @@ Eigen::Vector3f Camera::window_center() const
 
 Eigen::Vector3f Camera::eye() const
 {
+    if (head)
+    {
+        return head->eye;
+    }
     if (!window)
     {
         return position();
@@ -108,6 +112,10 @@ Eigen::Vector3f Camera::eye() const
 
 std::pair<float, float> Camera::clip_planes() const
 {
+    if (head)
+    {
+        return {head->z_near, head->z_far};
+    }
     // Tight near / far planes around the scene's bounding sphere keep depth precision. The planes are
     // perpendicular to the view axis, so what counts is the sphere's depth, not its distance (with
     // the distance, the near plane cut into scenes far from the middle of the view).
@@ -126,8 +134,13 @@ Frustum Camera::frustum(float view_aspect) const
 {
     Frustum f;
     f.eye = eye();
-    f.orientation = orientation;
-    if (window)
+    f.orientation = shown_orientation();
+    if (head)
+    {
+        const float tan_half = std::tan(head->fov_y / 2.0f);
+        f.half = {view_aspect * tan_half, tan_half};
+    }
+    else if (window)
     {
         const float depth = std::max(window->eye.z(), 1e-3f);
         f.half = Eigen::Vector2f(view_aspect, 1.0f) * (0.5f / depth);
@@ -145,8 +158,8 @@ Frustum Camera::frustum(float view_aspect) const
 void Camera::orbit(float dx, float dy)
 {
     m_anim_active = false;
-    const Eigen::AngleAxisf yaw(-dx * orbit_sensitivity, up());
-    const Eigen::AngleAxisf pitch(-dy * orbit_sensitivity, right());
+    const Eigen::AngleAxisf yaw(-dx * orbit_sensitivity, orientation * Eigen::Vector3f::UnitY());
+    const Eigen::AngleAxisf pitch(-dy * orbit_sensitivity, orientation * Eigen::Vector3f::UnitX());
     orientation = (yaw * pitch * orientation).normalized();
 }
 
@@ -156,7 +169,7 @@ void Camera::pan(float dx, float dy, float viewport_height)
     m_framed = false;
     // Move the target in the view plane so the point under the cursor follows it.
     const float world_per_pixel = view_height() / std::max(viewport_height, 1.0f);
-    target += (-dx * right() + dy * up()) * world_per_pixel;
+    target += orientation * Eigen::Vector3f(-dx, dy, 0.0f) * world_per_pixel;
 }
 
 void Camera::zoom(float wheel_steps)
@@ -215,9 +228,9 @@ Camera::FrustumFitter Camera::make_frustum_fitter(const Eigen::Vector3f& center,
     const float tan_x = tan_y * std::max(aspect, 1e-3f);
     return FrustumFitter{
         .center = center,
-        .r = right(),
-        .u = up(),
-        .back = -forward(),
+        .r = orientation * Eigen::Vector3f::UnitX(),
+        .u = orientation * Eigen::Vector3f::UnitY(),
+        .back = orientation * Eigen::Vector3f::UnitZ(),
         .scale_x = margin / tan_x,
         .scale_y = margin / tan_y,
         .max_dist = 0.0f,
@@ -323,10 +336,11 @@ void Camera::animate_to(const Eigen::Vector3f& new_target, float new_distance,
     if (m_keep_direction)
     {
         const Eigen::Vector3f eye = position();
-        const float depth = (new_target - eye).dot(forward());
+        const Eigen::Vector3f ahead = orientation * -Eigen::Vector3f::UnitZ();
+        const float depth = (new_target - eye).dot(ahead);
         if (depth > 1e-6f)
         {
-            m_from_target = eye + forward() * depth;
+            m_from_target = eye + ahead * depth;
             m_from_distance = depth;
         }
     }

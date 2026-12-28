@@ -38,6 +38,10 @@ struct Frustum
     float z_near = 0.1f;
     float z_far = 1.0f;
 
+    Eigen::Vector3f forward() const // unit vector
+    {
+        return orientation * -Eigen::Vector3f::UnitZ();
+    }
     Eigen::Matrix4f view_matrix() const;
     // Vulkan conventions: depth 0..1, y down in clip space.
     Eigen::Matrix4f projection_matrix() const;
@@ -58,6 +62,17 @@ struct WindowView
     bool operator==(const WindowView&) const = default;
 };
 
+// Where somebody in the scene looks (a headset): the view shows what they see instead of the orbit
+// camera's picture.
+struct HeadView
+{
+    Eigen::Vector3f eye = Eigen::Vector3f::Zero();
+    Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity(); // view -> world (x right, y up, z back)
+    float fov_y = 70.0f * std::numbers::pi_v<float> / 180.0f;
+    float z_near = 0.1f;
+    float z_far = 1.0f;
+};
+
 // Orbit camera around `target` with free rotation (no pitch limit).
 //
 // The camera frame is stored as a quaternion (camera -> world); the camera sits
@@ -66,6 +81,8 @@ struct WindowView
 //
 // With `window` set, target / orientation / distance place a window in the scene (zoom is the scale
 // of the scene behind it), and the eye is the viewer's instead of the orbit position.
+//
+// With `head` set, that is what is shown; the orbit camera keeps its place for when it is gone.
 class Camera
 {
   public:
@@ -83,10 +100,11 @@ class Camera
     float scene_radius = 1.0f;
 
     std::optional<WindowView> window;
+    std::optional<HeadView> head; // goes before `window`
 
     Eigen::Vector3f position() const; // of the orbit camera (see eye())
-    Eigen::Vector3f eye() const;      // where the scene is seen from: position(), or the viewer's eye with `window`
-    Eigen::Vector3f forward() const;  // unit vector towards the target
+    Eigen::Vector3f eye() const;      // where the scene is seen from: position(), or the viewer's eye
+    Eigen::Vector3f forward() const;  // unit vector into the screen (without `head`: towards the target)
     Eigen::Vector3f up() const;      // screen up in world space
     Eigen::Vector3f right() const;   // screen right in world space
 
@@ -162,6 +180,10 @@ class Camera
     }
 
   private:
+    const Eigen::Quaternionf& shown_orientation() const
+    {
+        return head ? head->orientation : orientation;
+    }
     // Distance per radius that fits a sphere into the view in both directions (with a margin).
     float fit_factor() const;
     void animate_to(const Eigen::Vector3f& target, float distance, const Eigen::Quaternionf& orientation, bool animate);

@@ -28,6 +28,7 @@ struct GlyphDrawItem
     float range_min = 0.0f;
     float range_max = 1.0f;
     std::array<float, 4> color = {1.0f, 1.0f, 1.0f, 1.0f};
+    uint64_t object = 0; // the mesh the glyphs were made from, if any (ObjectId)
 };
 
 // Draws glyph sets: one arrow mesh (built once, see build_arrow()) instanced

@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace mesh_tools::viewer
@@ -39,10 +40,11 @@ struct DrawItem
 
     // Surface coloring: a color map row for the scalars, or one of the two special values below.
     static constexpr int block_colors = -1; // per-block colors stored in the vertices
-    static constexpr int solid_color = -2;  // RenderSettings::surface_color
+    static constexpr int solid_color = -2;  // `color`, else RenderSettings::surface_color
     int color_map = solid_color;
     float range_min = 0.0f;
     float range_max = 1.0f;
+    std::optional<std::array<float, 4>> color; // solid_color: its own
     // Optional per-view GPU scalar overrides (null: use GpuMesh's / GpuCells' default scalars).
     const Buffer* surface_scalars = nullptr;
     VkDescriptorSet cell_descriptor = VK_NULL_HANDLE;
@@ -60,11 +62,12 @@ struct MarkItem
     // shimmer while they move (thin lines on the background: grids). The opacity is that of the light.
     bool smooth = false;
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+    ObjectId object = 0; // the mesh they belong to, if any
 };
 
 // Renders the 3D scene into an offscreen RenderTarget that the UI shows as an image.
 //
-// Draw order: opaque surfaces, edges, nodes, glyphs, smooth lines, transparent surfaces,
+// Draw order: props, opaque surfaces, edges, nodes, glyphs, smooth lines, transparent surfaces,
 // selection highlight.
 //
 // To add a new kind of geometry (e.g. clipping planes, a grid): write a small
@@ -83,11 +86,15 @@ class ViewportRenderer
     // Resizes the offscreen target to the viewport panel size (in pixels).
     void resize(uint32_t width, uint32_t height);
 
-    // Records the viewport render pass. Call before the swapchain / ImGui pass.
+    // Records the viewport render pass, as seen from `eye` (Camera::frustum() for aspect(), or a
+    // headset's eye). Call before the swapchain / ImGui pass.
     // `highlight`: selected triangles (see Scene::highlight_items), may be empty.
-    void record(VkCommandBuffer cb, const Camera& camera, std::span<const DrawItem> items,
+    // `props`: things that are not part of the scene (hand controllers): opaque lit surfaces without
+    // edges, whatever the settings.
+    void record(VkCommandBuffer cb, const Frustum& eye, std::span<const DrawItem> items,
                 std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
-                const RenderSettings& settings, std::span<const MarkItem> marks = {}) const;
+                const RenderSettings& settings, std::span<const MarkItem> marks = {},
+                std::span<const DrawItem> props = {}) const;
 
     ImTextureID texture_id() const
     {
@@ -97,7 +104,7 @@ class ViewportRenderer
     {
         return m_target.valid();
     }
-    // The rendered image (premultiplied alpha), for copies (ImageFrame).
+    // The rendered image (premultiplied alpha; SHADER_READ_ONLY_OPTIMAL), for copies (ImageFrame).
     VkImage image() const
     {
         return m_target.displayed_image();
