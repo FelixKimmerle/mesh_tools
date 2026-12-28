@@ -1,8 +1,10 @@
 // Offscreen rendering without a window: needs a Vulkan device, no display.
 //   mesh_viewer_test [out_dir]   (out_dir: where the rendered PNGs go, for looking at them)
 
+#include "canvas_test.hpp"
 #include "check.hpp"
 #include "core/generators/surface_generators.hpp"
+#include "headset_mode_test.hpp"
 #include "headset_test.hpp"
 #include "offscreen/offscreen_renderer.hpp"
 #include "parallax_test.hpp"
@@ -131,9 +133,16 @@ int run_tests(int argc, char** argv)
 
     test_parallax();
     test_headset();
+#ifdef MESH_VIEWER_VR
+    test_headset_application(out_dir); // (with a Vulkan context of its own)
+#endif
 
     VulkanContext ctx({}); // no window: no instance extensions
     test_parallax_rendering(ctx); // (has an ImGui context of its own, so before `renderer`)
+    test_canvas(ctx);
+#ifdef MESH_VIEWER_VR
+    test_headset_mode(ctx);
+#endif
     Scene scene(ctx);
     OffscreenRenderer renderer(ctx);
 

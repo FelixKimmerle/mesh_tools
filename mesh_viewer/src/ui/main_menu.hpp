@@ -34,6 +34,7 @@ struct MenuActions
     bool toggle_headset = false;        // 3D / VR > VR headset (V)
     bool toggle_headset_panel = false;  // 3D / VR > VR panel
     std::optional<headset::MonitorView> monitor_view; // 3D / VR > On the monitor
+    bool next_monitor_view = false;                   // Shift+V
     bool toggle_fullscreen = false;     // View > Fullscreen (F11)
     std::optional<ViewPreset> view_preset;
     std::optional<LayoutPreset> reset_layout; // View > Reset layout
@@ -57,6 +58,8 @@ struct MenuState
 
 // Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space, Ctrl+~).
 MenuActions draw_main_menu(const MenuState& state);
+// The shortcuts of the 3D / VR menu (P, Shift+P, V, Shift+V): they work without the menu too, but not while typing.
+void immersive_shortcuts(MenuActions& actions);
 
 // "File -> Open" dialog for every format mesh_io can read (Glasscockpit themed).
 class MeshFileDialog

@@ -8,11 +8,7 @@ namespace mesh_tools::viewer::parallax
 std::vector<WireVertex> window_box_lines(int cells_across, int cells_deep)
 {
     std::vector<WireVertex> out;
-    const auto line = [&](const Eigen::Vector3f& a, const Eigen::Vector3f& b) {
-        const std::array<float, 3> p{a.x(), a.y(), a.z()}, q{b.x(), b.y(), b.z()};
-        out.push_back({p, p, q}); // (the center is the position: nothing shrinks)
-        out.push_back({q, q, p});
-    };
+    const auto line = [&](const Eigen::Vector3f& a, const Eigen::Vector3f& b) { add_line(out, a, b); };
     for (int i = 0; i <= cells_across; ++i)
     {
         const float t = float(i) / float(cells_across) - 0.5f;

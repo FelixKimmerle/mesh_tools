@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <unordered_map>
 #include <stdexcept>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -31,6 +32,17 @@ constexpr float font_size = 20.0f;
 // Number of textures ImGui may register (font atlas + viewport targets + future images).
 constexpr uint32_t texture_pool_size = 16;
 } // namespace
+
+KeepImGuiContext::KeepImGuiContext()
+    : m_context(ImGui::GetCurrentContext()), m_plot_context(ImPlot::GetCurrentContext())
+{
+}
+
+KeepImGuiContext::~KeepImGuiContext()
+{
+    ImGui::SetCurrentContext(m_context);
+    ImPlot::SetCurrentContext(m_plot_context);
+}
 
 ImGuiLayer::ImGuiLayer(const Window& window, const VulkanContext& ctx, const Swapchain& swapchain)
     : ImGuiLayer(ctx, swapchain.render_pass(), swapchain.min_image_count(), swapchain.image_count(),
@@ -194,6 +206,20 @@ ImDrawData* ImGuiLayer::end_frame()
     ImDrawData* data = ImGui::GetDrawData();
     const bool minimized = data->DisplaySize.x <= 0.0f || data->DisplaySize.y <= 0.0f;
     return minimized ? nullptr : data;
+}
+
+void ImGuiLayer::abandon_frame()
+{
+    make_current();
+    ImGuiIO& io = ImGui::GetIO();
+    // Closes by itself what is still open. Whoever threw the error says what was wrong.
+    const bool asserts = std::exchange(io.ConfigErrorRecoveryEnableAssert, false);
+    const bool messages = std::exchange(io.ConfigErrorRecoveryEnableDebugLog, false);
+    const bool tooltip = std::exchange(io.ConfigErrorRecoveryEnableTooltip, false);
+    ImGui::EndFrame();
+    io.ConfigErrorRecoveryEnableAssert = asserts;
+    io.ConfigErrorRecoveryEnableDebugLog = messages;
+    io.ConfigErrorRecoveryEnableTooltip = tooltip;
 }
 
 void ImGuiLayer::render_platform_windows()

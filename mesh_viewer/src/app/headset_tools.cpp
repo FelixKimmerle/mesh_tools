@@ -121,10 +121,13 @@ HeadsetMenuActions HeadsetTools::draw_menu(double dt, const HeadsetMenuState& st
             : std::nullopt;
     // (one notch of a wheel: 5 lines)
     m_menu.set_mouse(at, pointer && pointer->pressed, pointer ? static_cast<float>(pointer->scroll * dt / 5.0) : 0.0f);
-    m_menu.begin(dt);
-    const HeadsetMenuActions actions = draw_headset_menu(state, m_page);
-    if (at)
-    {
+    HeadsetMenuActions actions;
+    m_menu.draw(dt, [&] {
+        actions = draw_headset_menu(state, m_page);
+        if (!at)
+        {
+            return;
+        }
         ImDrawList* const list = ImGui::GetForegroundDrawList();
         list->AddCircleFilled(*at, 9.0f, IM_COL32(255, 255, 255, 235));
         list->AddCircle(*at, 10.0f, IM_COL32(0, 0, 0, 235), 0, 3.0f);
@@ -140,8 +143,7 @@ HeadsetMenuActions HeadsetTools::draw_menu(double dt, const HeadsetMenuState& st
             felt = std::max(felt, 0.08f);
         }
         m_hovered = hovered;
-    }
-    m_menu.end();
+    });
     if (actions.close)
     {
         panel.close();
@@ -242,10 +244,7 @@ void HeadsetTools::fill_lines()
         std::vector<WireVertex>& out = line.surface ? surface : inside;
         if (out.size() < 2 * most_lines)
         {
-            const Eigen::Vector3f a = line.a.cast<float>(), b = line.b.cast<float>();
-            const std::array<float, 3> p{a.x(), a.y(), a.z()}, q{b.x(), b.y(), b.z()};
-            out.push_back({p, p, q});
-            out.push_back({q, q, p});
+            add_line(out, line.a.cast<float>(), line.b.cast<float>());
         }
     }
     const auto fill = [](Buffer& buffer, uint32_t& count, const std::vector<WireVertex>& from) {
@@ -265,18 +264,18 @@ void HeadsetTools::draw_texts(double dt, Texts texts)
     fill_lines();
     m_row_x = m_row_y = m_row_height = 0.0f;
     m_label_tags.clear();
-    m_sheet.begin(dt);
-    ImDrawList& list = *ImGui::GetBackgroundDrawList();
-    for (size_t i = 0; i < 2; ++i)
-    {
-        m_card_tags[i] = draw_card(list, m_texts.cards[i]);
-        m_caption_tags[i] = draw_caption(list, m_texts.captions[i]);
-    }
-    for (const SpatialLabel& label : m_texts.labels.labels)
-    {
-        m_label_tags.push_back(draw_label(list, label));
-    }
-    m_sheet.end();
+    m_sheet.draw(dt, [this] {
+        ImDrawList& list = *ImGui::GetBackgroundDrawList();
+        for (size_t i = 0; i < 2; ++i)
+        {
+            m_card_tags[i] = draw_card(list, m_texts.cards[i]);
+            m_caption_tags[i] = draw_caption(list, m_texts.captions[i]);
+        }
+        for (const SpatialLabel& label : m_texts.labels.labels)
+        {
+            m_label_tags.push_back(draw_label(list, label));
+        }
+    });
 }
 
 void HeadsetTools::record(VkCommandBuffer cb)

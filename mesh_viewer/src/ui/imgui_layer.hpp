@@ -10,6 +10,21 @@ struct ImPlotContext;
 namespace mesh_tools::viewer
 {
 
+// When this goes out of scope, the ImGui and ImPlot contexts are current again that were before, also after an
+// exception. For everything that uses another ImGuiLayer in the middle of the window's own work.
+class KeepImGuiContext
+{
+  public:
+    KeepImGuiContext();
+    ~KeepImGuiContext();
+    KeepImGuiContext(const KeepImGuiContext&) = delete;
+    KeepImGuiContext& operator=(const KeepImGuiContext&) = delete;
+
+  private:
+    ImGuiContext* m_context;
+    ImPlotContext* m_plot_context;
+};
+
 class Window;
 class VulkanContext;
 class Swapchain;
@@ -34,6 +49,8 @@ class ImGuiLayer
     void begin_offscreen_frame(float width, float height, float dt = 1.0f / 60.0f);
     // Finalizes the frame. Returns nullptr if there is nothing to draw (minimized).
     ImDrawData* end_frame();
+    // Ends a frame that something went wrong in: closes the windows and groups that are still open, draws nothing.
+    void abandon_frame();
     // Renders extra platform windows when multi-viewports are enabled.
     void render_platform_windows();
 

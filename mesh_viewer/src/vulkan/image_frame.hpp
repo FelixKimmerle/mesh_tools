@@ -26,6 +26,10 @@ struct RgbaImage
     std::vector<uint8_t> rgba;
 };
 
+// Reads back an R8G8B8A8_UNORM or _SRGB image, which is and stays in `layout` (its usage includes TRANSFER_SRC).
+// Waits for the GPU: for screenshots and tests.
+RgbaImage read_image(const VulkanContext& ctx, VkImage image, uint32_t width, uint32_t height, VkImageLayout layout);
+
 // A color image copied into an ImageFrame before the overlays (the 3D view):
 // SHADER_READ_ONLY_OPTIMAL before and after, premultiplied alpha.
 struct FrameUnderlay

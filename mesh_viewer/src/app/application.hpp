@@ -129,14 +129,13 @@ class Application
 
   private:
     Application(const ApplicationConfig& config, const ExternalSession* session);
+    void set_up_immersive(const ApplicationConfig& config); // the parallax view and VR
     void frame();
     // Draws the headset's next picture, once it wants one. False: the window can wait.
     bool headset_frame();
     // The view the headset shows: the one that was active when VR was switched on.
     size_t headset_view() const;
     void toggle_headset();
-    SceneObject* colored_object_of(const View& view); // null: not clear which
-    SceneObject* time_object_of(const View& view);
     void apply_pending_cli_actions(const std::vector<ObjectId>& added);
     void render_views(ImDrawData* draw_data, double& record_ms, double& draw_lists_ms, double& submit_ms);
     void draw_ui();
@@ -180,6 +179,7 @@ class Application
     {
         return active().view->settings;
     }
+    std::vector<View*> view_pointers(size_t first = 0) const; // all of them, m_views[first] in front
     // What the background work needs for all views (exploded geometry, topology for labels).
     RenderSettings merged_settings() const;
     void add_view(std::shared_ptr<View> view);

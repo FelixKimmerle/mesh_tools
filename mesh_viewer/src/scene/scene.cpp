@@ -1592,6 +1592,44 @@ std::optional<std::pair<Eigen::Vector3f, float>> Scene::selection_bounds(const S
     return std::pair{world.center().cast<float>(), float(world.radius())};
 }
 
+SceneObject* Scene::colored_object(const View& view, const Selection& selection)
+{
+    SceneObject* selected = selection.primary() ? find(selection.primary()->object) : nullptr;
+    if (selected && view.shows(selected->id, selected->visible))
+    {
+        return selected;
+    }
+    SceneObject* sole = nullptr;
+    for (const auto& obj : m_objects)
+    {
+        if (view.shows(obj->id, obj->visible))
+        {
+            if (sole)
+            {
+                return selected; // multiple visible: fall back to selection (may be null)
+            }
+            sole = obj.get();
+        }
+    }
+    return sole ? sole : selected;
+}
+
+SceneObject* Scene::time_object(const View& view, const Selection& selection)
+{
+    if (SceneObject* c = colored_object(view, selection); c && c->has_time_series() && view.shows(c->id, c->visible))
+    {
+        return c;
+    }
+    for (const auto& obj : m_objects)
+    {
+        if (obj->has_time_series() && view.shows(obj->id, obj->visible))
+        {
+            return obj.get();
+        }
+    }
+    return nullptr;
+}
+
 std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds(const View* view) const
 {
     std::vector<std::pair<Eigen::Vector3f, float>> spheres;

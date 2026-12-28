@@ -165,6 +165,11 @@ class Scene
     std::vector<ObjectId> data_objects(DataKind kind) const;
     std::vector<InputData> filter_inputs(const FilterNode& node) const;
 
+    // The mesh of this view that "Color by" is about: the selected one, or the only one it shows. Null: not clear.
+    SceneObject* colored_object(const View& view, const Selection& selection);
+    // The time series of this view that its time bar moves: the colored mesh, or the first one it shows.
+    SceneObject* time_object(const View& view, const Selection& selection);
+
     std::vector<GlyphDrawItem> glyph_draw_items(const View& view) const;
 
     std::vector<DrawItem> draw_items(const View& view) const;

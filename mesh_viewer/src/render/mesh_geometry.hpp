@@ -50,6 +50,14 @@ struct WireVertex
     std::array<float, 3> other;
 };
 
+// A line that is no edge of a cell: nothing it could shrink towards.
+inline void add_line(std::vector<WireVertex>& lines, const Eigen::Vector3f& a, const Eigen::Vector3f& b)
+{
+    const std::array<float, 3> p{a.x(), a.y(), a.z()}, q{b.x(), b.y(), b.z()};
+    lines.push_back({p, p, q});
+    lines.push_back({q, q, p});
+}
+
 // The part of a MeshGeometry that belongs to one cell block. Geometry is
 // grouped by block, so each block is one contiguous range per primitive type
 // and blocks can be shown / hidden individually.

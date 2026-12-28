@@ -5,7 +5,6 @@
 
 #include <imgui.h>
 #include <imgui_impl_vulkan.h>
-#include <implot.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -71,30 +70,25 @@ Canvas::Canvas(const VulkanContext& ctx, uint32_t width, uint32_t height, float 
     VK_CHECK(vkCreateFramebuffer(ctx.device(), &fb, nullptr, &m_framebuffer));
     m_texture.set_image(view);
 
-    ImGuiContext* const before = ImGui::GetCurrentContext();
-    ImPlotContext* const plot_before = ImPlot::GetCurrentContext();
+    const KeepImGuiContext keep;
     m_imgui = std::make_unique<ImGuiLayer>(ctx, m_render_pass, scale);
     ImGui::GetIO().ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
-    ImGui::SetCurrentContext(before);
-    ImPlot::SetCurrentContext(plot_before);
 }
 
 Canvas::~Canvas()
 {
     m_ctx.wait_idle();
-    ImGuiContext* const before = ImGui::GetCurrentContext();
-    ImPlotContext* const plot_before = ImPlot::GetCurrentContext();
-    m_imgui.reset();
-    ImGui::SetCurrentContext(before);
-    ImPlot::SetCurrentContext(plot_before);
+    {
+        const KeepImGuiContext keep;
+        m_imgui.reset();
+    }
     vkDestroyFramebuffer(m_ctx.device(), m_framebuffer, nullptr);
     vkDestroyRenderPass(m_ctx.device(), m_render_pass, nullptr);
 }
 
 void Canvas::set_mouse(const std::optional<ImVec2>& at, bool pressed, float wheel)
 {
-    ImGuiContext* const before = ImGui::GetCurrentContext();
-    ImPlotContext* const plot_before = ImPlot::GetCurrentContext();
+    const KeepImGuiContext keep;
     m_imgui->make_current();
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(at ? at->x : -FLT_MAX, at ? at->y : -FLT_MAX);
@@ -103,22 +97,23 @@ void Canvas::set_mouse(const std::optional<ImVec2>& at, bool pressed, float whee
     {
         io.AddMouseWheelEvent(0.0f, wheel);
     }
-    ImGui::SetCurrentContext(before);
-    ImPlot::SetCurrentContext(plot_before);
 }
 
-void Canvas::begin(double dt)
+void Canvas::draw(double dt, const std::function<void()>& widgets)
 {
-    m_context_before = ImGui::GetCurrentContext();
-    m_plot_context_before = ImPlot::GetCurrentContext();
+    const KeepImGuiContext keep;
+    m_drawing = nullptr; // (the new frame overwrites it)
     m_imgui->begin_offscreen_frame(width(), height(), std::max(static_cast<float>(dt), 1e-4f));
-}
-
-void Canvas::end()
-{
+    try
+    {
+        widgets();
+    }
+    catch (...)
+    {
+        m_imgui->abandon_frame();
+        throw;
+    }
     m_drawing = m_imgui->end_frame();
-    ImGui::SetCurrentContext(m_context_before);
-    ImPlot::SetCurrentContext(m_plot_context_before);
 }
 
 void Canvas::record(VkCommandBuffer cb)
@@ -127,8 +122,7 @@ void Canvas::record(VkCommandBuffer cb)
     {
         return;
     }
-    ImGuiContext* const before = ImGui::GetCurrentContext();
-    ImPlotContext* const plot_before = ImPlot::GetCurrentContext();
+    const KeepImGuiContext keep;
     m_imgui->make_current();
     const VkClearValue clear{}; // transparent
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -141,8 +135,6 @@ void Canvas::record(VkCommandBuffer cb)
     ImGui_ImplVulkan_RenderDrawData(m_drawing, cb);
     vkCmdEndRenderPass(cb);
     m_drawing = nullptr;
-    ImGui::SetCurrentContext(before);
-    ImPlot::SetCurrentContext(plot_before);
 }
 
 } // namespace mesh_tools::viewer

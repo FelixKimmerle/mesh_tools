@@ -19,6 +19,15 @@ namespace
 constexpr const char* dialog_key = "ChooseMeshDlgKey";
 }
 
+void immersive_shortcuts(MenuActions& actions)
+{
+    const auto pressed = [](ImGuiKeyChord keys) { return ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal); };
+    actions.toggle_parallax |= pressed(ImGuiKey_P);
+    actions.toggle_parallax_box |= pressed(ImGuiMod_Shift | ImGuiKey_P);
+    actions.toggle_headset |= pressed(ImGuiKey_V);
+    actions.next_monitor_view |= pressed(ImGuiMod_Shift | ImGuiKey_V);
+}
+
 MenuActions draw_main_menu(const MenuState& state)
 {
     MenuActions actions;

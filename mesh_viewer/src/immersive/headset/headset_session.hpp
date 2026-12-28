@@ -37,6 +37,13 @@ class HeadsetUnavailable : public std::runtime_error
     Reason reason;
 };
 
+// The headset or its runtime is gone. Connecting again may help.
+class HeadsetLost : public std::runtime_error
+{
+  public:
+    using std::runtime_error::runtime_error;
+};
+
 struct HeadsetInfo
 {
     std::string runtime; // "WiVRn 26.11.0"
@@ -85,7 +92,8 @@ struct HeadsetFrame
 //     if (auto frame = session.begin_frame())             // waits for the headset's rhythm
 //         session.end_frame(*frame, eye_images, record);  // record: draws the two images
 //
-// All of it may throw std::runtime_error when the connection breaks: destroy the session then.
+// All of it may throw: HeadsetLost when the connection breaks, std::runtime_error with another reason. Destroy the
+// session then (HeadsetConnection does).
 class HeadsetSession
 {
   public:

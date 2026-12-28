@@ -83,10 +83,17 @@ struct HeadsetSession::Impl
 
     void check(XrResult result, const char* call) const
     {
-        if (XR_FAILED(result))
+        if (XR_SUCCEEDED(result))
         {
-            throw std::runtime_error(std::format("{}: {}", call, result_name(instance, result)));
+            return;
         }
+        const std::string what = std::format("{}: {}", call, result_name(instance, result));
+        if (result == XR_ERROR_INSTANCE_LOST || result == XR_ERROR_SESSION_LOST ||
+            result == XR_ERROR_RUNTIME_UNAVAILABLE)
+        {
+            throw HeadsetLost(std::format("The connection to the headset was lost ({}).", what));
+        }
+        throw std::runtime_error(what);
     }
     void check_device() const;
     void create_session();
