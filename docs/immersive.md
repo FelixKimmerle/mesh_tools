@@ -155,6 +155,16 @@ the headset.
 
 Take the package of your distribution if there is one.
 
+*Arch, EndeavourOS:* if the installation stops with missing `lib32-...` packages, install them first. They are needed
+to build a part of WiVRn for old games, and come from the package source `multilib`, which is off by default:
+
+```sh
+sudo sed -i '/^#\[multilib\]$/,/^#Include/s/^#//' /etc/pacman.conf    # switches multilib on
+sudo pacman -Syu
+sudo pacman -S --needed lib32-gcc-libs lib32-glibc lib32-libglvnd lib32-vulkan-icd-loader
+yay -S wivrn-server wivrn-dashboard
+```
+
 **2. So that the headset finds the computer**
 
 ```sh
