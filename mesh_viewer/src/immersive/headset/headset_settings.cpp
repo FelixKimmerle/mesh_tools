@@ -1,0 +1,54 @@
+#include "headset_settings.hpp"
+
+#include "platform/settings_text.hpp"
+
+namespace mesh_tools::viewer::headset
+{
+
+namespace
+{
+
+// Lists every setting once; `io` writes or reads it.
+template <typename Io> void visit(Io& io, HeadsetSettings& s)
+{
+    io("size", s.hands.size, 0.1f, 5.0f);
+    io("upright", s.hands.upright, SceneHands::Upright::Never);
+    io("turn_step", s.hands.turn_step, 5.0f, 90.0f);
+    io("resolution", s.resolution, 0.4f, 1.5f);
+    io("msaa_samples", s.msaa_samples, 1, 8);
+    io("floor", s.floor);
+    io("monitor", s.monitor, MonitorView::Scene);
+    io("steady", s.steady);
+    io("field_of_view", s.field_of_view, 30.0f, 110.0f);
+    io("monitor_interval", s.monitor_interval, 1, 8);
+}
+
+} // namespace
+
+std::string to_text(const HeadsetSettings& settings)
+{
+    SettingsWriter w{"mesh_viewer: VR headset"};
+    HeadsetSettings copy = settings;
+    visit(w, copy);
+    return w.text();
+}
+
+HeadsetSettings headset_settings_from_text(const std::string& text)
+{
+    HeadsetSettings s;
+    SettingsReader r(text);
+    visit(r, s);
+    return s;
+}
+
+void save_headset_settings(const HeadsetSettings& settings, const std::filesystem::path& path)
+{
+    write_settings_file(path, to_text(settings));
+}
+
+HeadsetSettings load_headset_settings(const std::filesystem::path& path)
+{
+    return headset_settings_from_text(read_settings_file(path));
+}
+
+} // namespace mesh_tools::viewer::headset

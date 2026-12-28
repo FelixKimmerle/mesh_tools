@@ -337,7 +337,11 @@ void Swapchain::render(ImDrawData* draw_data, const RecordFn& record_before)
     VK_CHECK(vkWaitForFences(device, 1, &f.in_flight, VK_TRUE, UINT64_MAX));
 
     const VkResult acquired =
-        vkAcquireNextImageKHR(device, m_swapchain, UINT64_MAX, f.image_acquired, VK_NULL_HANDLE, &m_image_index);
+        vkAcquireNextImageKHR(device, m_swapchain, m_acquire_timeout, f.image_acquired, VK_NULL_HANDLE, &m_image_index);
+    if (acquired == VK_TIMEOUT || acquired == VK_NOT_READY)
+    {
+        return; // see set_waiting()
+    }
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
     {
         m_needs_rebuild = true;

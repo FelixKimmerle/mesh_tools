@@ -32,6 +32,7 @@ Controls (3D viewport):
 | `Space` | play / pause a loaded time series |
 | `Left` / `Right` or `[` / `]` | previous / next time step |
 | `P` / `Shift+P` | the parallax view: look around the objects by moving your head / its grid box (see Parallax view) |
+| `V` / `Shift+V` | the VR headset / what the monitor shows meanwhile: right eye, left eye, both, spectator (see VR) |
 | `F11` | fullscreen |
 | `F12` | save a cropped PNG screenshot to `screenshots/` |
 | `Esc` | clear the selection (a second `Esc` quits) |
@@ -51,12 +52,13 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 
 | Folder      | Contents |
 |-------------|----------|
-| `app/`      | `Application` (owns all subsystems, main loop), `ParallaxMode` (parallax view: connects tracking, displays, UI and rendering) with `OutputWindow` (window on another display), logging setup, log channels, `Benchmark` (`--benchmark`) |
+| `app/`      | `Application` (owns all subsystems, main loop), `ParallaxMode` (parallax view: connects tracking, displays, UI and rendering) with `OutputWindow` (window on another display), `HeadsetMode` (VR: connects the headset, the hands, UI and rendering), logging setup, log channels, `Benchmark` (`--benchmark`) |
 | `platform/` | `Window` (SDL init, window, event pump), connected displays and their size in mm (EDID), executable / resource paths |
 | `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image), `SampledImageSet` (one sampled image as a descriptor set), `GpuTimer` (GPU time per pass, timestamp queries) |
 | `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
 | `tracking/` | Where the viewers' eyes are, from camera images (library `mesh_viewer_tracking`, no Vulkan or UI, always optimized): `CameraSource` (V4L2, SDL on Windows, recordings), `Network` (runs the two small face networks, AVX2 / SSE2), `FaceModels` (face detector and landmarks: `models/face_models.bin`, built into the executable), head pose, `HeadTracker` (several people, ids), `TrackingService` (its thread) |
 | `immersive/parallax/` | The geometry of the parallax view: `room` (displays, camera and eyes in one frame; eye -> `WindowView` of a camera), `EyeFilter` (Kalman filter, prediction), `ParallaxController` (whose eyes each display follows), settings and their file, the grid box |
+| `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, pulling, scaling; plain math on poses, no OpenXR), `make_probe()` (what a hand touches or points at), settings and their file |
 | `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap |
@@ -64,7 +66,7 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `offscreen/`| `OffscreenRenderer`: a scene and a `View` (camera + settings) rendered into an image without a window, overlays (legends) included, through the app's ImGui path (`ImageFrame`: offscreen color image + readback); `settle()` |
 | `python/`   | the Python package `mesh_viewer` (`_core` nanobind module + `mesh_viewer/__init__.py`), its tests in `python/tests` |
 | `test/`     | `mesh_viewer_test`: offscreen rendering without a display |
-| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), parallax panel + camera picture, coloring controls + color legends, shared widgets |
+| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), parallax panel + camera picture, VR panel, coloring controls + color legends, shared widgets |
 | `shaders/`  | GLSL (`surface`, `edge`, `line` (thin lines that do not shimmer while they move), `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`; `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `cells.glsl` vertex pulling, `edge_fade.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (every shader depends on all `.glsl` includes) |
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
@@ -168,6 +170,52 @@ eddy currents above a coil with the field as arrows.
 Not there yet: glasses-free 3D needs one picture per eye, which a normal display cannot show, so the depth comes from
 motion only. The camera's lens distortion is ignored.
 
+## VR
+
+`V` (or *VR* in the 3D view's toolbar) puts the scene into your room: put on a headset, walk around the mesh,
+look inside, take it in your hands. Coloring, edges, time series, the exploded view and everything else stay
+as they are set in the 3D view. Off by default; nothing of it runs, and no headset is looked for, until then.
+
+It works with every headset that has an OpenXR runtime:
+
+- **Linux with a Meta Quest**: install [WiVRn](https://github.com/WiVRn/WiVRn) on the computer and its app of
+  the same version on the headset, start it on the computer, and connect in the app. By USB cable (steadier,
+  charges the headset) or Wi-Fi (the computer on a network cable, the headset on 5 or 6 GHz); the viewer does
+  not notice the difference. Headsets on a cable: Monado or SteamVR.
+- **Windows with a Meta Quest**: start Meta Horizon Link and set it as the active OpenXR runtime in its
+  settings. Other headsets: SteamVR.
+
+Start in either order: the viewer looks for the headset every two seconds and says in the *VR* panel what is
+missing, also when the connection is lost in between.
+
+| Controller | Action |
+|---|---|
+| Grip | hold the whole scene: it moves and turns with the hand |
+| Both grips | pull apart / together: larger / smaller, around the hands |
+| Trigger | take one mesh out of the scene; let go near its place, it slips back |
+| Point, press grip or trigger, flick the wrist up (or pull) | what you point at flies to your hand |
+| Stick left / right, up / down | turn yourself in steps, larger / smaller |
+| `A` / `X` | the scene in front of you again, 70 cm wide |
+| `B` / `Y` | all meshes back to their places |
+
+The ring of a hand shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it
+holds. A scene larger than 4 m is a place rather than an object and stays level, since a tilted room makes many
+people dizzy (*Keep level*). Taken-out meshes are only drawn elsewhere: the data and other views do not change.
+
+**On the monitor** (`Shift+V`), for everybody else in the room: what the *right* or *left eye* sees, by default
+calmed (without the small movements of the head) and filling the view; *both eyes*, as sent to the headset,
+with the figures (pictures per second, late ones, sizes, what the hands do); or *spectator*, the person with
+headset and hands in the scene, seen from beside them, where you rotate and zoom as usual. The window is drawn
+with every second picture of the headset, which always goes first.
+
+**Resolution.** 100 % is what the headset's software asks for, e.g. 2198x2418 per eye on a Quest 2, whose displays
+have 1832x1920: the lenses stretch the middle of the picture, and only with more pixels is it sharp there. On a
+slow computer, lower *Resolution* or *Anti-aliasing* first. The headset wants 72 pictures per second; *late* in the
+figures counts those that missed their time.
+
+The settings are saved per machine (`headset.ini` next to `mesh_viewer.ini`). Not there yet: menus inside VR, a cutting
+plane in the hand, teleporting, passthrough, hand and body tracking.
+
 ## Python
 
 The package `mesh_viewer` (built next to `mesh_io` / `mesh_proc` / `mesh_bem` in
@@ -241,7 +289,8 @@ mesh_viewer [--screenshot out.png] [--size WxH] [--zoom steps] [--explode] [--no
             [--select-cell id] [--mouse fx,fy] [--color field] [--step k] [--lock-range]
             [--harmonic n] [--back-faces] [--filter Type ...] [--benchmark frames]
             [--view +x|-x|+y|-y|+z|-z|iso] [--no-edges] [--fullscreen]
-            [--parallax] [--camera source] [--eye x,y,z] [mesh files...]
+            [--parallax] [--camera source] [--eye x,y,z] [--vr]
+            [--vr-monitor right|left|both|scene] [--screenshot-delay s] [mesh files...]
 ```
 
 `--screenshot` saves the 3D view with its overlays (labels, legends, toolbar, timeline) as PNG once
@@ -257,7 +306,9 @@ complex fields of the first mesh as n time steps per period (with `--step k` / `
 paused at step k), `--back-faces` tints faces seen from behind (see below). `--filter Gradient --filter Glyphs`
 chains filters on the first mesh (each on the first output of the previous one). `--view` looks along an
 axis, `--no-edges` leaves out the mesh's lines, `--fullscreen` fills the display. `--parallax` starts with the
-parallax view, `--camera` with this camera or recording, `--eye` for a fixed eye position. Interactively,
+parallax view, `--camera` with this camera or recording, `--eye` for a fixed eye position. `--vr`
+starts with VR, `--vr-monitor` with this view on the monitor; a screenshot then also saves the pictures of both
+eyes (`out_left_eye.png`, `out_right_eye.png`), `--screenshot-delay` waits a while first. Interactively,
 `F12` saves the 3D view to `screenshots/` next to the executable.
 
 ## Logging

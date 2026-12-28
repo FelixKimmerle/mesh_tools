@@ -149,7 +149,7 @@ bool draw_axis_triad(Camera& camera, ImVec2 view_min, ImVec2 view_max)
     {
         ImGui::SetTooltip("View along %s%s", hovered->positive ? "-" : "+",
                           hovered->positive ? hovered->label : hovered->label + 1);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !camera.head)
         {
             // Clicking an axis brings it towards the viewer: look along its opposite.
             const Eigen::Vector3f dir = -hovered->dir;
@@ -409,6 +409,10 @@ float draw_toolbar(RenderSettings& settings, const ViewportPanelState& state, Im
     bool parallax = state.parallax;
     toggle_button("Parallax", parallax, "Look around the objects by moving your head: the camera follows your eyes (P)");
     result.toggle_parallax = result.toggle_parallax || parallax != state.parallax;
+    row.next(button_width("VR"));
+    bool headset = state.headset;
+    toggle_button("VR", headset, "Walk around the scene and move it with your hands, with a VR headset (V)");
+    result.toggle_headset = result.toggle_headset || headset != state.headset;
     row.next(ImGui::CalcTextSize("IDs").x, style.ItemSpacing.x * 3.0f);
     ImGui::TextUnformatted("IDs");
     row.next(button_width("Nodes"));
@@ -667,6 +671,33 @@ void draw_status(ImVec2 view_min, ImVec2 view_max, const ViewportPanelState& sta
     dl->AddText(pos, ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
 }
 
+void draw_caption(const std::string& text, ImVec2 view_min, ImVec2 view_max)
+{
+    if (text.empty())
+    {
+        return;
+    }
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    const ImVec2 pos(0.5f * (view_min.x + view_max.x - size.x), view_max.y - size.y - 10.0f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(pos.x - 10.0f, pos.y - 4.0f), ImVec2(pos.x + size.x + 10.0f, pos.y + size.y + 4.0f),
+                      IM_COL32(0, 0, 0, 150), 4.0f);
+    dl->AddText(pos, IM_COL32(225, 230, 235, 255), text.c_str());
+}
+
+// Two pictures side by side, as large as they fit.
+void draw_pictures(const std::array<ImTextureID, 2>& pictures, float aspect, ImVec2 view_min, ImVec2 view_max)
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(view_min, view_max, IM_COL32(0, 0, 0, 255));
+    constexpr float gap = 4.0f;
+    const float height = std::min(view_max.y - view_min.y, 0.5f * (view_max.x - view_min.x - gap) / aspect);
+    const float width = height * aspect;
+    const float x = 0.5f * (view_min.x + view_max.x), y = 0.5f * (view_min.y + view_max.y - height);
+    dl->AddImage(pictures[0], ImVec2(x - 0.5f * gap - width, y), ImVec2(x - 0.5f * gap, y + height));
+    dl->AddImage(pictures[1], ImVec2(x + 0.5f * gap, y), ImVec2(x + 0.5f * gap + width, y + height));
+}
+
 struct ViewportInputState
 {
     bool released = false;
@@ -687,16 +718,17 @@ ViewportInputState handle_viewport_input(Camera& camera, RenderSettings& setting
     input.active = ImGui::IsItemActive();
 
     const ImGuiIO& io = ImGui::GetIO();
-    if (input.hovered && io.MouseWheel != 0.0f)
+    const bool own_camera = !camera.head && !state.pictures[0]; // else somebody's head is the camera
+    if (own_camera && input.hovered && io.MouseWheel != 0.0f)
     {
         camera.zoom(io.MouseWheel);
     }
     // left drag rotates, middle drag pans, right click selects (handled after overlays)
-    if (input.active && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+    if (own_camera && input.active && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
     {
         camera.orbit(io.MouseDelta.x, io.MouseDelta.y);
     }
-    if (input.active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+    if (own_camera && input.active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
     {
         camera.pan(io.MouseDelta.x, io.MouseDelta.y, size.y);
     }
@@ -775,7 +807,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
                             const View& shown, ImVec2 view_min, ImVec2 view_max, float strip,
                             ViewportPanelResult& result)
 {
-    if (state.labels)
+    if (state.labels && !state.pictures[0])
     {
         draw_id_labels(*state.labels, settings.labels, view_min, view_max);
         if (state.labels->inspect)
@@ -814,7 +846,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
             result.set_lock_range = {state.time_object->id, lock};
         }
     }
-    const bool over_triad = draw_axis_triad(camera, view_min, view_max);
+    const bool over_triad = !state.pictures[0] && draw_axis_triad(camera, view_min, view_max);
     if (state.reduced_ui)
     {
         // Bottom right of the view: toggle only-the-view <-> full app with a fixed-size Nerd Font
@@ -834,6 +866,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
         widgets::item_tooltip(*state.reduced_ui ? "Show all panels: scene, properties, settings, log, menu (Ctrl+H)"
                                                 : "Show only the 3D view (Ctrl+H)");
     }
+    draw_caption(state.caption, view_min, view_max);
     draw_status(view_min, view_max, state);
     draw_jobs(view_min, view_max, state);
     return over_triad;
@@ -867,7 +900,11 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
 
         const ImVec2 view_min = ImGui::GetCursorScreenPos();
         const ImVec2 view_max(view_min.x + size.x, view_min.y + size.y);
-        if (renderer.ready())
+        if (state.pictures[0])
+        {
+            draw_pictures(state.pictures, state.picture_aspect, view_min, view_max);
+        }
+        else if (renderer.ready())
         {
             ImGui::GetWindowDrawList()->AddImage(renderer.texture_id(), view_min, view_max);
         }
@@ -929,7 +966,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         result.legend_strip = strip;
         const ImGuiIO& io = ImGui::GetIO();
         // The lens follows the mouse over the view, also while orbiting (item active).
-        if ((input.hovered || input.active) && !over_triad)
+        if ((input.hovered || input.active) && !over_triad && !state.pictures[0])
         {
             result.hover = Eigen::Vector2f(io.MousePos.x - view_min.x, io.MousePos.y - view_min.y);
         }
@@ -938,7 +975,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         constexpr float click_tolerance_px = 3.0f;
         if (input.released && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !over_triad &&
             io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] <= click_tolerance_px * click_tolerance_px &&
-            renderer.ready())
+            renderer.ready() && !state.pictures[0])
         {
             const Eigen::Vector2f target = renderer.size();
             ViewportClick click;

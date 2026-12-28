@@ -101,6 +101,8 @@ class Camera
 
     std::optional<WindowView> window;
     std::optional<HeadView> head; // goes before `window`
+    // Something beside the scene that the near and far planes must not cut off (center, radius).
+    std::optional<std::pair<Eigen::Vector3f, float>> also_visible;
 
     Eigen::Vector3f position() const; // of the orbit camera (see eye())
     Eigen::Vector3f eye() const;      // where the scene is seen from: position(), or the viewer's eye

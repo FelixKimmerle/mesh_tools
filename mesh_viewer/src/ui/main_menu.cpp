@@ -1,5 +1,6 @@
 #include "main_menu.hpp"
 
+#include "headset_ui.hpp"
 #include "scene/mesh_loader.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
@@ -125,21 +126,6 @@ MenuActions draw_main_menu(const MenuState& state)
                 actions.toggle_log = true;
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Parallax view", "P", state.parallax))
-            {
-                actions.toggle_parallax = true;
-            }
-            widgets::item_tooltip("The 3D view becomes a window: the camera above the display follows your eyes, "
-                                  "and you can look around the objects by moving your head");
-            if (ImGui::MenuItem("Parallax box", "Shift+P", state.parallax_box, state.parallax))
-            {
-                actions.toggle_parallax_box = true;
-            }
-            widgets::item_tooltip("A grid box behind the display: shows how the parallax view is mapped");
-            if (ImGui::MenuItem("Parallax panel", nullptr, state.parallax_panel))
-            {
-                actions.toggle_parallax_panel = true;
-            }
             if (ImGui::MenuItem("Fullscreen", "F11", state.fullscreen))
             {
                 actions.toggle_fullscreen = true;
@@ -169,6 +155,53 @@ MenuActions draw_main_menu(const MenuState& state)
             }
             widgets::item_tooltip("Scene on the left, Settings / Properties on the right, 3D view in the center, "
                                   "Log across the bottom");
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+
+        if (ImGui::BeginMenu("3D / VR"))
+        {
+            if (ImGui::MenuItem("Parallax view", "P", state.parallax))
+            {
+                actions.toggle_parallax = true;
+            }
+            widgets::item_tooltip("The 3D view becomes a window: the camera above the display follows your eyes, "
+                                  "and you can look around the objects by moving your head");
+            if (ImGui::MenuItem("Parallax box", "Shift+P", state.parallax_box, state.parallax))
+            {
+                actions.toggle_parallax_box = true;
+            }
+            widgets::item_tooltip("A grid box behind the display: shows how the parallax view is mapped");
+            if (ImGui::MenuItem("Parallax panel", nullptr, state.parallax_panel))
+            {
+                actions.toggle_parallax_panel = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("VR headset", "V", state.headset))
+            {
+                actions.toggle_headset = true;
+            }
+            widgets::item_tooltip("The scene stands in your room: walk around it, look inside, and move it and its meshes "
+                                  "with your hands");
+            if (ImGui::BeginMenu("On the monitor", state.headset))
+            {
+                using headset::MonitorView;
+                for (const MonitorView view :
+                     {MonitorView::RightEye, MonitorView::LeftEye, MonitorView::BothEyes, MonitorView::Scene})
+                {
+                    if (ImGui::MenuItem(monitor_view_name(view), nullptr, state.monitor_view == view))
+                    {
+                        actions.monitor_view = view;
+                    }
+                }
+                ImGui::Separator();
+                ImGui::TextDisabled("Shift+V: the next one");
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("VR panel", nullptr, state.headset_panel))
+            {
+                actions.toggle_headset_panel = true;
+            }
             ImGui::EndMenu();
         }
         ImGui::Separator();

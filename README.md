@@ -130,6 +130,7 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` / `Left` / `Right` (`[` / `]`) | play/pause / step through a loaded time series |
 | `P` | parallax view: the camera follows your eyes, look around the objects by moving your head ([more](mesh_viewer/README.md#parallax-view)) |
+| `V` | VR: the scene stands in your room, walk around it and move it with your hands ([more](mesh_viewer/README.md#vr)) |
 | `F11` / `F12` | fullscreen / save a cropped PNG screenshot of the 3D view |
 | axis triad (top right), *View > Camera* | look along an axis or isometric view |
 | toolbar | explode, ID labels, hover mode (Face / Element), coloring of the selected object |
@@ -146,7 +147,7 @@ All controls, CLI options (`--screenshot`, `--filter`, `--color`, `--step`, `--s
 - **Vulkan SDK** (headers, loader, and `glslc`; only for `mesh_viewer`)
 - **OpenMP** (for `mesh_bem`; `--no-openmp` builds it serial), optionally ROCm (`hipcc`) or CUDA (`nvcc`) for its GPU offload (`--gpu=auto|hip|cuda|off`, see [`mesh_bem/README.md`](mesh_bem/README.md#building))
 
-All other dependencies (zlib, HDF5, netCDF-c, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built statically from source from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
+All other dependencies (zlib, HDF5, netCDF-c, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, OpenXR, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built statically from source from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
 
 ### With `nobcpp`
 
@@ -201,7 +202,7 @@ wine build/nob/release-win/mesh_io_test.exe
 wine build/nob/release-win/mesh_viewer.exe res/heart_wave.exo --color wave --filter Glyphs
 ```
 
-(`zlib`, `HDF5`, `netCDF-c`, `SEACAS` (full Exodus II + NetCDF-4 compression), `SDL3`, `ImGui`, `ImPlot`, `nanobind`, `mesh_common`, `mesh_io`, `mesh_proc`, and `mesh_viewer` all cross-compile statically with `/MT`, leaving only `vulkan-1.dll` / `python3XX.dll` and built-in Windows OS DLLs as runtime imports.)
+(`zlib`, `HDF5`, `netCDF-c`, `SEACAS` (full Exodus II + NetCDF-4 compression), `SDL3`, `OpenXR`, `ImGui`, `ImPlot`, `nanobind`, `mesh_common`, `mesh_io`, `mesh_proc`, and `mesh_viewer` all cross-compile statically with `/MT`, leaving only `vulkan-1.dll` / `python3XX.dll` and built-in Windows OS DLLs as runtime imports.)
 
 ## Tests
 
@@ -231,5 +232,5 @@ Scratch test outputs are written to `tmp/` in the repository (gitignored).
 ## License
 
 MIT ([LICENSE](LICENSE)). Third-party code that is built in or shipped (pugixml, base64, zlib,
-HDF5, netCDF-c, SEACAS, Eigen, nanobind, SDL3, Dear ImGui, ImPlot, ImGuiFileDialog, the Ioskeley
-Mono font) keeps its own license: [licenses/](licenses/README.md).
+HDF5, netCDF-c, SEACAS, Eigen, nanobind, SDL3, OpenXR, Dear ImGui, ImPlot, ImGuiFileDialog, the
+Ioskeley Mono font) keeps its own license: [licenses/](licenses/README.md).

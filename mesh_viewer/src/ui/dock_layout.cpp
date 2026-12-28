@@ -74,6 +74,7 @@ ImGuiID build_layout(ImGuiID dockspace_id, ImVec2 size, bool reduced, LayoutPres
             ImGui::DockBuilderDockWindow(panel_names::settings, inspector_node);
             ImGui::DockBuilderDockWindow(panel_names::properties, inspector_node);
             ImGui::DockBuilderDockWindow(panel_names::parallax, inspector_node);
+            ImGui::DockBuilderDockWindow(panel_names::headset, inspector_node);
             ImGui::DockBuilderDockWindow(panel_names::log, bottom);
         }
         else
@@ -88,6 +89,7 @@ ImGuiID build_layout(ImGuiID dockspace_id, ImVec2 size, bool reduced, LayoutPres
             ImGui::DockBuilderDockWindow(panel_names::settings, right);
             ImGui::DockBuilderDockWindow(panel_names::properties, right);
             ImGui::DockBuilderDockWindow(panel_names::parallax, right);
+            ImGui::DockBuilderDockWindow(panel_names::headset, right);
             ImGui::DockBuilderDockWindow(panel_names::log, bottom);
         }
     }

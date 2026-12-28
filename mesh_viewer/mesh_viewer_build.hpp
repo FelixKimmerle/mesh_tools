@@ -1,6 +1,6 @@
 #pragma once
 
-// Reusable nobcpp build definition for mesh_viewer: SDL3, Vulkan, Dear ImGui (+ ImGuiFileDialog),
+// Reusable nobcpp build definition for mesh_viewer: SDL3, Vulkan, OpenXR, Dear ImGui (+ ImGuiFileDialog),
 // ImPlot, the SPIR-V shaders and the executable. Include after "nobcpp.hpp" and the mesh_io /
 // mesh_proc build modules and call:
 //   mesh_tools_build::add_mesh_viewer(b.scope("path/to/mesh_viewer"), common, io_targets, proc_targets);
@@ -21,7 +21,7 @@ namespace mesh_tools_build
 
 struct MeshViewerOptions
 {
-    std::vector<std::string> cmake_options{}; // for SDL3 (e.g. a cross toolchain file)
+    std::vector<std::string> cmake_options{}; // for SDL3 and OpenXR (e.g. a cross toolchain file)
     // Vulkan when cross-compiling for Windows: headers and an import library (empty: pkg-config
     // on Linux / macOS, %VULKAN_SDK% on Windows)
     std::filesystem::path vulkan_include{};
@@ -84,6 +84,21 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     sdl_opts.insert(sdl_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
     auto sdl = b.cmake(b.fetch("SDL3", {.git = "https://github.com/libsdl-org/SDL", .ref = "release-3.2.0"}),
                        {.targets = {"SDL3::SDL3-static"}, .options = std::move(sdl_opts), .build_type = "Release"});
+
+    // OpenXR (VR headsets): its loader looks for the headset's runtime only when VR is switched on, so
+    // nothing has to be installed.
+    std::vector<std::string> openxr_opts = {"DYNAMIC_LOADER=OFF", "BUILD_API_LAYERS=OFF", "BUILD_TESTS=OFF",
+                                            "BUILD_CONFORMANCE_TESTS=OFF", "BUILD_WITH_SYSTEM_JSONCPP=OFF"};
+    openxr_opts.insert(openxr_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+    if (target_win)
+    {
+        openxr_opts.push_back("CMAKE_PROJECT_OPENXR_INCLUDE=" +
+                              fs::absolute(s.path("third_party/openxr_static_runtime.cmake")).generic_string());
+    }
+    const auto openxr_src =
+        b.fetch("openxr", {.git = "https://github.com/KhronosGroup/OpenXR-SDK", .ref = "release-1.1.60"});
+    auto openxr = b.cmake(openxr_src, {.targets = {"OpenXR::openxr_loader"}, .options = std::move(openxr_opts),
+                                       .package = "OpenXR", .build_type = "Release"});
 
     // Vulkan: only the headers. The loader (libvulkan.so.1 / vulkan-1.dll) is opened at run time
     // by volk, so the programs and the Python module load without a Vulkan driver and say what is
@@ -223,7 +238,7 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     // png.cpp (screenshots) uses zlib directly: link it explicitly instead of relying on it
     // leaking through mesh_io_core.
     out.core->link(common).link(proc.core).link(io.zlib).link(out.imgui).link(out.implot).link(out.shaders);
-    out.core->link(out.tracking);
+    out.core->link(out.tracking).link(openxr);
 
     out.viewer = s.executable("mesh_viewer");
     out.viewer->add_source("src/main.cpp");

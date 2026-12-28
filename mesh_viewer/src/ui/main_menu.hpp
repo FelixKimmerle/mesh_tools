@@ -1,5 +1,6 @@
 #pragma once
 
+#include "immersive/headset/headset_settings.hpp"
 #include "render/camera.hpp"
 #include "ui/dock_layout.hpp"
 
@@ -27,9 +28,12 @@ struct MenuActions
     bool toggle_camera_link = false; // View > Link cameras
     bool toggle_explode = false;
     bool toggle_log = false;         // View > Log panel (Ctrl+~)
-    bool toggle_parallax = false;       // View > Parallax view (P)
-    bool toggle_parallax_box = false;   // View > Parallax box (Shift+P)
-    bool toggle_parallax_panel = false; // View > Parallax panel
+    bool toggle_parallax = false;       // 3D / VR > Parallax view (P)
+    bool toggle_parallax_box = false;   // 3D / VR > Parallax box (Shift+P)
+    bool toggle_parallax_panel = false; // 3D / VR > Parallax panel
+    bool toggle_headset = false;        // 3D / VR > VR headset (V)
+    bool toggle_headset_panel = false;  // 3D / VR > VR panel
+    std::optional<headset::MonitorView> monitor_view; // 3D / VR > On the monitor
     bool toggle_fullscreen = false;     // View > Fullscreen (F11)
     std::optional<ViewPreset> view_preset;
     std::optional<LayoutPreset> reset_layout; // View > Reset layout
@@ -44,6 +48,9 @@ struct MenuState
     bool parallax = false;
     bool parallax_box = false;
     bool parallax_panel = false;
+    bool headset = false;
+    bool headset_panel = false;
+    headset::MonitorView monitor_view = headset::MonitorView::RightEye;
     bool fullscreen = false;
     LayoutPreset layout = LayoutPreset::Compact;
 };

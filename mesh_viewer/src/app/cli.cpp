@@ -4,10 +4,13 @@
 #include "log/log.hpp"
 #include "vulkan/loader.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <iterator>
 #include <string_view>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -26,6 +29,7 @@ namespace mesh_tools::viewer
 //   --focus                  frame the selection once loaded (the F key), before --zoom
 //   --compare                one 3D view per file (each shows its file), cameras linked
 //   --screenshot-window      --screenshot saves the whole window, not only the 3D view
+//   --screenshot-delay <s>   --screenshot waits this long once everything is there (playback, VR)
 //   --offscreen              --screenshot / --benchmark without a window (nothing shows up on the
 //                            desktop or takes the focus; --size in pixels), render-only (no BVH);
 //                            also MESH_VIEWER_OFFSCREEN=1
@@ -44,6 +48,8 @@ namespace mesh_tools::viewer
 //                            (a directory of JPEG / PNG images, or a .mjpeg file)
 //   --eye <x>,<y>,<z>        the parallax view for a fixed eye position instead of a camera: mm from the
 //                            middle of the display, right, up, towards the viewer
+//   --vr                     start with VR on: the scene stands in the room of whoever wears the headset
+//   --vr-monitor <view>      --vr; the monitor shows: right (eye), left, both, or scene (the person in it)
 //   --fullscreen             start in fullscreen (F11)
 //   --benchmark <frames>     once loaded, orbit the camera for that many frames, log CPU / GPU
 //                            timings per phase and pass, then quit
@@ -141,6 +147,10 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
             {
                 config.compare = true;
             }
+            else if (arg == "--screenshot-delay" && i + 1 < argc)
+            {
+                config.screenshot_delay = std::atof(argv[++i]);
+            }
             else if (arg == "--screenshot-window")
             {
                 config.screenshot_window = true;
@@ -160,6 +170,28 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
             else if (arg == "--harmonic" && i + 1 < argc)
             {
                 config.harmonic_steps = std::atoi(argv[++i]);
+            }
+            else if (arg == "--vr")
+            {
+                config.headset = true;
+            }
+            else if (arg == "--vr-monitor" && i + 1 < argc)
+            {
+                using headset::MonitorView;
+                const std::string_view view = argv[++i];
+                const std::pair<std::string_view, MonitorView> views[] = {{"right", MonitorView::RightEye},
+                                                                          {"left", MonitorView::LeftEye},
+                                                                          {"both", MonitorView::BothEyes},
+                                                                          {"scene", MonitorView::Scene}};
+                const auto it = std::find_if(std::begin(views), std::end(views),
+                                             [&](const auto& v) { return v.first == view; });
+                if (it == std::end(views))
+                {
+                    std::fprintf(stderr, "--vr-monitor needs right, left, both or scene\n");
+                    return 1;
+                }
+                config.headset = true;
+                config.monitor_view = it->second;
             }
             else if (arg == "--parallax")
             {
@@ -237,6 +269,7 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
                           "  --lock-range             keep the color bar min/max fixed across time steps\n"
                           "  --compare                one 3D view per file (each shows its file), cameras linked\n"
                           "  --screenshot-window      --screenshot saves the whole window, not only the 3D view\n"
+                          "  --screenshot-delay <s>   --screenshot waits this long once everything is there\n"
                           "  --offscreen              --screenshot / --benchmark without a window: nothing shows up\n"
                           "                           or takes the focus (--size in pixels); also MESH_VIEWER_OFFSCREEN=1\n"
                           "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
@@ -248,6 +281,10 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
                           "                           a .mjpeg file)\n"
                           "  --eye <x>,<y>,<z>        the parallax view for a fixed eye position (mm from the middle of the\n"
                           "                           display: right, up, towards the viewer) instead of a camera\n"
+                          "  --vr                     start with VR on (needs an OpenXR headset, e.g. a Quest with WiVRn\n"
+                          "                           on Linux or Meta Horizon Link on Windows)\n"
+                          "  --vr-monitor <view>      --vr; what the monitor shows: right, left (eye), both, or scene (the\n"
+                          "                           person in it)\n"
                           "  --fullscreen             start in fullscreen (F11)\n"
                           "  --benchmark <frames>     orbit the camera for N frames, log timings, then quit\n"
                           "  --device <n|name>        Vulkan device: index or part of the name (default: a discrete GPU,\n"

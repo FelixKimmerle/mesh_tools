@@ -27,6 +27,8 @@ std::filesystem::path log_dir();
 std::filesystem::path layout_file();
 // The settings of the parallax view (camera, displays, calibration), in the same directory.
 std::filesystem::path parallax_file();
+// The settings of the VR headset, in the same directory.
+std::filesystem::path headset_file();
 // F12 screenshots: "screenshots/" next to the executable, else the working directory.
 std::filesystem::path screenshot_dir();
 

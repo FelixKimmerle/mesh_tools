@@ -148,9 +148,18 @@ void VulkanContext::create_instance(std::span<const char* const> instance_extens
     std::vector<const char*> extensions(instance_extensions.begin(), instance_extensions.end());
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
 
-    if (has_extension(available, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
+    // (the external_*_capabilities: runtimes of headsets ask for them, see has_device_extension(); part
+    // of Vulkan 1.1, but some look for the functions under their old names)
+    for (const char* name :
+         {VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
+          VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME, VK_KHR_EXTERNAL_FENCE_CAPABILITIES_EXTENSION_NAME})
     {
-        extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+        const bool there = std::any_of(extensions.begin(), extensions.end(),
+                                       [name](const char* e) { return std::string_view(e) == name; });
+        if (!there && has_extension(available, name))
+        {
+            extensions.push_back(name);
+        }
     }
 #ifdef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
     if (has_extension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))

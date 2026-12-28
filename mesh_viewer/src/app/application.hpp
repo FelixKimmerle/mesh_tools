@@ -1,6 +1,7 @@
 #pragma once
 
 #include "benchmark.hpp"
+#include "headset_mode.hpp"
 #include "log/sinks.hpp"
 #include "parallax_mode.hpp"
 #include "picking/gpu_picker.hpp"
@@ -69,6 +70,7 @@ struct ApplicationConfig
     bool reduced_ui = false;  // start with only the 3D view (a button switches to all panels)
     bool compare = false;     // one 3D view per file in files_to_open, each showing its file, cameras linked
     bool screenshot_window = false; // the batch screenshot is the whole window, not only the 3D view
+    double screenshot_delay = 0.0;  // seconds the batch screenshot waits once everything is there
     // Batch screenshot / benchmark without any window (window.headless): rendered into an image
     // like Python's offscreen plots, so nothing shows up on the desktop or takes the focus. The
     // scene is render-only (Scene::set_interactive(false)): no ray tracing BVH, no exploded view
@@ -79,6 +81,9 @@ struct ApplicationConfig
     std::string camera;                       // tracking::CameraConfig::source, instead of the saved one
     std::optional<Eigen::Vector3f> fixed_eye; // instead of a camera: the eye in mm from the middle of the display
     bool fullscreen = false;
+    // VR, on from the start; what the monitor shows then (instead of the saved setting)
+    bool headset = false;
+    std::optional<headset::MonitorView> monitor_view;
 };
 
 // What an Application shows when it is not the whole program (Python's Figure.show()): the
@@ -125,6 +130,11 @@ class Application
   private:
     Application(const ApplicationConfig& config, const ExternalSession* session);
     void frame();
+    // Draws the headset's next picture, once it wants one. False: the window can wait.
+    bool headset_frame();
+    // The view the headset shows: the one that was active when VR was switched on.
+    size_t headset_view() const;
+    void toggle_headset();
     void apply_pending_cli_actions(const std::vector<ObjectId>& added);
     void render_views(ImDrawData* draw_data, double& record_ms, double& draw_lists_ms, double& submit_ms);
     void draw_ui();
@@ -206,6 +216,8 @@ class Application
     RayPicker m_ray_picker;
     std::unique_ptr<GpuPicker> m_gpu_picker;
     std::unique_ptr<ParallaxMode> m_parallax;
+    std::unique_ptr<HeadsetMode> m_headset;
+    std::weak_ptr<View> m_headset_view;
 
     std::vector<ViewSlot> m_views; // the 3D views (at least one)
     size_t m_active = 0;           // the one menus, settings and keys act on (focused last)
@@ -227,6 +239,7 @@ class Application
     std::chrono::steady_clock::time_point m_last_active = std::chrono::steady_clock::now();
     std::vector<std::filesystem::path> m_compare_files; // --compare: the file of each view
     bool m_screenshot_window = false;                    // ApplicationConfig::screenshot_window
+    double m_screenshot_delay = 0.0;                     // ApplicationConfig::screenshot_delay
     DockLayoutState m_dock;
     MeshFileDialog m_file_dialog;
     QuickLauncher m_launcher;

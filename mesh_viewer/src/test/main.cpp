@@ -3,6 +3,7 @@
 
 #include "check.hpp"
 #include "core/generators/surface_generators.hpp"
+#include "headset_test.hpp"
 #include "offscreen/offscreen_renderer.hpp"
 #include "parallax_test.hpp"
 #include "render/png.hpp"
@@ -129,6 +130,7 @@ int run_tests(int argc, char** argv)
     }
 
     test_parallax();
+    test_headset();
 
     VulkanContext ctx({}); // no window: no instance extensions
     test_parallax_rendering(ctx); // (has an ImGui context of its own, so before `renderer`)

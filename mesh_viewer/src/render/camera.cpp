@@ -121,8 +121,15 @@ std::pair<float, float> Camera::clip_planes() const
     // the distance, the near plane cut into scenes far from the middle of the view).
     const float depth = (scene_center - eye()).dot(forward());
     const float r = 1.5f * scene_radius;
-    const float z_far = std::max(depth + r, r * 1e-3f);
-    float z_near = std::max(depth - r, z_far * 1e-3f);
+    float z_far = depth + r, z_near = depth - r;
+    if (also_visible)
+    {
+        const float other = (also_visible->first - eye()).dot(forward());
+        z_far = std::max(z_far, other + also_visible->second);
+        z_near = std::min(z_near, other - also_visible->second);
+    }
+    z_far = std::max(z_far, r * 1e-3f);
+    z_near = std::max(z_near, z_far * 1e-3f);
     if (window) // things at the window itself (a frame, a box behind it) stay visible
     {
         z_near = std::clamp(0.98f * window->eye.z() * window->scale * view_height(), z_far * 1e-3f, z_near);

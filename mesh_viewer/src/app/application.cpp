@@ -167,6 +167,16 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     m_parallax->controller().fixed_eye = config.fixed_eye;
     m_parallax->set_enabled(config.parallax || config.fixed_eye);
     m_window.set_fullscreen(config.fullscreen);
+    m_headset = std::make_unique<HeadsetMode>(m_vulkan, *m_scene);
+    if (!batch)
+    {
+        m_headset->load_settings(headset_file(), /*save=*/true);
+    }
+    m_headset->settings.monitor = config.monitor_view.value_or(m_headset->settings.monitor);
+    if (config.headset)
+    {
+        toggle_headset();
+    }
 
     m_window.set_event_handler([this](const SDL_Event& e) { handle_event(e); });
 
@@ -221,6 +231,7 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     }
 
     m_screenshot_window = config.screenshot_window;
+    m_screenshot_delay = config.screenshot_delay;
     if (config.compare && config.files_to_open.size() > 1)
     {
         m_compare_files = config.files_to_open;
@@ -249,6 +260,8 @@ Application::~Application()
     for (const ViewSlot& slot : m_views) // (they may be shared with a Python figure)
     {
         slot.view->camera.window.reset();
+        slot.view->camera.head.reset();
+        slot.view->camera.also_visible.reset();
     }
 }
 
@@ -366,7 +379,7 @@ bool Application::idle() const
 {
     // a grace period after the last activity: ImGui's hover effects and tooltip delays settle
     constexpr auto grace = std::chrono::milliseconds(1000);
-    return m_app.render_on_demand && std::chrono::steady_clock::now() - m_last_active > grace;
+    return !m_headset->running() && m_app.render_on_demand && std::chrono::steady_clock::now() - m_last_active > grace;
 }
 
 int Application::run()
@@ -377,7 +390,8 @@ int Application::run()
     {
         // Idle: nothing on screen would change, so wait for input instead of drawing. The
         // timeout only rechecks; whatever runs in the background keeps the app active anyway.
-        if (idle() && !m_window.wait_event(250))
+        // (with VR on, a headset can turn up)
+        if (idle() && !m_window.wait_event(m_headset->enabled() ? 100 : 250) && !m_headset->update())
         {
             continue;
         }
@@ -392,6 +406,7 @@ int Application::run()
     }
     save_layout();
     m_parallax->save_settings();
+    m_headset->save_settings();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     viewer_log.info("Drew {} frames in {:.1f} s{}", frames, seconds, m_app.render_on_demand ? " (render on demand)" : "");
     viewer_log.info("Shutting down");
@@ -447,6 +462,16 @@ void Application::frame()
 
     m_events_this_frame = m_window.poll_events();
     apply_app_settings(); // changed in the last frame's Settings panel
+
+    // A headset sets the pace and goes first; the window is drawn with some of its pictures.
+    if (m_headset->update())
+    {
+        m_last_active = clock::now();
+    }
+    if (m_headset->running() && !headset_frame())
+    {
+        return;
+    }
 
     if (m_window.is_minimized())
     {
@@ -507,6 +532,15 @@ void Application::frame()
         animating = slot.view->settings.explode.update(dt) || animating;
     }
     const bool looking_around = m_parallax->update(dt, parallax_views(), m_active);
+    std::vector<View*> headset_first{m_views[headset_view()].view.get()};
+    for (const ViewSlot& slot : m_views)
+    {
+        if (slot.view.get() != headset_first.front())
+        {
+            headset_first.push_back(slot.view.get());
+        }
+    }
+    m_headset->update_cameras(dt, headset_first);
     end_phase(Benchmark::SceneJobs);
 
     if (m_image_frame)
@@ -525,9 +559,14 @@ void Application::frame()
 
     if (draw_data)
     {
-        if (m_swapchain && m_swapchain->vsync() != m_app.vsync)
+        const bool vsync = m_app.vsync && !m_headset->running(); // (the headset must not wait for the monitor)
+        if (m_swapchain && m_swapchain->vsync() != vsync)
         {
-            m_swapchain->set_vsync(m_app.vsync);
+            m_swapchain->set_vsync(vsync);
+        }
+        if (m_swapchain)
+        {
+            m_swapchain->set_waiting(!m_headset->running());
         }
         double record_ms = 0.0, draw_lists_ms = 0.0, submit_ms = 0.0;
         render_views(draw_data, record_ms, draw_lists_ms, submit_ms);
@@ -556,6 +595,38 @@ void Application::frame()
     {
         m_last_active = clock::now();
     }
+}
+
+bool Application::headset_frame()
+{
+    std::vector<View*> views;
+    views.reserve(m_views.size());
+    for (const ViewSlot& slot : m_views)
+    {
+        views.push_back(slot.view.get());
+    }
+    m_scene->sync_views(views);
+    const View& view = *views[headset_view()];
+    return m_headset->frame(view, m_scene->draw_lists(view, m_selection));
+}
+
+size_t Application::headset_view() const
+{
+    const std::shared_ptr<View> view = m_headset_view.lock();
+    for (size_t i = 0; view && i < m_views.size(); ++i)
+    {
+        if (m_views[i].view == view)
+        {
+            return i;
+        }
+    }
+    return m_active;
+}
+
+void Application::toggle_headset()
+{
+    m_headset_view = active().view;
+    m_headset->set_enabled(!m_headset->enabled());
 }
 
 void Application::apply_pending_cli_actions(const std::vector<ObjectId>& added)
@@ -682,9 +753,13 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
 
     std::vector<ViewDrawLists> lists;
     lists.reserve(m_views.size());
+    std::vector<std::vector<DrawItem>> props; // of the room somebody with a headset is in
+    props.reserve(m_views.size());
     for (const ViewSlot& slot : m_views)
     {
         lists.push_back(m_scene->draw_lists(*slot.view, m_selection));
+        m_headset->move_parts(lists.back());
+        props.push_back(m_headset->add_room(*slot.view, lists.back().marks));
     }
     const clock::time_point submit_start = clock::now();
     draw_lists_ms = std::chrono::duration<double, std::milli>(submit_start - lists_start).count();
@@ -704,9 +779,14 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
         for (size_t i = 0; i < m_views.size(); ++i)
         {
             const ViewSlot& slot = m_views[i];
+            if (m_headset->shows_pictures() && i == headset_view())
+            {
+                continue; // the headset's pictures are shown there
+            }
             const Camera& eye = slot.view->camera;
             slot.renderer->record(cb, eye.frustum(slot.renderer->aspect()), lists[i].items, lists[i].glyphs,
-                                  lists[i].highlight, slot.view->settings, marks(lists[i], eye, *slot.renderer));
+                                  lists[i].highlight, slot.view->settings, marks(lists[i], eye, *slot.renderer),
+                                  props[i]);
         }
         record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
     };
@@ -718,7 +798,7 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
                                  [&](VkCommandBuffer cb, const ViewportRenderer& renderer, const Camera& eye) {
                                      const ViewDrawLists& l = lists[m_active];
                                      renderer.record(cb, eye.frustum(renderer.aspect()), l.items, l.glyphs,
-                                                     l.highlight, settings(), marks(l, eye, renderer));
+                                                     l.highlight, settings(), marks(l, eye, renderer), props[m_active]);
                                  });
     }
     else
@@ -737,8 +817,9 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
 
 bool Application::is_settled(bool animating) const
 {
-    return !animating && m_parallax->settled() && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus &&
-           !m_pending_step.has_value() && m_pending_color.empty();
+    return !animating && m_parallax->settled() && m_headset->settled() && !m_scene->busy() && !m_fit_pending &&
+           m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus && !m_pending_step.has_value() &&
+           m_pending_color.empty();
 }
 
 void Application::update_benchmark(bool animating, const std::array<double, Benchmark::num_phases>& phase_ms,
@@ -787,6 +868,7 @@ void Application::handle_screenshots(bool animating)
     {
         save_screenshot(*capture, m_screenshot_path);
         m_parallax->save_captures(m_screenshot_path);
+        m_headset->save_pictures(m_screenshot_path);
         if (m_screenshot_quit)
         {
             m_window.request_close();
@@ -816,7 +898,7 @@ void Application::handle_screenshots(bool animating)
         m_settled_since = now;
     }
     m_settled_frames = settled ? m_settled_frames + 1 : 0;
-    if (m_settled_frames < 5 || now - m_settled_since < std::chrono::milliseconds(150))
+    if (m_settled_frames < 5 || now - m_settled_since < std::chrono::duration<double>(0.15 + m_screenshot_delay))
     {
         return;
     }
@@ -946,6 +1028,9 @@ void Application::draw_ui()
                                        .parallax = m_parallax->enabled(),
                                        .parallax_box = m_parallax->controller().settings.box,
                                        .parallax_panel = m_parallax->panel_open,
+                                       .headset = m_headset->enabled(),
+                                       .headset_panel = m_headset->panel_open,
+                                       .monitor_view = m_headset->settings.monitor,
                                        .fullscreen = m_window.fullscreen(),
                                        .layout = m_dock.preset});
     handle_menu_actions(actions, linked);
@@ -1022,6 +1107,15 @@ void Application::draw_ui()
     if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal))
     {
         m_parallax->toggle_box();
+    }
+    // V: the VR headset
+    if (ImGui::Shortcut(ImGuiKey_V, ImGuiInputFlags_RouteGlobal))
+    {
+        toggle_headset();
+    }
+    if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_V, ImGuiInputFlags_RouteGlobal))
+    {
+        m_headset->next_monitor_view();
     }
     // Ctrl+H: only the 3D view <-> the full app (also the button in the view), from anywhere
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_H, ImGuiInputFlags_RouteGlobal))
@@ -1113,6 +1207,13 @@ void Application::draw_ui()
         state.view = slot.view.get();
         state.frame_rate = !m_image_frame;
         state.parallax = m_parallax->enabled();
+        state.headset = m_headset->enabled();
+        if (i == headset_view())
+        {
+            state.pictures = m_headset->pictures();
+            state.picture_aspect = m_headset->picture_aspect();
+            state.caption = m_headset->caption();
+        }
         const ViewportPanelResult viewport =
             draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
         if (viewport.focused)
@@ -1122,6 +1223,10 @@ void Application::draw_ui()
         if (viewport.toggle_parallax)
         {
             m_parallax->set_enabled(!m_parallax->enabled());
+        }
+        if (viewport.toggle_headset)
+        {
+            toggle_headset();
         }
         if (viewport.open_file)
         {
@@ -1169,6 +1274,7 @@ void Application::draw_ui()
     }
     sync_linked_cameras();
     m_parallax->draw_ui(!m_reduced_ui);
+    m_headset->draw_ui(!m_reduced_ui);
 
     focus_viewport_once(m_dock, view_names.front());
 
@@ -1234,6 +1340,18 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     if (actions.toggle_parallax_panel)
     {
         m_parallax->panel_open = !m_parallax->panel_open;
+    }
+    if (actions.toggle_headset)
+    {
+        toggle_headset();
+    }
+    if (actions.toggle_headset_panel)
+    {
+        m_headset->panel_open = !m_headset->panel_open;
+    }
+    if (actions.monitor_view)
+    {
+        m_headset->settings.monitor = *actions.monitor_view;
     }
     if (actions.toggle_fullscreen)
     {
@@ -1538,7 +1656,10 @@ Picker& Application::active_picker()
 
 void Application::handle_click(ViewSlot& slot, const ViewportClick& click)
 {
-    const std::vector<DrawItem> items = m_scene->draw_items(*slot.view);
+    ViewDrawLists shown;
+    shown.items = m_scene->draw_items(*slot.view);
+    m_headset->move_parts(shown);
+    const std::vector<DrawItem>& items = shown.items;
     PickRequest request;
     request.pixel = click.pixel;
     request.viewport = click.viewport;

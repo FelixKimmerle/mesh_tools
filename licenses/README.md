@@ -16,6 +16,8 @@ the viewer executable). Versions: [nobcpp.lock](../nobcpp.lock).
 | robin-map (in nanobind) | Python modules | MIT | [robin-map.txt](robin-map.txt) |
 | Eigen 5.0.1 (header only, unmodified; source: https://gitlab.com/libeigen/eigen) | mesh_proc, mesh_bem, mesh_viewer | MPL-2.0 | [eigen-MPL2.txt](eigen-MPL2.txt) |
 | SDL 3.2.0 | mesh_viewer | Zlib | [SDL3.txt](SDL3.txt) |
+| OpenXR loader 1.1.60 | mesh_viewer | Apache-2.0 | [openxr.txt](openxr.txt) |
+| JsonCpp (in the OpenXR loader) | mesh_viewer | MIT / public domain | [jsoncpp.txt](jsoncpp.txt) |
 | Dear ImGui (docking) | mesh_viewer | MIT | [dear-imgui.txt](dear-imgui.txt) |
 | ImPlot | mesh_viewer | MIT | [implot.txt](implot.txt) |
 | ImGuiFileDialog 0.6.8 | mesh_viewer | MIT | [imguifiledialog.txt](imguifiledialog.txt) |
