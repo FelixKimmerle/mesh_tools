@@ -56,16 +56,13 @@ struct SceneProbe
     std::function<std::pair<Eigen::Vector3d, double>(ObjectId part)> part_sphere;
 };
 
-// The scene axis (unit vector, either sign) that is up in a landscape: something wide and thin whose surface has
-// some relief, like a height map or a city. None for bodies, and for flat sheets and plates.
-std::optional<Eigen::Vector3d> landscape_axis(const SceneProbe& probe);
-
 // Moving around and in the scene with two hand controllers.
 //
 //   Grip      holds the whole scene, near or far, as if it were stuck to the hand. From afar, pulling the
-//             hand back brings it closer; a large scene is dragged by the ground that is pointed at.
+//             hand back brings it closer.
 //             Its stick meanwhile: up / down larger / smaller around the hand, left / right turns it.
-//             A level scene cannot roll with the hand: twisting the wrist turns it like a knob.
+//             A scene that is kept level (Settings) is dragged by the ground that is pointed at, by somebody who
+//             stands in it, and cannot roll with the hand: twisting the wrist turns it like a knob.
 //   2 grips   hold it at two points: pulling them apart enlarges it.
 //   Trigger   pressed shortly: a click on what the hand points at or touches. Held: takes the part (mesh)
 //             out. Far away it waits for a flick of the wrist or a pull, and comes flying.
@@ -79,16 +76,12 @@ std::optional<Eigen::Vector3d> landscape_axis(const SceneProbe& probe);
 class SceneHands
 {
   public:
-    enum class Upright
-    {
-        Landscapes, // a landscape that is large enough to stand in is level, everything else can be tilted
-        Always,
-        Never,
-    };
     struct Settings
     {
         float size = 0.7f; // diameter of the scene when it is put in front of the viewer, m
-        Upright upright = Upright::Landscapes;
+        // For maps and other places to stand in: the scene is upright, with the axis up that was nearest to that when
+        // this was switched on. Off, it turns with the hands in every direction, whatever it is.
+        bool keep_level = false;
         float turn_step = 30.0f;  // degrees
         float speed = 1.0f;       // of the sticks
         bool swap_sticks = false; // the right one flies, the left one turns and enlarges
@@ -131,8 +124,7 @@ class SceneHands
     {
         return m_placement;
     }
-    // In front of somebody whose head is there, facing them as `facing` says (upright_as_seen()). A landscape
-    // seen from above lies in front of them like a map on a table.
+    // In front of somebody whose head is there, facing them as `facing` says (upright_as_seen()).
     void place(const Eigen::Isometry3d& head, const Eigen::Quaterniond& facing, const SceneProbe& probe);
     // The same with a short animation, as A / X does.
     void bring_back(const Eigen::Isometry3d& head, const SceneProbe& probe);
@@ -261,8 +253,8 @@ class SceneHands
         bool untouched = false;
     };
 
-    void survey(const SceneProbe& probe); // is it a landscape?
-    bool upright(const SceneProbe& probe) const;
+    // The rotation that is the smallest turn away and has one of the scene's axes upright; that axis.
+    std::pair<Eigen::Quaterniond, Eigen::Vector3d> straightened() const;
     bool in_reach(const Eigen::Vector3d& room, const SceneProbe& probe) const;
     Eigen::Isometry3d part_pose(ObjectId part) const;
     Eigen::Vector3d drawn(const Hand& hand) const; // Hand::point as drawn, room
@@ -299,12 +291,13 @@ class SceneHands
     void send_part(ObjectId part, const std::optional<Eigen::Isometry3d>& to); // none: to its own place
     void move_travellers(double dt);
     void arrive(); // at once, before somebody takes over
-    Placement in_front(double scale, const Eigen::Isometry3d& head, const SceneProbe& probe) const;
+    Placement in_front(double scale, const Eigen::Quaterniond& rotation, const Eigen::Isometry3d& head,
+                       const SceneProbe& probe) const;
 
     Placement m_placement;
     Eigen::Quaterniond m_facing = Eigen::Quaterniond::Identity();
     bool m_untouched = true;
-    bool m_landscape = false;
+    bool m_level = false; // Settings::keep_level of the last frame
     std::array<Hand, 2> m_hands;
     std::optional<Eigen::Vector3d> m_head; // last frame's
     std::array<Look, 2> m_looks;

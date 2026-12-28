@@ -382,7 +382,7 @@ void test_whole_scene()
     {
         // A scene as large as a building can be kept level, and there is a limit.
         Rig r;
-        r.hands.settings.upright = SceneHands::Upright::Always;
+        r.hands.settings.keep_level = true;
         for (int i = 0; i < 40; ++i)
         {
             r.put(0, {-0.1, 1.2, -0.7});
@@ -478,6 +478,7 @@ void test_from_afar()
         // A landscape in life size.
         const Country country(1, hills);
         Rig r(&country);
+        r.hands.settings.keep_level = true;
         r.hands.true_size(1.0, r.head, r.probe());
         r.step(40);
         const auto under = [&](const Isometry3d& from) { // that ray, or below the head
@@ -525,50 +526,89 @@ void test_from_afar()
     }
 }
 
-// What stays level, and what can be tilted.
+// Every scene turns with the hands, whatever it is; if it is to stay level, somebody says so.
 void test_level()
 {
-    std::cout << "headset: landscapes are level, bodies are not\n";
-    for (const int up : {0, 1, 2})
-    {
-        const auto axis = landscape_axis(Country(up, hills).probe());
-        check(axis && std::abs((*axis)[up]) > 0.999, std::format("hills: axis {} is up", up));
-    }
-    const auto city = [](double x, double y) {
-        return std::abs(std::remainder(x, 20.0)) < 6.0 && std::abs(std::remainder(y, 20.0)) < 6.0 ? 5.0 : 0.0;
+    std::cout << "headset: keeping the scene level\n";
+    const auto about_x = [](double degrees) {
+        return Quaterniond(Eigen::AngleAxisd(degrees * std::numbers::pi / 180.0, Vector3d::UnitX()));
     };
-    check(landscape_axis(Country(2, city).probe()).has_value(), "a city is a landscape");
-    check(!landscape_axis(Country(2, [](double, double) { return 0.0; }).probe()), "a flat sheet is none");
-    check(!landscape_axis(Country(2, [](double x, double) { return 2.0 * x; }).probe()), "nor is a steep one");
-    check(!landscape_axis(Rig().probe()), "nor are balls");
-
-    // Seen from above on the monitor: like a map on a table, its north away from the viewer.
-    const Country map(2, hills);
-    Rig r(&map);
-    const Quaterniond turn = r.hands.placement().rotation;
-    check((turn * Vector3d::UnitZ() - Vector3d::UnitY()).norm() < 1e-9 &&
-              (turn * Vector3d::UnitY() + Vector3d::UnitZ()).norm() < 1e-9,
-          "a map lies on the table");
-
-    // A body around the viewer turns with the hand, in every direction, and stays like that.
-    Rig body;
-    body.hands.true_size(2.0, body.head, body.probe());
-    body.step(40);
-    check(!body.hands.is_object(body.head, body.probe()), "somebody stands in a body");
-    body.put(1, {0.3, 1.2, -0.3});
-    body.step();
-    body.squeeze(1, true);
-    const Vector3d in_hand = body.hands.placement().to_scene(body.state[1].grip.translation());
-    const Quaterniond before = body.hands.placement().rotation;
     const Quaterniond roll(Eigen::AngleAxisd(1.0, Vector3d::UnitZ()));
-    body.move(1, pose({0.3, 1.2, -0.3}, roll), 0.3);
-    const auto off = [&] { return body.hands.placement().rotation.angularDistance(roll * before); };
-    check(off() < 1e-6 && (body.in_room(in_hand) - body.state[1].grip.translation()).norm() < 1e-6,
-          std::format("twisting the wrist rolls it: {} rad off", off()));
-    body.squeeze(1, false);
-    body.stick(1, 0.0f, 0.5f, 20);
-    body.step(90);
-    check(off() < 1e-6, "let go and enlarged, it stays tilted");
+    const Vector3d hand(0.3, 1.2, -0.3);
+    const auto turn_with = [&](Rig& r, const Quaterniond& turn) {
+        r.put(1, hand);
+        r.step();
+        r.squeeze(1, true);
+        r.move(1, pose(hand, turn), 0.3);
+        r.squeeze(1, false);
+    };
+    const auto up_in_room = [](const Rig& r, const Vector3d& axis) {
+        return (r.hands.placement().rotation * axis).dot(Vector3d::UnitY());
+    };
+    const Country country(2, hills);
+    for (const bool large : {false, true})
+    {
+        for (const Country* scene : {static_cast<const Country*>(nullptr), &country})
+        {
+            const std::string name = std::format("{} {}", large ? "large" : "small", scene ? "hills" : "balls");
+            Rig r(scene);
+            check(r.hands.placement().rotation.angularDistance(Quaterniond::Identity()) < 1e-9,
+                  name + ": they appear as they are seen on the monitor");
+            if (large)
+            {
+                r.hands.true_size(2.0, r.head, r.probe());
+                r.step(40);
+                check(!r.hands.is_object(r.head, r.probe()), name + ": somebody stands in them");
+            }
+            const Quaterniond before = r.hands.placement().rotation;
+            const Vector3d in_hand = r.hands.placement().to_scene(hand);
+            turn_with(r, roll);
+            const auto off = [&] { return r.hands.placement().rotation.angularDistance(roll * before); };
+            check(off() < 1e-6 && (r.in_room(in_hand) - hand).norm() < 1e-6,
+                  std::format("{}: twisting the wrist rolls them, {} rad off", name, off()));
+            r.stick(1, 0.0f, 0.5f, 20);
+            r.step(90);
+            check(off() < 1e-6, name + ": let go and enlarged, they stay tilted");
+        }
+    }
+    {
+        // A map that hangs in front of the viewer, laid down by hand, not quite flat. Its north is away from them.
+        Rig r(&country);
+        turn_with(r, about_x(-75.0));
+        const Vector3d middle = r.in_room(r.center);
+        check(up_in_room(r, Vector3d::UnitZ()) < 0.98, "it is tilted a bit");
+        r.hands.settings.keep_level = true;
+        r.step(180);
+        check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9 && (r.in_room(r.center) - middle).norm() < 1e-9,
+              "kept level: it is straightened as it lies");
+        turn_with(r, roll * about_x(30.0));
+        check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9, "the hands do not tilt it any more");
+        r.primary(1);
+        check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9 && r.hands.untouched(), "A puts it there lying");
+        r.secondary(1);
+        r.secondary(1);
+        r.step(180);
+        check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9, "undo does not tilt it either");
+        r.hands.settings.keep_level = false;
+        turn_with(r, roll);
+        check(up_in_room(r, Vector3d::UnitZ()) < 0.9, "switched off, it can be tilted again");
+    }
+    {
+        // Life size: an object stays as it is held, somebody who is to stand on something gets it upright.
+        Rig r(&country);
+        turn_with(r, about_x(-75.0));
+        const Quaterniond turned = r.hands.placement().rotation;
+        r.hands.true_size(0.01, r.head, r.probe());
+        r.step(40);
+        check(r.hands.placement().rotation.angularDistance(turned) < 1e-9,
+              "a model in life size stays as it is turned");
+        r.hands.true_size(1.0, r.head, r.probe());
+        r.step(40);
+        const Placement& place = r.hands.placement();
+        const auto feet = r.probe().ray(place.to_scene(r.head.translation()), -Vector3d::UnitZ());
+        check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9 && feet && std::abs(r.in_room(feet->point).y()) < 1e-3,
+              "a country is upright, and the viewer stands on it");
+    }
 }
 
 void test_sticks()
@@ -1244,8 +1284,7 @@ void test_settings()
 {
     std::cout << "headset: settings\n";
     HeadsetSettings s;
-    s.hands = {
-        .size = 1.25f, .upright = SceneHands::Upright::Never, .turn_step = 45.0f, .speed = 0.5f, .swap_sticks = true};
+    s.hands = {.size = 1.25f, .keep_level = true, .turn_step = 45.0f, .speed = 0.5f, .swap_sticks = true};
     s.comfort = Comfort::Strong;
     s.hints = Hints::Never;
     s.label_pointed = false;
@@ -1259,7 +1298,8 @@ void test_settings()
     check(headset_settings_from_text(to_text(s)) == s, "settings survive the file");
     check(headset_settings_from_text("size=99\nmonitor=17\nnonsense=1\nresolution=nan\n").hands.size == 5.0f,
           "values out of range are limited");
-    check(headset_settings_from_text("") == HeadsetSettings{}, "no file: the defaults");
+    check(headset_settings_from_text("") == HeadsetSettings{} && !HeadsetSettings{}.hands.keep_level,
+          "no file: the defaults");
 }
 
 } // namespace

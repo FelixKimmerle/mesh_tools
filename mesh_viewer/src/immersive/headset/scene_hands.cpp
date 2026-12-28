@@ -74,79 +74,20 @@ double lift(const HandState& state)
 }
 } // namespace
 
-std::optional<Eigen::Vector3d> landscape_axis(const SceneProbe& probe)
-{
-    if (probe.radius <= 0.0 || !probe.ray)
-    {
-        return std::nullopt;
-    }
-    constexpr int half = 5; // rays on each side of the middle
-    for (const int axis : {2, 1, 0})
-    {
-        const Eigen::Vector3d up = Eigen::Vector3d::Unit(axis);
-        const Eigen::Vector3d u = Eigen::Vector3d::Unit((axis + 1) % 3), v = Eigen::Vector3d::Unit((axis + 2) % 3);
-        int hits = 0, thin = 0;
-        double widest = 0.0;
-        Eigen::AlignedBox1d upper, lower; // heights of the two sides
-        for (int i = -half; i <= half; ++i)
-        {
-            for (int j = -half; j <= half; ++j)
-            {
-                // (not quite regular: a ray may pass between the triangles, exactly along an edge)
-                const Eigen::Vector3d across =
-                    probe.radius / (half + 0.5) * ((i + 0.013 * j) * u + (j + 0.017 * i) * v);
-                const Eigen::Vector3d away = 1.1 * probe.radius * up;
-                const auto top = probe.ray(probe.center + across + away, -up);
-                const auto bottom = top ? probe.ray(probe.center + across - away, up) : std::nullopt;
-                if (!bottom)
-                {
-                    continue;
-                }
-                const double high = (top->point - probe.center).dot(up), low = (bottom->point - probe.center).dot(up);
-                ++hits;
-                thin += high - low < 0.08 * probe.radius ? 1 : 0; // (houses on the ground)
-                upper.extend(Eigen::Matrix<double, 1, 1>(high));
-                lower.extend(Eigen::Matrix<double, 1, 1>(low));
-                widest = std::max(widest, across.norm());
-            }
-        }
-        if (hits < 12 || thin < 0.9 * hits)
-        {
-            continue;
-        }
-        const double relief = std::max(upper.sizes()[0], lower.sizes()[0]);
-        const double height = upper.merged(lower).sizes()[0];
-        if (relief > 2e-3 * probe.radius && height < 0.8 * widest)
-        {
-            return up;
-        }
-    }
-    return std::nullopt;
-}
-
 Eigen::Vector3d SceneHands::palm(const HandState& hand)
 {
     return hand.grip.translation() - 0.04 * hand.aim.linear().col(2);
 }
 
-bool SceneHands::upright(const SceneProbe& probe) const
+std::pair<Eigen::Quaterniond, Eigen::Vector3d> SceneHands::straightened() const
 {
-    return settings.upright == Upright::Always ||
-           (settings.upright == Upright::Landscapes && m_landscape && probe.radius * m_placement.scale > place_size);
-}
-
-void SceneHands::survey(const SceneProbe& probe)
-{
-    const std::optional<Eigen::Vector3d> axis = landscape_axis(probe);
-    m_landscape = axis.has_value();
-    if (axis)
-    {
-        // Its upper side is the one that was seen: laid down, if it was looked at from above.
-        const Eigen::Vector3d seen = m_facing * *axis;
-        const double side = std::abs(seen.y()) > 0.5 ? seen.y() : std::abs(seen.z()) > 0.5 ? seen.z() : 1.0;
-        const Eigen::Vector3d up = side < 0.0 ? Eigen::Vector3d(-seen) : seen;
-        m_facing = (Eigen::Quaterniond::FromTwoVectors(up, Eigen::Vector3d::UnitY()) * m_facing).normalized();
-    }
+    const Eigen::Vector3d up = m_placement.rotation.conjugate() * Eigen::Vector3d::UnitY(); // in the scene
+    int axis = 0;
+    up.cwiseAbs().maxCoeff(&axis);
+    const Eigen::Vector3d nearest = Eigen::Vector3d::Unit(axis) * (up[axis] < 0.0 ? -1.0 : 1.0);
+    const Eigen::Quaterniond turn =
+        Eigen::Quaterniond::FromTwoVectors(m_placement.rotation * nearest, Eigen::Vector3d::UnitY());
+    return {(turn * m_placement.rotation).normalized(), nearest};
 }
 
 bool SceneHands::is_object(const Eigen::Isometry3d& head, const SceneProbe& probe) const
@@ -200,15 +141,15 @@ double SceneHands::magnification(const SceneProbe& probe) const
 // =============================================================================
 
 // An arm's length to its front, its middle below the eyes, and not in the floor.
-Placement SceneHands::in_front(double scale, const Eigen::Isometry3d& head, const SceneProbe& probe) const
+Placement SceneHands::in_front(double scale, const Eigen::Quaterniond& rotation, const Eigen::Isometry3d& head,
+                               const SceneProbe& probe) const
 {
-    const Eigen::Quaterniond turn = heading(head);
     const double radius = scale * probe.radius;
-    Eigen::Vector3d middle = head.translation() + turn * Eigen::Vector3d(0.0, 0.0, -(0.45 + radius));
+    Eigen::Vector3d middle = head.translation() + heading(head) * Eigen::Vector3d(0.0, 0.0, -(0.45 + radius));
     middle.y() = std::max(head.translation().y() - 0.25 - 0.3 * radius, radius + 0.05);
     Placement out;
     out.scale = scale;
-    out.rotation = (turn * m_facing).normalized();
+    out.rotation = rotation;
     out.position = middle - scale * (out.rotation * probe.center);
     return out;
 }
@@ -224,8 +165,8 @@ void SceneHands::place(const Eigen::Isometry3d& head, const Eigen::Quaterniond& 
     }
     if (probe.radius > 0.0)
     {
-        survey(probe);
-        m_placement = in_front(0.5 * double(settings.size) / probe.radius, head, probe);
+        m_placement =
+            in_front(0.5 * double(settings.size) / probe.radius, (heading(head) * m_facing).normalized(), head, probe);
     }
 }
 
@@ -235,8 +176,9 @@ void SceneHands::bring_back(const Eigen::Isometry3d& head, const SceneProbe& pro
     {
         arrive();
         remember();
-        survey(probe);
-        travel(in_front(0.5 * double(settings.size) / probe.radius, head, probe), /*untouched=*/true, probe);
+        travel(
+            in_front(0.5 * double(settings.size) / probe.radius, (heading(head) * m_facing).normalized(), head, probe),
+            /*untouched=*/true, probe);
     }
 }
 
@@ -248,12 +190,12 @@ void SceneHands::true_size(double scale, const Eigen::Isometry3d& head, const Sc
     }
     arrive();
     remember();
-    survey(probe);
     scale = std::clamp(scale, 0.01 / probe.radius, 2000.0 / probe.radius);
-    Placement to = in_front(scale, head, probe);
-    if (scale * probe.radius > 0.75 * place_size)
+    const bool around = scale * probe.radius > 0.75 * place_size;
+    Placement to = in_front(scale, around ? straightened().first : m_placement.rotation, head, probe);
+    if (around)
     {
-        // Around the viewer, whose feet are on its surface.
+        // The viewer's feet are on its surface.
         const Eigen::Vector3d up = to.rotation.conjugate() * Eigen::Vector3d::UnitY();
         Eigen::Vector3d ground = probe.center;
         if (const auto hit = probe.ray ? probe.ray(probe.center + 1.5 * probe.radius * up, -up) : std::nullopt)
@@ -450,7 +392,7 @@ void SceneHands::press_grip(int i, const HandState& state, const Eigen::Isometry
     {
         if ((m_placement.to_room(hit->point) - state.aim.translation()).norm() > from_afar)
         {
-            hand.far = Far{hit->point, !object && upright(probe) && state.aim.linear().col(2).y() > steep};
+            hand.far = Far{hit->point, !object && settings.keep_level && state.aim.linear().col(2).y() > steep};
         }
     }
 }
@@ -551,7 +493,7 @@ void SceneHands::release(int i, const HandState& state, const SceneProbe& probe,
     }
 }
 
-// Turns the scene around `pivot` until it stands upright, if it does not (it was tilted while it was small).
+// Turns the scene around `pivot` until it stands upright, if it does not.
 void SceneHands::level_out(double dt, const Eigen::Vector3d& pivot)
 {
     const Eigen::Vector3d up = m_placement.rotation * (m_facing.conjugate() * Eigen::Vector3d::UnitY());
@@ -566,7 +508,7 @@ void SceneHands::hold_scene(double dt, const std::array<HandState, 2>& hands, co
         return Eigen::Quaterniond(hands[i].grip.linear() * m_hands[i].grip.linear().transpose()).normalized();
     };
     const Eigen::Vector3d up = Eigen::Vector3d::UnitY();
-    const bool level = upright(probe);
+    const bool level = settings.keep_level;
     if (holds_scene(0) && holds_scene(1))
     {
         const Eigen::Vector3d a0 = m_hands[0].grip.translation(), b0 = m_hands[1].grip.translation();
@@ -602,10 +544,6 @@ void SceneHands::hold_scene(double dt, const std::array<HandState, 2>& hands, co
             from = at;
         }
         m_placement.move(from, to, turn, limited(d1.norm() / d0.norm(), probe));
-        if (level)
-        {
-            level_out(dt, to);
-        }
         m_zoom = Zoom{to, {true, true}};
         m_untouched = false;
         return;
@@ -638,10 +576,6 @@ void SceneHands::hold_scene(double dt, const std::array<HandState, 2>& hands, co
         if (hand.far)
         {
             drag_from_afar(hand, dt, hands[i], step_of_head);
-        }
-        if (level)
-        {
-            level_out(dt, hands[i].grip.translation());
         }
         m_untouched = false;
     }
@@ -867,10 +801,6 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
             const Eigen::Vector3d pivot = holding ? held_at() : m_placement.to_room(hand.pivot);
             m_placement.move(pivot, pivot, Eigen::Quaterniond::Identity(),
                              limited(std::exp(double(settings.speed) * zoom_speed * curve(y) * dt), probe));
-            if (upright(probe))
-            {
-                level_out(dt, pivot);
-            }
             if (!m_zoom)
             {
                 m_zoom = Zoom{pivot, {}};
@@ -1057,6 +987,16 @@ SceneHands::Feedback SceneHands::update(double dt, const Eigen::Isometry3d& head
     }
     use_sticks(dt, seen, head, probe, feedback);
     move_travellers(dt);
+    if (settings.keep_level && !m_level)
+    {
+        const Eigen::Vector3d up = m_facing * straightened().second;
+        m_facing = (Eigen::Quaterniond::FromTwoVectors(up, Eigen::Vector3d::UnitY()) * m_facing).normalized();
+    }
+    m_level = settings.keep_level;
+    if (m_level && !m_trip && probe.radius > 0.0)
+    {
+        level_out(dt, is_object(head, probe) ? m_placement.to_room(probe.center) : head.translation());
+    }
 
     for (int i = 0; i < 2; ++i)
     {

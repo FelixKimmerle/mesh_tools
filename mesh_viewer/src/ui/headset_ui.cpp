@@ -114,13 +114,11 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
     widgets::item_tooltip("All meshes back to their places in the scene");
     ImGui::SliderFloat("Size", &s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Of the scene when it is put in front of the viewer");
-    int upright = static_cast<int>(s.hands.upright);
-    const char* names[] = {"large landscapes", "always", "never"};
-    ImGui::Combo("Keep level", &upright, names, IM_ARRAYSIZE(names));
-    s.hands.upright = static_cast<SceneHands::Upright>(upright);
+    ImGui::Checkbox("Keep level", &s.hands.keep_level);
     widgets::item_tooltip(
-        "What the hands cannot tilt. By default that is a landscape (a height map, for example) that is larger than "
-        "4 m: a place to stand in. Every other scene can be tilted at any size, also from inside");
+        "For maps and other places to stand in: the scene is straightened as it lies now and stays upright. The hands "
+        "drag it by the ground, and twisting the wrist turns it like a knob. Off: it turns with the hands in every "
+        "direction");
     ImGui::SliderFloat("Turn by", &s.hands.turn_step, 5.0f, 90.0f, "%.0f°");
     widgets::item_tooltip("One step of the stick to the left or right, for somebody who stands in the scene");
     ImGui::SliderFloat("Speed", &s.hands.speed, 0.25f, 4.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);

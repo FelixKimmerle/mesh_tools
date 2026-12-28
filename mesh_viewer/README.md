@@ -194,7 +194,7 @@ VR off and says why.
 
 | Controller | Action |
 |---|---|
-| Grip | hold the whole scene, near or far: it moves and turns with the hand, also when you twist the wrist. From afar, pull the hand back and it comes closer; a landscape is dragged by the ground you point at, and turns like a knob |
+| Grip | hold the whole scene, near or far: it moves and turns with the hand, also when you twist the wrist. From afar, pull the hand back and it comes closer; with *Keep level*, drag the ground you point at |
 | Grip + a stick | up / down: larger / smaller around the hand; left / right: turn it |
 | Both grips | pull apart / together: larger / smaller; turn |
 | Left stick | fly where this hand points, the further away that is, the faster |
@@ -211,15 +211,20 @@ shows what it can do: blue, something is in reach; orange, it waits for the flic
 stick flies (*Fly with*), the buttons change sides as well: `B` / `A` up / down, `X` in front of you, `Y` undo.
 On controllers without two such buttons on each hand (Vive, Windows Mixed Reality), theirs do the same on both sides.
 
-A landscape (a height map, a city: wide and thin, with some relief) lies in front of you like a map on a table, and
-stays level once it is larger than 4 m and you stand in it. Everything else can be tilted at any size, also from
-inside (*Keep level*: always or never, if you prefer). While a stick or button moves you through something that is
-around you, the edge of the view fades to the floor of your room, since this makes some people dizzy (*Comfort*; off
-if you do not need it). Taken-out meshes are only drawn elsewhere: the data and other views do not change.
+Every scene appears as you see it in the 3D view, and turns with your hands in every direction, near or far,
+large or small, also from inside. *Keep level* in the menu is for maps and other places to stand in: it
+straightens the scene as it lies now (the axis of the scene that is nearest to upright becomes upright) and
+keeps it like that. You then drag it by the ground you point at, and twisting the wrist turns it like a knob. A
+map that was seen from above hangs in front of you like a picture on a wall: take it, lay it down, then switch
+*Keep level* on.
+
+While a stick or button moves you through something that is around you, the edge of the view fades to the floor
+of your room, since this makes some people dizzy (*Comfort*; off if you do not need it). Taken-out meshes are
+only drawn elsewhere: the data and other views do not change.
 
 **The menu** hangs in the room to your left: point at it, the trigger clicks, the stick scrolls, the grip carries
 it elsewhere, and it comes back there the next time. *Scene*: life size (what a unit of the mesh is: mm, cm, m or
-km), faces, edges, nodes, exploded view, opacity, coloring, time steps, IDs. *VR*: comfort, speed of the sticks,
+km), *Keep level*, faces, edges, nodes, exploded view, opacity, coloring, time steps, IDs. *VR*: comfort, speed of the sticks,
 which one flies, resolution, smoothing, floor, hints and what the monitor shows, with the figures. All of it
 applies at once, and the panel on the monitor shows the same settings.
 

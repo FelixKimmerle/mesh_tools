@@ -12,7 +12,7 @@ namespace
 template <typename Io> void visit(Io& io, HeadsetSettings& s)
 {
     io("size", s.hands.size, 0.1f, 5.0f);
-    io("upright", s.hands.upright, SceneHands::Upright::Never);
+    io("keep_level", s.hands.keep_level);
     io("turn_step", s.hands.turn_step, 5.0f, 90.0f);
     io("speed", s.hands.speed, 0.25f, 4.0f);
     io("swap_sticks", s.hands.swap_sticks);

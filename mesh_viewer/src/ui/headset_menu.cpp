@@ -187,6 +187,7 @@ void scene_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     }
     note(std::format("The scene is {} wide, 1 unit is {}.", length_text(state.status.scene_size),
                      length_text(state.status.meters_per_unit)));
+    switches("Keep level", {{"upright, for maps", &state.settings.hands.keep_level}});
 
     heading("Look");
     switches("Show", {{"Faces", &look.show_surface},
@@ -271,7 +272,6 @@ void vr_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     {
         s.hands.swap_sticks = flies == 1;
     }
-    choice_of("Keep level", {"landscapes", "always", "never"}, s.hands.upright);
     slider("Start size", s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
 
     heading("Picture");
