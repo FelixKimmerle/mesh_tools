@@ -29,7 +29,8 @@ struct GpuBlock
     uint32_t edges_per_cell = 0;
     uint32_t table_offset = 0;
     uint32_t scalar_mode = 0;
-    uint32_t pad0 = 0, pad1 = 0, pad2 = 0;
+    uint32_t is_volume = 0;
+    uint32_t pad0 = 0, pad1 = 0;
 };
 static_assert(sizeof(GpuBlock) == 48);
 
@@ -199,6 +200,7 @@ Buffer GpuCells::make_block_info(ScalarMode mode) const
         g.edges_per_cell = static_cast<uint32_t>(b.edges.size());
         g.table_offset = m_table_offsets[i];
         g.scalar_mode = static_cast<uint32_t>(mode);
+        g.is_volume = b.dim == 3 ? 1 : 0;
         info.push_back(g);
     }
     return storage(m_ctx, info);

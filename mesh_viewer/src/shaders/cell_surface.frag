@@ -7,7 +7,7 @@ layout(location = 0) in vec3 v_position; // model space, shrunk
 layout(location = 1) in vec3 v_color;
 layout(location = 2) in float v_scalar;
 // 1: the triangle's winding points into its (volume) cell, so its front side is the back of the
-// winding (cell_surface.vert); 0: the winding decides (flat cells: triangles, quads of a surface).
+// winding (cell_surface.vert); 0: the winding decides (surface cells).
 layout(location = 3) flat in uint v_inward;
 
 #include "draw_push.glsl"
