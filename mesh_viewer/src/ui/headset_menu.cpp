@@ -271,7 +271,7 @@ void vr_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     {
         s.hands.swap_sticks = flies == 1;
     }
-    choice_of("Keep level", {"when large", "always", "never"}, s.hands.upright);
+    choice_of("Keep level", {"landscapes", "always", "never"}, s.hands.upright);
     slider("Start size", s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
 
     heading("Picture");
@@ -372,14 +372,25 @@ std::vector<ControlHint> control_hints(size_t hand, const HeadsetSettings& setti
     if (now.held)
     {
         out.push_back({"Stick", "enlarge, turn"});
+        if (now.by_this)
+        {
+            out.push_back({"Wrist", "twist: turn it"});
+        }
         out.push_back({now.by_this ? "Other grip" : "Grip", "pull apart: larger"});
         return out;
     }
     out.push_back({"Stick", flies ? "fly where you point" : now.object ? "turn it, zoom" : "look around, zoom"});
     out.push_back({"Trigger", "select; hold: take it"});
     out.push_back({"Grip", "hold the scene"});
-    out.push_back({left ? "X" : "A", "in front of me"});
-    out.push_back({left ? "Y" : "B", "undo"});
+    if (flies && now.up_down)
+    {
+        out.push_back({left ? "Y / X" : "B / A", "up / down"});
+    }
+    else
+    {
+        out.push_back({left ? "X" : "A", "in front of me"});
+        out.push_back({left ? "Y" : "B", "undo"});
+    }
     if (left)
     {
         out.push_back({"\xe2\x98\xb0", "menu"}); // three lines, as on the button

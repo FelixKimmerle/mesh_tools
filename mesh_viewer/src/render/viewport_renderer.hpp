@@ -72,6 +72,7 @@ struct RoomItems
 {
     std::vector<DrawItem> props;       // opaque lit surfaces without edges, whatever the settings (controllers)
     Tunnel tunnel;                     // hides the scene, not what follows
+    std::vector<MarkItem> overlays;    // smooth lines, over the scene
     std::vector<PictureItem> pictures; // over the scene, in this order (far ones first)
     std::vector<MarkItem> pointers;    // smooth lines, over the pictures
 };
@@ -160,8 +161,9 @@ class ViewportRenderer
     void record_nodes(VkCommandBuffer cb, const FrameContext& frame, std::span<const DrawItem> items,
                       const RenderSettings& settings) const;
     void record_marks(VkCommandBuffer cb, const FrameContext& frame, std::span<const MarkItem> marks) const;
+    // `over`: nothing hides them.
     void record_smooth_lines(VkCommandBuffer cb, const FrameContext& frame, std::span<const MarkItem> marks,
-                             const RenderSettings& settings) const;
+                             const RenderSettings& settings, bool over = false) const;
 
     const VulkanContext& m_ctx;
     RenderTarget m_target;
@@ -171,6 +173,7 @@ class ViewportRenderer
     Pipeline m_edge_pipeline;
     Pipeline m_node_pipeline;
     Pipeline m_line_pipeline; // MarkItem::smooth
+    Pipeline m_overlay_pipeline;
     // Per-cell geometry (vertex pulling, GpuCells): same passes, no vertex input.
     CellSetLayout m_cell_layout;
     Pipeline m_cell_surface_pipeline; // set 0: color maps, set 1: cells

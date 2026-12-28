@@ -886,6 +886,24 @@ extern "C"
         return XR_SUCCESS;
     }
 
+    XRAPI_ATTR XrResult XRAPI_CALL xrGetCurrentInteractionProfile(XrSession, XrPath hand,
+                                                                  XrInteractionProfileState* out)
+    {
+        EXPECT_TYPE(out, XR_TYPE_INTERACTION_PROFILE_STATE)
+        const std::string name = path_text(hand);
+        if (!g_runtime.attached)
+        {
+            return wrong("xrGetCurrentInteractionProfile without xrAttachSessionActionSets",
+                         XR_ERROR_ACTIONSET_NOT_ATTACHED);
+        }
+        if (name != "/user/hand/left" && name != "/user/hand/right")
+        {
+            return wrong("xrGetCurrentInteractionProfile: not a hand", XR_ERROR_PATH_UNSUPPORTED);
+        }
+        return xrStringToPath(XR_NULL_HANDLE, "/interaction_profiles/oculus/touch_controller",
+                              &out->interactionProfile);
+    }
+
     XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession, const XrActionStateGetInfo* info,
                                                            XrActionStateBoolean* out)
     {

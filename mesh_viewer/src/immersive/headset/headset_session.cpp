@@ -127,6 +127,7 @@ struct HeadsetSession::Impl
 
     XrActionSet actions = XR_NULL_HANDLE;
     std::array<XrPath, 2> hands{};
+    std::array<XrPath, 2> with_two_buttons{}; // kinds of controllers (HandState::up_down)
     std::array<XrSpace, 2> grip_spaces{}, aim_spaces{};
     XrAction grip = XR_NULL_HANDLE, aim = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE,
              stick = XR_NULL_HANDLE, primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, menu = XR_NULL_HANDLE,
@@ -372,8 +373,8 @@ void HeadsetSession::Impl::create_actions()
     action(squeeze, XR_ACTION_TYPE_FLOAT_INPUT, "hold_scene", "Hold the scene");
     action(trigger, XR_ACTION_TYPE_FLOAT_INPUT, "select", "Select, hold a part");
     action(stick, XR_ACTION_TYPE_VECTOR2F_INPUT, "move", "Fly / turn and enlarge");
-    action(primary, XR_ACTION_TYPE_BOOLEAN_INPUT, "bring_back", "Scene in front of me");
-    action(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "undo", "Undo");
+    action(primary, XR_ACTION_TYPE_BOOLEAN_INPUT, "bring_back", "Scene in front of me / down");
+    action(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "undo", "Undo / up");
     action(menu, XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu");
     action(vibration, XR_ACTION_TYPE_VIBRATION_OUTPUT, "vibration", "Vibration");
 
@@ -402,6 +403,8 @@ void HeadsetSession::Impl::create_actions()
             viewer_log.warning("No bindings for {}: {}", profile, result_name(instance, result));
         }
     };
+    with_two_buttons = {path("/interaction_profiles/oculus/touch_controller"),
+                        path("/interaction_profiles/valve/index_controller")};
     const Binding hand{grip, "/input/grip/pose", nullptr}, point{aim, "/input/aim/pose", nullptr},
         buzz{vibration, "/output/haptic", nullptr};
     suggest("/interaction_profiles/oculus/touch_controller", {hand,
@@ -565,6 +568,11 @@ void HeadsetSession::Impl::read_hands(XrTime time, HeadsetFrame& frame)
         hand.primary = button(primary);
         hand.secondary = button(secondary);
         hand.menu = button(menu);
+        XrInteractionProfileState kind{XR_TYPE_INTERACTION_PROFILE_STATE};
+        check(xrGetCurrentInteractionProfile(session, hands[i], &kind), "xrGetCurrentInteractionProfile");
+        hand.up_down = kind.interactionProfile != XR_NULL_PATH &&
+                       std::find(with_two_buttons.begin(), with_two_buttons.end(), kind.interactionProfile) !=
+                           with_two_buttons.end();
         get.action = stick;
         XrActionStateVector2f xy{XR_TYPE_ACTION_STATE_VECTOR2F};
         check(xrGetActionStateVector2f(session, &get, &xy), "xrGetActionStateVector2f");

@@ -25,6 +25,7 @@ constexpr size_t most_labels = 160;   // around what is pointed at
 constexpr size_t enough_faces = 24;   // around it
 constexpr double largest_copy = 0.24; // of a magnified copy as it is seen: radius / distance
 constexpr double deepest_copy = 0.32; // along the line of sight
+constexpr double copy_gap = 0.02;     // rad between copies
 
 struct Entity
 {
@@ -41,6 +42,15 @@ struct Group
     std::vector<SpatialLine> lines;
     Vector3d center = Vector3d::Zero();
     double radius = 0.0;
+};
+
+// A group that is too small for its labels.
+struct Copy
+{
+    Group group;
+    double magnify = 1.0;                // as it is seen
+    double reach = 0.0;                  // rad: how far it goes from its middle, labels included
+    Vector3d towards = Vector3d::Zero(); // from the eye to its middle, unit vector
 };
 
 double text_width(uint32_t id, double height)
@@ -100,6 +110,7 @@ class Pass
             add(m_settings.hover_target == IdLabelSettings::Target::WholeElement ? element(*source, cell)
                                                                                  : face(*source, pointed.face));
         }
+        add_copies();
         return std::move(m_out);
     }
 
@@ -386,37 +397,9 @@ class Pass
                             deepest_copy * distance / std::max(group.radius, 1e-30)});
         if (magnify > 1.25)
         {
-            Group copy = group;
-            const double radius = magnify * group.radius;
-            // Above it, or below what is above the eyes: nobody has to look far up. And closer, in front of
-            // whatever is around the element.
-            const Vector3d up = to_eye.dot(m_req.up) < -0.1 ? Vector3d(-upwards) : upwards;
-            const Vector3d closer = group.center + std::min(radius, 0.25 * distance) * to_eye;
-            copy.center = closer + (1.1 * std::min(radius, 1.3 * magnify * seen) + height) * up;
-            const auto moved = [&](const Vector3d& p) { return Vector3d(copy.center + magnify * (p - group.center)); };
-            for (Entity& e : copy.entities)
-            {
-                e.at = moved(e.at);
-            }
-            for (SpatialLine& line : copy.lines)
-            {
-                line = {moved(line.a), moved(line.b), line.surface};
-            }
-            // A line from there to it, that first goes towards the eyes: the surface does not hide it.
-            constexpr int pieces = 12;
-            Vector3d from = group.center;
-            for (int i = 1; i <= pieces; ++i)
-            {
-                const double t = double(i) / pieces;
-                const Vector3d to = (1.0 - t) * (1.0 - t) * group.center + 2.0 * t * (1.0 - t) * closer +
-                                    t * t * (copy.center - 0.9 * std::min(radius, 1.3 * magnify * seen) * up);
-                copy.lines.push_back({from, to, false});
-                from = to;
-            }
             m_out.lines.insert(m_out.lines.end(), group.lines.begin(), group.lines.end());
-            separate(copy, height);
-            spread(copy, height, to_eye);
-            put(copy, height);
+            const double reach = std::atan(magnify * seen / distance) + m_req.text_angle;
+            m_copies.push_back({std::move(group), magnify, reach, -to_eye});
         }
         else
         {
@@ -424,6 +407,81 @@ class Pass
             spread(group, height, to_eye);
             put(group, height);
         }
+    }
+
+    void add_copies()
+    {
+        for (size_t i = 0; i < m_copies.size(); ++i)
+        {
+            make_room(i);
+            add_copy(m_copies[i]);
+        }
+    }
+
+    // Moves a copy to the side, as it is seen, until it covers none of those before it.
+    void make_room(size_t which)
+    {
+        Copy& copy = m_copies[which];
+        for (size_t round = 0; round <= which; ++round)
+        {
+            bool free = true;
+            for (size_t i = 0; i < which; ++i)
+            {
+                const Copy& other = m_copies[i];
+                const double apart = copy.reach + other.reach + copy_gap;
+                const double now = std::acos(std::clamp(copy.towards.dot(other.towards), -1.0, 1.0));
+                if (now >= apart)
+                {
+                    continue;
+                }
+                // on the side where its element is
+                Vector3d axis = other.towards.cross(copy.towards);
+                axis = axis.norm() > 1e-6 ? axis : other.towards.cross(m_req.up);
+                copy.towards = Eigen::AngleAxisd(1.001 * apart, axis.stableNormalized()) * other.towards;
+                free = false;
+            }
+            if (free)
+            {
+                return;
+            }
+        }
+    }
+
+    // Closer to the eye it looks the same if it is as much smaller: so close that all of it is in front of the
+    // element, and with it of the surface around it.
+    void add_copy(const Copy& copy)
+    {
+        const Group& group = copy.group;
+        const double distance = (group.center - m_req.eye).norm();
+        const double closer = 1.0 / (1.0 + copy.magnify * group.radius / distance);
+        const double scale = copy.magnify * closer, height = m_req.text_angle * distance * closer;
+        Group out = group;
+        out.center = m_req.eye + distance * closer * copy.towards;
+        // (turned with the line of sight: its middle is seen from the same side)
+        const Vector3d straight = (group.center - m_req.eye).stableNormalized();
+        const Eigen::Quaterniond turn = Eigen::Quaterniond::FromTwoVectors(straight, copy.towards);
+        const auto moved = [&](const Vector3d& p) {
+            return Vector3d(out.center + scale * (turn * (p - group.center)));
+        };
+        for (Entity& e : out.entities)
+        {
+            e.at = moved(e.at);
+        }
+        for (SpatialLine& line : out.lines)
+        {
+            line = {moved(line.a), moved(line.b), line.surface, true};
+        }
+        if (const double aside = std::acos(std::clamp(straight.dot(copy.towards), -1.0, 1.0)); aside > 0.5 * copy.reach)
+        {
+            const Vector3d back =
+                Eigen::AngleAxisd(std::min(aside, 0.8 * copy.reach), copy.towards.cross(straight).stableNormalized()) *
+                copy.towards;
+            out.lines.push_back({group.center, m_req.eye + distance * closer * back, false, true});
+        }
+        const Vector3d to_eye = -copy.towards;
+        separate(out, height);
+        spread(out, height, to_eye);
+        put(out, height);
     }
 
     // Labels that cover each other from here make way, but stay close to what they belong to.
@@ -507,6 +565,7 @@ class Pass
     const SpatialLabelRequest& m_req;
     const IdLabelSettings& m_settings;
     SpatialLabels m_out;
+    std::vector<Copy> m_copies;
 };
 
 } // namespace

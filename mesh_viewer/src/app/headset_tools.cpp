@@ -78,10 +78,12 @@ Buffer line_buffer(const VulkanContext& ctx)
 HeadsetTools::HeadsetTools(const VulkanContext& ctx)
     : panel(1.0), m_menu(ctx, menu_pixels, menu_pixels, menu_scale), m_sheet(ctx, sheet_pixels, sheet_pixels, 1.0f)
 {
-    for (Lines& lines : m_lines)
+    for (LineSet& set : m_lines)
     {
-        lines.surface = line_buffer(ctx);
-        lines.inside = line_buffer(ctx);
+        for (Lines& lines : set)
+        {
+            lines.buffer = line_buffer(ctx);
+        }
     }
 }
 
@@ -237,25 +239,24 @@ HeadsetTools::Tag HeadsetTools::draw_caption(ImDrawList& list, const std::string
 void HeadsetTools::fill_lines()
 {
     m_line_set = (m_line_set + 1) % m_lines.size();
-    Lines& lines = m_lines[m_line_set];
-    std::vector<WireVertex> surface, inside;
+    LineSet& set = m_lines[m_line_set];
+    std::array<std::vector<WireVertex>, std::tuple_size_v<LineSet>> vertices;
     for (const SpatialLine& line : m_texts.labels.lines)
     {
-        std::vector<WireVertex>& out = line.surface ? surface : inside;
+        std::vector<WireVertex>& out = vertices[(line.over ? 2 : 0) + (line.surface ? 1 : 0)];
         if (out.size() < 2 * most_lines)
         {
             add_line(out, line.a.cast<float>(), line.b.cast<float>());
         }
     }
-    const auto fill = [](Buffer& buffer, uint32_t& count, const std::vector<WireVertex>& from) {
-        count = static_cast<uint32_t>(from.size());
-        if (count > 0)
+    for (size_t i = 0; i < set.size(); ++i)
+    {
+        set[i].count = static_cast<uint32_t>(vertices[i].size());
+        if (set[i].count > 0)
         {
-            buffer.write(from.data(), from.size() * sizeof(WireVertex));
+            set[i].buffer.write(vertices[i].data(), vertices[i].size() * sizeof(WireVertex));
         }
-    };
-    fill(lines.surface, lines.surface_count, surface);
-    fill(lines.inside, lines.inside_count, inside);
+    }
 }
 
 void HeadsetTools::draw_texts(double dt, Texts texts)
@@ -301,21 +302,30 @@ void HeadsetTools::add(const Placement& place, const Isometry3d& head, const std
     };
     if (labels)
     {
-        const Lines& lines = m_lines[m_line_set];
-        const auto mark = [&](const Buffer& buffer, uint32_t count, float opacity) {
-            if (count > 0)
+        const LineSet& set = m_lines[m_line_set];
+        const auto draw = [](std::vector<MarkItem>& out, const Lines& lines, const std::array<float, 4>& color,
+                             float width) {
+            if (lines.count > 0)
             {
                 MarkItem m;
-                m.vertices = &buffer;
-                m.count = count;
+                m.vertices = &lines.buffer;
+                m.count = lines.count;
                 m.edges = m.smooth = true;
-                m.color = {0.95f, 0.95f, 0.95f, opacity};
-                m.size = 2.5f;
-                marks.push_back(m);
+                m.color = color;
+                m.size = width;
+                out.push_back(m);
             }
         };
-        mark(lines.inside, lines.inside_count, 0.35f);
-        mark(lines.surface, lines.surface_count, 0.9f);
+        const auto light = [](float opacity) { return std::array<float, 4>{0.95f, 0.95f, 0.95f, opacity}; };
+        draw(marks, set[0], light(0.35f), 2.5f);
+        draw(marks, set[1], light(0.9f), 2.5f);
+        // The copies lie over the mesh, whatever its color: light lines with a dark border.
+        for (const size_t i : {size_t(2), size_t(3)})
+        {
+            const bool surface = i == 3;
+            draw(room.overlays, set[i], {0.03f, 0.03f, 0.03f, surface ? 0.7f : 0.4f}, 6.0f);
+            draw(room.overlays, set[i], light(surface ? 0.95f : 0.4f), 2.5f);
+        }
         // (the far ones first)
         std::vector<std::pair<double, size_t>> order;
         for (size_t i = 0; i < m_label_tags.size(); ++i)

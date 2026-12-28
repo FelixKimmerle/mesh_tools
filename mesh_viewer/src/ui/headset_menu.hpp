@@ -54,6 +54,7 @@ struct ControlSituation
     bool held = false;    // the scene, by a hand
     bool by_this = false; // by this one
     bool object = true;   // the scene is one, rather than a place around the viewer
+    bool up_down = false; // headset::HandState::up_down
 };
 std::vector<ControlHint> control_hints(size_t hand, const headset::HeadsetSettings& settings,
                                        const ControlSituation& now);

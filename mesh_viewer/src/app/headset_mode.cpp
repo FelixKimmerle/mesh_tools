@@ -392,7 +392,8 @@ void HeadsetMode::write_texts(const View& view, const headset::SceneProbe& probe
     {
         if (hints)
         {
-            texts.cards[i] = control_hints(i, settings, {holds, m_hands.looks()[i].scene, object});
+            texts.cards[i] =
+                control_hints(i, settings, {holds, m_hands.looks()[i].scene, object, m_frame.hands[i].up_down});
         }
         if (m_hands.zoom() && m_hands.zoom()->hands[i])
         {

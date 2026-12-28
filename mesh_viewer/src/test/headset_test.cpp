@@ -127,7 +127,52 @@ void test_placement()
     check(upright, "the scene stands as the screen shows it");
 }
 
-// A scene of two spheres (parts 1 and 2), and somebody with two hands.
+// A surface over a square of 120 x 120 in the plane across `up` (an axis), and how high it is there.
+struct Country
+{
+    std::array<DrawItem, 1> items;
+    std::unordered_map<ObjectId, Isometry3d> parts;
+
+    template <typename Height> Country(int up, Height&& height)
+    {
+        constexpr int64_t n = 48;
+        proc::Mesh64 mesh;
+        mesh.cell_blocks.push_back({"triangles", mesh_tools::ElementType(0, 2), {}, {}});
+        for (int64_t i = 0; i <= n; ++i)
+        {
+            for (int64_t j = 0; j <= n; ++j)
+            {
+                const double x = 120.0 * (double(i) / n - 0.5), y = 120.0 * (double(j) / n - 0.5);
+                Vector3d p;
+                p[(up + 1) % 3] = x;
+                p[(up + 2) % 3] = y;
+                p[up] = height(x, y);
+                mesh.points.insert(mesh.points.end(), {p.x(), p.y(), p.z()});
+                if (i < n && j < n)
+                {
+                    const int64_t a = i * (n + 1) + j, b = a + n + 1;
+                    auto& corners = mesh.cell_blocks[0].connectivity;
+                    corners.insert(corners.end(), {a, b, b + 1, a, b + 1, a + 1});
+                }
+            }
+        }
+        auto faces =
+            std::make_shared<MeshGeometry>(build_mesh_geometry(mesh, proc::TopologyMode::Boundary, Vector3d::Zero()));
+        faces->enable_bvh();
+        items[0].faces = std::move(faces);
+        items[0].object = 1;
+    }
+    SceneProbe probe() const
+    {
+        return make_probe(items, parts, 1.0f, Vector3d::Zero(), 86.0);
+    }
+};
+double hills(double x, double y)
+{
+    return 3.0 * std::sin(x / 9.0) * std::cos(y / 7.0);
+}
+
+// A scene of two spheres (parts 1 and 2), or a landscape, and somebody with two hands.
 struct Rig
 {
     struct Part
@@ -144,9 +189,15 @@ struct Rig
     Isometry3d head = pose({0.0, 1.7, 0.0});
     SceneHands::Feedback feedback;
     static constexpr double dt = 1.0 / 90.0;
+    const Country* country = nullptr;
 
-    Rig()
+    explicit Rig(const Country* landscape = nullptr) : country(landscape)
     {
+        if (country)
+        {
+            center = Vector3d::Zero();
+            radius = country->probe().radius;
+        }
         state[0].tracked = state[1].tracked = true;
         put(0, {-0.3, 1.2, -0.1});
         put(1, {0.3, 1.2, -0.1});
@@ -159,6 +210,10 @@ struct Rig
     }
     SceneProbe probe() const
     {
+        if (country)
+        {
+            return country->probe();
+        }
         SceneProbe p;
         p.center = center;
         p.radius = radius;
@@ -325,8 +380,9 @@ void test_whole_scene()
               "pulling them apart enlarges it");
     }
     {
-        // A scene as large as a building stays level, and there is a limit.
+        // A scene as large as a building can be kept level, and there is a limit.
         Rig r;
+        r.hands.settings.upright = SceneHands::Upright::Always;
         for (int i = 0; i < 40; ++i)
         {
             r.put(0, {-0.1, 1.2, -0.7});
@@ -419,15 +475,18 @@ void test_from_afar()
         check((r.part_in_room(2) - target).norm() < 1e-9 && r.hands.untouched(), "B / Y takes it back");
     }
     {
-        // A landscape in life size: a flat piece of a huge ball.
-        Rig r;
-        r.parts[0] = {1, {0.0, -1e6, 0.0}, 1e6};
-        r.parts[1] = {2, {0.0, -2e6, 0.0}, 1.0};
-        r.center = Vector3d::Zero();
-        r.radius = 60.0;
+        // A landscape in life size.
+        const Country country(1, hills);
+        Rig r(&country);
         r.hands.true_size(1.0, r.head, r.probe());
         r.step(40);
-        check(std::abs(r.hands.placement().scale - 1.0) < 1e-9 && std::abs(r.in_room({0.0, 0.0, 0.0}).y()) < 1e-3 &&
+        const auto under = [&](const Isometry3d& from) { // that ray, or below the head
+            const Placement& place = r.hands.placement();
+            const Vector3d way = &from == &r.head ? Vector3d(-Vector3d::UnitY()) : Vector3d(-from.linear().col(2));
+            return r.probe().ray(place.to_scene(from.translation()), place.rotation.conjugate() * way);
+        };
+        const auto feet = under(r.head);
+        check(std::abs(r.hands.placement().scale - 1.0) < 1e-9 && feet && std::abs(r.in_room(feet->point).y()) < 1e-3 &&
                   !r.hands.is_object(r.head, r.probe()),
               "in life size, the viewer stands on it");
         const auto down = [](double degrees) {
@@ -436,15 +495,80 @@ void test_from_afar()
         const Vector3d hand(0.3, 1.2, -0.1);
         r.put(1, hand, down(45.0));
         r.step(3);
+        const Vector3d held = under(r.state[1].aim)->point;
         r.squeeze(1, true);
-        const Vector3d held = r.hands.placement().to_scene({0.3, 0.0, -1.3});
         r.move(1, pose(hand, down(30.0)), 0.3);
-        const Vector3d expected(0.3, 0.0, -0.1 - 1.2 / std::tan(std::numbers::pi / 6.0));
-        check((r.in_room(held) - expected).norm() < 0.01,
-              std::format("the ground is dragged by the point under the ray: {} m off",
-                          (r.in_room(held) - expected).norm()));
+        const auto off_the_ray = [&] {
+            const Vector3d there = r.in_room(held) - r.state[1].aim.translation();
+            return there.cross(r.state[1].aim.linear().col(2)).norm();
+        };
+        check(off_the_ray() < 0.01 && std::abs(r.in_room(held).z()) > 1.5,
+              std::format("the ground is dragged by the point under the ray: {} m off", off_the_ray()));
+
+        // It cannot roll with the hand: twisting that turns it, a little does not.
+        const auto level = [&] { return (r.hands.placement().rotation * Vector3d::UnitY()).y() > 1.0 - 1e-9; };
+        const auto heading_of = [&] {
+            const Vector3d x = r.hands.placement().rotation * Vector3d::UnitX();
+            return std::atan2(-x.z(), x.x()) * 180.0 / std::numbers::pi; // counterclockwise from above
+        };
+        const auto rolled = [](double degrees) { // clockwise for who holds it
+            return Quaterniond(Eigen::AngleAxisd(-degrees * std::numbers::pi / 180.0, Vector3d::UnitZ()));
+        };
+        const Vector3d place = r.in_room(held);
+        const double before = heading_of();
+        r.move(1, pose(hand, down(30.0) * rolled(8.0)), 0.2);
+        check(level() && std::abs(heading_of() - before) < 1e-6, "a small twist of the wrist does nothing");
+        r.move(1, pose(hand, down(30.0) * rolled(60.0)), 0.4);
+        check(level() && std::abs(heading_of() - before + 50.0) < 0.5 && (r.in_room(held) - place).norm() < 0.02,
+              std::format("a larger one turns the landscape like a knob: {:.1f} degrees", heading_of() - before));
         r.squeeze(1, false);
     }
+}
+
+// What stays level, and what can be tilted.
+void test_level()
+{
+    std::cout << "headset: landscapes are level, bodies are not\n";
+    for (const int up : {0, 1, 2})
+    {
+        const auto axis = landscape_axis(Country(up, hills).probe());
+        check(axis && std::abs((*axis)[up]) > 0.999, std::format("hills: axis {} is up", up));
+    }
+    const auto city = [](double x, double y) {
+        return std::abs(std::remainder(x, 20.0)) < 6.0 && std::abs(std::remainder(y, 20.0)) < 6.0 ? 5.0 : 0.0;
+    };
+    check(landscape_axis(Country(2, city).probe()).has_value(), "a city is a landscape");
+    check(!landscape_axis(Country(2, [](double, double) { return 0.0; }).probe()), "a flat sheet is none");
+    check(!landscape_axis(Country(2, [](double x, double) { return 2.0 * x; }).probe()), "nor is a steep one");
+    check(!landscape_axis(Rig().probe()), "nor are balls");
+
+    // Seen from above on the monitor: like a map on a table, its north away from the viewer.
+    const Country map(2, hills);
+    Rig r(&map);
+    const Quaterniond turn = r.hands.placement().rotation;
+    check((turn * Vector3d::UnitZ() - Vector3d::UnitY()).norm() < 1e-9 &&
+              (turn * Vector3d::UnitY() + Vector3d::UnitZ()).norm() < 1e-9,
+          "a map lies on the table");
+
+    // A body around the viewer turns with the hand, in every direction, and stays like that.
+    Rig body;
+    body.hands.true_size(2.0, body.head, body.probe());
+    body.step(40);
+    check(!body.hands.is_object(body.head, body.probe()), "somebody stands in a body");
+    body.put(1, {0.3, 1.2, -0.3});
+    body.step();
+    body.squeeze(1, true);
+    const Vector3d in_hand = body.hands.placement().to_scene(body.state[1].grip.translation());
+    const Quaterniond before = body.hands.placement().rotation;
+    const Quaterniond roll(Eigen::AngleAxisd(1.0, Vector3d::UnitZ()));
+    body.move(1, pose({0.3, 1.2, -0.3}, roll), 0.3);
+    const auto off = [&] { return body.hands.placement().rotation.angularDistance(roll * before); };
+    check(off() < 1e-6 && (body.in_room(in_hand) - body.state[1].grip.translation()).norm() < 1e-6,
+          std::format("twisting the wrist rolls it: {} rad off", off()));
+    body.squeeze(1, false);
+    body.stick(1, 0.0f, 0.5f, 20);
+    body.step(90);
+    check(off() < 1e-6, "let go and enlarged, it stays tilted");
 }
 
 void test_sticks()
@@ -519,6 +643,48 @@ void test_sticks()
         r.stick(1, 0.0f, 1.0f, 30);
         check(r.hands.placement().scale * 11.0 < 0.351 && (r.part_in_room(2) - target).norm() > 0.05,
               "the sticks can be swapped");
+    }
+    {
+        // Up and down, with the two buttons of the hand that flies.
+        const Country country(1, hills);
+        Rig r(&country);
+        r.hands.true_size(1.0, r.head, r.probe());
+        r.step(40);
+        r.state[0].up_down = r.state[1].up_down = true;
+        const Placement start = r.hands.placement();
+        const auto risen = [&]() -> Vector3d { return start.to_room(r.center) - r.in_room(r.center); };
+        r.state[0].secondary = true;
+        r.step(90);
+        const double first = risen().y();
+        r.step(90);
+        const double second = risen().y() - first;
+        r.state[0].secondary = false;
+        r.step();
+        check(first > 0.4 && first < 2.0 && std::hypot(risen().x(), risen().z()) < 1e-9 && r.hands.motion() == 0.0,
+              std::format("Y: straight up, {:.2f} m in the first second", first));
+        check(second > 1.2 * first, std::format("faster with more room below: {:.2f} m", second));
+        const double top = risen().y();
+        r.state[0].primary = true;
+        r.step(45);
+        check(risen().y() < top - 0.5 && r.hands.motion() == 1.0, "X: down");
+        r.state[0].primary = false;
+        r.step();
+        r.secondary(1);
+        check(r.difference(start) < 1e-6, "B takes both back");
+        r.primary(1);
+        check(r.hands.untouched(), "A still puts the scene in front of the viewer");
+        r.secondary(1);
+        r.hands.settings.swap_sticks = true;
+        r.state[1].secondary = true;
+        r.step(30);
+        r.state[1].secondary = false;
+        r.step();
+        check(risen().y() > 0.05, "the other hand flies: its buttons are up and down");
+        r.secondary(0);
+        check(r.difference(start) < 1e-6, "and undo is on the left then");
+        r.state[1].secondary = r.state[1].busy = true;
+        r.step(30);
+        check(r.difference(start) < 1e-6, "not while it is with the menu");
     }
     {
         // While a hand holds the scene, its stick enlarges it around the hand.
@@ -939,23 +1105,88 @@ void test_labels()
     request.selection = selection;
     check(count(compute_spatial_labels(request), EntityKind::Element) == 1, "not twice if it is selected as well");
 
-    // Too small to be read there: on a larger copy above it, that is in sight.
+    // Too small to be read there: on a larger copy that is seen around it, in front of it.
     request.text_angle = 0.02;
-    labels = compute_spatial_labels(request);
-    double closest = 1e30, highest = 0.0;
-    Vector3d middle = Vector3d::Zero();
-    for (const SpatialLabel& a : labels.labels)
+    const Vector3d element(10.25, 0.25, 0.25);
+    struct Seen
     {
-        middle += a.at / double(labels.labels.size());
-        for (const SpatialLabel& b : labels.labels)
+        double closest = 1e30;                 // labels to each other, in heights
+        double aside = 0.0, reach = 0.0;       // rad: the middle of the nodes from the element, and around it
+        Vector3d towards = Vector3d::Zero();   // the middle, from the eye
+        double nearest = 1e30, farthest = 0.0; // labels and lines from the eye
+        size_t lines = 0;                      // of the copy
+    };
+    const auto look = [&](const SpatialLabels& l, size_t from, size_t to) {
+        Seen s;
+        std::vector<Vector3d> nodes;
+        for (size_t i = from; i < to; ++i)
         {
-            closest = &a == &b ? closest : std::min(closest, (a.at - b.at).norm() / a.height);
+            const SpatialLabel& a = l.labels[i];
+            for (size_t j = from; j < to; ++j)
+            {
+                s.closest = i == j ? s.closest : std::min(s.closest, (a.at - l.labels[j].at).norm() / a.height);
+            }
+            s.nearest = std::min(s.nearest, (a.at - request.eye).norm());
+            s.farthest = std::max(s.farthest, (a.at - request.eye).norm());
+            if (a.kind == EntityKind::Node)
+            {
+                nodes.push_back(a.at - request.eye);
+                s.towards += (a.at - request.eye) / 4.0;
+            }
         }
-        const Vector3d seen = a.at - request.eye;
-        highest = std::max(highest, std::atan2(std::hypot(seen.x(), seen.y()), -seen.z()));
+        const auto angle = [](const Vector3d& a, const Vector3d& b) {
+            return std::acos(std::clamp(a.normalized().dot(b.normalized()), -1.0, 1.0));
+        };
+        s.aside = angle(s.towards, element - request.eye);
+        for (const Vector3d& p : nodes)
+        {
+            s.reach = std::max(s.reach, angle(p, s.towards));
+        }
+        for (const SpatialLine& line : l.lines)
+        {
+            s.lines += line.over ? 1 : 0;
+        }
+        return s;
+    };
+    for (const Vector3d& eye : {Vector3d(10.3, 0.3, 80.0), Vector3d(-30.0, 20.0, 40.0), Vector3d(10.0, 90.0, 1.0)})
+    {
+        request.eye = eye;
+        labels = compute_spatial_labels(request);
+        const Seen s = look(labels, 0, labels.labels.size());
+        const double distance = (element - eye).norm();
+        check(labels.labels.size() == 15 && s.closest > 0.7 && s.reach > 0.05 && s.reach < 0.45,
+              std::format("a magnified copy: labels {:.2f} heights apart, {:.2f} rad large", s.closest, s.reach));
+        check(s.aside < 0.25 * s.reach, std::format("it is seen around its element: {:.3f} rad beside it", s.aside));
+        check(s.farthest < distance && s.nearest > 0.4 * distance && s.lines == 6,
+              std::format("and lies in front of it: {:.1f} .. {:.1f} of {:.1f}", s.nearest, s.farthest, distance));
     }
-    check(labels.labels.size() == 15 && closest > 0.8 && middle.y() > 5.0 && highest < 0.7,
-          std::format("a magnified copy: labels {:.2f} heights apart, up to {:.2f} rad away", closest, highest));
+    {
+        // Two elements next to each other: their copies do not cover each other.
+        request.eye = {10.3, 0.3, 80.0};
+        auto two = std::make_shared<proc::Mesh64>(*mesh);
+        two->points.insert(two->points.end(), {1, 1, 1});
+        two->cell_blocks[0].connectivity = {0, 1, 2, 3, 1, 2, 3, 4};
+        LabelSource both = source;
+        both.mesh = two;
+        const auto of_both = std::make_shared<const MeshGeometry>(
+            build_mesh_geometry(*two, proc::TopologyMode::Boundary, Vector3d::Zero()));
+        const auto numbering = std::make_shared<const proc::MeshTopology>(proc::build_topology(*two));
+        both.faces = of_both;
+        both.topology = numbering;
+        both.face_ids = std::make_shared<const std::vector<uint32_t>>(of_both->compute_face_ids(*numbering));
+        const std::array<SelectionItem, 2> neighbors = {SelectionItem::make_cell(3, 0, 1),
+                                                        SelectionItem::make_cell(3, 0, 0)};
+        request.sources = {&both, 1};
+        request.selection = neighbors;
+        labels = compute_spatial_labels(request);
+        check(labels.labels.size() == 30, "two elements with 15 labels each");
+        const Seen a = look(labels, 0, 15), b = look(labels, 15, labels.labels.size());
+        const double apart = std::acos(a.towards.normalized().dot(b.towards.normalized()));
+        check(a.aside < 0.25 * a.reach && apart > 0.95 * (a.reach + b.reach) && a.lines == 13,
+              std::format("side by side: {:.2f} rad apart, {:.2f} and {:.2f} large", apart, a.reach, b.reach));
+        request.sources = {&source, 1};
+        request.selection = selection;
+    }
 
     // The exploded view: labels are where the smaller element is drawn.
     request.text_angle = 0.0005;
@@ -1038,6 +1269,7 @@ void test_headset()
     test_placement();
     test_whole_scene();
     test_from_afar();
+    test_level();
     test_sticks();
     test_undo();
     test_parts();

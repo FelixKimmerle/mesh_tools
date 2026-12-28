@@ -208,6 +208,7 @@ void test_session(const VulkanContext& ctx)
             check(got.stick == set.stick, hand + "stick");
             check(got.primary == set.primary && got.secondary == set.secondary && got.menu == set.menu,
                   hand + "buttons");
+            check(got.up_down, hand + "a controller with two buttons above each other");
         }
 
         ColoredEyes eyes(ctx, session.info());
@@ -476,6 +477,50 @@ void test_mode(const VulkanContext& ctx)
         check(fake.picture(ctx, 0).rgba != left.rgba, "and looks different now");
         fake.hands[0].squeeze = 0.0f;
         draw(3);
+
+        // ID labels on the element pointed at: the lines of its magnified copy are not hidden by the sphere
+        view.settings.labels.nodes = view.settings.labels.faces = true;
+        fake.hands[1].aim = looking({0.3, 1.2, -0.1}, center());
+        draw(3);
+        {
+            std::vector<MarkItem> hidden;
+            const RoomItems room = mode.add_room(view, hidden);
+            check(room.overlays.empty(), "the monitor's usual view has its own labels");
+            view.camera.head = HeadView{};
+            RoomItems with = mode.add_room(view, hidden);
+            view.camera.head.reset();
+            check(!with.overlays.empty() && with.pictures.size() >= 3,
+                  std::format("a copy with {} labels", with.pictures.size()));
+
+            ViewportRenderer renderer(ctx, VK_SAMPLE_COUNT_1_BIT);
+            renderer.resize(200, 200);
+            const ViewDrawLists lists = scene.draw_lists(view, {});
+            const auto picture = [&](std::span<const MarkItem> lines, const RoomItems& over) {
+                ctx.immediate_submit([&](VkCommandBuffer cb) {
+                    renderer.record(cb, view.camera.frustum(1.0f), lists.items, {}, {}, view.settings, lines, over);
+                });
+                return read_image(ctx, renderer.image(), 200, 200, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL).rgba;
+            };
+            // a line through the middle of the sphere
+            Buffer through(ctx, 2 * sizeof(WireVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            std::vector<WireVertex> ends;
+            add_line(ends, Eigen::Vector3f(-0.3f, 0.0f, 0.0f), Eigen::Vector3f(0.3f, 0.1f, 0.1f));
+            through.write(ends.data(), ends.size() * sizeof(WireVertex));
+            MarkItem line;
+            line.vertices = &through;
+            line.count = 2;
+            line.edges = line.smooth = true;
+            line.size = 3.0f;
+            RoomItems over;
+            over.overlays.push_back(line);
+            const auto plain = picture({}, {});
+            check(picture({&line, 1}, {}) == plain, "the sphere hides a line inside of it");
+            check(picture({}, over) != plain, "but not one that is drawn over the scene");
+            ctx.wait_idle();
+        }
+        view.settings.labels.nodes = view.settings.labels.faces = false;
+        draw(2);
 
         // the menu
         std::vector<MarkItem> marks;

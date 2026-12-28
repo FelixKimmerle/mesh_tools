@@ -30,6 +30,7 @@ struct SpatialLine
     Eigen::Vector3d a = Eigen::Vector3d::Zero();
     Eigen::Vector3d b = Eigen::Vector3d::Zero();
     bool surface = true;
+    bool over = false; // the mesh does not hide it: part of a magnified copy
 };
 
 struct SpatialLabels
@@ -61,7 +62,8 @@ struct SpatialLabelRequest
 // IdLabelSettings::hover_target says; with IdLabelSettings::Scope::Everywhere, the faces around it.
 //
 // The text looks equally large from everywhere. An element too small for its labels gets them on a
-// magnified copy that floats above it, towards the viewer.
+// magnified copy: as seen from the eye it lies around the element, like under a lens, but closer, in front
+// of the surface. Copies that would cover each other move apart, with a line to where they belong.
 SpatialLabels compute_spatial_labels(const SpatialLabelRequest& request);
 
 } // namespace mesh_tools::viewer

@@ -194,23 +194,28 @@ VR off and says why.
 
 | Controller | Action |
 |---|---|
-| Grip | hold the whole scene, near or far: it moves and turns with the hand. From afar, pull the hand back and it comes closer; a landscape is dragged by the ground you point at |
+| Grip | hold the whole scene, near or far: it moves and turns with the hand, also when you twist the wrist. From afar, pull the hand back and it comes closer; a landscape is dragged by the ground you point at, and turns like a knob |
 | Grip + a stick | up / down: larger / smaller around the hand; left / right: turn it |
 | Both grips | pull apart / together: larger / smaller; turn |
 | Left stick | fly where this hand points, the further away that is, the faster |
+| `Y` / `X` | up / down, the more room there is, the faster |
 | Right stick | left / right: turn the scene, or yourself in steps when you stand in it; up / down: larger / smaller around what you point at |
 | Trigger, short | select a mesh, again: its element, as with the mouse; with ID labels the element at once |
 | Trigger, held | take one mesh out; if it is far away, flick the wrist up (or pull) and it flies to your hand. Let go near its place, it slips back |
-| `A` / `X` | the scene in front of you again, 70 cm wide |
-| `B` / `Y` | undo the last movement, step by step |
+| `A` | the scene in front of you again, 70 cm wide |
+| `B` | undo the last movement, step by step |
 | `☰` (left) | the menu |
 
 Cards beside the controllers say the same in the first seconds and while the menu is open. The ring of a hand
-shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it holds. A scene larger
-than 4 m is a place rather than an object and stays level, since a tilted room makes many people dizzy (*Keep
-level*). While a stick moves you through such a place, the edge of the view fades to the floor of your room, for
-the same reason (*Comfort*; off if you do not need it). Taken-out meshes are only drawn elsewhere: the data and
-other views do not change.
+shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it holds. If the right
+stick flies (*Fly with*), the buttons change sides as well: `B` / `A` up / down, `X` in front of you, `Y` undo.
+On controllers without two such buttons on each hand (Vive, Windows Mixed Reality), theirs do the same on both sides.
+
+A landscape (a height map, a city: wide and thin, with some relief) lies in front of you like a map on a table, and
+stays level once it is larger than 4 m and you stand in it. Everything else can be tilted at any size, also from
+inside (*Keep level*: always or never, if you prefer). While a stick or button moves you through something that is
+around you, the edge of the view fades to the floor of your room, since this makes some people dizzy (*Comfort*; off
+if you do not need it). Taken-out meshes are only drawn elsewhere: the data and other views do not change.
 
 **The menu** hangs in the room to your left: point at it, the trigger clicks, the stick scrolls, the grip carries
 it elsewhere, and it comes back there the next time. *Scene*: life size (what a unit of the mesh is: mm, cm, m or
@@ -219,8 +224,8 @@ which one flies, resolution, smoothing, floor, hints and what the monitor shows,
 applies at once, and the panel on the monitor shows the same settings.
 
 **ID labels** hang in the room, on selected elements and on what a hand points at (or all around it), always equally
-large to the eye. An element too small for them gets a magnified copy that floats above it. The mirrored eye on
-the monitor shows them as well.
+large to the eye. An element too small for them gets a magnified copy around it, like under a lens, just in front of
+the surface; if two copies would cover each other, one moves aside. The mirrored eye on the monitor shows them as well.
 
 **On the monitor** (`Shift+V`), for everybody else in the room: what the *right* or *left eye* sees, by default
 calmed (without the small movements of the head) and filling the view; *both eyes*, as sent to the headset,

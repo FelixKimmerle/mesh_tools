@@ -103,7 +103,7 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
         actions.place = true;
     }
     ImGui::EndDisabled();
-    widgets::item_tooltip("Like A / X on a controller");
+    widgets::item_tooltip("Like A on a controller");
     widgets::same_line_if_fits(widgets::button_width("Parts back"));
     ImGui::BeginDisabled(status.moved_parts == 0);
     if (ImGui::Button("Parts back"))
@@ -115,12 +115,12 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
     ImGui::SliderFloat("Size", &s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Of the scene when it is put in front of the viewer");
     int upright = static_cast<int>(s.hands.upright);
-    const char* names[] = {"when it is large", "always", "never"};
+    const char* names[] = {"large landscapes", "always", "never"};
     ImGui::Combo("Keep level", &upright, names, IM_ARRAYSIZE(names));
     s.hands.upright = static_cast<SceneHands::Upright>(upright);
     widgets::item_tooltip(
-        "Whether the hands can tilt the scene. A tilted scene around the viewer (larger than 4 m) makes "
-        "many people dizzy, so by default it stands upright then");
+        "What the hands cannot tilt. By default that is a landscape (a height map, for example) that is larger than "
+        "4 m: a place to stand in. Every other scene can be tilted at any size, also from inside");
     ImGui::SliderFloat("Turn by", &s.hands.turn_step, 5.0f, 90.0f, "%.0f°");
     widgets::item_tooltip("One step of the stick to the left or right, for somebody who stands in the scene");
     ImGui::SliderFloat("Speed", &s.hands.speed, 0.25f, 4.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
@@ -194,18 +194,19 @@ std::string length_text(double meters)
 
 std::vector<ControlHint> headset_controls(const HeadsetSettings& settings)
 {
-    const char *fly = settings.hands.swap_sticks ? "Right stick" : "Left stick",
-               *turn = settings.hands.swap_sticks ? "Left stick" : "Right stick";
-    return {{"Grip", "hold the whole scene, near or far; pull it closer or drag the ground"},
+    const bool right = settings.hands.swap_sticks; // is the hand that flies
+    const char *fly = right ? "Right stick" : "Left stick", *turn = right ? "Left stick" : "Right stick";
+    return {{"Grip", "hold the whole scene, near or far; pull it closer, twist it, or drag the ground"},
             {"  with the stick", "up, down: larger, smaller around the hand; left, right: turn"},
             {"Both grips", "pull apart: larger, together: smaller; turn"},
             {fly, "fly where this hand points; the further away, the faster"},
+            {right ? "B, A" : "Y, X", "up, down"},
             {turn, "left, right: turn the scene, or yourself when you stand in it; up, down: larger, smaller "
                    "around what you point at"},
             {"Trigger, short", "select a mesh, again: its element; with ID labels the element at once"},
             {"Trigger, held", "take the mesh out; far away: flick the wrist up or pull, and it comes"},
-            {"A / X", "the scene in front of you again"},
-            {"B / Y", "undo the last movement"},
+            {right ? "X" : "A", "the scene in front of you again"},
+            {right ? "Y" : "B", "undo the last movement"},
             {"Menu (left)", "this menu; the grip carries it elsewhere"}};
 }
 

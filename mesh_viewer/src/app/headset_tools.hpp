@@ -64,9 +64,11 @@ class HeadsetTools
     };
     struct Lines
     {
-        Buffer surface, inside;
-        uint32_t surface_count = 0, inside_count = 0;
+        Buffer buffer;
+        uint32_t count = 0;
     };
+    // Of the labeled elements: [0] inside, [1] on the surface, [2], [3] the same of their magnified copies.
+    using LineSet = std::array<Lines, 4>;
     Tag draw_label(ImDrawList& list, const SpatialLabel& label);
     Tag draw_card(ImDrawList& list, const std::vector<ControlHint>& rows);
     Tag draw_caption(ImDrawList& list, const std::string& text);
@@ -83,7 +85,7 @@ class HeadsetTools
     std::array<Tag, 2> m_card_tags, m_caption_tags;
     float m_row_x = 0.0f, m_row_y = 0.0f, m_row_height = 0.0f; // where the next text goes on the sheet
     // Pictures still being drawn use the last ones.
-    std::array<Lines, 6> m_lines;
+    std::array<LineSet, 6> m_lines;
     size_t m_line_set = 0;
 };
 

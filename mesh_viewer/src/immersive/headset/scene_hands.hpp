@@ -28,8 +28,9 @@ struct HandState
     Eigen::Vector2f stick = Eigen::Vector2f::Zero(); // x right, y forward
     bool primary = false;                            // A / X
     bool secondary = false;                          // B / Y
-    bool menu = false;                               // the menu button (Quest: on the left controller)
-    bool busy = false; // with something else than the scene (a menu): it does nothing here, nor points
+    bool up_down = false; // these two lie one above the other (Quest, Index): up and down for the hand that flies
+    bool menu = false;    // the menu button (Quest: on the left controller)
+    bool busy = false;    // with something else than the scene (a menu): it does nothing here, nor points
 };
 
 // The part of the scene (a mesh) something was found on: `point` as drawn, scene coordinates.
@@ -55,18 +56,24 @@ struct SceneProbe
     std::function<std::pair<Eigen::Vector3d, double>(ObjectId part)> part_sphere;
 };
 
+// The scene axis (unit vector, either sign) that is up in a landscape: something wide and thin whose surface has
+// some relief, like a height map or a city. None for bodies, and for flat sheets and plates.
+std::optional<Eigen::Vector3d> landscape_axis(const SceneProbe& probe);
+
 // Moving around and in the scene with two hand controllers.
 //
 //   Grip      holds the whole scene, near or far, as if it were stuck to the hand. From afar, pulling the
 //             hand back brings it closer; a large scene is dragged by the ground that is pointed at.
 //             Its stick meanwhile: up / down larger / smaller around the hand, left / right turns it.
+//             A level scene cannot roll with the hand: twisting the wrist turns it like a knob.
 //   2 grips   hold it at two points: pulling them apart enlarges it.
 //   Trigger   pressed shortly: a click on what the hand points at or touches. Held: takes the part (mesh)
 //             out. Far away it waits for a flick of the wrist or a pull, and comes flying.
 //   Stick     of one hand: to fly where that hand points, the faster the further away that is. Of the
 //             other: left / right turns an object, or the viewer (in steps) when they stand in the scene;
 //             up / down enlarges around the place pointed at.
-//   A / X     puts the scene in front of the viewer again; B / Y takes back what was done last.
+//   A         puts the scene in front of the viewer again; B takes back what was done last. The same two
+//             buttons of the hand that flies: down and up (HandState::up_down).
 //
 // A part let go near its place slips back into it. Plain math on poses, no OpenXR: see headset_test.cpp.
 class SceneHands
@@ -74,14 +81,14 @@ class SceneHands
   public:
     enum class Upright
     {
-        WhenLarge, // the scene can be tilted while it is small enough to be an object; as a place it is level
+        Landscapes, // a landscape that is large enough to stand in is level, everything else can be tilted
         Always,
         Never,
     };
     struct Settings
     {
         float size = 0.7f; // diameter of the scene when it is put in front of the viewer, m
-        Upright upright = Upright::WhenLarge;
+        Upright upright = Upright::Landscapes;
         float turn_step = 30.0f;  // degrees
         float speed = 1.0f;       // of the sticks
         bool swap_sticks = false; // the right one flies, the left one turns and enlarges
@@ -124,7 +131,8 @@ class SceneHands
     {
         return m_placement;
     }
-    // In front of somebody whose head is there, facing them as `facing` says (upright_as_seen()).
+    // In front of somebody whose head is there, facing them as `facing` says (upright_as_seen()). A landscape
+    // seen from above lies in front of them like a map on a table.
     void place(const Eigen::Isometry3d& head, const Eigen::Quaterniond& facing, const SceneProbe& probe);
     // The same with a short animation, as A / X does.
     void bring_back(const Eigen::Isometry3d& head, const SceneProbe& probe);
@@ -220,6 +228,7 @@ class SceneHands
         Eigen::Isometry3d grip = Eigen::Isometry3d::Identity(); // last frame's
         Eigen::Isometry3d aim = Eigen::Isometry3d::Identity();
         std::optional<Far> far; // holding the scene
+        double twisted = 0.0;   // since then, around the ray
         // a trigger that may become a click
         std::optional<PartHit> pressed_on;
         std::optional<Eigen::Isometry3d> part_before; // where the part was (none: at its own place)
@@ -252,6 +261,7 @@ class SceneHands
         bool untouched = false;
     };
 
+    void survey(const SceneProbe& probe); // is it a landscape?
     bool upright(const SceneProbe& probe) const;
     bool in_reach(const Eigen::Vector3d& room, const SceneProbe& probe) const;
     Eigen::Isometry3d part_pose(ObjectId part) const;
@@ -275,6 +285,12 @@ class SceneHands
                     const SceneProbe& probe, Feedback& feedback);
     void fly_about(Hand& hand, double dt, const HandState& state, const Eigen::Isometry3d& head,
                    const SceneProbe& probe);
+    double room_above_and_below(const Eigen::Isometry3d& head, const SceneProbe& probe) const;
+    // The hand that flies; its two buttons are up and down.
+    bool flies(size_t hand) const
+    {
+        return (hand == 0) != settings.swap_sticks;
+    }
     double limited(double factor, const SceneProbe& probe) const;
     void look(int i, const HandState& state, const SceneProbe& probe, Feedback& feedback);
 
@@ -288,6 +304,7 @@ class SceneHands
     Placement m_placement;
     Eigen::Quaterniond m_facing = Eigen::Quaterniond::Identity();
     bool m_untouched = true;
+    bool m_landscape = false;
     std::array<Hand, 2> m_hands;
     std::optional<Eigen::Vector3d> m_head; // last frame's
     std::array<Look, 2> m_looks;
