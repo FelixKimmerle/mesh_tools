@@ -110,141 +110,33 @@ view per file, each showing its file, cameras linked.
 
 ## Parallax view
 
-`P` (or *Parallax* in the 3D view's toolbar) turns the 3D view into a window: the camera at the display
-follows your eyes, and the scene is drawn for where they are, so you look around the objects by moving
-your head. Off by default; the camera is only open while it is on, and no picture is saved or leaves the
-program. Everything else (rotating, zooming, coloring, time series) works as usual.
+`P` turns the 3D view into a window: a webcam at the display follows your eyes, and the scene is drawn for where they
+are, so you look around the objects by moving your head. Off by default; the camera is only open while it is on, and
+no picture is saved or leaves the program.
 
-It needs a webcam and no other hardware. Two small networks (a face detector and one for face landmarks,
-1.3 MB, built into the viewer) find the faces, the known shape of a face gives the head's position in
-mm, and a filter smooths it and predicts it over the delay of camera and display. This takes a few
-milliseconds of one CPU core per image, no GPU.
+**[How to use it](../docs/immersive.md#parallax-view)**: set-up, settings, several displays, problems.
 
-`P` also opens the *Parallax* panel with a map of the room and all settings, which are saved per machine
-(`parallax.ini` next to `mesh_viewer.ini`). Hover a setting for what it does.
-
-| Section | Settings |
-|---|---|
-| Effect | *Motion* (1: a real window, more exaggerates), *Depth*, *Behind the glass* (0: the front of the mesh sticks out of the display; 0.5 or more: all of it lies behind). *Box behind the glass* (`Shift+P`): a grid from the edges of the view to behind the scene, which shows what these do. The size of the scene is the zoom, as always |
-| Viewers | whose eyes the view follows when several people are in the picture: *First stays* (default), *Nearest*, *Who looks at it*, *Pinned* (click a face in the camera picture), *Middle of all* |
-| Calibration | camera angle, tilt and place; see below |
-| Following | smoothing, prediction (*Look ahead*), glide |
-| Displays | other displays that show the scene too; see below |
-| Camera | device, picture, rate, how it is mounted, number of people; the camera picture in the 3D view (on by default; the mouse wheel over it changes its size) |
-
-**Setting it up on a machine.** The display's size comes from the display. The camera is assumed to
-be in the middle of the upper edge, looking straight ahead, 62° wide. To check: look at the box with
-*Motion* 1 while you move your head; its front edge stays at the edges of the view, and its walls should
-seem to stand still in the room. If not:
-
-1. Sit so that your eyes are level with the camera and right in front of it, and click *My eyes are level
-   with the camera*: this sets its tilt and turn.
-2. Measure from the camera to your eyes, enter it, and click *is my distance to the camera*: this sets its view
-   angle (laptop cameras are often wider than 62°).
-
-**Placing the camera.** Your face has to stay in the picture, also close to the display. A camera on a monitor at
-chest height should look up by about 15°; on a laptop, open the lid a bit further. Light from the front helps; in
-the dark many cameras halve their frame rate, and the view follows less smoothly.
-
-**The place of the window.** On Wayland a program cannot learn where its window is; the view is then drawn as if
-the window were in the middle of the display. Exact in fullscreen (`F11`; `Ctrl+H` hides the panels), on
-Windows and on X11.
-
-**Several displays.** *Displays > Add a display* opens a window that fills another display. Enter where its middle is
-(mm from the middle of the main display: right, up, towards you) and how far it is turned (*Left of 1* / *Right of 1*
-start with a display of the same size beside the main one). It shows
-
-- *The mesh itself* (default): in the middle of that display, from your angle to it, or
-- *The scene continued*: one scene in the room behind all displays; large scenes run across them.
-
-All displays use the one camera, so this works while your face is in its picture and turned away from it by
-less than about 60°. A picture can only be right for one person at a time. Each display chooses its own (*Follow* there),
-so two people can look at two displays; two people at the same display cannot both see it right.
-
-**Without a camera**: `--eye x,y,z` (mm from the middle of the display: right, up, towards you) draws the view for that
-position, `--camera <file or directory>` plays a recording (`.mjpeg` or a directory of images).
-
-`examples/parallax_scenes.py` makes three scenes to look around in: Mount Everest, the center of Stuttgart, and
-eddy currents above a coil with the field as arrows.
-
-Not there yet: glasses-free 3D needs one picture per eye, which a normal display cannot show, so the depth comes from
-motion only. The camera's lens distortion is ignored.
+Two small networks (a face detector and one for face landmarks, 1.3 MB, built into the viewer) find the faces, the
+known shape of a face gives the head's position in mm, and a filter smooths it and predicts it over the delay of
+camera and display. This takes a few milliseconds of one CPU core per image, no GPU. The camera's lens distortion is
+ignored. Glasses-free 3D would need one picture per eye, which a normal display cannot show, so the depth comes from
+motion only.
 
 ## VR
 
-`V` (or *VR* in the 3D view's toolbar) puts the scene into your room: put on a headset, walk around the mesh,
-look inside, take it in your hands. Coloring, edges, time series, the exploded view and everything else stay
-as they are set in the 3D view. Off by default; nothing of it runs, and no headset is looked for, until then.
+`V` puts the scene into your room: put on a headset, walk around the mesh, look inside, take it in your hands. Off by
+default; nothing of it runs, and no headset is looked for, until then. It works with every headset that has an OpenXR
+runtime with Vulkan: WiVRn, Monado or SteamVR on Linux, Meta Horizon Link or SteamVR on Windows.
 
-It works with every headset that has an OpenXR runtime:
-
-- **Linux with a Meta Quest**: install [WiVRn](https://github.com/WiVRn/WiVRn) on the computer and its app of
-  the same version on the headset, start it on the computer, and connect in the app. By USB cable (steadier,
-  charges the headset) or Wi-Fi (the computer on a network cable, the headset on 5 or 6 GHz); the viewer does
-  not notice the difference. Headsets on a cable: Monado or SteamVR.
-- **Windows with a Meta Quest**: start Meta Horizon Link and set it as the active OpenXR runtime in its
-  settings. Other headsets: SteamVR.
+**[How to use it](../docs/immersive.md#vr)**: what to install on Linux and Windows, controllers, the menu in the room,
+problems.
 
 Nothing else is needed to build it: OpenXR's loader is fetched and linked statically; `./nobcpp --no-vr` leaves it
-out (`V` then says so).
+out (`V` then says so). The viewer looks for the headset every two seconds and says in the *VR* panel what is missing,
+also when the connection is lost in between. After three errors in a row it switches VR off and says why. The window
+is drawn with every second picture of the headset, which always goes first.
 
-Start in either order: the viewer looks for the headset every two seconds and says in the *VR* panel what is
-missing, also when the connection is lost in between or something goes wrong. After three errors in a row it switches
-VR off and says why.
-
-| Controller | Action |
-|---|---|
-| Grip | hold the whole scene, near or far: it moves and turns with the hand, also when you twist the wrist. From afar, pull the hand back and it comes closer; with *Keep level*, drag the ground you point at |
-| Grip + a stick | up / down: larger / smaller around the hand; left / right: turn it |
-| Both grips | pull apart / together: larger / smaller; turn |
-| Left stick | fly where this hand points, the further away that is, the faster |
-| `Y` / `X` | up / down, the more room there is, the faster |
-| Right stick | left / right: turn the scene, or yourself in steps when you stand in it; up / down: larger / smaller around what you point at |
-| Trigger, short | select a mesh, again: its element, as with the mouse; with ID labels the element at once |
-| Trigger, held | take one mesh out; if it is far away, flick the wrist up (or pull) and it flies to your hand. Let go near its place, it slips back |
-| `A` | the scene in front of you again, 70 cm wide |
-| `B` | undo the last movement, step by step |
-| `☰` (left) | the menu |
-
-Cards beside the controllers say the same in the first seconds and while the menu is open. The ring of a hand
-shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it holds. If the right
-stick flies (*Fly with*), the buttons change sides as well: `B` / `A` up / down, `X` in front of you, `Y` undo.
-On controllers without two such buttons on each hand (Vive, Windows Mixed Reality), theirs do the same on both sides.
-
-Every scene appears as you see it in the 3D view, and turns with your hands in every direction, near or far,
-large or small, also from inside. *Keep level* in the menu is for maps and other places to stand in: it
-straightens the scene as it lies now (the axis of the scene that is nearest to upright becomes upright) and
-keeps it like that. You then drag it by the ground you point at, and twisting the wrist turns it like a knob. A
-map that was seen from above hangs in front of you like a picture on a wall: take it, lay it down, then switch
-*Keep level* on.
-
-While a stick or button moves you through something that is around you, the edge of the view fades to the floor
-of your room, since this makes some people dizzy (*Comfort*; off if you do not need it). Taken-out meshes are
-only drawn elsewhere: the data and other views do not change.
-
-**The menu** hangs in the room to your left: point at it, the trigger clicks, the stick scrolls, the grip carries
-it elsewhere, and it comes back there the next time. *Scene*: life size (what a unit of the mesh is: mm, cm, m or
-km), *Keep level*, faces, edges, nodes, exploded view, opacity, coloring, time steps, IDs. *VR*: comfort, speed of the sticks,
-which one flies, resolution, smoothing, floor, hints and what the monitor shows, with the figures. All of it
-applies at once, and the panel on the monitor shows the same settings.
-
-**ID labels** hang in the room, on selected elements and on what a hand points at (or all around it), always equally
-large to the eye. An element too small for them gets a magnified copy around it, like under a lens, just in front of
-the surface; if two copies would cover each other, one moves aside. The mirrored eye on the monitor shows them as well.
-
-**On the monitor** (`Shift+V`), for everybody else in the room: what the *right* or *left eye* sees, by default
-calmed (without the small movements of the head) and filling the view; *both eyes*, as sent to the headset,
-with the figures (pictures per second, late ones, sizes, what the hands do); or *spectator*, the person with
-headset and hands in the scene, seen from beside them, where you rotate and zoom as usual. The window is drawn
-with every second picture of the headset, which always goes first.
-
-**Resolution.** 100 % is what the headset's software asks for, e.g. 2198x2418 per eye on a Quest 2, whose displays
-have 1832x1920: the lenses stretch the middle of the picture, and only with more pixels is it sharp there. On a
-slow computer, lower *Resolution* or *Anti-aliasing* first. The headset wants 72 or 90 pictures per second, as set
-in its software; *late* in the figures counts those that missed their time.
-
-The settings are saved per machine (`headset.ini` next to `mesh_viewer.ini`). Not there yet: a cutting plane in
-the hand, values at a point, teleporting, passthrough, hand and body tracking.
+Not there yet: a cutting plane in the hand, values at a point, teleporting, passthrough, hand and body tracking.
 
 ## Python
 
