@@ -177,7 +177,8 @@ If a firewall is running, open UDP port 5353 and TCP and UDP port 9757:
 # ufw (Ubuntu)
 sudo ufw allow 5353/udp && sudo ufw allow 9757
 # firewalld (Fedora, EndeavourOS); "not running" means that there is nothing to open
-sudo firewall-cmd --permanent --add-service=mdns --add-port=9757/tcp --add-port=9757/udp
+sudo firewall-cmd --permanent --add-service=mdns
+sudo firewall-cmd --permanent --add-port=9757/tcp --add-port=9757/udp
 sudo firewall-cmd --reload
 ```
 
