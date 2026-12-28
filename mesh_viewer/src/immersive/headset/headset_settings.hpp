@@ -17,10 +17,30 @@ enum class MonitorView
     Scene,    // the usual view, with them in it
 };
 
+// The view gets narrower while a stick moves a scene around the viewer, and they see the floor of their
+// room beside it: against dizziness.
+enum class Comfort
+{
+    Off,
+    Light,
+    Strong,
+};
+
+// What the buttons do, on a card beside each controller.
+enum class Hints
+{
+    WithMenu, // and in the first seconds
+    Always,
+    Never,
+};
+
 struct HeadsetSettings
 {
     SceneHands::Settings hands;
-    float resolution = 1.0f; // of the pictures, relative to what the runtime recommends
+    Comfort comfort = Comfort::Light;
+    Hints hints = Hints::WithMenu;
+    bool label_pointed = true; // ID labels also on what a hand points at, not only on the selection
+    float resolution = 1.0f;   // of the pictures, relative to what the runtime recommends
     int msaa_samples = 4;
     bool floor = true; // a grid on the floor of the room
     MonitorView monitor = MonitorView::RightEye;

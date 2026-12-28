@@ -49,8 +49,14 @@ struct Finder
     {
         const DrawItem* item = nullptr;
         double t = 0.0;
+        uint32_t face = 0;
         bool from_behind = false;
     };
+    static PartHit found(const DrawItem& item, uint32_t face, const Vector3d& point)
+    {
+        const proc::CellRef cell = item.faces->face_cell(face);
+        return {item.object, point, face, cell.block, cell.cell};
+    }
     std::optional<Hit> closest(const Vector3d& origin, const Vector3d& direction) const
     {
         proc::spatial::Ray ray;
@@ -70,7 +76,7 @@ struct Finder
                 const auto loop = item.faces->face_loop(hit->face, shrink);
                 const Vector3f normal = (loop.points[1] - loop.points[0]).cross(loop.points[2] - loop.points[0]);
                 ray.t_max = hit->t;
-                best = Hit{&item, double(hit->t), normal.dot(local.direction) > 0.0f};
+                best = Hit{&item, double(hit->t), hit->face, normal.dot(local.direction) > 0.0f};
             }
         }
         return best;
@@ -106,7 +112,7 @@ struct Finder
                         if (d < nearest)
                         {
                             nearest = d;
-                            best = PartHit{item.object, point};
+                            best = found(item, face, point);
                         }
                     }
                 }
@@ -121,7 +127,7 @@ struct Finder
         const auto ahead = closest(point, any), behind = closest(point, -any);
         if (ahead && behind && ahead->item == behind->item && ahead->from_behind && behind->from_behind)
         {
-            return PartHit{ahead->item->object, point};
+            return found(*ahead->item, ahead->face, point);
         }
         return std::nullopt;
     }
@@ -138,7 +144,7 @@ SceneProbe make_probe(std::span<const DrawItem> items, const std::unordered_map<
     out.radius = radius;
     out.ray = [finder](const Vector3d& origin, const Vector3d& direction) -> std::optional<PartHit> {
         const auto hit = finder.closest(origin, direction);
-        return hit ? std::optional(PartHit{hit->item->object, origin + hit->t * direction}) : std::nullopt;
+        return hit ? std::optional(Finder::found(*hit->item, hit->face, origin + hit->t * direction)) : std::nullopt;
     };
     out.touch = [finder](const Vector3d& point, double reach) { return finder.touch(point, reach); };
     return out;

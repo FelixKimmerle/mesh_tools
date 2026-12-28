@@ -66,8 +66,9 @@ ImGuiLayer::ImGuiLayer(const VulkanContext& ctx, VkRenderPass render_pass, uint3
     ImGuiStyle& style = ImGui::GetStyle();
     style.ScaleAllSizes(scale);
     style.FontScaleDpi = scale;
-    io.ConfigDpiScaleFonts = true;
-    io.ConfigDpiScaleViewports = true;
+    // (without a window there is no display whose scale could take the place of this one)
+    io.ConfigDpiScaleFonts = window != nullptr;
+    io.ConfigDpiScaleViewports = window != nullptr;
     if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
     {
         style.WindowRounding = 0.0f;

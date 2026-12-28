@@ -606,8 +606,91 @@ bool Application::headset_frame()
         views.push_back(slot.view.get());
     }
     m_scene->sync_views(views);
-    const View& view = *views[headset_view()];
-    return m_headset->frame(view, m_scene->draw_lists(view, m_selection));
+    View& view = *views[headset_view()];
+    // the time bar's steps, as in the window
+    SceneObject* const time_object = time_object_of(view);
+    Timeline& timeline = m_scene->timeline();
+    const bool shared = timeline.sync && timeline.num_steps() > 1;
+    Transport* time = nullptr;
+    if (time_object)
+    {
+        time = shared ? static_cast<Transport*>(&timeline) : &*time_object->time_series;
+    }
+    std::vector<LabelSource> labels;
+    if (view.settings.labels.any())
+    {
+        labels = m_scene->label_sources(view);
+    }
+    const HeadsetMode::Done done = m_headset->frame({.view = view,
+                                                     .lists = m_scene->draw_lists(view, m_selection),
+                                                     .labels = std::move(labels),
+                                                     .selection = m_selection.items,
+                                                     .colored = colored_object_of(view),
+                                                     .time = time});
+    if (done.time_step && shared)
+    {
+        m_scene->set_timeline_step(*done.time_step);
+    }
+    else if (done.time_step && time_object)
+    {
+        m_scene->set_time_step(time_object->id, *done.time_step);
+    }
+    if (done.click)
+    {
+        const std::optional<headset::PartHit>& hit = done.click->hit;
+        const Selection before = m_selection;
+        if (hit && view.settings.labels.any()) // the element at once: that is what gets labels
+        {
+            const SelectionItem item = SelectionItem::make_cell(hit->part, hit->block, hit->cell);
+            m_selection.contains(item) ? m_selection.toggle(item) : m_selection.set(item);
+        }
+        else
+        {
+            apply_pick(m_selection, hit ? std::optional(PickHit{hit->part, hit->block, hit->cell}) : std::nullopt, {});
+        }
+        m_reveal_selection = m_reveal_selection || m_selection != before;
+    }
+    return done.draw_window;
+}
+
+// The coloring toolbar acts on the selected object (or the only one visible in that view).
+SceneObject* Application::colored_object_of(const View& view)
+{
+    SceneObject* selected = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
+    if (selected && view.shows(selected->id, selected->visible))
+    {
+        return selected;
+    }
+    SceneObject* sole = nullptr;
+    for (const auto& obj : m_scene->objects())
+    {
+        if (view.shows(obj->id, obj->visible))
+        {
+            if (sole)
+            {
+                return selected; // multiple visible: fall back to selection (may be null)
+            }
+            sole = obj.get();
+        }
+    }
+    return sole ? sole : selected;
+}
+
+// The time bar of a view acts on a time series it shows: the colored object's, else the first.
+SceneObject* Application::time_object_of(const View& view)
+{
+    if (SceneObject* c = colored_object_of(view); c && c->has_time_series() && view.shows(c->id, c->visible))
+    {
+        return c;
+    }
+    for (const auto& obj : m_scene->objects())
+    {
+        if (obj->has_time_series() && view.shows(obj->id, obj->visible))
+        {
+            return obj.get();
+        }
+    }
+    return nullptr;
 }
 
 size_t Application::headset_view() const
@@ -753,13 +836,13 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
 
     std::vector<ViewDrawLists> lists;
     lists.reserve(m_views.size());
-    std::vector<std::vector<DrawItem>> props; // of the room somebody with a headset is in
-    props.reserve(m_views.size());
+    std::vector<RoomItems> rooms; // that somebody with a headset is in
+    rooms.reserve(m_views.size());
     for (const ViewSlot& slot : m_views)
     {
         lists.push_back(m_scene->draw_lists(*slot.view, m_selection));
         m_headset->move_parts(lists.back());
-        props.push_back(m_headset->add_room(*slot.view, lists.back().marks));
+        rooms.push_back(m_headset->add_room(*slot.view, lists.back().marks));
     }
     const clock::time_point submit_start = clock::now();
     draw_lists_ms = std::chrono::duration<double, std::milli>(submit_start - lists_start).count();
@@ -786,7 +869,7 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
             const Camera& eye = slot.view->camera;
             slot.renderer->record(cb, eye.frustum(slot.renderer->aspect()), lists[i].items, lists[i].glyphs,
                                   lists[i].highlight, slot.view->settings, marks(lists[i], eye, *slot.renderer),
-                                  props[i]);
+                                  rooms[i]);
         }
         record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
     };
@@ -798,7 +881,7 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
                                  [&](VkCommandBuffer cb, const ViewportRenderer& renderer, const Camera& eye) {
                                      const ViewDrawLists& l = lists[m_active];
                                      renderer.record(cb, eye.frustum(renderer.aspect()), l.items, l.glyphs,
-                                                     l.highlight, settings(), marks(l, eye, renderer), props[m_active]);
+                                                     l.highlight, settings(), marks(l, eye, renderer), rooms[m_active]);
                                  });
     }
     else
@@ -1139,42 +1222,6 @@ void Application::draw_ui()
                                   m_views.size() > 1 ? active_label.c_str() : nullptr);
         m_log_panel.draw(*m_logging.ui, &m_show_log);
     }
-    // The coloring toolbar acts on the selected object (or the only one visible in that view).
-    SceneObject* selected_object = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
-    auto colored_object_of = [&](const View& view) -> SceneObject* {
-        if (selected_object && view.shows(selected_object->id, selected_object->visible))
-        {
-            return selected_object;
-        }
-        SceneObject* sole = nullptr;
-        for (const auto& obj : m_scene->objects())
-        {
-            if (view.shows(obj->id, obj->visible))
-            {
-                if (sole)
-                {
-                    return selected_object; // multiple visible: fall back to selection (may be null)
-                }
-                sole = obj.get();
-            }
-        }
-        return sole ? sole : selected_object;
-    };
-    // The time bar of a view acts on a time series it shows: the colored object's, else the first.
-    auto time_object_of = [&](const View& view) -> SceneObject* {
-        if (SceneObject* c = colored_object_of(view); c && c->has_time_series() && view.shows(c->id, c->visible))
-        {
-            return c;
-        }
-        for (const auto& obj : m_scene->objects())
-        {
-            if (obj->has_time_series() && view.shows(obj->id, obj->visible))
-            {
-                return obj.get();
-            }
-        }
-        return nullptr;
-    };
     std::optional<ViewportClick> click;
     size_t click_view = 0;
     // "working ..." in the views only once the scene has been busy for a while: short jobs (a step
@@ -1456,7 +1503,10 @@ void Application::update_id_labels(ViewSlot& slot, const ViewportPanelResult& vi
     const bool has_selected_cells =
         std::any_of(m_selection.items.begin(), m_selection.items.end(),
                     [](const SelectionItem& i) { return i.kind == SelectionItem::Kind::Cell; });
-    const bool nothing_to_show = !settings.labels.any() ||
+    // (with a headset on, the view may show its labels, or its pictures)
+    const bool others = m_headset->shows_labels(*slot.view) ||
+                        (m_headset->shows_pictures() && slot.view == m_views[headset_view()].view);
+    const bool nothing_to_show = !settings.labels.any() || others ||
                                  (scope == IdLabelSettings::Scope::SelectionOnly && !has_selected_cells) ||
                                  (scope == IdLabelSettings::Scope::SelectionAndHover && !has_selected_cells && !mouse);
     if (nothing_to_show)
@@ -1465,7 +1515,8 @@ void Application::update_id_labels(ViewSlot& slot, const ViewportPanelResult& vi
         slot.label_cache = {};
         return;
     }
-    const std::vector<LabelSource> sources = m_scene->label_sources(*slot.view);
+    std::vector<LabelSource> sources = m_scene->label_sources(*slot.view);
+    m_headset->move_parts(sources);
     IdLabelRequest request;
     request.camera = &slot.view->camera;
     request.viewport = viewport.view_size;

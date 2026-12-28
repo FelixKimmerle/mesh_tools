@@ -33,6 +33,7 @@ namespace
 {
 
 constexpr auto search_interval = std::chrono::seconds(2);
+constexpr double hint_seconds = 25.0; // that they are shown in the beginning
 
 std::unique_ptr<GpuMesh> shape(const VulkanContext& ctx, const proc::Mesh64& mesh)
 {
@@ -194,10 +195,12 @@ void HeadsetMode::start(std::unique_ptr<HeadsetRuntime> runtime)
     }
     m_session = std::make_unique<HeadsetSession>(m_ctx, std::move(runtime), settings.resolution);
     create_renderers();
+    m_tools = std::make_unique<HeadsetTools>(m_ctx);
+    m_resize = false;
     m_state = HeadsetSession::State::Idle;
     m_seen = m_placed = false;
     m_frames = m_late = 0;
-    m_seconds_per_frame = 0.0;
+    m_seconds_per_frame = m_seconds = m_tunnel = 0.0;
     m_problem.clear();
     const headset::HeadsetInfo& info = m_session->info();
     viewer_log.info("VR: connected to {} ({}), {}x{} per eye", info.headset, info.runtime, info.eye_width,
@@ -216,6 +219,14 @@ void HeadsetMode::create_renderers()
     }
 }
 
+void HeadsetMode::resize_pictures()
+{
+    m_session->set_resolution(settings.resolution);
+    create_renderers();
+    const headset::HeadsetInfo& info = m_session->info();
+    viewer_log.info("VR: {}x{} per eye", info.eye_width, info.eye_height);
+}
+
 void HeadsetMode::stop()
 {
     if (!m_session)
@@ -231,9 +242,11 @@ void HeadsetMode::stop()
     m_ctx.wait_idle();
     m_session.reset();
     m_eyes = {};
+    m_tools.reset();
     m_drawn = m_seen = m_placed = false;
     m_steady_eye.reset();
     m_hands.forget_parts_if([](ObjectId) { return true; });
+    m_hands.forget_history();
 }
 
 bool HeadsetMode::update()
@@ -251,11 +264,6 @@ bool HeadsetMode::update()
             m_search = {}; // found too late
         }
         return was_on;
-    }
-    if (std::exchange(m_restart, false) && m_session)
-    {
-        stop();
-        m_next_search = {};
     }
     if (m_session)
     {
@@ -285,6 +293,7 @@ bool HeadsetMode::update()
         else if (before == HeadsetSession::State::Idle && m_hands.untouched())
         {
             m_placed = false; // put on (again), maybe somewhere else
+            m_seconds = 0.0;
         }
         return true;
     }
@@ -342,6 +351,17 @@ void HeadsetMode::move_parts(ViewDrawLists& lists) const
     move(lists.marks);
 }
 
+void HeadsetMode::move_parts(std::vector<LabelSource>& sources) const
+{
+    for (LabelSource& source : sources)
+    {
+        if (const auto it = m_hands.parts().find(source.object); it != m_hands.parts().end())
+        {
+            source.model = (it->second.matrix() * source.model.cast<double>()).cast<float>();
+        }
+    }
+}
+
 // `lists`: with all parts in their places.
 headset::SceneProbe HeadsetMode::probe(const View& view, const ViewDrawLists& lists) const
 {
@@ -380,22 +400,146 @@ void HeadsetMode::place_scene(const View& view, const headset::SceneProbe& probe
     }
 }
 
-bool HeadsetMode::frame(const View& view, ViewDrawLists lists)
+// What the hands do with the menu and the scene.
+HeadsetMode::Done HeadsetMode::use_hands(const Shown& shown, const headset::SceneProbe& probe)
+{
+    Done done;
+    m_hands.settings = settings.hands;
+    m_tools->use_panel(m_frame.dt, m_frame.head, m_frame.hands, m_hands);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        m_frame.hands[i].busy = m_tools->panel.has(i);
+    }
+    SceneHands::Feedback feedback = m_hands.update(m_frame.dt, m_frame.head, m_frame.hands, probe);
+    done.click = feedback.click;
+
+    const HeadsetStatus now = status();
+    const HeadsetMenuActions menu = m_tools->draw_menu(m_frame.dt,
+                                                       {.settings = settings,
+                                                        .status = now,
+                                                        .view = shown.view,
+                                                        .colored = shown.colored,
+                                                        .time = shown.time,
+                                                        .can_undo = m_hands.can_undo(),
+                                                        .labels_waiting = m_labels_waiting},
+                                                       feedback.pulse);
+    if (menu.place)
+    {
+        m_hands.bring_back(m_frame.head, probe);
+    }
+    if (menu.undo)
+    {
+        m_hands.undo(probe);
+    }
+    if (menu.return_parts)
+    {
+        m_hands.return_parts();
+    }
+    if (menu.true_size)
+    {
+        m_hands.true_size(*menu.true_size, m_frame.head, probe);
+    }
+    m_resize = m_resize || menu.resolution;
+    done.time_step = menu.time_step;
+    for (int i = 0; i < 2; ++i)
+    {
+        if (feedback.pulse[size_t(i)] > 0.0f)
+        {
+            m_session->vibrate(i, feedback.pulse[size_t(i)], 0.03f);
+        }
+    }
+    return done;
+}
+
+// ID labels, and what stands beside the hands.
+void HeadsetMode::write_texts(const Shown& shown, const headset::SceneProbe& probe)
+{
+    HeadsetTools::Texts texts;
+    const RenderSettings& look = shown.view.settings;
+    if (look.labels.any() && !shown.labels.empty())
+    {
+        std::vector<SpatialLabelRequest::Pointed> pointed;
+        for (size_t i = 0; i < 2 && settings.label_pointed; ++i)
+        {
+            if (const auto& hit = m_hands.looks()[i].hit)
+            {
+                pointed.push_back({hit->part, hit->face});
+            }
+        }
+        const Placement& place = m_hands.placement();
+        SpatialLabelRequest request;
+        request.sources = shown.labels;
+        request.selection = shown.selection;
+        request.pointed = pointed;
+        request.settings = &look.labels;
+        request.shrink = 1.0f - look.explode_value();
+        request.eye = place.to_scene(m_frame.head.translation());
+        request.up = place.rotation.conjugate() * Vector3d::UnitY();
+        request.text_angle *= double(look.labels.font_size / IdLabelSettings{}.font_size);
+        texts.labels = compute_spatial_labels(request);
+    }
+    m_labels_waiting = texts.labels.waiting_for_topology;
+
+    m_seconds += m_frame.dt;
+    const bool hints =
+        settings.hints == headset::Hints::Always ||
+        (settings.hints == headset::Hints::WithMenu && (m_tools->panel.open() || m_seconds < hint_seconds));
+    const bool object = m_hands.is_object(m_frame.head, probe);
+    const bool holds = std::any_of(m_hands.looks().begin(), m_hands.looks().end(),
+                                   [](const SceneHands::Look& look) { return look.scene; });
+    for (size_t i = 0; i < 2; ++i)
+    {
+        if (hints)
+        {
+            texts.cards[i] = control_hints(i, settings, {holds, m_hands.looks()[i].scene, object});
+        }
+        if (m_hands.zoom() && m_hands.zoom()->hands[i])
+        {
+            const double percent = 100.0 * m_hands.magnification(probe);
+            texts.captions[i] = percent < 10.0 ? std::format("{:.1f} %", percent) : std::format("{:.0f} %", percent);
+        }
+    }
+    m_tools->draw_texts(m_frame.dt, std::move(texts));
+
+    // The view narrows quickly, and opens again a bit slower.
+    const double wanted = settings.comfort == headset::Comfort::Off ? 0.0 : m_hands.motion();
+    m_tunnel += (1.0 - std::exp(-m_frame.dt / (wanted > m_tunnel ? 0.12 : 0.3))) * (wanted - m_tunnel);
+    m_tunnel = m_tunnel < 0.01 && wanted == 0.0 ? 0.0 : m_tunnel;
+}
+
+Tunnel HeadsetMode::tunnel(const View& view, size_t eye) const
+{
+    Tunnel out;
+    out.strength = static_cast<float>(m_tunnel);
+    out.radius = settings.comfort == headset::Comfort::Strong ? 0.42f : 0.75f;
+    out.eye = m_frame.eyes[eye].pose.cast<float>();
+    std::copy_n(view.settings.background.begin(), 3, out.background.begin());
+    out.line = line_color(view.settings, 0.35f);
+    return out;
+}
+
+HeadsetMode::Done HeadsetMode::frame(Shown shown)
 {
     if (!running())
     {
-        return true;
+        return {};
     }
+    const View& view = shown.view;
+    ViewDrawLists& lists = shown.lists;
     try
     {
-        if (m_msaa != settings.msaa_samples)
+        if (std::exchange(m_resize, false))
+        {
+            resize_pictures();
+        }
+        else if (m_msaa != settings.msaa_samples)
         {
             create_renderers();
         }
         std::optional<headset::HeadsetFrame> f = m_session->begin_frame();
         if (!f)
         {
-            return true;
+            return {};
         }
         ++m_frames;
         if (f->dt > 0.0)
@@ -403,6 +547,7 @@ bool HeadsetMode::frame(const View& view, ViewDrawLists lists)
             m_seconds_per_frame += (m_frames < 10 ? 0.5 : 0.03) * (f->dt - m_seconds_per_frame);
             m_late += m_frames > 30 && f->dt > 1.5 * f->period ? 1 : 0;
         }
+        Done done;
         if (f->valid)
         {
             const std::pair<Eigen::Vector3f, float> before = m_bounds;
@@ -411,50 +556,55 @@ bool HeadsetMode::frame(const View& view, ViewDrawLists lists)
             const bool other = m_bounds != before;
             const bool another_scene =
                 ratio > 3.0f || ratio < 0.33f || (m_bounds.first - before.first).norm() > 3.0f * before.second;
-            m_placed = m_placed && !(other && (m_hands.untouched() || another_scene));
+            if (other && (m_hands.untouched() || another_scene))
+            {
+                m_placed = false;
+            }
+            if (other && another_scene)
+            {
+                m_hands.forget_history();
+            }
             m_hands.forget_parts_if([this](ObjectId id) { return !m_scene.contains(id); });
 
             m_frame = *f;
             m_seen = true;
             const headset::SceneProbe finder = probe(view, lists);
             place_scene(view, finder);
-            m_hands.settings = settings.hands;
-            const SceneHands::Feedback feedback = m_hands.update(f->dt, f->head, f->hands, finder);
-            for (int i = 0; i < 2; ++i)
-            {
-                if (feedback.pulse[size_t(i)] > 0.0f)
-                {
-                    m_session->vibrate(i, feedback.pulse[size_t(i)], 0.03f);
-                }
-            }
+            done = use_hands(shown, finder);
+            move_parts(shown.labels);
+            write_texts(shown, finder);
         }
 
         move_parts(lists);
-        std::vector<DrawItem> props;
+        RoomItems room;
         if (m_seen)
         {
             add_floor(view, lists.marks);
-            add_hands(view, props, lists.marks);
+            add_hands(view, room);
+            m_tools->add(m_hands.placement(), m_frame.head, m_frame.hands, /*labels=*/true, room, lists.marks);
         }
         const std::array<VkImage, 2> images{m_eyes[0]->image(), m_eyes[1]->image()};
         m_session->end_frame(*f, images, [&](VkCommandBuffer cb) {
+            m_tools->record(cb);
             for (size_t i = 0; i < 2; ++i)
             {
                 const headset::EyeView& eye = f->eyes[i];
                 const Frustum frustum = headset::eye_frustum(eye, m_hands.placement(), clip(eye.pose.translation()));
+                room.tunnel = tunnel(view, i);
                 m_eyes[i]->record(cb, frustum, lists.items, lists.glyphs, lists.highlight, view.settings, lists.marks,
-                                  props);
+                                  room);
             }
             m_drawn = true;
         });
-        return !f->draw || m_frames % uint64_t(std::max(settings.monitor_interval, 1)) == 0;
+        done.draw_window = !f->draw || m_frames % uint64_t(std::max(settings.monitor_interval, 1)) == 0;
+        return done;
     }
     catch (const std::exception& e)
     {
         viewer_log.warning("VR: {}", e.what());
         stop();
         fail("The connection to the headset was lost.");
-        return true;
+        return {};
     }
 }
 
@@ -491,8 +641,15 @@ void HeadsetMode::add_floor(const View& view, std::vector<MarkItem>& marks) cons
     marks.push_back(floor);
 }
 
-void HeadsetMode::add_hands(const View& view, std::vector<DrawItem>& props, std::vector<MarkItem>& marks) const
+void HeadsetMode::add_hands(const View& view, RoomItems& room) const
 {
+    const Placement& place = m_hands.placement();
+    const auto dot = [&](const Vector3d& at, double size, const std::array<float, 4>& color) {
+        Isometry3d pose = Isometry3d::Identity();
+        pose.translation() = at;
+        size *= std::max(0.4, (at - m_frame.head.translation()).norm()); // as large from everywhere
+        room.props.push_back(prop(*m_ball, pose, Vector3d::Zero(), {size, size, size}, color));
+    };
     for (size_t i = 0; i < 2; ++i)
     {
         const headset::HandState& hand = m_frame.hands[i];
@@ -503,24 +660,40 @@ void HeadsetMode::add_hands(const View& view, std::vector<DrawItem>& props, std:
         const SceneHands::Look& look = m_hands.looks()[i];
         const std::array<float, 4> color = hand_color(look.activity);
         // A handle in the palm, and a ring in front of it around what the hand would take.
-        props.push_back(prop(*m_ball, hand.grip, Vector3d::Zero(), {0.017, 0.017, 0.055}, {0.46f, 0.49f, 0.54f, 1.0f}));
+        room.props.push_back(
+            prop(*m_ball, hand.grip, Vector3d::Zero(), {0.017, 0.017, 0.055}, {0.46f, 0.49f, 0.54f, 1.0f}));
         Isometry3d ring = hand.aim;
         ring.translation() = SceneHands::palm(hand);
-        props.push_back(prop(*m_ring, ring, Vector3d::Zero(), {0.036, 0.036, 0.036}, color));
-        if (look.ray > 0.0)
+        room.props.push_back(prop(*m_ring, ring, Vector3d::Zero(), {0.036, 0.036, 0.036}, color));
+        const std::optional<Vector3d> on_menu = m_tools ? m_tools->panel.target(i) : std::nullopt;
+        if (const std::optional<Vector3d> target = on_menu ? on_menu : look.target)
         {
+            const Vector3d from = hand.aim.translation();
+            const double length = std::max((*target - from).norm(), 1e-6);
+            Isometry3d along = Isometry3d::Identity();
+            along.linear() =
+                Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), (*target - from) / length).toRotationMatrix();
+            along.translation() = from;
             MarkItem ray;
             ray.vertices = &m_ray;
             ray.count = 2;
             ray.edges = ray.smooth = true;
-            ray.color = look.activity == SceneHands::Activity::Armed ? color : line_color(view.settings, 0.5f);
+            const bool active =
+                look.activity == SceneHands::Activity::Armed || look.activity == SceneHands::Activity::Holding;
+            ray.color = active && !on_menu ? color : line_color(view.settings, 0.5f);
             ray.size = 2.0f;
-            ray.model = m_hands.placement().model_of(hand.aim);
-            ray.model.col(2) *= static_cast<float>(look.ray);
-            marks.push_back(ray);
-            const double dot = 0.004 * std::max(1.0, look.ray); // as large from everywhere
-            props.push_back(prop(*m_ball, hand.aim, {0.0, 0.0, -look.ray}, {dot, dot, dot}, color));
+            ray.model = place.model_of(along);
+            ray.model.col(2) *= static_cast<float>(length);
+            room.pointers.push_back(ray);
+            if (!on_menu)
+            {
+                dot(*target, 0.004, color);
+            }
         }
+    }
+    if (const auto& zoom = m_hands.zoom()) // what stays where it is
+    {
+        dot(zoom->pivot, 0.006, {1.0f, 0.70f, 0.15f, 1.0f});
     }
 }
 
@@ -538,19 +711,25 @@ void HeadsetMode::add_person(std::vector<DrawItem>& props) const
     props.push_back(prop(*m_ball, chest, {0.0, -0.42, 0.02}, {0.19, 0.27, 0.12}, body));
 }
 
-std::vector<DrawItem> HeadsetMode::add_room(const View& view, std::vector<MarkItem>& marks) const
+RoomItems HeadsetMode::add_room(const View& view, std::vector<MarkItem>& marks) const
 {
-    std::vector<DrawItem> props;
+    RoomItems room;
     if (worn())
     {
         add_floor(view, marks);
-        add_hands(view, props, marks);
+        add_hands(view, room);
+        m_tools->add(m_hands.placement(), m_frame.head, m_frame.hands, shows_labels(view), room, marks);
         if (!view.camera.head)
         {
-            add_person(props);
+            add_person(room.props);
         }
     }
-    return props;
+    return room;
+}
+
+bool HeadsetMode::shows_labels(const View& view) const
+{
+    return worn() && view.camera.head.has_value();
 }
 
 // =============================================================================
@@ -726,7 +905,7 @@ void HeadsetMode::draw_ui(bool panels)
     {
         set_enabled(!m_wanted);
     }
-    m_restart = m_restart || actions.reconnect;
+    m_resize = m_resize || actions.resolution;
     if (actions.place)
     {
         m_placed = false;

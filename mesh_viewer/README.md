@@ -52,22 +52,22 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 
 | Folder      | Contents |
 |-------------|----------|
-| `app/`      | `Application` (owns all subsystems, main loop), `ParallaxMode` (parallax view: connects tracking, displays, UI and rendering) with `OutputWindow` (window on another display), `HeadsetMode` (VR: connects the headset, the hands, UI and rendering), logging setup, log channels, `Benchmark` (`--benchmark`) |
+| `app/`      | `Application` (owns all subsystems, main loop), `ParallaxMode` (parallax view: connects tracking, displays, UI and rendering) with `OutputWindow` (window on another display), `HeadsetMode` (VR: connects the headset, the hands, UI and rendering) with `HeadsetTools` (menu, labels and hints in the room), logging setup, log channels, `Benchmark` (`--benchmark`) |
 | `platform/` | `Window` (SDL init, window, event pump), connected displays and their size in mm (EDID), executable / resource paths |
 | `vulkan/`   | `VulkanContext` (instance, device, queue, uploads), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image), `SampledImageSet` (one sampled image as a descriptor set), `GpuTimer` (GPU time per pass, timestamp queries) |
-| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight) and `GlyphRenderer`, `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
+| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `ViewportRenderer` with `SelectionRenderer` (highlight), `GlyphRenderer` and `RoomRenderer` (pictures in the scene and the narrowed view, VR), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
 | `tracking/` | Where the viewers' eyes are, from camera images (library `mesh_viewer_tracking`, no Vulkan or UI, always optimized): `CameraSource` (V4L2, SDL on Windows, recordings), `Network` (runs the two small face networks, AVX2 / SSE2), `FaceModels` (face detector and landmarks: `models/face_models.bin`, built into the executable), head pose, `HeadTracker` (several people, ids), `TrackingService` (its thread) |
 | `immersive/parallax/` | The geometry of the parallax view: `room` (displays, camera and eyes in one frame; eye -> `WindowView` of a camera), `EyeFilter` (Kalman filter, prediction), `ParallaxController` (whose eyes each display follows), settings and their file, the grid box |
-| `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, pulling, scaling; plain math on poses, no OpenXR), `make_probe()` (what a hand touches or points at), settings and their file |
+| `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, flying, scaling, clicks, undo; plain math on poses, no OpenXR), `RoomPanel` (a menu in the room as a mouse surface for the hands), `make_probe()` (what a hand touches or points at), settings and their file |
 | `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
-| `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap |
+| `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap. `compute_spatial_labels()`: labels with a place in space, for VR |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
 | `offscreen/`| `OffscreenRenderer`: a scene and a `View` (camera + settings) rendered into an image without a window, overlays (legends) included, through the app's ImGui path (`ImageFrame`: offscreen color image + readback); `settle()` |
 | `python/`   | the Python package `mesh_viewer` (`_core` nanobind module + `mesh_viewer/__init__.py`), its tests in `python/tests` |
 | `test/`     | `mesh_viewer_test`: offscreen rendering without a display |
-| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), parallax panel + camera picture, VR panel, coloring controls + color legends, shared widgets |
-| `shaders/`  | GLSL (`surface`, `edge`, `line` (thin lines that do not shimmer while they move), `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`; `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `cells.glsl` vertex pulling, `edge_fade.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (every shader depends on all `.glsl` includes) |
+| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), parallax panel + camera picture, VR panel, the menu inside VR (`headset_menu`) and `Canvas` (an image drawn with ImGui, for things in the scene), coloring controls + color legends, shared widgets |
+| `shaders/`  | GLSL (`surface`, `edge`, `line` (thin lines that do not shimmer while they move), `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`, `picture`, `tunnel`; `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `cells.glsl` vertex pulling, `edge_fade.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (every shader depends on all `.glsl` includes) |
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
@@ -190,17 +190,33 @@ missing, also when the connection is lost in between.
 
 | Controller | Action |
 |---|---|
-| Grip | hold the whole scene: it moves and turns with the hand |
-| Both grips | pull apart / together: larger / smaller, around the hands |
-| Trigger | take one mesh out of the scene; let go near its place, it slips back |
-| Point, press grip or trigger, flick the wrist up (or pull) | what you point at flies to your hand |
-| Stick left / right, up / down | turn yourself in steps, larger / smaller |
+| Grip | hold the whole scene, near or far: it moves and turns with the hand. From afar, pull the hand back and it comes closer; a landscape is dragged by the ground you point at |
+| Grip + a stick | up / down: larger / smaller around the hand; left / right: turn it |
+| Both grips | pull apart / together: larger / smaller; turn |
+| Left stick | fly where this hand points, the further away that is, the faster |
+| Right stick | left / right: turn the scene, or yourself in steps when you stand in it; up / down: larger / smaller around what you point at |
+| Trigger, short | select a mesh, again: its element, as with the mouse; with ID labels the element at once |
+| Trigger, held | take one mesh out; if it is far away, flick the wrist up (or pull) and it flies to your hand. Let go near its place, it slips back |
 | `A` / `X` | the scene in front of you again, 70 cm wide |
-| `B` / `Y` | all meshes back to their places |
+| `B` / `Y` | undo the last movement, step by step |
+| `☰` (left) | the menu |
 
-The ring of a hand shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it
-holds. A scene larger than 4 m is a place rather than an object and stays level, since a tilted room makes many
-people dizzy (*Keep level*). Taken-out meshes are only drawn elsewhere: the data and other views do not change.
+Cards beside the controllers say the same in the first seconds and while the menu is open. The ring of a hand
+shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it holds. A scene larger
+than 4 m is a place rather than an object and stays level, since a tilted room makes many people dizzy (*Keep
+level*). While a stick moves you through such a place, the edge of the view fades to the floor of your room, for
+the same reason (*Comfort*; off if you do not need it). Taken-out meshes are only drawn elsewhere: the data and
+other views do not change.
+
+**The menu** hangs in the room to your left: point at it, the trigger clicks, the stick scrolls, the grip carries
+it elsewhere, and it comes back there the next time. *Scene*: life size (what a unit of the mesh is: mm, cm, m or
+km), faces, edges, nodes, exploded view, opacity, coloring, time steps, IDs. *VR*: comfort, speed of the sticks,
+which one flies, resolution, smoothing, floor, hints and what the monitor shows, with the figures. All of it
+applies at once, and the panel on the monitor shows the same settings.
+
+**ID labels** hang in the room, on selected elements and on what a hand points at (or all around it), always equally
+large to the eye. An element too small for them gets a magnified copy that floats above it. The mirrored eye on
+the monitor shows them as well.
 
 **On the monitor** (`Shift+V`), for everybody else in the room: what the *right* or *left eye* sees, by default
 calmed (without the small movements of the head) and filling the view; *both eyes*, as sent to the headset,
@@ -210,11 +226,11 @@ with every second picture of the headset, which always goes first.
 
 **Resolution.** 100 % is what the headset's software asks for, e.g. 2198x2418 per eye on a Quest 2, whose displays
 have 1832x1920: the lenses stretch the middle of the picture, and only with more pixels is it sharp there. On a
-slow computer, lower *Resolution* or *Anti-aliasing* first. The headset wants 72 pictures per second; *late* in the
-figures counts those that missed their time.
+slow computer, lower *Resolution* or *Anti-aliasing* first. The headset wants 72 or 90 pictures per second, as set
+in its software; *late* in the figures counts those that missed their time.
 
-The settings are saved per machine (`headset.ini` next to `mesh_viewer.ini`). Not there yet: menus inside VR, a cutting
-plane in the hand, teleporting, passthrough, hand and body tracking.
+The settings are saved per machine (`headset.ini` next to `mesh_viewer.ini`). Not there yet: a cutting plane in
+the hand, values at a point, teleporting, passthrough, hand and body tracking.
 
 ## Python
 

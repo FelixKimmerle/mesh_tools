@@ -6,6 +6,7 @@
 #include "glyph_renderer.hpp"
 #include "gpu_cells.hpp"
 #include "render_settings.hpp"
+#include "room_renderer.hpp"
 #include "scene/selection.hpp"
 #include "selection_renderer.hpp"
 #include "vulkan/gpu_timer.hpp"
@@ -20,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -65,10 +67,19 @@ struct MarkItem
     ObjectId object = 0; // the mesh they belong to, if any
 };
 
+// What is around the scene when somebody is in it with a headset, and not part of it.
+struct RoomItems
+{
+    std::vector<DrawItem> props;       // opaque lit surfaces without edges, whatever the settings (controllers)
+    Tunnel tunnel;                     // hides the scene, not what follows
+    std::vector<PictureItem> pictures; // over the scene, in this order (far ones first)
+    std::vector<MarkItem> pointers;    // smooth lines, over the pictures
+};
+
 // Renders the 3D scene into an offscreen RenderTarget that the UI shows as an image.
 //
 // Draw order: props, opaque surfaces, edges, nodes, glyphs, smooth lines, transparent surfaces,
-// selection highlight.
+// selection highlight, the other things of the room (RoomItems).
 //
 // To add a new kind of geometry (e.g. clipping planes, a grid): write a small
 // renderer class like GlyphRenderer (vertex layout, shaders in shaders/, a
@@ -89,12 +100,10 @@ class ViewportRenderer
     // Records the viewport render pass, as seen from `eye` (Camera::frustum() for aspect(), or a
     // headset's eye). Call before the swapchain / ImGui pass.
     // `highlight`: selected triangles (see Scene::highlight_items), may be empty.
-    // `props`: things that are not part of the scene (hand controllers): opaque lit surfaces without
-    // edges, whatever the settings.
     void record(VkCommandBuffer cb, const Frustum& eye, std::span<const DrawItem> items,
                 std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
                 const RenderSettings& settings, std::span<const MarkItem> marks = {},
-                std::span<const DrawItem> props = {}) const;
+                const RoomItems& room = {}) const;
 
     ImTextureID texture_id() const
     {
@@ -170,6 +179,7 @@ class ViewportRenderer
     Pipeline m_cell_node_pipeline;
     GlyphRenderer m_glyphs;
     SelectionRenderer m_selection;
+    RoomRenderer m_room;
     mutable GpuTimer m_timer; // record() is const; the timer is bookkeeping only
 };
 

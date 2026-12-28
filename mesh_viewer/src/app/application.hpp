@@ -135,6 +135,8 @@ class Application
     // The view the headset shows: the one that was active when VR was switched on.
     size_t headset_view() const;
     void toggle_headset();
+    SceneObject* colored_object_of(const View& view); // null: not clear which
+    SceneObject* time_object_of(const View& view);
     void apply_pending_cli_actions(const std::vector<ObjectId>& added);
     void render_views(ImDrawData* draw_data, double& record_ms, double& draw_lists_ms, double& submit_ms);
     void draw_ui();

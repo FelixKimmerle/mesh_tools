@@ -34,7 +34,8 @@ void set_object_transform(DrawPushConstants& pc, const Eigen::Matrix4f& view_pro
 ViewportRenderer::ViewportRenderer(const VulkanContext& ctx, VkSampleCountFlagBits samples)
     : m_ctx(ctx), m_target(ctx, RenderTargetDesc{.samples = samples}), m_color_maps(ctx), m_cell_layout(ctx),
       m_selection(ctx, m_target.render_pass(), m_target.samples()),
-      m_glyphs(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout()), m_timer(ctx)
+      m_glyphs(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout()),
+      m_room(ctx, m_target.render_pass(), m_target.samples(), m_color_maps.set_layout()), m_timer(ctx)
 {
     const VkRenderPass pass = m_target.render_pass();
     samples = m_target.samples();
@@ -334,7 +335,7 @@ void ViewportRenderer::record_smooth_lines(VkCommandBuffer cb, const FrameContex
 void ViewportRenderer::record(VkCommandBuffer cb, const Frustum& eye, std::span<const DrawItem> items,
                               std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
                               const RenderSettings& settings, std::span<const MarkItem> marks,
-                              std::span<const DrawItem> props) const
+                              const RoomItems& room) const
 {
     if (!m_target.valid())
     {
@@ -368,13 +369,16 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Frustum& eye, std::span<
     m_target.begin(cb, {bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]});
     m_timer.mark(cb, "clear");
 
-    if (!props.empty())
-    {
+    const auto record_props = [&] {
         FrameContext plain = frame;
         plain.shrink = 1.0f;
         plain.opacity = 1.0f;
         plain.transparent = false;
-        record_surfaces(cb, plain, props, RenderSettings{.tint_back_faces = false});
+        record_surfaces(cb, plain, room.props, RenderSettings{.tint_back_faces = false});
+    };
+    if (!room.props.empty())
+    {
+        record_props();
         m_timer.mark(cb, "props");
     }
 
@@ -422,6 +426,15 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Frustum& eye, std::span<
         m_selection.record_overlay(cb, frame.view_proj, highlight, frame.shrink, settings.highlight);
         m_timer.mark(cb, "selection overlay");
     }
+
+    m_room.record_tunnel(cb, eye, size(), room.tunnel);
+    if (!room.pictures.empty())
+    {
+        m_room.record_pictures(cb, frame.view_proj, room.pictures);
+        record_props(); // again: hands in front of a picture
+    }
+    record_smooth_lines(cb, frame, room.pointers, settings);
+    m_timer.mark(cb, "room");
 
     m_target.end(cb);
     m_timer.mark(cb, "resolve");

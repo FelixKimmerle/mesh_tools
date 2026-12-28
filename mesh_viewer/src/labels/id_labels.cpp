@@ -1750,6 +1750,7 @@ bool IdLabelCache::changed(const IdLabelRequest& r)
     const Camera& c = *r.camera;
     const IdLabelSettings& s = *r.settings;
     const WindowView window = c.window.value_or(WindowView{.scale = 0.0f}); // 0: no window
+    const HeadView head = c.head.value_or(HeadView{.fov_y = 0.0f});         // 0: no head
 
     // Only SelectionAndHover depends on the mouse cursor; SelectionOnly and Everywhere
     // stay 100% cached while the mouse moves!
@@ -1777,6 +1778,14 @@ bool IdLabelCache::changed(const IdLabelRequest& r)
                                                window.eye.z(),
                                                window.depth,
                                                window.scale,
+                                               head.eye.x(),
+                                               head.eye.y(),
+                                               head.eye.z(),
+                                               head.orientation.w(),
+                                               head.orientation.x(),
+                                               head.orientation.y(),
+                                               head.orientation.z(),
+                                               head.fov_y,
                                                float(s.nodes),
                                                float(s.edges),
                                                float(s.faces),

@@ -14,6 +14,11 @@ template <typename Io> void visit(Io& io, HeadsetSettings& s)
     io("size", s.hands.size, 0.1f, 5.0f);
     io("upright", s.hands.upright, SceneHands::Upright::Never);
     io("turn_step", s.hands.turn_step, 5.0f, 90.0f);
+    io("speed", s.hands.speed, 0.25f, 4.0f);
+    io("swap_sticks", s.hands.swap_sticks);
+    io("comfort", s.comfort, Comfort::Strong);
+    io("hints", s.hints, Hints::Never);
+    io("label_pointed", s.label_pointed);
     io("resolution", s.resolution, 0.4f, 1.5f);
     io("msaa_samples", s.msaa_samples, 1, 8);
     io("floor", s.floor);

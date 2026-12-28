@@ -3,13 +3,17 @@
 #include "check.hpp"
 #include "immersive/headset/headset_settings.hpp"
 #include "immersive/headset/placement.hpp"
+#include "immersive/headset/room_panel.hpp"
 #include "immersive/headset/scene_hands.hpp"
 #include "immersive/headset/scene_probe.hpp"
+#include "labels/spatial_labels.hpp"
 #include "render/camera.hpp"
 #include "render/mesh_geometry.hpp"
+#include "render/render_settings.hpp"
 #include "render/viewport_renderer.hpp"
 
 #include "core/generators/surface_generators.hpp"
+#include "core/topology/mesh_topology.hpp"
 
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
@@ -19,9 +23,11 @@
 #include <cmath>
 #include <format>
 #include <iostream>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <random>
+#include <set>
 
 namespace proc = mesh_tools::proc;
 using namespace mesh_tools::viewer;
@@ -131,6 +137,8 @@ struct Rig
         double radius;
     };
     std::array<Part, 2> parts{{{1, {10.0, 0.0, 0.0}, 3.0}, {2, {-4.0, 0.0, 0.0}, 5.0}}};
+    Vector3d center{2.0, 0.0, 0.0}; // of the scene, and its size
+    double radius = 11.0;
     SceneHands hands;
     std::array<HandState, 2> state;
     Isometry3d head = pose({0.0, 1.7, 0.0});
@@ -152,8 +160,8 @@ struct Rig
     SceneProbe probe() const
     {
         SceneProbe p;
-        p.center = {2.0, 0.0, 0.0};
-        p.radius = 11.0;
+        p.center = center;
+        p.radius = radius;
         const auto part_at = [this](const Part& part) {
             const auto it = hands.parts().find(part.id);
             return it == hands.parts().end() ? part.center : Vector3d(it->second * part.center);
@@ -221,6 +229,42 @@ struct Rig
         state[size_t(i)].trigger = on ? 1.0f : 0.0f;
         step();
     }
+    void stick(int i, float x, float y, int frames)
+    {
+        state[size_t(i)].stick = {x, y};
+        step(frames);
+        state[size_t(i)].stick = {0.0f, 0.0f};
+        step();
+    }
+    void aim_at(int i, const Vector3d& from, const Vector3d& to)
+    {
+        put(i, from, Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), to - from));
+        step(3);
+    }
+    void primary(int i) // and the short animation that follows
+    {
+        state[size_t(i)].primary = true;
+        step(40);
+        state[size_t(i)].primary = false;
+        step();
+    }
+    void secondary(int i)
+    {
+        state[size_t(i)].secondary = true;
+        step(40);
+        state[size_t(i)].secondary = false;
+        step();
+    }
+    double difference(const Placement& other) const // m, of points of the scene
+    {
+        double d = 0.0;
+        for (const Vector3d& p : {Vector3d(center), Vector3d(center + radius * Vector3d::UnitX()),
+                                  Vector3d(center + radius * Vector3d::UnitY())})
+        {
+            d = std::max(d, (other.to_room(p) - in_room(p)).norm());
+        }
+        return d;
+    }
     Vector3d in_room(const Vector3d& scene) const
     {
         return hands.placement().to_room(scene);
@@ -248,9 +292,10 @@ void test_whole_scene()
         // One hand: as if it were stuck to it.
         r.put(1, middle + Vector3d(0.1, 0.0, 0.3));
         r.step();
-        check(r.hands.looks()[1].activity == Activity::InReach, "the hand is in reach");
         r.squeeze(1, true);
-        check(r.hands.looks()[1].activity == Activity::Holding && r.feedback.pulse[1] > 0.0f, "it holds the scene");
+        check(r.hands.looks()[1].activity == Activity::Holding && r.hands.looks()[1].scene &&
+                  r.feedback.pulse[1] > 0.0f,
+              "it holds the scene");
         const Vector3d in_hand = r.state[1].grip.inverse() * r.in_room({5.0, 1.0, -2.0});
         r.move(1, pose({0.6, 0.9, -0.2}, random_turn(2.0)), 0.4);
         check((r.state[1].grip * in_hand - r.in_room({5.0, 1.0, -2.0})).norm() < 1e-9 && !r.hands.untouched(),
@@ -276,7 +321,8 @@ void test_whole_scene()
         const double off = std::max((r.in_room(a) - r.state[0].grip.translation()).norm(),
                                     (r.in_room(b) - r.state[1].grip.translation()).norm());
         check(off < 1e-6, std::format("two hands keep the points they hold: {}", off));
-        check(r.hands.placement().scale > 1.5 * scale, "pulling them apart enlarges it");
+        check(r.hands.placement().scale > 1.5 * scale && r.hands.zoom() && r.hands.zoom()->hands[0],
+              "pulling them apart enlarges it");
     }
     {
         // A scene as large as a building stays level, and there is a limit.
@@ -299,23 +345,9 @@ void test_whole_scene()
         const double level = (r.hands.placement().rotation * Vector3d::UnitY() - Vector3d::UnitY()).norm();
         check(level < 0.02 * std::max(tilt, 0.05), std::format("a large scene levels out: {} from {}", level, tilt));
         r.squeeze(1, false);
-        r.state[0].primary = true;
-        r.step();
+        r.primary(0);
         check(std::abs(11.0 * r.hands.placement().scale - 0.35) < 1e-6 && r.hands.untouched(),
               "A / X puts it in front of the viewer again");
-    }
-    {
-        // The stick turns the viewer: what was ahead is 30 degrees to the left after a turn to the right.
-        Rig r;
-        r.state[1].stick = {1.0f, 0.0f};
-        r.step(30); // (held: once)
-        const Vector3d middle = r.in_room({2.0, 0.0, 0.0}) - r.head.translation();
-        const double angle = std::atan2(-middle.x(), -middle.z()) * 180.0 / std::numbers::pi;
-        check(std::abs(angle - 30.0) < 1e-6, std::format("one step of the stick turns by 30 degrees: {}", angle));
-        r.state[1].stick = {0.0f, 1.0f};
-        const double scale = r.hands.placement().scale;
-        r.step(90);
-        check(std::abs(r.hands.placement().scale / scale - std::exp(1.2)) < 1e-2, "stick up enlarges it");
     }
     {
         // A controller that is out of sight for a while does not make it jump.
@@ -334,6 +366,211 @@ void test_whole_scene()
         check((r.in_room({0.0, 0.0, 0.0}) - before).norm() < 1e-12 && r.hands.looks()[1].activity == Activity::Holding,
               "a lost hand holds on, without a jump");
     }
+    {
+        // The hand is with something else: a menu.
+        Rig r;
+        const Placement before = r.hands.placement();
+        r.put(1, r.in_room({2.0, 0.0, 0.0}));
+        r.state[1].busy = true;
+        r.state[1].stick = {1.0f, 1.0f};
+        r.squeeze(1, true);
+        r.trigger(1, true);
+        r.move(1, pose({0.5, 1.0, 0.0}), 0.2);
+        check(r.difference(before) < 1e-12 && r.hands.parts().empty() && !r.hands.occupied(1) &&
+                  r.hands.looks()[1].activity == Activity::Idle,
+              "a busy hand does nothing in the scene");
+    }
+}
+
+void test_from_afar()
+{
+    std::cout << "headset: holding the scene from afar\n";
+    {
+        Rig r;
+        const Vector3d hand(0.4, 1.2, 0.8);
+        const Vector3d target = r.part_in_room(2);
+        r.aim_at(1, hand, target);
+        const Quaterniond aim(r.state[1].aim.linear());
+        const Vector3d back = r.state[1].aim.linear().col(2), across = r.state[1].aim.linear().col(0);
+        r.squeeze(1, true);
+        check(r.hands.looks()[1].activity == SceneHands::Activity::Holding && r.hands.looks()[1].target,
+              "it is held at once, without a flick");
+        const double distance = (target - hand).norm();
+        r.move(1, pose(hand + 0.1 * across, aim), 0.3);
+        r.step(60);
+        check((r.part_in_room(2) - target - 0.1 * across).norm() < 0.01, "to the side it moves like the hand");
+        r.move(1, pose(hand + 0.2 * back, aim), 0.3);
+        r.step(60);
+        const double now = (r.part_in_room(2) - r.state[1].grip.translation()).norm();
+        check(now < 0.7 * distance && now > 0.3, std::format("pulling brings it closer: {} from {} m", now, distance));
+
+        // Who walks while they hold it does not pull.
+        const Vector3d in_hand = r.part_in_room(2) - r.state[1].grip.translation();
+        for (int i = 0; i < 90; ++i)
+        {
+            r.head.translation() += Vector3d(0.0, 0.0, 0.01);
+            r.put(1, r.state[1].grip.translation() + Vector3d(0.0, 0.0, 0.01), aim);
+            r.step();
+        }
+        r.step(60);
+        check((r.part_in_room(2) - r.state[1].grip.translation() - in_hand).norm() < 0.02, "walking does not pull");
+        r.squeeze(1, false);
+        r.secondary(1);
+        check((r.part_in_room(2) - target).norm() < 1e-9 && r.hands.untouched(), "B / Y takes it back");
+    }
+    {
+        // A landscape in life size: a flat piece of a huge ball.
+        Rig r;
+        r.parts[0] = {1, {0.0, -1e6, 0.0}, 1e6};
+        r.parts[1] = {2, {0.0, -2e6, 0.0}, 1.0};
+        r.center = Vector3d::Zero();
+        r.radius = 60.0;
+        r.hands.true_size(1.0, r.head, r.probe());
+        r.step(40);
+        check(std::abs(r.hands.placement().scale - 1.0) < 1e-9 && std::abs(r.in_room({0.0, 0.0, 0.0}).y()) < 1e-3 &&
+                  !r.hands.is_object(r.head, r.probe()),
+              "in life size, the viewer stands on it");
+        const auto down = [](double degrees) {
+            return Quaterniond(Eigen::AngleAxisd(-degrees * std::numbers::pi / 180.0, Vector3d::UnitX()));
+        };
+        const Vector3d hand(0.3, 1.2, -0.1);
+        r.put(1, hand, down(45.0));
+        r.step(3);
+        r.squeeze(1, true);
+        const Vector3d held = r.hands.placement().to_scene({0.3, 0.0, -1.3});
+        r.move(1, pose(hand, down(30.0)), 0.3);
+        const Vector3d expected(0.3, 0.0, -0.1 - 1.2 / std::tan(std::numbers::pi / 6.0));
+        check((r.in_room(held) - expected).norm() < 0.01,
+              std::format("the ground is dragged by the point under the ray: {} m off",
+                          (r.in_room(held) - expected).norm()));
+        r.squeeze(1, false);
+    }
+}
+
+void test_sticks()
+{
+    std::cout << "headset: sticks\n";
+    const double degree = std::numbers::pi / 180.0;
+    const auto turned = [&](const Placement& from, const Placement& to) {
+        const Eigen::AngleAxisd turn(to.rotation * from.rotation.conjugate());
+        return turn.angle() * turn.axis().y() / degree;
+    };
+    {
+        Rig r;
+        const Placement before = r.hands.placement();
+        const Vector3d middle = r.in_room(r.center);
+        r.stick(1, 1.0f, 0.0f, 45);
+        const double angle = turned(before, r.hands.placement());
+        check((r.in_room(r.center) - middle).norm() < 1e-9 && angle > 30.0 && angle < 90.0 && r.hands.motion() == 0.0,
+              std::format("an object turns in place: {} degrees", angle));
+
+        // Enlarged around the place pointed at.
+        r.aim_at(1, {0.4, 1.2, 0.5}, r.part_in_room(2));
+        const auto hit = r.hands.looks()[1].hit;
+        check(hit && hit->part == 2, "it points at the part");
+        const Vector3d there = r.in_room(hit->point);
+        const double scale = r.hands.placement().scale;
+        r.state[1].stick = {0.0f, 1.0f};
+        r.step(45);
+        check(r.hands.zoom() && (r.hands.zoom()->pivot - there).norm() < 1e-6, "the center of the zoom is known");
+        r.stick(1, 0.0f, 0.0f, 1);
+        check(r.hands.placement().scale > 1.5 * scale && (r.in_room(hit->point) - there).norm() < 1e-6,
+              "stick up enlarges it around the place pointed at");
+        r.stick(1, 0.0f, -1.0f, 45);
+        check(std::abs(r.hands.placement().scale / scale - 1.0) < 0.05, "and down makes it smaller again");
+    }
+    {
+        // Inside of a large scene, the viewer turns: what was ahead is 30 degrees to the left after a turn to the
+        // right.
+        Rig r;
+        r.hands.true_size(2.0, r.head, r.probe());
+        r.step(40);
+        const Placement before = r.hands.placement();
+        const Vector3d ahead = before.to_scene(r.head * Vector3d(0.0, 0.0, -1.0));
+        r.stick(1, 1.0f, 0.0f, 30); // (held: once)
+        const Vector3d now = r.hands.placement().to_room(ahead) - r.head.translation();
+        const double angle = std::atan2(-now.x(), -now.z()) / degree;
+        check(std::abs(angle - 30.0) < 1e-6 && std::abs(now.norm() - 1.0) < 1e-6,
+              std::format("one step of the stick turns the viewer by 30 degrees: {}", angle));
+        r.stick(1, -1.0f, 0.0f, 5);
+        check(r.difference(before) < 1e-6, "and back");
+    }
+    {
+        // Flying: along the ray, faster if there is far to go.
+        double way[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            Rig r;
+            r.head.translation().z() = i == 0 ? 0.0 : 8.0;
+            const Vector3d target = r.part_in_room(2);
+            const Vector3d hand = r.head.translation() + Vector3d(-0.2, -0.4, -0.2);
+            r.aim_at(0, hand, target);
+            r.stick(0, 0.0f, 1.0f, 45);
+            const Vector3d moved = r.part_in_room(2) - target;
+            way[i] = moved.norm();
+            check(moved.normalized().dot((hand - target).normalized()) > 0.999, "one flies where the hand points");
+        }
+        check(way[0] > 0.1 && way[0] < 0.8 && way[1] > 4.0 * way[0],
+              std::format("faster if it is further away: {:.2f} and {:.2f} m", way[0], way[1]));
+        Rig r;
+        r.hands.settings.swap_sticks = true;
+        const Vector3d target = r.part_in_room(2);
+        r.aim_at(1, {0.2, 1.3, -0.2}, target);
+        r.stick(1, 0.0f, 1.0f, 30);
+        check(r.hands.placement().scale * 11.0 < 0.351 && (r.part_in_room(2) - target).norm() > 0.05,
+              "the sticks can be swapped");
+    }
+    {
+        // While a hand holds the scene, its stick enlarges it around the hand.
+        Rig r;
+        r.put(1, r.in_room(r.center) + Vector3d(0.05, 0.0, 0.2));
+        r.step();
+        r.squeeze(1, true);
+        const Vector3d in_hand = r.hands.placement().to_scene(r.state[1].grip.translation());
+        const double scale = r.hands.placement().scale;
+        r.stick(1, 0.0f, 1.0f, 45);
+        check(r.hands.placement().scale > 1.5 * scale &&
+                  (r.in_room(in_hand) - r.state[1].grip.translation()).norm() < 1e-6,
+              "larger around the hand that holds it");
+        const Placement before = r.hands.placement();
+        r.stick(1, -1.0f, 0.0f, 30);
+        check(turned(before, r.hands.placement()) < -15.0 &&
+                  (r.in_room(in_hand) - r.state[1].grip.translation()).norm() < 1e-6,
+              "turned around it");
+        r.squeeze(1, false);
+    }
+}
+
+void test_undo()
+{
+    std::cout << "headset: taking movements back\n";
+    Rig r;
+    const Placement start = r.hands.placement();
+    check(!r.hands.can_undo(), "nothing to take back in the beginning");
+    r.put(1, r.in_room(r.center));
+    r.step();
+    r.squeeze(1, true);
+    r.move(1, pose({0.4, 1.0, -0.3}, random_turn(1.0)), 0.2);
+    r.squeeze(1, false);
+    const Placement moved = r.hands.placement();
+    // two pushes shortly after one another are one step
+    r.put(1, {0.4, 1.2, 0.6});
+    r.step(90);
+    r.stick(1, 0.0f, 1.0f, 20);
+    r.stick(1, 0.0f, 1.0f, 20);
+    const Placement enlarged = r.hands.placement();
+    r.step(90);
+    r.primary(1);
+    check(r.difference(enlarged) > 0.05 && r.hands.untouched(), "in front of the viewer");
+    r.secondary(1);
+    check(r.difference(enlarged) < 1e-6, "back where it was enlarged");
+    r.secondary(1);
+    check(r.difference(moved) < 1e-6, "back to its size");
+    r.secondary(0);
+    check(r.difference(start) < 1e-6 && r.hands.untouched() && !r.hands.can_undo(), "back to the start");
+    r.squeeze(1, true); // pressed without a movement
+    r.squeeze(1, false);
+    check(!r.hands.undo(r.probe()), "a press alone is not worth a step");
 }
 
 void test_parts()
@@ -349,6 +586,8 @@ void test_parts()
         const Vector3d other = r.part_in_room(2), home = r.part_in_room(1);
         r.put(1, at_part(r, 1));
         r.step();
+        check(r.hands.looks()[1].activity == Activity::InReach && r.hands.looks()[1].hit->part == 1,
+              "the hand is at the part");
         r.trigger(1, true);
         check(r.hands.parts().contains(1) && r.hands.looks()[1].activity == Activity::Holding,
               "the trigger takes the part there");
@@ -378,17 +617,27 @@ void test_parts()
 
         r.trigger(0, false);
         r.step(60);
-        check(r.hands.parts().contains(1), "let go far away, it stays there");
-        r.state[0].secondary = true;
+        check(r.hands.parts().contains(1) && !r.feedback.click, "let go far away, it stays there");
+        const Vector3d there = r.part_in_room(1);
+        r.hands.return_parts();
         r.step(60);
-        check(r.hands.parts().empty(), "B / Y puts it back");
+        check(r.hands.parts().empty(), "all parts back in their places");
+        r.secondary(0);
+        check((r.part_in_room(1) - there).norm() < 1e-9, "that can be taken back, too");
+        for (int i = 0; i < 10 && r.hands.can_undo(); ++i)
+        {
+            r.secondary(0);
+        }
+        check(r.hands.parts().empty() && (r.part_in_room(1) - home).norm() < 1e-9 &&
+                  (r.part_in_room(2) - other).norm() < 1e-9,
+              "step by step everything goes back");
     }
     {
         Rig r;
         r.put(1, at_part(r, 1));
         r.step();
         r.trigger(1, true);
-        r.move(1, pose(r.state[1].grip.translation() + Vector3d(0.02, 0.02, 0.0)), 0.1);
+        r.move(1, pose(r.state[1].grip.translation() + Vector3d(0.025, 0.02, 0.0)), 0.1);
         r.trigger(1, false);
         r.step(60);
         check(r.hands.parts().empty(), "let go near its place, it slips back");
@@ -399,13 +648,13 @@ void test_parts()
         Rig r;
         const Vector3d hand(0.4, 1.2, 0.8);
         const Vector3d target = r.part_in_room(1);
-        const Quaterniond aim = Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), target - hand);
-        r.put(1, hand, aim);
-        r.step(5);
-        check(r.hands.looks()[1].activity == Activity::Pointing && r.hands.looks()[1].ray > 1.0,
+        r.aim_at(1, hand, target);
+        const Quaterniond aim(r.state[1].aim.linear());
+        check(r.hands.looks()[1].activity == Activity::Pointing && r.hands.looks()[1].hit->part == 1 &&
+                  (*r.hands.looks()[1].target - hand).norm() > 1.0,
               "a hand far away points at it");
         r.trigger(1, true);
-        r.move(1, pose(hand + Vector3d(0.03, 0.0, 0.0), aim), 0.5);
+        r.move(1, pose(hand + Vector3d(0.03, 0.0, 0.0), aim), 0.6);
         check(r.hands.looks()[1].activity == Activity::Armed && (r.part_in_room(1) - target).norm() < 1e-9,
               "pressing alone does not move it");
         if (pull)
@@ -418,28 +667,149 @@ void test_parts()
         }
         r.step(90);
         const double off = (r.part_in_room(1) - r.state[1].grip.translation()).norm();
-        check(r.hands.looks()[1].activity == Activity::Holding && off < 0.25,
+        check(r.hands.looks()[1].activity == Activity::Holding && !r.hands.looks()[1].scene && off < 0.25,
               std::format("{} brings it into the hand: {:.2f} m", pull ? "pulling" : "a flick", off));
         r.trigger(1, false);
+        check(!r.feedback.click, "that was no click");
     }
+}
+
+void test_clicks()
+{
+    std::cout << "headset: clicks\n";
+    Rig r;
+    const Vector3d home = r.part_in_room(1), hand(0.4, 1.2, 0.8);
+    const auto click = [&](int frames) {
+        r.trigger(1, true);
+        r.step(frames);
+        r.trigger(1, false);
+        return r.feedback.click;
+    };
+    r.aim_at(1, hand, home);
+    auto clicked = click(10);
+    check(clicked && clicked->hit && clicked->hit->part == 1 && r.hands.parts().empty(), "a click from afar");
+    check(!click(60) && r.hands.parts().empty(), "pressed for longer it is none, and nothing has moved");
+    r.aim_at(1, hand, home + Vector3d(0.0, 1.0, 0.0));
+    clicked = click(10);
+    check(clicked && !clicked->hit, "a click beside the scene");
+
+    r.put(1, home + Vector3d(0.0, 0.0, 3.0 * r.hands.placement().scale + 0.04));
+    r.step();
+    clicked = click(10);
+    check(clicked && clicked->hit && clicked->hit->part == 1 && r.hands.parts().empty(), "a click by touching it");
+
+    // The slight movement of a click does not displace a part that was taken out before.
+    r.trigger(1, true);
+    r.move(1, pose(r.state[1].grip.translation() + Vector3d(0.3, 0.2, 0.2)), 0.3);
+    r.trigger(1, false);
+    r.step();
+    const Vector3d there = r.part_in_room(1);
+    r.trigger(1, true);
+    r.move(1, pose(r.state[1].grip.translation() + Vector3d(0.004, 0.0, 0.0)), 0.1);
+    r.trigger(1, false);
+    check(r.feedback.click && (r.part_in_room(1) - there).norm() < 1e-9, "a click leaves everything where it is");
+}
+
+void test_panel()
+{
+    std::cout << "headset: the menu in the room\n";
+    constexpr double dt = 1.0 / 90.0;
+    RoomPanel panel(1.0);
+    Isometry3d head = pose({0.3, 1.6, 0.2}, Quaterniond(Eigen::AngleAxisd(0.8, Vector3d::UnitY())));
+    std::array<HandState, 2> hands;
+    hands[1].tracked = true;
+    std::array<bool, 2> occupied{};
+    const auto step = [&](int frames = 1) {
+        for (int i = 0; i < frames; ++i)
+        {
+            panel.update(dt, head, hands, occupied);
+        }
+    };
+    // a hand at the hip that aims at a place on the panel (from its top left)
+    const auto aim = [&](double x, double y) {
+        const Vector3d hand = head.translation() + Vector3d(0.1, -0.4, 0.0);
+        const Vector3d at = panel.pose() * Vector3d((x - 0.5) * panel.size().x(), (0.5 - y) * panel.size().y(), 0.0);
+        hands[1].grip = hands[1].aim = pose(hand, Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), at - hand));
+    };
+    step();
+    check(!panel.open() && !panel.pointer() && !panel.has(1), "closed, it is not there");
+    panel.show(head);
+    const Vector3d to_head = head.translation() - panel.pose().translation();
+    check(to_head.norm() > 0.5 && to_head.norm() < 0.9 &&
+              to_head.normalized().dot(panel.pose().linear().col(2)) > 0.999 &&
+              std::abs(panel.pose().linear().col(0).y()) < 1e-9 && panel.pose().linear().determinant() > 0.999,
+          "it faces the viewer, upright");
+    const auto off = [&](double x, double y) { return (panel.pointer()->at - Eigen::Vector2d(x, y)).norm(); };
+    aim(0.25, 0.75);
+    step(60);
+    check(panel.pointer() && panel.pointer()->hand == 1 && off(0.25, 0.75) < 1e-3 && panel.has(1) && !panel.has(0) &&
+              panel.target(1),
+          "a ray is a mouse");
+
+    // The finger that presses the trigger moves the hand: the pointer stays.
+    hands[1].trigger = 0.3f;
+    step(3);
+    aim(0.26, 0.76);
+    hands[1].trigger = 0.6f;
+    step(20);
+    check(panel.pointer()->pressed && off(0.25, 0.75) < 1e-3, "pressing does not move the pointer");
+    aim(0.27, 0.9);
+    hands[1].trigger = 0.0f;
+    step();
+    check(!panel.pointer()->pressed && off(0.25, 0.75) < 1e-3, "nor does letting go");
+    step(60);
+    check(off(0.27, 0.9) < 1e-3, "then it follows again");
+    hands[1].trigger = 1.0f;
+    step(3);
+    aim(0.6, 0.9);
+    step(60);
+    check(panel.pointer()->pressed && off(0.6, 0.9) < 1e-3, "moved further, it drags");
+    aim(1.4, 0.9);
+    step(60);
+    check(panel.pointer() && panel.pointer()->pressed, "beyond the edge, too");
+    hands[1].trigger = 0.0f;
+    step(2);
+    check(!panel.pointer() && !panel.has(1), "until the button is released");
+
+    // What was pressed elsewhere is not meant for it.
+    hands[1].trigger = 1.0f;
+    step(2);
+    aim(0.5, 0.5);
+    step(10);
+    check(!panel.has(1), "a trigger pressed beside it does not press it");
+    hands[1].trigger = 0.0f;
+    step(10);
+    occupied[1] = true;
+    step();
+    check(!panel.has(1), "nor a hand that holds something");
+    occupied[1] = false;
+    hands[1].stick = {0.0f, 1.0f};
+    step(3);
+    check(panel.pointer() && panel.pointer()->scroll > 1.0, "the stick scrolls");
+    hands[1].stick = {0.0f, 0.0f};
+
+    // Carried elsewhere, and back at the same place beside the viewer the next time.
+    const Vector3d before = panel.pose().translation();
+    hands[1].squeeze = 1.0f;
+    step(2);
+    for (int i = 0; i < 30; ++i)
     {
-        // The same with the whole scene; the button is released on the way.
-        Rig r;
-        const Vector3d hand(0.4, 1.2, 1.5);
-        const Quaterniond aim = Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), r.part_in_room(2) - hand);
-        r.put(1, hand, aim);
-        r.step(5);
-        r.squeeze(1, true);
-        r.move(1, pose(hand, Quaterniond(Eigen::AngleAxisd(0.7, Vector3d::UnitX())) * aim), 0.12);
-        r.squeeze(1, false);
-        r.step(90);
-        check((r.part_in_room(2) - hand).norm() < 0.4 && r.hands.parts().empty() &&
-                  r.hands.looks()[1].activity != Activity::Holding,
-              "the whole scene comes, too");
-        const Vector3d there = r.part_in_room(2);
-        r.move(1, pose({0.0, 1.0, 0.5}), 0.2);
-        check((r.part_in_room(2) - there).norm() < 1e-12, "and stays where it arrived");
+        hands[1].grip.translation() += Vector3d(0.01, 0.005, 0.0);
+        hands[1].aim = hands[1].grip;
+        step();
     }
+    const Vector3d carried = panel.pose().translation();
+    check((carried - before - Vector3d(0.3, 0.15, 0.0)).norm() < 1e-6 && panel.has(1) && !panel.pointer(),
+          "the grip carries it");
+    hands[1].squeeze = 0.0f;
+    step();
+    const Vector3d beside = heading(head).conjugate() * (carried - head.translation());
+    panel.close();
+    step();
+    head = pose({-2.0, 1.4, 1.0}, Quaterniond(Eigen::AngleAxisd(-2.0, Vector3d::UnitY())));
+    panel.show(head);
+    check((heading(head).conjugate() * (panel.pose().translation() - head.translation()) - beside).norm() < 1e-6,
+          "it comes back where it was put");
 }
 
 // What the hands find in real meshes: a ball at the origin and, twice as large, one at x = 5.
@@ -463,11 +833,24 @@ void test_probe()
     const Vector3d x = Vector3d::UnitX();
     auto hit = probe.ray(Vector3d(-4, 0, 0), x);
     check(part(hit) == 7 && (hit->point - Vector3d(-1, 0, 0)).norm() < 0.01, "a ray ends at the first surface");
+    // ... and says what is there: this triangle has the place on it
+    const auto corners = [&](const PartHit& h) {
+        const FaceGeometry::Loop loop = ball->face_loop(h.face, 1.0f);
+        Eigen::Vector3f middle = Eigen::Vector3f::Zero();
+        for (size_t i = 0; i < loop.size; ++i)
+        {
+            middle += loop.points[i] / float(loop.size);
+        }
+        return Vector3d(middle.cast<double>());
+    };
+    check((corners(*hit) - hit->point).norm() < 0.1 && hit->block == 0 && hit->cell == ball->face_cell(hit->face).cell,
+          "and names the element");
     hit = probe.ray(Vector3d(2, 0, 0), x);
     check(part(hit) == 8 && (hit->point - Vector3d(3, 0, 0)).norm() < 0.02, "also on a scaled mesh");
     check(!probe.ray(Vector3d(-4, 3, 0), x), "a ray past everything finds nothing");
 
-    check(part(probe.touch(Vector3d(0, 1.05, 0), 0.1)) == 7, "near a surface: touched");
+    hit = probe.touch(Vector3d(0, 1.05, 0), 0.1);
+    check(part(hit) == 7 && (corners(*hit) - Vector3d(0, 1, 0)).norm() < 0.1, "near a surface: touched");
     check(!probe.touch(Vector3d(0, 1.15, 0), 0.1), "a bit too far away");
     check(part(probe.touch(Vector3d(5, 2.05, 0), 0.1)) == 8, "the reach is in scene units, on a scaled mesh too");
     check(!probe.touch(Vector3d(5, 2.15, 0), 0.1), "a bit too far from the scaled mesh");
@@ -484,11 +867,157 @@ void test_probe()
     check(!probe.ray(Vector3d(-4, 0, 0), x) && !probe.touch(Vector3d(5, 2.05, 0), 0.1), "hidden blocks are not there");
 }
 
+void test_labels()
+{
+    std::cout << "headset: ID labels in the room\n";
+    using proc::EntityKind;
+    auto mesh = std::make_shared<proc::Mesh64>();
+    mesh->points = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    mesh->cell_blocks.push_back({"tet", mesh_tools::ElementType(0, 3), {0, 1, 2, 3}, {}});
+    LabelSource source;
+    const auto faces = std::make_shared<const MeshGeometry>(
+        build_mesh_geometry(*mesh, proc::TopologyMode::Boundary, Vector3d::Zero()));
+    source.mesh = mesh;
+    source.faces = faces;
+    source.object = 3;
+    source.model(0, 3) = 10.0f; // somewhere else than in the file
+
+    IdLabelSettings settings;
+    settings.nodes = settings.edges = settings.faces = settings.elements = true;
+    const std::array<SelectionItem, 1> selection = {SelectionItem::make_cell(3, 0, 0)};
+    const std::array<SpatialLabelRequest::Pointed, 1> pointed = {{{3, 0}}};
+    SpatialLabelRequest request;
+    request.sources = {&source, 1};
+    request.settings = &settings;
+    request.eye = {10.3, 0.3, 4.0};
+    request.up = Vector3d::UnitY();
+    request.text_angle = 0.02;
+    const auto count = [](const SpatialLabels& l, EntityKind kind) {
+        return std::count_if(l.labels.begin(), l.labels.end(), [&](const SpatialLabel& e) { return e.kind == kind; });
+    };
+    const auto off = [&](const SpatialLabels& l) { // of the labels of nodes from the nodes
+        double d = 0.0;
+        for (const SpatialLabel& e : l.labels)
+        {
+            if (e.kind == EntityKind::Node)
+            {
+                d = std::max(d, (e.at - Vector3d(10, 0, 0) - Vector3d(&mesh->points[3 * e.id])).norm());
+            }
+        }
+        return d;
+    };
+    check(compute_spatial_labels(request).labels.empty(), "nothing selected or pointed at: no labels");
+    request.selection = selection;
+    SpatialLabels labels = compute_spatial_labels(request);
+    check(labels.waiting_for_topology && count(labels, EntityKind::Node) == 4 && count(labels, EntityKind::Edge) == 0,
+          "nodes do not wait for the numbering of the edges");
+
+    auto topology = std::make_shared<const proc::MeshTopology>(proc::build_topology(*mesh));
+    source.topology = topology;
+    source.face_ids = std::make_shared<const std::vector<uint32_t>>(faces->compute_face_ids(*topology));
+    labels = compute_spatial_labels(request);
+    check(!labels.waiting_for_topology && count(labels, EntityKind::Node) == 4 &&
+              count(labels, EntityKind::Edge) == 6 && count(labels, EntityKind::Face) == 4 &&
+              count(labels, EntityKind::Element) == 1,
+          "a selected tetrahedron has 4 nodes, 6 edges, 4 faces and itself");
+
+    request.selection = {};
+    request.pointed = pointed;
+    request.eye = {10.3, 0.3, 40.0};
+    request.text_angle = 0.001;
+    labels = compute_spatial_labels(request);
+    check(count(labels, EntityKind::Node) == 3 && count(labels, EntityKind::Edge) == 3 &&
+              count(labels, EntityKind::Face) == 1 && count(labels, EntityKind::Element) == 1,
+          "a face that is pointed at has 3 nodes and 3 edges");
+    check(off(labels) < 0.1 && labels.lines.size() == 3, std::format("they are at their places: {}", off(labels)));
+    const double height = labels.labels.front().height;
+    request.eye.z() = 80.0;
+    check(std::abs(compute_spatial_labels(request).labels.front().height / height - 2.0) < 0.05,
+          "twice as large from twice as far");
+    settings.hover_target = IdLabelSettings::Target::WholeElement;
+    check(count(compute_spatial_labels(request), EntityKind::Edge) == 6, "or the whole element");
+    request.selection = selection;
+    check(count(compute_spatial_labels(request), EntityKind::Element) == 1, "not twice if it is selected as well");
+
+    // Too small to be read there: on a larger copy above it, that is in sight.
+    request.text_angle = 0.02;
+    labels = compute_spatial_labels(request);
+    double closest = 1e30, highest = 0.0;
+    Vector3d middle = Vector3d::Zero();
+    for (const SpatialLabel& a : labels.labels)
+    {
+        middle += a.at / double(labels.labels.size());
+        for (const SpatialLabel& b : labels.labels)
+        {
+            closest = &a == &b ? closest : std::min(closest, (a.at - b.at).norm() / a.height);
+        }
+        const Vector3d seen = a.at - request.eye;
+        highest = std::max(highest, std::atan2(std::hypot(seen.x(), seen.y()), -seen.z()));
+    }
+    check(labels.labels.size() == 15 && closest > 0.8 && middle.y() > 5.0 && highest < 0.7,
+          std::format("a magnified copy: labels {:.2f} heights apart, up to {:.2f} rad away", closest, highest));
+
+    // The exploded view: labels are where the smaller element is drawn.
+    request.text_angle = 0.0005;
+    request.shrink = 0.5f;
+    labels = compute_spatial_labels(request);
+    double inside = 0.0;
+    for (const SpatialLabel& e : labels.labels)
+    {
+        inside = std::max(inside, (e.at - Vector3d(10.25, 0.25, 0.25)).norm());
+    }
+    check(inside < 0.5, "in the exploded view they move with the element");
+
+    // All around the place pointed at.
+    const auto ball = std::make_shared<const proc::Mesh64>(proc::gen::icosphere(1.0, 2));
+    const auto ball_faces =
+        std::make_shared<MeshGeometry>(build_mesh_geometry(*ball, proc::TopologyMode::Boundary, Vector3d::Zero()));
+    ball_faces->enable_bvh();
+    LabelSource round;
+    round.mesh = ball;
+    round.faces = ball_faces;
+    round.object = 3;
+    SpatialLabelRequest around;
+    around.sources = {&round, 1};
+    around.pointed = pointed;
+    around.settings = &settings;
+    around.eye = {0.0, 0.0, 4.0};
+    around.text_angle = 0.005;
+    settings = {.nodes = true, .scope = IdLabelSettings::Scope::Everywhere};
+    labels = compute_spatial_labels(around);
+    std::set<uint32_t> nodes;
+    for (const SpatialLabel& e : labels.labels)
+    {
+        nodes.insert(e.id);
+    }
+    check(nodes.size() > 8 && nodes.size() == labels.labels.size(),
+          std::format("{} nodes around it, each once", nodes.size()));
+
+    // The labels of the window, when it shows what somebody with a headset sees: they follow the head.
+    Camera camera;
+    camera.head = HeadView{.eye = {0.0f, 0.0f, 4.0f}};
+    IdLabelRequest flat;
+    flat.camera = &camera;
+    flat.viewport = {800.0f, 600.0f};
+    flat.sources = {&round, 1};
+    flat.settings = &settings;
+    IdLabelCache cache;
+    check(cache.changed(flat) && !cache.changed(flat), "labels are computed once for the same picture");
+    camera.head->eye.x() += 0.001f;
+    check(cache.changed(flat) && !cache.changed(flat), "and again when the head moves");
+    round.model(0, 3) += 0.001f;
+    check(cache.changed(flat) && !cache.changed(flat), "or a mesh");
+}
+
 void test_settings()
 {
     std::cout << "headset: settings\n";
     HeadsetSettings s;
-    s.hands = {.size = 1.25f, .upright = SceneHands::Upright::Never, .turn_step = 45.0f};
+    s.hands = {
+        .size = 1.25f, .upright = SceneHands::Upright::Never, .turn_step = 45.0f, .speed = 0.5f, .swap_sticks = true};
+    s.comfort = Comfort::Strong;
+    s.hints = Hints::Never;
+    s.label_pointed = false;
     s.resolution = 0.8f;
     s.msaa_samples = 2;
     s.floor = false;
@@ -508,7 +1037,13 @@ void test_headset()
 {
     test_placement();
     test_whole_scene();
+    test_from_afar();
+    test_sticks();
+    test_undo();
     test_parts();
+    test_clicks();
+    test_panel();
     test_probe();
+    test_labels();
     test_settings();
 }

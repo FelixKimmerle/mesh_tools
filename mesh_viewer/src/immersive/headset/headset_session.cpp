@@ -93,6 +93,8 @@ struct HeadsetSession::Impl
     void create_space();
     void create_actions();
     void create_images(float resolution);
+    void destroy_images();
+    void create_commands();
     void read_hands(XrTime time, HeadsetFrame& frame);
 
     const VulkanContext& ctx;
@@ -120,7 +122,8 @@ struct HeadsetSession::Impl
     std::array<XrPath, 2> hands{};
     std::array<XrSpace, 2> grip_spaces{}, aim_spaces{};
     XrAction grip = XR_NULL_HANDLE, aim = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE,
-             stick = XR_NULL_HANDLE, primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, vibration = XR_NULL_HANDLE;
+             stick = XR_NULL_HANDLE, primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, menu = XR_NULL_HANDLE,
+             vibration = XR_NULL_HANDLE;
 
     struct Frame // in flight
     {
@@ -135,13 +138,7 @@ struct HeadsetSession::Impl
 HeadsetSession::Impl::~Impl()
 {
     ctx.wait_idle();
-    for (Eye& eye : eyes)
-    {
-        if (eye.swapchain)
-        {
-            xrDestroySwapchain(eye.swapchain);
-        }
-    }
+    destroy_images();
     if (session)
     {
         xrDestroySession(session); // (with its spaces)
@@ -155,6 +152,19 @@ HeadsetSession::Impl::~Impl()
         vkDestroyFence(ctx.device(), f.done, ctx.allocator());
     }
     vkDestroyCommandPool(ctx.device(), pool, ctx.allocator());
+}
+
+void HeadsetSession::Impl::destroy_images()
+{
+    for (Eye& eye : eyes)
+    {
+        if (eye.swapchain)
+        {
+            xrDestroySwapchain(eye.swapchain);
+        }
+        eye.swapchain = XR_NULL_HANDLE;
+        eye.images.clear();
+    }
 }
 
 HeadsetRuntime::HeadsetRuntime() : m(std::make_unique<Impl>())
@@ -353,24 +363,28 @@ void HeadsetSession::Impl::create_actions()
     action(grip, XR_ACTION_TYPE_POSE_INPUT, "hand", "Hand");
     action(aim, XR_ACTION_TYPE_POSE_INPUT, "aim", "Pointing");
     action(squeeze, XR_ACTION_TYPE_FLOAT_INPUT, "hold_scene", "Hold the scene");
-    action(trigger, XR_ACTION_TYPE_FLOAT_INPUT, "hold_part", "Hold a part");
-    action(stick, XR_ACTION_TYPE_VECTOR2F_INPUT, "turn_scale", "Turn / scale");
+    action(trigger, XR_ACTION_TYPE_FLOAT_INPUT, "select", "Select, hold a part");
+    action(stick, XR_ACTION_TYPE_VECTOR2F_INPUT, "move", "Fly / turn and enlarge");
     action(primary, XR_ACTION_TYPE_BOOLEAN_INPUT, "bring_back", "Scene in front of me");
-    action(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "return_parts", "Put parts back");
+    action(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "undo", "Undo");
+    action(menu, XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu");
     action(vibration, XR_ACTION_TYPE_VIBRATION_OUTPUT, "vibration", "Vibration");
 
     struct Binding
     {
         XrAction action;
         const char* left;
-        const char* right; // null: like `left`
+        const char* right; // null: like `left`; empty: not on this hand
     };
     const auto suggest = [&](const char* profile, const std::vector<Binding>& bindings) {
         std::vector<XrActionSuggestedBinding> all;
         for (const Binding& b : bindings)
         {
             all.push_back({b.action, path((std::string("/user/hand/left") + b.left).c_str())});
-            all.push_back({b.action, path((std::string("/user/hand/right") + (b.right ? b.right : b.left)).c_str())});
+            if (const std::string right = b.right ? b.right : b.left; !right.empty())
+            {
+                all.push_back({b.action, path(("/user/hand/right" + right).c_str())});
+            }
         }
         XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         suggested.interactionProfile = path(profile);
@@ -390,7 +404,8 @@ void HeadsetSession::Impl::create_actions()
                                                               {trigger, "/input/trigger/value", nullptr},
                                                               {stick, "/input/thumbstick", nullptr},
                                                               {primary, "/input/x/click", "/input/a/click"},
-                                                              {secondary, "/input/y/click", "/input/b/click"}});
+                                                              {secondary, "/input/y/click", "/input/b/click"},
+                                                              {menu, "/input/menu/click", ""}});
     suggest("/interaction_profiles/valve/index_controller", {hand,
                                                              point,
                                                              buzz,
@@ -398,23 +413,31 @@ void HeadsetSession::Impl::create_actions()
                                                              {trigger, "/input/trigger/value", nullptr},
                                                              {stick, "/input/thumbstick", nullptr},
                                                              {primary, "/input/a/click", nullptr},
-                                                             {secondary, "/input/b/click", nullptr}});
+                                                             {secondary, "/input/b/click", nullptr},
+                                                             {menu, "/input/thumbstick/click", nullptr}});
     suggest("/interaction_profiles/htc/vive_controller", {hand,
                                                           point,
                                                           buzz,
                                                           {squeeze, "/input/squeeze/click", nullptr},
                                                           {trigger, "/input/trigger/value", nullptr},
                                                           {stick, "/input/trackpad", nullptr},
-                                                          {primary, "/input/menu/click", nullptr}});
+                                                          {primary, "/input/trackpad/click", nullptr},
+                                                          {menu, "/input/menu/click", nullptr}});
     suggest("/interaction_profiles/microsoft/motion_controller", {hand,
                                                                   point,
                                                                   buzz,
                                                                   {squeeze, "/input/squeeze/click", nullptr},
                                                                   {trigger, "/input/trigger/value", nullptr},
                                                                   {stick, "/input/thumbstick", nullptr},
-                                                                  {primary, "/input/menu/click", nullptr}});
-    suggest("/interaction_profiles/khr/simple_controller",
-            {hand, point, buzz, {squeeze, "/input/select/click", nullptr}, {primary, "/input/menu/click", nullptr}});
+                                                                  {primary, "/input/trackpad/click", nullptr},
+                                                                  {secondary, "/input/thumbstick/click", nullptr},
+                                                                  {menu, "/input/menu/click", nullptr}});
+    suggest("/interaction_profiles/khr/simple_controller", {hand,
+                                                            point,
+                                                            buzz,
+                                                            {squeeze, "/input/select/click", nullptr},
+                                                            {trigger, "/input/select/click", nullptr}, // (for the menu)
+                                                            {menu, "/input/menu/click", nullptr}});
 
     XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     attach.countActionSets = 1;
@@ -480,7 +503,10 @@ void HeadsetSession::Impl::create_images(float resolution)
             eye.images.push_back(image.image);
         }
     }
+}
 
+void HeadsetSession::Impl::create_commands()
+{
     VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     pool_info.queueFamilyIndex = ctx.queue_family();
@@ -531,6 +557,7 @@ void HeadsetSession::Impl::read_hands(XrTime time, HeadsetFrame& frame)
         hand.trigger = number(trigger);
         hand.primary = button(primary);
         hand.secondary = button(secondary);
+        hand.menu = button(menu);
         get.action = stick;
         XrActionStateVector2f xy{XR_TYPE_ACTION_STATE_VECTOR2F};
         check(xrGetActionStateVector2f(session, &get, &xy), "xrGetActionStateVector2f");
@@ -559,6 +586,7 @@ HeadsetSession::HeadsetSession(const VulkanContext& ctx, std::unique_ptr<Headset
     m->create_space();
     m->create_actions();
     m->create_images(resolution);
+    m->create_commands();
 }
 
 HeadsetSession::~HeadsetSession() = default;
@@ -566,6 +594,13 @@ HeadsetSession::~HeadsetSession() = default;
 const HeadsetInfo& HeadsetSession::info() const
 {
     return m->info;
+}
+
+void HeadsetSession::set_resolution(float resolution)
+{
+    m->ctx.wait_idle();
+    m->destroy_images();
+    m->create_images(resolution);
 }
 
 HeadsetSession::State HeadsetSession::poll()

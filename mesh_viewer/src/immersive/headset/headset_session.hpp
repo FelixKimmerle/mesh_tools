@@ -97,6 +97,8 @@ class HeadsetSession
     HeadsetSession& operator=(const HeadsetSession&) = delete;
 
     const HeadsetInfo& info() const;
+    // Another size of the pictures, between two frames.
+    void set_resolution(float resolution);
 
     enum class State
     {

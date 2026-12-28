@@ -40,15 +40,6 @@ const char* activity_name(SceneHands::Activity activity)
     return "";
 }
 
-std::string length(double meters)
-{
-    if (meters >= 1000.0)
-    {
-        return std::format("{:.2f} km", meters / 1000.0);
-    }
-    return meters >= 1.0 ? std::format("{:.2f} m", meters) : std::format("{:.1f} cm", 100.0 * meters);
-}
-
 void status_section(const HeadsetStatus& s)
 {
     if (!s.enabled)
@@ -114,7 +105,7 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
         actions.return_parts = true;
     }
     ImGui::EndDisabled();
-    widgets::item_tooltip("All meshes back to their places in the scene, like B / Y on a controller");
+    widgets::item_tooltip("All meshes back to their places in the scene");
     ImGui::SliderFloat("Size", &s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Of the scene when it is put in front of the viewer");
     int upright = static_cast<int>(s.hands.upright);
@@ -125,18 +116,33 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
         "Whether the hands can tilt the scene. A tilted scene around the viewer (larger than 4 m) makes "
         "many people dizzy, so by default it stands upright then");
     ImGui::SliderFloat("Turn by", &s.hands.turn_step, 5.0f, 90.0f, "%.0f°");
-    widgets::item_tooltip("One step of the stick to the left or right");
+    widgets::item_tooltip("One step of the stick to the left or right, for somebody who stands in the scene");
+    ImGui::SliderFloat("Speed", &s.hands.speed, 0.25f, 4.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
+    widgets::item_tooltip("Of flying, turning and zooming with the sticks");
+    int comfort = static_cast<int>(s.comfort);
+    const char* comforts[] = {"off", "narrower view", "much narrower"};
+    ImGui::Combo("Comfort", &comfort, comforts, IM_ARRAYSIZE(comforts));
+    s.comfort = static_cast<headset::Comfort>(comfort);
+    widgets::item_tooltip("While a stick moves a scene around the viewer, they see only the middle of it, and the "
+                          "floor of their own room beside it: against dizziness");
+    widgets::checkbox("Fly with the right stick", &s.hands.swap_sticks);
+    widgets::item_tooltip("And turn and zoom with the left one");
+    int hints = static_cast<int>(s.hints);
+    const char* hint_names[] = {"with the menu", "always", "never"};
+    ImGui::Combo("Hints", &hints, hint_names, IM_ARRAYSIZE(hint_names));
+    s.hints = static_cast<headset::Hints>(hints);
+    widgets::item_tooltip("What the buttons do, on a card beside each controller");
     widgets::checkbox("Grid on the floor", &s.floor);
     widgets::item_tooltip("At the height of the real floor, lines every 50 cm");
 }
 
-void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanelActions& actions)
+void picture_section(HeadsetSettings& s, HeadsetPanelActions& actions)
 {
     ImGui::SeparatorText("Picture");
     float percent = 100.0f * s.resolution;
     ImGui::SliderFloat("Resolution", &percent, 40.0f, 150.0f, "%.0f %%");
     s.resolution = std::round(percent) / 100.0f;
-    actions.reconnect = actions.reconnect || (ImGui::IsItemDeactivatedAfterEdit() && status.connected);
+    actions.resolution = actions.resolution || ImGui::IsItemDeactivatedAfterEdit();
     widgets::item_tooltip(
         "100 %: what the headset's software asks for. That is more than its displays have, because the "
         "lenses distort the picture: it is stretched in the middle, where it has to be sharp. Lower it "
@@ -152,24 +158,50 @@ void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPan
     widgets::item_tooltip("Edges, colors and everything else are the settings of the 3D view");
 }
 
-void controls_section()
+void controls_section(const HeadsetSettings& settings)
 {
     if (!ImGui::CollapsingHeader("Controllers", ImGuiTreeNodeFlags_DefaultOpen) || !widgets::begin_property_table("vr"))
     {
         return;
     }
-    widgets::property_row("Grip", "holds the whole scene");
-    widgets::property_row("Both grips", "pull apart: larger, together: smaller; turn");
-    widgets::property_row("Trigger", "takes one mesh out; let go near its place, it slips back");
-    widgets::property_row("From afar",
-                          "point, press grip or trigger, then flick the wrist up or pull: it flies to the hand");
-    widgets::property_row("Stick", "left, right: turn yourself; up, down: larger, smaller");
-    widgets::property_row("A / X", "the scene in front of you again");
-    widgets::property_row("B / Y", "all meshes back to their places");
+    for (const ControlHint& row : headset_controls(settings))
+    {
+        widgets::property_row(row.button, row.action);
+    }
     widgets::end_property_table();
 }
 
 } // namespace
+
+std::string length_text(double meters)
+{
+    if (meters >= 1000.0)
+    {
+        return std::format("{:.2f} km", meters / 1000.0);
+    }
+    if (meters >= 1.0)
+    {
+        return std::format("{:.2f} m", meters);
+    }
+    return meters >= 0.01 ? std::format("{:.1f} cm", 100.0 * meters) : std::format("{:.2g} mm", 1000.0 * meters);
+}
+
+std::vector<ControlHint> headset_controls(const HeadsetSettings& settings)
+{
+    const char *fly = settings.hands.swap_sticks ? "Right stick" : "Left stick",
+               *turn = settings.hands.swap_sticks ? "Left stick" : "Right stick";
+    return {{"Grip", "hold the whole scene, near or far; pull it closer or drag the ground"},
+            {"  with the stick", "up, down: larger, smaller around the hand; left, right: turn"},
+            {"Both grips", "pull apart: larger, together: smaller; turn"},
+            {fly, "fly where this hand points; the further away, the faster"},
+            {turn, "left, right: turn the scene, or yourself when you stand in it; up, down: larger, smaller "
+                   "around what you point at"},
+            {"Trigger, short", "select a mesh, again: its element; with ID labels the element at once"},
+            {"Trigger, held", "take the mesh out; far away: flick the wrist up or pull, and it comes"},
+            {"A / X", "the scene in front of you again"},
+            {"B / Y", "undo the last movement"},
+            {"Menu (left)", "this menu; the grip carries it elsewhere"}};
+}
 
 const char* monitor_view_name(MonitorView view)
 {
@@ -196,8 +228,8 @@ std::string headset_figures(const HeadsetStatus& s)
         return out + "\nNobody wears it.";
     }
     out += std::format(", {:.0f} pictures/s, {} late, GPU {:.1f} ms\n", s.pictures_per_second, s.late, s.gpu_ms);
-    out += std::format("Eyes {} above the floor; the scene is {} wide, 1 unit = {}\n", length(s.head_height),
-                       length(s.scene_size), length(s.meters_per_unit));
+    out += std::format("Eyes {} above the floor; the scene is {} wide, 1 unit = {}\n", length_text(s.head_height),
+                       length_text(s.scene_size), length_text(s.meters_per_unit));
     const auto hand = [&](size_t i) { return s.hands_tracked[i] ? activity_name(s.hands[i]) : "not seen"; };
     out += std::format("Left hand: {}; right hand: {}", hand(0), hand(1));
     if (s.moved_parts > 0)
@@ -229,13 +261,13 @@ HeadsetPanelActions draw_headset_panel(HeadsetSettings& settings, const HeadsetS
         ImGui::PushItemWidth(widgets::item_width_for_labels({"Every n-th picture", "View (Shift+V)"}));
         monitor_section(settings);
         scene_section(settings, status, actions);
-        picture_section(settings, status, actions);
+        picture_section(settings, actions);
         ImGui::PopItemWidth();
-        controls_section();
+        controls_section(settings);
         ImGui::Spacing();
         if (ImGui::Button("Reset all of this"))
         {
-            actions.reconnect = settings.resolution != HeadsetSettings{}.resolution && status.connected;
+            actions.resolution = true;
             settings = {};
         }
         widgets::item_tooltip("The settings are saved when the viewer closes and restored on the next start.");

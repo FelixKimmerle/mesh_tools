@@ -1,5 +1,6 @@
 #pragma once
 
+#include "headset_tools.hpp"
 #include "immersive/headset/headset_session.hpp"
 #include "immersive/headset/headset_settings.hpp"
 #include "immersive/headset/scene_hands.hpp"
@@ -18,6 +19,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -58,9 +60,24 @@ class HeadsetMode
     // something new to show in the window.
     bool update();
     bool running() const; // the headset wants pictures
-    // Waits until the headset needs its next picture and draws it: the scene of `view`. True if the
-    // window should be drawn after it.
-    bool frame(const View& view, ViewDrawLists lists);
+    // What there is to see, and to change with the menu inside VR.
+    struct Shown
+    {
+        View& view;
+        ViewDrawLists lists;
+        std::vector<LabelSource> labels; // if ID labels are on
+        std::span<const SelectionItem> selection;
+        SceneObject* colored = nullptr; // see HeadsetMenuState
+        Transport* time = nullptr;
+    };
+    struct Done
+    {
+        bool draw_window = true; // after it
+        std::optional<headset::SceneHands::Click> click;
+        std::optional<size_t> time_step; // of Shown::time
+    };
+    // Waits until the headset needs its next picture and draws it.
+    Done frame(Shown shown);
 
     // --- The window ---
     // Before the user interface. `main` is the view the headset shows, the first in `views`: its camera
@@ -68,8 +85,11 @@ class HeadsetMode
     void update_cameras(float dt, const std::vector<View*>& views);
     // Puts the parts of the scene where the hands have moved them (always the same as in the headset).
     void move_parts(ViewDrawLists& lists) const;
-    // The floor and the hands' rays (added to `marks`) and the things in the room: hands, the person.
-    std::vector<DrawItem> add_room(const View& view, std::vector<MarkItem>& marks) const;
+    void move_parts(std::vector<LabelSource>& sources) const;
+    // The things in the room: hands, the menu, the person. Lines are added to `marks`.
+    RoomItems add_room(const View& view, std::vector<MarkItem>& marks) const;
+    // This view has the ID labels somebody with the headset sees: no others then.
+    bool shows_labels(const View& view) const;
     // For ViewportPanelState: the pictures of both eyes instead of the view's, and a caption.
     bool shows_pictures() const;
     std::array<ImTextureID, 2> pictures() const;
@@ -90,13 +110,17 @@ class HeadsetMode
     void stop();
     void fail(const std::string& message);
     void create_renderers();
+    void resize_pictures(); // to settings.resolution
     void place_scene(const View& view, const headset::SceneProbe& probe);
+    Done use_hands(const Shown& shown, const headset::SceneProbe& probe);
+    void write_texts(const Shown& shown, const headset::SceneProbe& probe);
+    Tunnel tunnel(const View& view, size_t eye) const;
     headset::SceneProbe probe(const View& view, const ViewDrawLists& lists) const;
     headset::ClipRange clip(const Eigen::Vector3d& eye) const;
     DrawItem prop(const GpuMesh& mesh, const Eigen::Isometry3d& pose, const Eigen::Vector3d& offset,
                   const Eigen::Vector3d& size, const std::array<float, 4>& color) const;
     void add_floor(const View& view, std::vector<MarkItem>& marks) const;
-    void add_hands(const View& view, std::vector<DrawItem>& props, std::vector<MarkItem>& marks) const;
+    void add_hands(const View& view, RoomItems& room) const;
     void add_person(std::vector<DrawItem>& props) const;
     void frame_person(Camera& camera) const;
     HeadsetStatus status() const;
@@ -114,14 +138,18 @@ class HeadsetMode
     bool m_focus_panel = false;
     std::unique_ptr<headset::HeadsetSession> m_session;
     headset::HeadsetSession::State m_state = headset::HeadsetSession::State::Idle;
-    bool m_restart = false;                                  // the session, with other settings
+    bool m_resize = false;                                   // the pictures
     int m_msaa = 0;                                          // of m_eyes
     std::array<std::unique_ptr<ViewportRenderer>, 2> m_eyes; // left, right
     bool m_drawn = false;                                    // they hold a picture
 
     headset::SceneHands m_hands;
-    headset::HeadsetFrame m_frame; // the last one with a valid head
-    bool m_seen = false;           // there was one
+    std::unique_ptr<HeadsetTools> m_tools; // while there is a session
+    bool m_labels_waiting = false;         // for the numbering of edges and faces
+    double m_tunnel = 0.0;                 // how far the view has narrowed, 0..1
+    double m_seconds = 0.0;                // since the headset was put on
+    headset::HeadsetFrame m_frame;         // the last one with a valid head
+    bool m_seen = false;                   // there was one
     bool m_placed = false;
     Eigen::Quaterniond m_facing = Eigen::Quaterniond::Identity();
     std::pair<Eigen::Vector3f, float> m_bounds{Eigen::Vector3f::Zero(), 0.0f};
