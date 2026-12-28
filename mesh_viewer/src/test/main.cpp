@@ -8,6 +8,8 @@
 #include "headset_test.hpp"
 #include "offscreen/offscreen_renderer.hpp"
 #include "parallax_test.hpp"
+#include "picking/gpu_picker.hpp"
+#include "picking/ray_picker.hpp"
 #include "render/png.hpp"
 #include "scene/harmonic_series.hpp"
 #include "scene/scene.hpp"
@@ -20,8 +22,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <iostream>
+#include <optional>
+#include <set>
 #include <string>
+#include <utility>
 
 using namespace mesh_tools;
 using namespace mesh_tools::viewer;
@@ -60,6 +66,101 @@ double coverage(const RgbaImage& img, uint32_t x0, uint32_t y0, uint32_t x1, uin
         }
     }
     return double(hit) / double(size_t(x1 - x0) * (y1 - y0));
+}
+
+// A height map of quads (like terrain): their corners do not lie in one plane, so neither does a cell's center.
+proc::Mesh64 bent_quads(int64_t n)
+{
+    proc::Mesh64 mesh;
+    mesh.cell_blocks.push_back({"ground", ElementType(1, 2), {}, {}});
+    for (int64_t i = 0; i <= n; ++i)
+    {
+        for (int64_t j = 0; j <= n; ++j)
+        {
+            const double x = double(i), y = double(j);
+            mesh.points.insert(mesh.points.end(), {x, y, 0.4 * std::sin(0.9 * x) * std::cos(0.8 * y)});
+            if (i < n && j < n)
+            {
+                const int64_t a = i * (n + 1) + j, b = a + n + 1;
+                auto& corners = mesh.cell_blocks[0].connectivity;
+                corners.insert(corners.end(), {a, b, a + 1, b + 1}); // (the second edge is the first one moved)
+            }
+        }
+    }
+    return mesh;
+}
+
+// The exploded view of a surface of quads that are not flat: every one is there, from both sides, with the
+// color of the side that is seen, and can be picked.
+void test_exploded_bent_quads(const VulkanContext& ctx, OffscreenRenderer& renderer,
+                              const std::function<void(const RgbaImage&, const std::string&)>& save)
+{
+    std::cout << "exploded view of quads that are not flat\n";
+    constexpr uint32_t size = 300;
+    constexpr int64_t n = 12;
+    Scene scene(ctx);
+    scene.add_mesh("ground", bent_quads(n));
+    RayPicker ray_picker;
+    GpuPicker gpu_picker(ctx);
+    for (const bool above : {true, false})
+    {
+        View view;
+        view.settings.legend = LegendPlacement::Hidden;
+        view.settings.show_edges = false;
+        view.settings.lighting = false;
+        view.settings.background = {0.0f, 0.0f, 0.0f, 1.0f};
+        view.settings.surface_color = {0.0f, 1.0f, 0.0f, 1.0f}; // (seen from behind: tinted, less green)
+        view.settings.explode.enabled = true;
+        view.camera.set_view(above ? ViewPreset::NegZ : ViewPreset::PosZ, /*animate=*/false);
+        for (const float opacity : {1.0f, 0.9f})
+        {
+            view.settings.surface_opacity = opacity;
+            const RgbaImage image = renderer.render(scene, view, {}, size, size, /*fit=*/true);
+            save(image, std::format("bent_quads_{}_{}.png", above ? "above" : "below",
+                                    opacity < 1.0f ? "clear" : "opaque"));
+            const std::vector<DrawItem> items = scene.draw_items(view);
+            std::set<int64_t> cells;
+            int missing = 0, wrong_side = 0, unlike = 0;
+            for (uint32_t y = 2; y < size; y += 4)
+            {
+                for (uint32_t x = 2; x < size; x += 4)
+                {
+                    PickRequest request;
+                    request.pixel = {float(x) + 0.5f, float(y) + 0.5f};
+                    request.viewport = {float(size), float(size)};
+                    request.camera = &view.camera;
+                    request.items = items;
+                    request.shrink = 1.0f - view.settings.explode_value();
+                    const auto hit = ray_picker.pick(request).hit;
+                    const auto same = [&](const std::optional<PickHit>& other) {
+                        return other.has_value() == hit.has_value() && (!hit || other->cell == hit->cell);
+                    };
+                    int around = 0; // neighbor pixels that show the same cell: not at its rim
+                    for (const auto& [dx, dy] : {std::pair(1, 0), std::pair(-1, 0), std::pair(0, 1), std::pair(0, -1)})
+                    {
+                        PickRequest beside = request;
+                        beside.pixel += Eigen::Vector2f(float(dx), float(dy));
+                        around += same(ray_picker.pick(beside).hit);
+                    }
+                    if (!hit || around < 4)
+                    {
+                        continue;
+                    }
+                    cells.insert(int64_t(hit->cell));
+                    const uint8_t* p = pixel(image, x, y);
+                    missing += p[0] + p[1] + p[2] < 30;
+                    wrong_side += (p[1] > 150) != above;
+                    unlike += !same(gpu_picker.pick(request).hit);
+                }
+            }
+            const std::string where = std::format("{}, opacity {}", above ? "from above" : "from below", opacity);
+            check(cells.size() == size_t(n * n),
+                  std::format("{}: {} of {} cells looked at", where, cells.size(), n * n));
+            check(missing == 0, std::format("{}: {} pixels of cells are empty", where, missing));
+            check(wrong_side == 0, std::format("{}: {} pixels show the wrong side", where, wrong_side));
+            check(unlike == 0, std::format("{}: the GPU picks {} pixels unlike the CPU", where, unlike));
+        }
+    }
 }
 
 } // namespace
@@ -218,6 +319,8 @@ int run_tests(int argc, char** argv)
     const RgbaImage exploded = renderer.render(scene, view, selection, 160, 120);
     save(exploded, "exploded.png");
     check(exploded.width == 160 && !is_background(exploded, 80, 60, bg), "a second size, exploded and selected");
+
+    test_exploded_bent_quads(ctx, renderer, save);
 
     std::cout << "per-viewport coloring (boundary and exploded)\n";
     auto mean_rgb_in = [&](const RgbaImage& img, uint32_t cx, uint32_t cy) {

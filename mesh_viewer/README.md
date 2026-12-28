@@ -511,7 +511,7 @@ magenta (`gl_FrontFacing` in `surface.frag`): on a closed surface with outward n
 visible from outside, so tinted faces are flipped cells, the usual input error of boundary meshes.
 Faces of volume cells are oriented outward from their cell (the boundary of a volume mesh, and every
 cell face in the exploded view), so they show the tint only where they are seen from inside; the
-exploded view keeps the winding of flat cells (surface meshes). Inverted volume cells are not
+exploded view keeps the winding of surface cells. Inverted volume cells are not
 detected this way (that needs their reference orientation).
 Domains (`dom_minus` / `dom_plus`) are colored like any cell data array.
 

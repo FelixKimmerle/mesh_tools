@@ -16,7 +16,8 @@ struct Block
     uint edges_per_cell;
     uint table_offset;       // triangles_per_cell triangle entries, then edges_per_cell edge entries
     uint scalar_mode;        // 0 none, 1 per node, 2 per cell
-    uint pad0, pad1, pad2;
+    uint is_volume;          // 1: volume cells (closed: their faces have an outside), 0: surface cells
+    uint pad0, pad1;
 };
 
 layout(std430, set = CELL_SET, binding = 0) readonly buffer Positions { float positions[]; };   // 3 per node
@@ -114,16 +115,19 @@ CellVertex triangle_vertex(Block b, uint vertex)
 // its winding is the opposite of its winding seen from the cell center. Works whatever the
 // orientation of the cell (inverted cells included) and gives the same answer in all three
 // vertices of a triangle (same inputs, same arithmetic). Not for triangles crossing the eye plane.
+// Surface cells are seen from both sides: never dropped. (Their shape does not tell: the center of a
+// quad whose corners do not lie in one plane, as in terrain, is off its triangles' planes too.)
 bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
 {
+    if (b.is_volume == 0u)
+        return false;
     vec3 p0 = node_position(cell_node(b, v.cell, v.triangle.x));
     vec3 p1 = node_position(cell_node(b, v.cell, v.triangle.y));
     vec3 p2 = node_position(cell_node(b, v.cell, v.triangle.z));
     vec3 n = cross(p1 - p0, p2 - p0);
     float from_center = dot(n, v.center - p0);
-    // Flat cells (triangles, quads of a surface): the center lies in the face's own plane, so
-    // from_center is rounding noise (its sign differs between GPUs). They have no side facing away
-    // from their center: never dropped.
+    // Cells without volume (all nodes in one plane): from_center is rounding noise (its sign differs
+    // between GPUs), nothing tells their sides apart.
     if (abs(from_center) <= 1e-4 * length(n) * length(v.center - p0))
         return false;
     // The camera inside (or close to) the cell: its faces are seen from inside and must stay
@@ -143,9 +147,11 @@ bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
 
 // The triangle's winding normal points towards its cell's center: the face tables have no fixed
 // orientation, so faces of volume cells are oriented by the center (outward = front), like the
-// boundary surface. Flat cells (their center in the face's plane): false, the winding counts.
+// boundary surface. Surface cells (and cells without volume): false, the winding counts.
 bool triangle_winds_inward(Block b, CellVertex v)
 {
+    if (b.is_volume == 0u)
+        return false;
     vec3 p0 = node_position(cell_node(b, v.cell, v.triangle.x));
     vec3 p1 = node_position(cell_node(b, v.cell, v.triangle.y));
     vec3 p2 = node_position(cell_node(b, v.cell, v.triangle.z));
