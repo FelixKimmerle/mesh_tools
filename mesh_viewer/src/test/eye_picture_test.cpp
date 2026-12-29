@@ -758,6 +758,10 @@ void test_covered(const VulkanContext& ctx)
     const Frustum part = EyePicture::part_of(eye, {float(width), float(height)}, from, to);
     renderer.set_covered(part);
     const RgbaImage some = picture();
+    const auto background = [](const RgbaImage& image, size_t pixel) {
+        const uint8_t* const first = image.rgba.data();
+        return std::equal(first + 4 * pixel, first + 4 * pixel + 4, first);
+    };
     size_t seen = 0, missing = 0, there = 0;
     for (uint32_t y = 0; y < height; ++y)
     {
@@ -765,9 +769,8 @@ void test_covered(const VulkanContext& ctx)
         {
             const size_t p = size_t(y) * width + x;
             const bool covered = float(x) >= from.x() && float(x) < to.x() && float(y) >= from.y() && float(y) < to.y();
-            const bool background = std::equal(&some.rgba[4 * p], &some.rgba[4 * p + 4], &some.rgba[0]);
-            seen += covered && !background;
-            there += covered && !std::equal(&all.rgba[4 * p], &all.rgba[4 * p + 4], &all.rgba[0]);
+            seen += covered && !background(some, p);
+            there += covered && !background(all, p);
             missing += !covered && difference(all, some, p) > 0;
         }
     }
