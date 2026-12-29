@@ -546,6 +546,9 @@ void picture_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
         s.outer_saving = 0.05f * std::round(saving / 5.0f);
     }
     choice_of("Monitor", {"right eye", "left eye", "both", "spectator", "off"}, s.monitor);
+    ImGui::BeginDisabled(s.monitor == headset::MonitorView::Off);
+    switches("Stereo", {{"on the monitor, for colored glasses", &state.window_in_stereo}});
+    ImGui::EndDisabled();
 
     // (below everything that can be clicked: its length changes)
     ImGui::Dummy(ImVec2(0.0f, 0.2f * unit()));

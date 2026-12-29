@@ -10,6 +10,7 @@
 #include "immersive/headset/scene_hands.hpp"
 #include "platform/gpu_load.hpp"
 #include "render/eye_picture.hpp"
+#include "render/stereo_picture.hpp"
 #include "render/view.hpp"
 #include "scene/mesh_folder.hpp"
 #include "scene/scene.hpp"
@@ -51,6 +52,7 @@ class HeadsetMode
 
     headset::HeadsetSettings settings;
     bool panel_open = false;
+    bool window_in_stereo = false; // the application's (StereoMode); the menu shows and changes it
 
     bool enabled() const
     {
@@ -105,6 +107,8 @@ class HeadsetMode
     bool shows_pictures() const;
     std::array<ImTextureID, 2> pictures() const;
     float picture_aspect() const;
+    // The same for a window in stereo.
+    std::optional<StereoPicture::Pair> stereo_pair() const;
     Eigen::Vector2f picture_part() const; // of the textures (from the top left)
     std::string caption() const;
 
@@ -160,16 +164,16 @@ class HeadsetMode
     bool m_focus_panel = false;
 
     headset::HeadsetConnection m_connection;
-    bool m_resize = false;                                  // the images, if they do not fit
-    float m_image_resolution = 1.0f;                        // of m_eyes
-    EyeQuality m_quality;                                   // of m_eyes
-    std::array<std::unique_ptr<EyePicture>, 2> m_eyes;      // left, right
-    std::array<std::unique_ptr<EyePicture>, 2> m_menu_eyes; // the menu alone, from the first time on that it is open
-    bool m_menu_drawn = false;                              // in the last picture
+    bool m_resize = false;                                   // the images, if they do not fit
+    float m_image_resolution = 1.0f;                         // of m_eyes
+    EyeQuality m_quality;                                    // of m_eyes
+    std::array<std::unique_ptr<EyePicture>, 2> m_eyes;       // left, right
+    std::array<std::unique_ptr<EyePicture>, 2> m_menu_eyes;  // the menu alone, from the first time on that it is open
+    bool m_menu_drawn = false;                               // in the last picture
     Eigen::Vector2i m_menu_pixels = Eigen::Vector2i::Zero(); // of these pictures
-    std::pair<float, int> m_outer_saving{-1.0f, 0};         // the setting, and for how many pictures it was the same
-    std::unique_ptr<SurfaceOrder> m_order;                  // of transparent surfaces, for both
-    bool m_drawn = false;                                   // they hold a picture
+    std::pair<float, int> m_outer_saving{-1.0f, 0};          // the setting, and for how many pictures it was the same
+    std::unique_ptr<SurfaceOrder> m_order;                   // of transparent surfaces, for both
+    bool m_drawn = false;                                    // they hold a picture
     headset::PicturePace m_pace;
     headset::PictureTimes m_times;
     struct Work // on the last picture, and on the window after it

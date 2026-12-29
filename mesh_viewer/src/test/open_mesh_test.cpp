@@ -214,7 +214,8 @@ struct Menu
             canvas.set_mouse(at, pressed, 0.0f);
             canvas.draw(1.0 / 72.0, [&] {
                 const HeadsetMenuActions now = draw_headset_menu(
-                    {.settings = settings, .status = status, .view = view, .scene = scene, .folder = folder}, page);
+                    {.settings = settings, .status = status, .view = view, .scene = scene, .folder = folder,
+                     .window_in_stereo = stereo}, page);
                 opened = now.open ? now.open : opened;
                 closed = closed || now.close;
             });
@@ -245,6 +246,7 @@ struct Menu
     Canvas canvas;
     headset::HeadsetSettings settings;
     HeadsetStatus status;
+    bool stereo = false;
     View view;
     MeshFolder folder{20ms};
     HeadsetMenuPage page = HeadsetMenuPage::Scene;

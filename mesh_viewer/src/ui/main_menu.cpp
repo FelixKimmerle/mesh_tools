@@ -24,6 +24,8 @@ void immersive_shortcuts(MenuActions& actions)
     const auto pressed = [](ImGuiKeyChord keys) { return ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal); };
     actions.toggle_parallax |= pressed(ImGuiKey_P);
     actions.toggle_parallax_box |= pressed(ImGuiMod_Shift | ImGuiKey_P);
+    actions.toggle_stereo |= pressed(ImGuiKey_S);
+    actions.swap_eyes |= pressed(ImGuiMod_Shift | ImGuiKey_S);
     actions.toggle_headset |= pressed(ImGuiKey_V);
     actions.next_monitor_view |= pressed(ImGuiMod_Shift | ImGuiKey_V);
 }
@@ -184,6 +186,17 @@ MenuActions draw_main_menu(const MenuState& state)
             if (ImGui::MenuItem("Parallax panel", nullptr, state.parallax_panel))
             {
                 actions.toggle_parallax_panel = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Stereo", "S", state.stereo))
+            {
+                actions.toggle_stereo = true;
+            }
+            widgets::item_tooltip("For glasses with colored lenses (red / cyan, green / magenta): everybody who wears "
+                                  "them sees the scene in depth. Works with the parallax view and VR, too");
+            if (ImGui::MenuItem("Stereo panel", nullptr, state.stereo_panel))
+            {
+                actions.toggle_stereo_panel = true;
             }
             ImGui::Separator();
             if (ImGui::MenuItem("VR headset", "V", state.headset))

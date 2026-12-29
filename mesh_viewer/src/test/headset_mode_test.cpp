@@ -7,6 +7,7 @@
 #include "immersive/headset/headset_connection.hpp"
 #include "offscreen/offscreen_renderer.hpp"
 #include "render/gpu_glyphs.hpp"
+#include "tracking/image.hpp"
 #include "ui/imgui_layer.hpp"
 #include "vulkan/context.hpp"
 #include "vulkan/image.hpp"
@@ -23,6 +24,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
@@ -73,6 +75,36 @@ void check_clean(const std::string& when)
         check(false, std::format("{}: {}", when, complaint));
     }
     fake.reset();
+}
+
+// Pixels of a picture for colored glasses that only one eye sees: beside the things that the two eyes see at different
+// places. Red without green or the other way round, which both kinds of glasses tell apart.
+struct ColorFringes
+{
+    size_t red = 0;
+    size_t green = 0;
+};
+
+ColorFringes color_fringes(const std::filesystem::path& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    const std::string data{std::istreambuf_iterator<char>(in), {}};
+    tracking::Image image;
+    ColorFringes found;
+    if (!tracking::decode_image({reinterpret_cast<const uint8_t*>(data.data()), data.size()}, image))
+    {
+        return found;
+    }
+    for (int y = 0; y < image.height; ++y)
+    {
+        for (int x = 0; x < image.width; ++x)
+        {
+            const uint8_t* rgb = image.pixel(x, y);
+            found.red += rgb[0] > rgb[1] + 60;
+            found.green += rgb[1] > rgb[0] + 60;
+        }
+    }
+    return found;
 }
 
 Isometry3d looking(const Vector3d& from, const Vector3d& to)
@@ -1039,8 +1071,8 @@ void test_mode(const VulkanContext& ctx)
                 check(without > 15.0 && with < 0.25 * without,
                       std::format("eye {}: it is where it belongs: {:.1f}, without it {:.1f}", eye, with, without));
                 // (what is left are the texts, which are blurred there: anywhere else it fits worse)
-                double next = std::min(compare(Isometry3d::Identity(), 1.03).first,
-                                       compare(Isometry3d::Identity(), 0.97).first);
+                double next =
+                    std::min(compare(Isometry3d::Identity(), 1.03).first, compare(Isometry3d::Identity(), 0.97).first);
                 for (const double by : {-0.01, 0.01}) // m
                 {
                     next = std::min({next, compare(FakeHeadset::at(by, 0.0, 0.0), 1.0).first,
@@ -1349,6 +1381,7 @@ void test_headset_application(const std::filesystem::path& out_dir)
 {
     std::cout << "headset: the application with it\n";
     namespace fs = std::filesystem;
+    using enum stereo::Glasses;
     FakeHeadset& fake = fake_headset();
     fake.reset();
     {
@@ -1362,9 +1395,18 @@ void test_headset_application(const std::filesystem::path& out_dir)
     const fs::path own = fs::temp_directory_path() / std::format("mesh_viewer_test_{:08x}", std::random_device{}());
     const fs::path dir = out_dir.empty() ? own : out_dir;
     fs::create_directories(dir);
-    for (const auto& [name, monitor] : {std::pair{std::string("vr_both"), MonitorView::BothEyes},
-                                        std::pair{std::string("vr_spectator"), MonitorView::Scene},
-                                        std::pair{std::string("vr_off"), MonitorView::Off}})
+    struct Case
+    {
+        std::string name;
+        MonitorView monitor;
+        std::optional<stereo::Glasses> glasses; // stereo on the monitor: compared with the case before
+    };
+    ColorFringes flat;
+    for (const auto& [name, monitor, glasses] :
+         {Case{"vr_both", MonitorView::BothEyes, {}}, Case{"vr_both_stereo", MonitorView::BothEyes, RedCyan},
+          Case{"vr_right", MonitorView::RightEye, {}}, Case{"vr_right_stereo", MonitorView::RightEye, GreenMagenta},
+          Case{"vr_spectator", MonitorView::Scene, {}}, Case{"vr_spectator_stereo", MonitorView::Scene, RedCyan},
+          Case{"vr_off", MonitorView::Off, {}}})
     {
         const fs::path files[] = {dir / (name + ".png"), dir / (name + "_left_eye.png"),
                                   dir / (name + "_right_eye.png")};
@@ -1380,6 +1422,7 @@ void test_headset_application(const std::filesystem::path& out_dir)
         config.log_file = false;
         config.headset = true;
         config.monitor_view = monitor;
+        config.stereo = glasses;
         config.screenshot = files[0];
         {
             Application application(config);
@@ -1390,6 +1433,11 @@ void test_headset_application(const std::filesystem::path& out_dir)
         {
             check(fs::exists(file) && fs::file_size(file) > 1000, "a picture: " + file.filename().string());
         }
+        const ColorFringes fringes = color_fringes(files[0]);
+        check(!glasses || (fringes.red > flat.red + 100 && fringes.green > flat.green + 100),
+              std::format("{}: things for one eye only, {} and {} pixels (without stereo {} and {})", name, fringes.red,
+                          fringes.green, flat.red, flat.green));
+        flat = fringes;
         const auto hands = fake.hands;
         check_clean(name);
         fake.hands = hands;

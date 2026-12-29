@@ -31,6 +31,7 @@ std::filesystem::path layout_file();
 std::filesystem::path parallax_file();
 // The settings of the VR headset, in the same directory.
 std::filesystem::path headset_file();
+std::filesystem::path stereo_file();
 // F12 screenshots: "screenshots/" next to the executable, else the working directory.
 std::filesystem::path screenshot_dir();
 // The user's own folder, e.g. /home/<name>.

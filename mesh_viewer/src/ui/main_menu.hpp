@@ -31,6 +31,9 @@ struct MenuActions
     bool toggle_parallax = false;       // 3D / VR > Parallax view (P)
     bool toggle_parallax_box = false;   // 3D / VR > Parallax box (Shift+P)
     bool toggle_parallax_panel = false; // 3D / VR > Parallax panel
+    bool toggle_stereo = false;         // 3D / VR > Stereo (S)
+    bool swap_eyes = false;             // Shift+S
+    bool toggle_stereo_panel = false;   // 3D / VR > Stereo panel
     bool toggle_headset = false;        // 3D / VR > VR headset (V)
     bool toggle_headset_panel = false;  // 3D / VR > VR panel
     std::optional<headset::MonitorView> monitor_view; // 3D / VR > On the monitor
@@ -49,6 +52,8 @@ struct MenuState
     bool parallax = false;
     bool parallax_box = false;
     bool parallax_panel = false;
+    bool stereo = false;
+    bool stereo_panel = false;
     bool headset = false;
     bool headset_panel = false;
     headset::MonitorView monitor_view = headset::MonitorView::RightEye;
@@ -58,7 +63,7 @@ struct MenuState
 
 // Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space, Ctrl+~).
 MenuActions draw_main_menu(const MenuState& state);
-// The shortcuts of the 3D / VR menu (P, Shift+P, V, Shift+V): they work without the menu too, but not while typing.
+// The shortcuts of the 3D / VR menu (P, Shift+P, S, Shift+S, V, Shift+V): they work without the menu too, but not while typing.
 void immersive_shortcuts(MenuActions& actions);
 
 // "File -> Open" dialog for every format mesh_io can read (Glasscockpit themed).

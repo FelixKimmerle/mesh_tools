@@ -362,7 +362,8 @@ HeadsetMode::Wishes HeadsetMode::use_hands(View& view, const headset::SceneProbe
                                                         .colored = m_scene.colored_object(view, m_selection),
                                                         .time = transport(view),
                                                         .can_undo = m_hands.can_undo(),
-                                                        .labels_waiting = m_labels_waiting},
+                                                        .labels_waiting = m_labels_waiting,
+                                                        .window_in_stereo = window_in_stereo},
                                                        feedback.pulse);
     if (menu.place)
     {
@@ -549,9 +550,8 @@ std::optional<HeadsetSession::Inset> HeadsetMode::menu_pictures(const headset::H
         return std::nullopt;
     }
     const headset::HeadsetInfo& info = m_connection.session()->info();
-    const auto seen =
-        headset::panel_view(m_tools->panel.pose(), m_tools->panel.size(), frame.eyes,
-                            {int(info.recommended_width), int(info.recommended_height)}, m_menu_pixels);
+    const auto seen = headset::panel_view(m_tools->panel.pose(), m_tools->panel.size(), frame.eyes,
+                                          {int(info.recommended_width), int(info.recommended_height)}, m_menu_pixels);
     if (!seen)
     {
         return std::nullopt;
@@ -785,6 +785,27 @@ bool HeadsetMode::shows_pictures() const
 std::array<ImTextureID, 2> HeadsetMode::pictures() const
 {
     return shows_pictures() ? std::array{m_eyes[0]->copy(), m_eyes[1]->copy()} : std::array<ImTextureID, 2>{};
+}
+
+std::optional<StereoPicture::Pair> HeadsetMode::stereo_pair() const
+{
+    if (!shows_pictures())
+    {
+        return std::nullopt;
+    }
+    StereoPicture::Pair pair;
+    pair.part = picture_part();
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const headset::EyeView& eye = m_frame.eyes[i];
+        const Placement& place = m_hands.placement();
+        pair.images[i] = m_eyes[i]->copy_view();
+        pair.numbers[i] = m_eyes[i]->copy_number();
+        pair.eyes[i] = headset::eye_frustum(
+            eye, place,
+            headset::clip_range(place, eye.pose.translation(), m_bounds.first.cast<double>(), m_bounds.second));
+    }
+    return pair;
 }
 
 float HeadsetMode::picture_aspect() const

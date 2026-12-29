@@ -13,6 +13,7 @@
 #include <volk.h>
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -86,6 +87,15 @@ class EyePicture
     {
         return m_copy_texture;
     }
+    // The same, for shaders (values of a display). `copy_number()`: another one for every new image.
+    VkImageView copy_view() const
+    {
+        return m_copy.view();
+    }
+    uint64_t copy_number() const
+    {
+        return m_copy_number;
+    }
     RgbaImage read(); // the last picture; waits for the GPU
 
     // See ViewportRenderer.
@@ -131,6 +141,7 @@ class EyePicture
 
     Image m_copy;
     ImTextureID m_copy_texture = 0;
+    uint64_t m_copy_number = 0;
 };
 
 } // namespace mesh_tools::viewer

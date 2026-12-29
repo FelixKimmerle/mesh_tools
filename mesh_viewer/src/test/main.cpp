@@ -19,6 +19,7 @@
 #include "scene/harmonic_series.hpp"
 #include "scene/scene.hpp"
 #include "scene/selection.hpp"
+#include "stereo_test.hpp"
 #include "surface_order_test.hpp"
 #include "ui/color_legend.hpp"
 #include "vulkan/context.hpp"
@@ -241,6 +242,7 @@ int run_tests(int argc, char** argv)
     }
 
     test_parallax();
+    test_stereo();
     test_headset();
 #ifdef MESH_VIEWER_VR
     test_headset_application(out_dir); // (with a Vulkan context of its own)
@@ -251,6 +253,7 @@ int run_tests(int argc, char** argv)
     test_canvas(ctx);
     test_draw_chunks(ctx);
     test_eye_picture(ctx);
+    test_stereo_rendering(ctx, out_dir);
     test_surface_order(ctx);
     test_open_mesh(ctx);
 #ifdef MESH_VIEWER_VR

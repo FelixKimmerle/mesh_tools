@@ -330,8 +330,8 @@ void ParallaxMode::update_outputs(VkSampleCountFlagBits samples)
 }
 
 void ParallaxMode::draw_outputs(
-    Camera& main, VkSampleCountFlagBits samples,
-    const std::function<void(VkCommandBuffer, const ViewportRenderer&, const Camera&)>& record)
+    Camera& main, VkSampleCountFlagBits samples, const StereoMode& stereo,
+    const std::function<void(VkCommandBuffer, const Output&)>& record)
 {
     if (m_window.headless() || (m_parallax.settings.outputs.empty() && m_outputs.empty()))
     {
@@ -343,9 +343,13 @@ void ParallaxMode::draw_outputs(
         if (m_outputs[i])
         {
             const Camera camera = m_parallax.output_camera(i, main, m_main_rect);
-            m_outputs[i]->draw(
-                main, "Esc closes this window, P ends the parallax view",
-                [&](VkCommandBuffer cb, const ViewportRenderer& renderer) { record(cb, renderer, camera); });
+            const DisplayInfo* display = find_display(m_outputs[i]->display());
+            const StereoMode::Place place{display ? display->name : std::string(),
+                                          m_parallax.settings.outputs[i].pose.size.y()};
+            m_outputs[i]->draw(main, "Esc closes this window, P ends the parallax view", stereo,
+                               [&](VkCommandBuffer cb, const ViewportRenderer& renderer, StereoView* view) {
+                                   record(cb, {renderer, camera, view, place, m_parallax.across(i + 1)});
+                               });
         }
     }
     m_ui.make_current();

@@ -7,6 +7,7 @@
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace mesh_tools::viewer
@@ -321,6 +322,8 @@ void EyePicture::record_copy(VkCommandBuffer cb)
                                .second_format = m_format});
         m_copy_texture =
             ImTextureID(ImGui_ImplVulkan_AddTexture(m_copy.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+        static std::atomic<uint64_t> copies = 0; // of all of them
+        m_copy_number = ++copies;
     }
     m_copy_timer.begin(cb);
     put_together(cb, framebuffer(m_copy.second_view()));

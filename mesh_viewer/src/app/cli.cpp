@@ -48,6 +48,7 @@ namespace mesh_tools::viewer
 //                            (a directory of JPEG / PNG images, or a .mjpeg file)
 //   --eye <x>,<y>,<z>        the parallax view for a fixed eye position instead of a camera: mm from the
 //                            middle of the display, right, up, towards the viewer
+//   --stereo <glasses>       start with stereo on, for glasses with colored lenses: red-cyan or green-magenta
 //   --vr                     start with VR on: the scene stands in the room of whoever wears the headset
 //   --vr-monitor <view>      --vr; the monitor shows: right (eye), left, both, scene (the person in it) or off
 //   --fullscreen             start in fullscreen (F11)
@@ -194,6 +195,17 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
                 config.headset = true;
                 config.monitor_view = it->second;
             }
+            else if (arg == "--stereo" && i + 1 < argc)
+            {
+                const std::string_view glasses = argv[++i];
+                if (glasses != "red-cyan" && glasses != "green-magenta")
+                {
+                    std::fprintf(stderr, "--stereo needs red-cyan or green-magenta\n");
+                    return 1;
+                }
+                config.stereo =
+                    glasses == "red-cyan" ? stereo::Glasses::RedCyan : stereo::Glasses::GreenMagenta;
+            }
             else if (arg == "--parallax")
             {
                 config.parallax = true;
@@ -283,6 +295,8 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
                     "                           a .mjpeg file)\n"
                     "  --eye <x>,<y>,<z>        the parallax view for a fixed eye position (mm from the middle of the\n"
                     "                           display: right, up, towards the viewer) instead of a camera\n"
+                    "  --stereo <glasses>       start with stereo on, for glasses with colored lenses: red-cyan or\n"
+                    "                           green-magenta\n"
                     "  --vr                     start with VR on (needs an OpenXR headset, e.g. a Quest with WiVRn\n"
                     "                           on Linux or Meta Horizon Link on Windows)\n"
                     "  --vr-monitor <view>      --vr; what the monitor shows: right, left (eye), both, scene (the\n"

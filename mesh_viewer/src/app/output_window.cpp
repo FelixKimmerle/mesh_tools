@@ -55,6 +55,7 @@ OutputWindow::~OutputWindow()
 {
     m_ctx.wait_idle();
     m_imgui.make_current(); // the renderer's texture belongs to it
+    m_stereo.reset();
     m_renderer.reset();
 }
 
@@ -74,8 +75,8 @@ bool OutputWindow::handle_event(const SDL_Event& event)
     return true;
 }
 
-void OutputWindow::draw(Camera& camera, const std::string& hint,
-                        const std::function<void(VkCommandBuffer, const ViewportRenderer&)>& record)
+void OutputWindow::draw(Camera& camera, const std::string& hint, const StereoMode& stereo,
+                        const std::function<void(VkCommandBuffer, const ViewportRenderer&, StereoView*)>& record)
 {
     const auto [width, height] = framebuffer_size(m_window);
     m_drawn = false;
@@ -84,13 +85,20 @@ void OutputWindow::draw(Camera& camera, const std::string& hint,
         return;
     }
     m_swapchain.update(width, height);
+    m_imgui.make_current();
+    stereo.prepare(m_stereo, m_samples);
     m_imgui.begin_frame();
     m_renderer->resize(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    if (m_stereo)
+    {
+        m_stereo->picture.resize(*m_renderer);
+    }
 
     const ImGuiIO& io = ImGui::GetIO();
     if (m_renderer->ready())
     {
-        ImGui::GetBackgroundDrawList()->AddImage(m_renderer->texture_id(), ImVec2(0.0f, 0.0f), io.DisplaySize);
+        ImGui::GetBackgroundDrawList()->AddImage(m_stereo ? m_stereo->picture.texture_id() : m_renderer->texture_id(),
+                                                 ImVec2(0.0f, 0.0f), io.DisplaySize);
     }
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
     {
@@ -117,7 +125,7 @@ void OutputWindow::draw(Camera& camera, const std::string& hint,
     }
     if (ImDrawData* data = m_imgui.end_frame())
     {
-        m_swapchain.render(data, [&](VkCommandBuffer cb) { record(cb, *m_renderer); });
+        m_swapchain.render(data, [&](VkCommandBuffer cb) { record(cb, *m_renderer, m_stereo.get()); });
         m_drawn = true;
     }
 }

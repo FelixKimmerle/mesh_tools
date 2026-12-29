@@ -38,6 +38,7 @@ struct HeadsetMenuState
     Transport* time = nullptr;      // the time steps, if there are any
     bool can_undo = false;
     bool labels_waiting = false; // for the numbering of edges and faces
+    bool& window_in_stereo;      // for the others in the room, with colored glasses
 };
 
 struct HeadsetMenuActions
