@@ -78,7 +78,8 @@ void check_clean(const std::string& when)
 }
 
 // Pixels of a picture for colored glasses that only one eye sees: beside the things that the two eyes see at different
-// places. Red without green or the other way round, which both kinds of glasses tell apart.
+// places. Red without green or the other way round, which both kinds of glasses tell apart. (Not much of it: a slow
+// computer draws with fewer pixels, which makes them pale.)
 struct ColorFringes
 {
     size_t red = 0;
@@ -100,8 +101,8 @@ ColorFringes color_fringes(const std::filesystem::path& file)
         for (int x = 0; x < image.width; ++x)
         {
             const uint8_t* rgb = image.pixel(x, y);
-            found.red += rgb[0] > rgb[1] + 60;
-            found.green += rgb[1] > rgb[0] + 60;
+            found.red += rgb[0] > rgb[1] + 20;
+            found.green += rgb[1] > rgb[0] + 20;
         }
     }
     return found;
@@ -1434,7 +1435,7 @@ void test_headset_application(const std::filesystem::path& out_dir)
             check(fs::exists(file) && fs::file_size(file) > 1000, "a picture: " + file.filename().string());
         }
         const ColorFringes fringes = color_fringes(files[0]);
-        check(!glasses || (fringes.red > flat.red + 100 && fringes.green > flat.green + 100),
+        check(!glasses || (fringes.red > flat.red + 300 && fringes.green > flat.green + 300),
               std::format("{}: things for one eye only, {} and {} pixels (without stereo {} and {})", name, fringes.red,
                           fringes.green, flat.red, flat.green));
         flat = fringes;
