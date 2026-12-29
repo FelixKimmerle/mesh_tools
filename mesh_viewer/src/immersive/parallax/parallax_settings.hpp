@@ -51,7 +51,8 @@ struct ParallaxSettings
 
     // Following the eyes
     float smoothing = 1.0f;    // EyeFilter
-    float latency_ms = 45.0f;  // from the camera's image being ready to the light of the display: predicted
+    float latency_ms = 7.0f;   // from the camera's image being ready to the light of the display: predicted
+    bool auto_latency = true;  // automatic_latency_ms() sets it
     float glide_ms = 25.0f;    // the image follows the eyes with this time constant (between camera images)
     float hold_seconds = 3.0f; // nobody in view: keep the last view for this long, then return to the rest
 
@@ -72,6 +73,11 @@ struct ParallaxSettings
 
     bool operator==(const ParallaxSettings&) const = default;
 };
+
+// How far to look ahead, from the time between two images of the camera. In the dark it exposes for as long as that,
+// so an image shows where somebody was half of it earlier. More than needed is worse than less: it magnifies the
+// noise and overshoots.
+float automatic_latency_ms(float camera_interval_ms);
 
 // A small text file of `name=value` lines in the per-user data directory. Unknown names are ignored,
 // missing ones keep their default. (Switching the mode on is not saved: the camera never starts by

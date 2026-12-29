@@ -3,6 +3,7 @@
 #include "core/cell_geometry.hpp"
 #include "core/mesh_types.hpp"
 #include "field_values.hpp"
+#include "time_series.hpp"
 
 #include <string>
 #include <vector>
@@ -58,8 +59,18 @@ struct MeshInfo
 // Reads every value once (ranges), so run it on a worker thread for big meshes.
 MeshInfo describe_mesh(const proc::Mesh64& mesh);
 
+// The field summaries of a mesh or a time step. Reads every value as well.
+struct FieldsInfo
+{
+    std::vector<std::vector<FieldInfo>> blocks; // cell data
+    std::vector<FieldInfo> point_fields;
+    std::vector<FieldInfo> field_data;
+};
+FieldsInfo describe_fields(const proc::Mesh64& mesh);
+FieldsInfo describe_fields(const TimeStep& step);
+
 // Refreshes only the field summaries (point_fields, cell_fields, per-block cell_fields,
 // field_data) without recomputing bounds or block topology metadata (for time-step switches).
-void update_mesh_fields_info(MeshInfo& info, const proc::Mesh64& mesh);
+void update_mesh_fields_info(MeshInfo& info, const FieldsInfo& fields);
 
 } // namespace mesh_tools::viewer

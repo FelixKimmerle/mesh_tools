@@ -2,16 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace mesh_tools::viewer::headset
 {
 
-Eigen::Matrix4f Placement::model_of(const Eigen::Isometry3d& pose) const
+Eigen::Matrix4d Placement::model_of(const Eigen::Isometry3d& pose) const
 {
     Eigen::Matrix4d m = Eigen::Matrix4d::Identity();
     m.topLeftCorner<3, 3>() = rotation.conjugate().toRotationMatrix() * pose.linear() / scale;
     m.topRightCorner<3, 1>() = to_scene(pose.translation());
-    return m.cast<float>();
+    return m;
 }
 
 void Placement::move(const Eigen::Vector3d& from, const Eigen::Vector3d& to, const Eigen::Quaterniond& turn,
@@ -31,10 +32,21 @@ ClipRange clip_range(const Placement& placement, const Eigen::Vector3d& eye, con
     return clip;
 }
 
+Eigen::Vector2f resting_gaze(const EyeView& eye, const Eigen::Isometry3d& head)
+{
+    const double down = std::tan(10.0 * std::numbers::pi / 180.0);
+    const Eigen::Vector3d there = eye.pose.inverse() * (head * Eigen::Vector3d(0.0, -down, -1.0));
+    if (there.z() > -0.1) // (no head yet)
+    {
+        return Eigen::Vector2f::Zero();
+    }
+    return (there.head<2>() / -there.z()).cast<float>();
+}
+
 Frustum eye_frustum(const EyeView& eye, const Placement& placement, const ClipRange& clip)
 {
     Frustum f;
-    f.eye = placement.to_scene(eye.pose.translation()).cast<float>();
+    f.eye = placement.to_scene(eye.pose.translation());
     f.orientation = (placement.rotation.conjugate() * Eigen::Quaterniond(eye.pose.linear())).normalized().cast<float>();
     f.center = eye.center;
     f.half = eye.half;
@@ -46,7 +58,7 @@ Frustum eye_frustum(const EyeView& eye, const Placement& placement, const ClipRa
 HeadView head_view(const Eigen::Isometry3d& head, const Placement& placement, const ClipRange& clip)
 {
     HeadView h;
-    h.eye = placement.to_scene(head.translation()).cast<float>();
+    h.eye = placement.to_scene(head.translation());
     h.orientation = (placement.rotation.conjugate() * Eigen::Quaterniond(head.linear())).normalized().cast<float>();
     h.z_near = static_cast<float>(clip.near / placement.scale);
     h.z_far = static_cast<float>(clip.far / placement.scale);

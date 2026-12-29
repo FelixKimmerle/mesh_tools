@@ -15,10 +15,10 @@ namespace
 {
 constexpr VkFormat mask_format = VK_FORMAT_R8_UNORM;
 
-DrawPushConstants make_push(const Eigen::Matrix4f& mvp, float shrink)
+DrawPushConstants make_push(const ToPicture& place, float shrink)
 {
     DrawPushConstants pc{};
-    std::copy_n(mvp.data(), 16, pc.mvp.begin());
+    set_place(pc, place);
     pc.params = {shrink, 0.0f, 0.0f, 0.0f};
     return pc;
 }
@@ -157,8 +157,8 @@ void SelectionRenderer::resize(uint32_t width, uint32_t height)
     m_mask_set.set_image(view);
 }
 
-void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
-                                    std::span<const HighlightItem> items, float shrink) const
+void SelectionRenderer::record_mask(VkCommandBuffer cb, const Frustum& eye, std::span<const HighlightItem> items,
+                                    float shrink, VkExtent2D part) const
 {
     const bool outline = std::any_of(items.begin(), items.end(), [](const HighlightItem& i) { return !i.fill; });
     if (!outline || !m_mask_framebuffer)
@@ -170,13 +170,13 @@ void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& v
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     info.renderPass = m_mask_pass;
     info.framebuffer = m_mask_framebuffer;
-    info.renderArea.extent = {m_width, m_height};
+    info.renderArea.extent = {m_width, m_height}; // (all of it is cleared: nothing beside the part)
     info.clearValueCount = 1;
     info.pClearValues = &clear;
     vkCmdBeginRenderPass(cb, &info, VK_SUBPASS_CONTENTS_INLINE);
 
-    const VkViewport viewport{0.0f, 0.0f, float(m_width), float(m_height), 0.0f, 1.0f};
-    const VkRect2D scissor{{0, 0}, {m_width, m_height}};
+    const VkViewport viewport{0.0f, 0.0f, float(part.width), float(part.height), 0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, part};
     vkCmdSetViewport(cb, 0, 1, &viewport);
     vkCmdSetScissor(cb, 0, 1, &scissor);
 
@@ -184,15 +184,14 @@ void SelectionRenderer::record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& v
     {
         if (!item.fill)
         {
-            draw(cb, m_mask_pipeline, m_cell_mask_pipeline, item, make_push(view_proj * item.model, shrink));
+            draw(cb, m_mask_pipeline, m_cell_mask_pipeline, item, make_push(eye.to_picture(item.model), shrink));
         }
     }
     vkCmdEndRenderPass(cb);
 }
 
-void SelectionRenderer::record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
-                                       std::span<const HighlightItem> items, float shrink,
-                                       const HighlightStyle& style) const
+void SelectionRenderer::record_overlay(VkCommandBuffer cb, const Frustum& eye, std::span<const HighlightItem> items,
+                                       float shrink, const HighlightStyle& style) const
 {
     if (items.empty() || !m_mask_framebuffer)
     {
@@ -202,7 +201,7 @@ void SelectionRenderer::record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f
     // 1. Translucent fill of the visible part (marked cells: their own color and strength).
     for (const auto& item : items)
     {
-        DrawPushConstants pc = make_push(view_proj * item.model, shrink);
+        DrawPushConstants pc = make_push(eye.to_picture(item.model), shrink);
         pc.color = item.fill ? *item.fill
                              : std::array<float, 4>{style.color[0], style.color[1], style.color[2], style.fill_alpha};
         draw(cb, m_fill_pipeline, m_cell_fill_pipeline, item, pc);

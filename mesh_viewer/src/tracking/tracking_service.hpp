@@ -27,6 +27,7 @@ struct TrackingFrame
     float tracking_ms = 0.0f;        // time to find the heads (after decoding)
     float latency_ms = 0.0f;         // from taking the image to publishing this
     float fps = 0.0f;                // images per second, measured
+    float camera_interval_ms = 0.0f; // between two images of the camera, also ones that were skipped; 0: not yet known
 };
 
 enum class TrackingState

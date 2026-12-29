@@ -191,6 +191,10 @@ void ParallaxController::update(double now, float dt)
             if (new_frame)
             {
                 take_frame(*m_frame);
+                if (settings.auto_latency && m_frame->camera_interval_ms > 0.0f)
+                {
+                    settings.latency_ms = automatic_latency_ms(m_frame->camera_interval_ms);
+                }
             }
         }
     }

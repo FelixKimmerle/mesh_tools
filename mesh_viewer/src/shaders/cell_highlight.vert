@@ -11,5 +11,5 @@
 void main()
 {
     CellVertex v = triangle_vertex(blocks[uint(gl_InstanceIndex)], uint(gl_VertexIndex));
-    gl_Position = pc.mvp * vec4(shrink_to(v.position, v.center, pc.params.x), 1.0);
+    gl_Position = placed(shrink_to(v.position, v.center, pc.params.x));
 }

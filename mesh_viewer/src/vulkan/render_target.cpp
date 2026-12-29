@@ -44,11 +44,12 @@ void RenderTarget::create_render_pass()
     depth.format = m_desc.depth_format;
     depth.samples = m_samples;
     depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    depth.storeOp = m_desc.keep_depth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    depth.finalLayout =
+        m_desc.keep_depth ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
     VkAttachmentDescription resolve{};
     resolve.format = m_desc.color_format;
@@ -89,6 +90,11 @@ void RenderTarget::create_render_pass()
     deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    if (m_desc.keep_depth)
+    {
+        deps[1].srcStageMask |= VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        deps[1].srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    }
 
     const VkAttachmentDescription attachments[] = {color, depth, resolve};
     VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
@@ -119,14 +125,16 @@ bool RenderTarget::resize(uint32_t width, uint32_t height)
     const VkImageUsageFlags color_usage =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (msaa ? VkImageUsageFlags(0) : displayed_usage);
 
-    m_color = Image(m_ctx, {width, height, m_desc.color_format, color_usage, m_samples, VK_IMAGE_ASPECT_COLOR_BIT});
-    m_depth = Image(m_ctx, {width, height, m_desc.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, m_samples,
-                            VK_IMAGE_ASPECT_DEPTH_BIT});
+    m_color = Image(m_ctx, {width, height, m_desc.color_format, color_usage, m_samples, VK_IMAGE_ASPECT_COLOR_BIT,
+                            msaa ? VK_FORMAT_UNDEFINED : m_desc.light_format});
+    const VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                          (m_desc.keep_depth ? VK_IMAGE_USAGE_SAMPLED_BIT : VkImageUsageFlags(0));
+    m_depth = Image(m_ctx, {width, height, m_desc.depth_format, depth_usage, m_samples, VK_IMAGE_ASPECT_DEPTH_BIT});
     if (msaa)
     {
-        m_resolve = Image(m_ctx, {width, height, m_desc.color_format,
-                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | displayed_usage, VK_SAMPLE_COUNT_1_BIT,
-                                  VK_IMAGE_ASPECT_COLOR_BIT});
+        m_resolve =
+            Image(m_ctx, {width, height, m_desc.color_format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | displayed_usage,
+                          VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, m_desc.light_format});
     }
 
     std::vector<VkImageView> views = {m_color.view(), m_depth.view()};
@@ -166,7 +174,7 @@ void RenderTarget::destroy_attachments()
     m_resolve = {};
 }
 
-void RenderTarget::begin(VkCommandBuffer cb, const std::array<float, 4>& clear_color) const
+void RenderTarget::begin(VkCommandBuffer cb, const std::array<float, 4>& clear_color, VkExtent2D part) const
 {
     VkClearValue clear[3]{};
     clear[0].color = {{clear_color[0], clear_color[1], clear_color[2], clear_color[3]}};
@@ -176,13 +184,13 @@ void RenderTarget::begin(VkCommandBuffer cb, const std::array<float, 4>& clear_c
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     info.renderPass = m_render_pass;
     info.framebuffer = m_framebuffer;
-    info.renderArea.extent = {m_width, m_height};
+    info.renderArea.extent = part;
     info.clearValueCount = m_samples != VK_SAMPLE_COUNT_1_BIT ? 3 : 2;
     info.pClearValues = clear;
     vkCmdBeginRenderPass(cb, &info, VK_SUBPASS_CONTENTS_INLINE);
 
-    const VkViewport viewport{0.0f, 0.0f, float(m_width), float(m_height), 0.0f, 1.0f};
-    const VkRect2D scissor{{0, 0}, {m_width, m_height}};
+    const VkViewport viewport{0.0f, 0.0f, float(part.width), float(part.height), 0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, part};
     vkCmdSetViewport(cb, 0, 1, &viewport);
     vkCmdSetScissor(cb, 0, 1, &scissor);
 }

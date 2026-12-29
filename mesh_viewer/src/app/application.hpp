@@ -183,6 +183,7 @@ class Application
     // What the background work needs for all views (exploded geometry, topology for labels).
     RenderSettings merged_settings() const;
     void add_view(std::shared_ptr<View> view);
+    std::unique_ptr<ViewportRenderer> make_renderer() const;
     void update_id_labels(ViewSlot& slot, const ViewportPanelResult& viewport);
     void focus_object(ObjectId id);
     // Frames the selection and orbits around its center; fits the whole scene without one.
@@ -192,7 +193,7 @@ class Application
     void select_all();                            // Ctrl+A (select_all() in selection.hpp)
     void delete_selected_objects();               // Delete: Remove for the selected objects
     void add_uv_sphere();
-    void import_file(const std::filesystem::path& path);
+    void import_file(const std::filesystem::path& path, bool replace = false); // see Scene
     // Resolves a viewport click with the configured picker and updates the selection.
     void handle_click(ViewSlot& slot, const ViewportClick& click);
     // Saves the 3D view (cropped from a window capture) as PNG (F12: screenshots/ next to the executable).
@@ -239,6 +240,8 @@ class Application
     bool m_persist_layout = false;
     int m_events_this_frame = 0;
     std::chrono::steady_clock::time_point m_last_active = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point m_animated_at{};
+    std::chrono::steady_clock::time_point m_window_drawn_at{};
     std::vector<std::filesystem::path> m_compare_files; // --compare: the file of each view
     bool m_screenshot_window = false;                    // ApplicationConfig::screenshot_window
     double m_screenshot_delay = 0.0;                     // ApplicationConfig::screenshot_delay

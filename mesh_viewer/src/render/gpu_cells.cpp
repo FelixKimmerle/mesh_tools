@@ -1,8 +1,10 @@
 #include "gpu_cells.hpp"
 
+#include "parallel/parallel.hpp"
 #include "vulkan/context.hpp"
 #include "vulkan/vk_check.hpp"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <stdexcept>
@@ -15,7 +17,7 @@ namespace mesh_tools::viewer
 namespace
 {
 
-constexpr uint32_t num_bindings = 6; // positions, connectivity, centers, blocks, tables, scalars
+constexpr uint32_t num_bindings = 7; // positions, connectivity, centers, blocks, tables, scalars, cell ids
 
 // Must match `Block` in shaders/cells.glsl (std430, uints only).
 struct GpuBlock
@@ -115,11 +117,28 @@ CellSetLayout::~CellSetLayout()
     vkDestroyDescriptorSetLayout(m_ctx.device(), m_layout, nullptr);
 }
 
-GpuCells::GpuCells(const VulkanContext& ctx, const PerCellGeometry& g) : m_ctx(ctx), m_blocks(g.blocks())
+GpuCells::GpuCells(const VulkanContext& ctx, const PerCellGeometry& g)
+    : m_ctx(ctx), m_blocks(g.blocks()), m_chunks(g.chunks())
 {
     m_positions = storage(ctx, g.positions());
-    m_connectivity = storage(ctx, g.connectivity());
-    m_centers = storage(ctx, g.centers());
+    std::vector<uint32_t> connectivity(g.connectivity().size());
+    std::vector<float> centers(g.centers().size());
+    for (const PerCellBlock& b : m_blocks)
+    {
+        if (!b.drawn)
+        {
+            continue;
+        }
+        parallel::for_each_index(b.num_cells, [&](size_t place) {
+            const size_t cell = g.draw_order()[b.first_cell + place];
+            std::copy_n(g.connectivity().data() + b.first_connectivity + cell * b.nodes_per_cell, b.nodes_per_cell,
+                        connectivity.data() + b.first_connectivity + place * b.nodes_per_cell);
+            std::copy_n(g.centers().data() + 3 * (b.first_cell + cell), 3, centers.data() + 3 * (b.first_cell + place));
+        });
+    }
+    m_connectivity = storage(ctx, connectivity);
+    m_centers = storage(ctx, centers);
+    m_cell_ids = storage(ctx, g.draw_order());
 
     std::vector<uint32_t> tables;
     for (const PerCellBlock& b : m_blocks)
@@ -208,8 +227,8 @@ Buffer GpuCells::make_block_info(ScalarMode mode) const
 
 void GpuCells::write_descriptors(VkDescriptorSet dst, const Buffer& block_info, const Buffer& scalars) const
 {
-    const std::array<const Buffer*, num_bindings> buffers = {&m_positions, &m_connectivity, &m_centers,
-                                                             &block_info,  &m_tables,       &scalars};
+    const std::array<const Buffer*, num_bindings> buffers = {&m_positions, &m_connectivity, &m_centers, &block_info,
+                                                             &m_tables,    &scalars,        &m_cell_ids};
     std::array<VkDescriptorBufferInfo, num_bindings> infos{};
     std::array<VkWriteDescriptorSet, num_bindings> writes{};
     for (uint32_t i = 0; i < num_bindings; ++i)
@@ -247,53 +266,57 @@ void GpuCells::set_scalars(ScalarMode mode, std::span<const float> values)
 VkDeviceSize GpuCells::memory_size() const
 {
     return m_positions.size() + m_connectivity.size() + m_centers.size() + m_block_info.size() + m_tables.size() +
-           m_scalars.size();
+           m_scalars.size() + m_cell_ids.size();
 }
 
-void GpuCells::draw(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, Kind kind,
-                    std::span<const uint8_t> visible, int only_block, VkDescriptorSet override_set) const
+void GpuCells::bind(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, VkDescriptorSet override_set) const
 {
     const VkDescriptorSet bound_set = override_set != VK_NULL_HANDLE ? override_set : m_set;
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, set, 1, &bound_set, 0, nullptr);
-    for (uint32_t b = 0; b < m_blocks.size(); ++b)
-    {
-        const PerCellBlock& block = m_blocks[b];
-        if (!block.drawn || (only_block >= 0 && b != uint32_t(only_block)) || !block_shown(visible, b))
+}
+
+void GpuCells::draw(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, Kind kind,
+                    std::span<const uint8_t> visible, const std::optional<ChunkCuller>& culler, int only_block,
+                    VkDescriptorSet override_set) const
+{
+    bind(cb, layout, set, override_set);
+    draw_visible_chunks(m_chunks, visible, culler, [&](uint32_t first, uint32_t count, const DrawChunk& chunk) {
+        if (only_block >= 0 && chunk.block != uint32_t(only_block))
         {
-            continue;
+            return;
         }
+        const PerCellBlock& block = m_blocks[chunk.block];
         const uint32_t per_cell = kind == Kind::Surface ? 3 * block.triangles_per_cell
                                   : kind == Kind::Edges ? 2 * static_cast<uint32_t>(block.edges.size())
                                                         : block.nodes_per_cell;
-        const uint64_t vertices = uint64_t(per_cell) * block.num_cells; // < 2^31 (PerCellGeometry checks)
-        if (vertices > 0)
+        if (per_cell > 0) // (their product: < 2^31, PerCellGeometry checks)
         {
-            vkCmdDraw(cb, static_cast<uint32_t>(vertices), 1, 0, b); // instance index = block
+            vkCmdDraw(cb, per_cell * count, 1, per_cell * first, chunk.block); // instance index = block
         }
-    }
+    });
 }
 
-void GpuCells::draw_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                            std::span<const uint8_t> visible, VkDescriptorSet override_set) const
+void GpuCells::draw_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, std::span<const uint8_t> visible,
+                            const std::optional<ChunkCuller>& culler, VkDescriptorSet override_set) const
 {
-    draw(cb, layout, set, Kind::Surface, visible, -1, override_set);
+    draw(cb, layout, set, Kind::Surface, visible, culler, -1, override_set);
 }
 
-void GpuCells::draw_edges(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                          std::span<const uint8_t> visible) const
+void GpuCells::draw_edges(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, std::span<const uint8_t> visible,
+                          const std::optional<ChunkCuller>& culler) const
 {
-    draw(cb, layout, set, Kind::Edges, visible, -1);
+    draw(cb, layout, set, Kind::Edges, visible, culler, -1);
 }
 
-void GpuCells::draw_nodes(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                          std::span<const uint8_t> visible) const
+void GpuCells::draw_nodes(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, std::span<const uint8_t> visible,
+                          const std::optional<ChunkCuller>& culler) const
 {
-    draw(cb, layout, set, Kind::Nodes, visible, -1);
+    draw(cb, layout, set, Kind::Nodes, visible, culler, -1);
 }
 
 void GpuCells::draw_block_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, uint32_t block) const
 {
-    draw(cb, layout, set, Kind::Surface, {}, static_cast<int>(block));
+    draw(cb, layout, set, Kind::Surface, {}, {}, static_cast<int>(block));
 }
 
 } // namespace mesh_tools::viewer

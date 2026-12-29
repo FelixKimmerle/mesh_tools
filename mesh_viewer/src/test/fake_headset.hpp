@@ -41,6 +41,8 @@ struct FakeHeadset
     bool srgb = true;                   // takes such images
     bool knows_floor = true;            // STAGE space
     bool worn = true;                   // put on as soon as there is a session
+    double rate = 72.0;                 // pictures per second it pretends to show (it never waits)
+    std::vector<float> rates;           // that can be asked for; empty: it does not know that extension
 
     // --- The person, in the room
     Eigen::Isometry3d head = at(0.0, 1.6, 0.0);
@@ -58,8 +60,10 @@ struct FakeHeadset
     int sessions = 0; // so far
     int frames = 0;
     int pictures = 0; // of these frames with something to see
+    int drawings = 0; // images that were drawn into (two for a picture)
+    std::vector<float> requested_rates;
     std::array<float, 2> vibration{};
-    // The last picture given to the headset. Waits for the GPU.
+    // The last picture given to the headset (the part of the image it was told to show). Waits for the GPU.
     mesh_tools::viewer::RgbaImage picture(const mesh_tools::viewer::VulkanContext& ctx, int eye) const;
     size_t open_objects() const; // that nobody has destroyed yet
 

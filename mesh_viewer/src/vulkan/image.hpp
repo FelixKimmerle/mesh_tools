@@ -17,6 +17,8 @@ struct ImageDesc
     VkImageUsageFlags usage = 0;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    // Another format of the same size to read or write it as (Image::second_view()): UNORM and SRGB.
+    VkFormat second_format = VK_FORMAT_UNDEFINED;
 };
 
 // A 2D device-local image with memory and a full image view. Move-only.
@@ -40,6 +42,10 @@ class Image
     {
         return m_view;
     }
+    VkImageView second_view() const // null without ImageDesc::second_format
+    {
+        return m_second_view;
+    }
     const ImageDesc& desc() const
     {
         return m_desc;
@@ -56,6 +62,7 @@ class Image
     VkImage m_image = VK_NULL_HANDLE;
     VkDeviceMemory m_memory = VK_NULL_HANDLE;
     VkImageView m_view = VK_NULL_HANDLE;
+    VkImageView m_second_view = VK_NULL_HANDLE;
     ImageDesc m_desc;
 };
 

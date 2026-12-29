@@ -3,6 +3,7 @@
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
 
+#include <array>
 #include <numbers>
 #include <optional>
 #include <string_view>
@@ -26,12 +27,22 @@ enum class ViewPreset
 // "iso", "+x", "x", "-x", ... "-z" (looking along that axis).
 std::optional<ViewPreset> parse_view_preset(std::string_view name);
 
+// How a vertex shader brings the positions of a model into the picture (shaders/to_picture.glsl). As exact as the
+// positions are, also for a small thing beside a viewer who stands in a huge scene.
+struct ToPicture
+{
+    // Of `near`-relative positions: the rows for x, y and w in clip space. Then `near` itself, a place at the eye, and
+    // the depth per w.
+    std::array<float, 16> rows{};
+    float depth_offset = 0.0f; // the depth at w = 0
+};
+
 // The pyramid a view shows, in the form everything that projects or casts rays needs it (renderer,
 // picking, labels): the eye, the view axes and the extent of the image at depth 1 in front of the
 // eye. `center` is not zero when the eye does not sit in front of the middle of the image.
 struct Frustum
 {
-    Eigen::Vector3f eye = Eigen::Vector3f::Zero();
+    Eigen::Vector3d eye = Eigen::Vector3d::Zero();                   // (double: see to_picture())
     Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity(); // view -> world (x right, y up, z back)
     Eigen::Vector2f center = Eigen::Vector2f::Zero();                // middle of the image at depth 1 (x right, y up)
     Eigen::Vector2f half = Eigen::Vector2f::Ones();                  // half width / height of the image at depth 1
@@ -45,6 +56,8 @@ struct Frustum
     Eigen::Matrix4f view_matrix() const;
     // Vulkan conventions: depth 0..1, y down in clip space.
     Eigen::Matrix4f projection_matrix() const;
+    // For things with this model matrix: what their vertex shader needs (shaders/to_picture.glsl).
+    ToPicture to_picture(const Eigen::Matrix4d& model) const;
     // World direction through a point of the image (-1..1, y down as in clip space), scaled so that
     // the ray parameter is the view depth.
     Eigen::Vector3f ray_direction(const Eigen::Vector2f& ndc) const;
@@ -66,7 +79,7 @@ struct WindowView
 // camera's picture.
 struct HeadView
 {
-    Eigen::Vector3f eye = Eigen::Vector3f::Zero();
+    Eigen::Vector3d eye = Eigen::Vector3d::Zero();
     Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity(); // view -> world (x right, y up, z back)
     float fov_y = 70.0f * std::numbers::pi_v<float> / 180.0f;
     float z_near = 0.1f;

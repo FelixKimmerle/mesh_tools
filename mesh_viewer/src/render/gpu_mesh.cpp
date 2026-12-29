@@ -2,6 +2,7 @@
 
 #include "vulkan/context.hpp"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -60,6 +61,13 @@ void bind_vertices(VkCommandBuffer cb, const Buffer& buffer)
     vkCmdBindVertexBuffers(cb, 0, 1, &vb, &offset);
 }
 
+void bind_with(VkCommandBuffer cb, const Buffer& vertices, const Buffer& per_vertex)
+{
+    const VkBuffer vbs[2] = {vertices.handle(), per_vertex.handle()};
+    const VkDeviceSize offsets[2] = {0, 0};
+    vkCmdBindVertexBuffers(cb, 0, 2, vbs, offsets);
+}
+
 } // namespace
 
 GpuMesh::GpuMesh(const VulkanContext& ctx, const MeshGeometry& g)
@@ -73,23 +81,51 @@ GpuMesh::GpuMesh(const VulkanContext& ctx, const MeshGeometry& g)
                                                   VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)),
       m_surface_face_ids(Buffer::create_device_local(ctx, std::span<const uint32_t>(g.surface_vertex_face),
                                                      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)),
-      m_surface_scalars(Buffer::create_device_local(
-          ctx, std::span<const float>(std::vector<float>(std::max<size_t>(g.surface_vertices.size(), 1), 0.0f)),
+      m_no_scalars(Buffer::create_device_local(
+          ctx,
+          std::span<const float>(
+              std::vector<float>(std::max<size_t>({g.surface_vertices.size(), g.display.vertices.size(), 1}), 0.0f)),
           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)),
+      m_display_vertices(Buffer::create_device_local(ctx, std::span<const DisplayVertex>(g.display.vertices),
+                                                     VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)),
+      m_display_indices(Buffer::create_device_local(ctx, std::span<const uint16_t>(g.display.indices),
+                                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT)),
       m_index_count(static_cast<uint32_t>(g.surface_indices.size())),
       m_edge_vertex_count(static_cast<uint32_t>(g.edge_vertices.size())),
-      m_node_vertex_count(static_cast<uint32_t>(g.node_vertices.size())), m_blocks(g.blocks)
+      m_node_vertex_count(static_cast<uint32_t>(g.node_vertices.size())), m_blocks(g.blocks),
+      m_surface_chunks(g.display.chunks), m_edge_chunks(g.edge_chunks), m_node_chunks(g.node_chunks),
+      m_lo(DrawChunk{}.lo), m_hi(DrawChunk{}.hi), m_closed(g.closed)
 {
+    for (const DrawChunk& c : m_surface_chunks)
+    {
+        m_lo = m_lo.cwiseMin(c.lo);
+        m_hi = m_hi.cwiseMax(c.hi);
+    }
 }
 
-void GpuMesh::set_scalars(const VulkanContext& ctx, std::span<const float> scalars)
+void GpuMesh::bind_display_surface(VkCommandBuffer cb, const Buffer* scalars) const
 {
-    if (scalars.size() * sizeof(float) != m_surface_scalars.size())
+    bind_with(cb, m_display_vertices, scalars ? *scalars : m_no_scalars);
+}
+
+void GpuMesh::bind_surface(VkCommandBuffer cb, const Buffer* scalars) const
+{
+    bind_with(cb, m_surface_vertices, scalars ? *scalars : m_no_scalars);
+}
+
+void GpuMesh::draw_display_surface(VkCommandBuffer cb, std::span<const uint8_t> visible, const Buffer* scalars,
+                                   const std::optional<ChunkCuller>& culler) const
+{
+    if (m_surface_chunks.empty())
     {
-        return; // one scalar per surface vertex expected
+        return;
     }
-    ctx.wait_idle(); // the old buffer may still be used by frames in flight
-    m_surface_scalars = Buffer::create_device_local(ctx, scalars, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    bind_display_surface(cb, scalars);
+    vkCmdBindIndexBuffer(cb, m_display_indices.handle(), 0, VK_INDEX_TYPE_UINT16);
+    draw_visible_chunks(
+        m_surface_chunks, visible, culler, [cb](uint32_t first, uint32_t count, const DrawChunk& chunk) {
+            vkCmdDrawIndexed(cb, count, 1, first, chunk.vertex_offset, chunk.block); // instance index = block
+        });
 }
 
 void GpuMesh::draw_surface_with(VkCommandBuffer cb, const Buffer& per_vertex, std::span<const uint8_t> visible) const
@@ -98,9 +134,7 @@ void GpuMesh::draw_surface_with(VkCommandBuffer cb, const Buffer& per_vertex, st
     {
         return;
     }
-    const VkBuffer vbs[2] = {m_surface_vertices.handle(), per_vertex.handle()};
-    const VkDeviceSize offsets[2] = {0, 0};
-    vkCmdBindVertexBuffers(cb, 0, 2, vbs, offsets);
+    bind_with(cb, m_surface_vertices, per_vertex);
     vkCmdBindIndexBuffer(cb, m_surface_indices.handle(), 0, VK_INDEX_TYPE_UINT32);
     for_visible_runs(
         m_blocks, visible, m_index_count, [](const BlockRange& r) { return std::pair{r.first_index, r.index_count}; },
@@ -109,7 +143,7 @@ void GpuMesh::draw_surface_with(VkCommandBuffer cb, const Buffer& per_vertex, st
 
 void GpuMesh::draw_surface(VkCommandBuffer cb, std::span<const uint8_t> visible, const Buffer* scalars) const
 {
-    draw_surface_with(cb, scalars ? *scalars : m_surface_scalars, visible);
+    draw_surface_with(cb, scalars ? *scalars : m_no_scalars, visible);
 }
 
 void GpuMesh::draw_surface_ids(VkCommandBuffer cb, std::span<const uint8_t> visible) const
@@ -128,30 +162,28 @@ void GpuMesh::draw_surface_range(VkCommandBuffer cb, uint32_t first_index, uint3
     vkCmdDrawIndexed(cb, index_count, 1, first_index, 0, 0);
 }
 
-void GpuMesh::draw_edges(VkCommandBuffer cb, std::span<const uint8_t> visible) const
+void GpuMesh::draw_edges(VkCommandBuffer cb, std::span<const uint8_t> visible,
+                         const std::optional<ChunkCuller>& culler) const
 {
     if (m_edge_vertex_count == 0)
     {
         return;
     }
     bind_vertices(cb, m_edge_vertices);
-    for_visible_runs(
-        m_blocks, visible, m_edge_vertex_count,
-        [](const BlockRange& r) { return std::pair{r.first_edge_vertex, r.edge_vertex_count}; },
-        [cb](uint32_t first, uint32_t count) { vkCmdDraw(cb, count, 1, first, 0); });
+    draw_visible_chunks(m_edge_chunks, visible, culler,
+                        [cb](uint32_t first, uint32_t count, const DrawChunk&) { vkCmdDraw(cb, count, 1, first, 0); });
 }
 
-void GpuMesh::draw_nodes(VkCommandBuffer cb, std::span<const uint8_t> visible) const
+void GpuMesh::draw_nodes(VkCommandBuffer cb, std::span<const uint8_t> visible,
+                         const std::optional<ChunkCuller>& culler) const
 {
     if (m_node_vertex_count == 0)
     {
         return;
     }
     bind_vertices(cb, m_node_vertices);
-    for_visible_runs(
-        m_blocks, visible, m_node_vertex_count,
-        [](const BlockRange& r) { return std::pair{r.first_node, r.node_count}; },
-        [cb](uint32_t first, uint32_t count) { vkCmdDraw(cb, count, 1, first, 0); });
+    draw_visible_chunks(m_node_chunks, visible, culler,
+                        [cb](uint32_t first, uint32_t count, const DrawChunk&) { vkCmdDraw(cb, count, 1, first, 0); });
 }
 
 } // namespace mesh_tools::viewer

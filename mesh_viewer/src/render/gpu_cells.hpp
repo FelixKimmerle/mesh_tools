@@ -1,11 +1,13 @@
 #pragma once
 
+#include "draw_chunks.hpp"
 #include "per_cell_geometry.hpp"
 #include "vulkan/buffer.hpp"
 
 #include <volk.h>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -53,14 +55,17 @@ class GpuCells
 
     // Binds the set as `set` of `layout` (a pipeline made with a CellSetLayout there)
     // and draws the visible blocks (`visible_blocks[b] == 0` hides block b).
+    // `culler` leaves out what does not show in the picture (none: draws everything).
     // If `override_set` is non-null, it is bound instead of the default descriptor set (per-view coloring).
     void draw_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                      std::span<const uint8_t> visible_blocks = {},
+                      std::span<const uint8_t> visible_blocks = {}, const std::optional<ChunkCuller>& culler = {},
                       VkDescriptorSet override_set = VK_NULL_HANDLE) const;
+    // Only binds the set, for draws with indices of their own (SurfaceOrder).
+    void bind(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, VkDescriptorSet override_set) const;
     void draw_edges(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                    std::span<const uint8_t> visible_blocks = {}) const;
+                    std::span<const uint8_t> visible_blocks = {}, const std::optional<ChunkCuller>& culler = {}) const;
     void draw_nodes(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set,
-                    std::span<const uint8_t> visible_blocks = {}) const;
+                    std::span<const uint8_t> visible_blocks = {}, const std::optional<ChunkCuller>& culler = {}) const;
     // The faces of one block (selection highlight).
     void draw_block_surface(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, uint32_t block) const;
 
@@ -109,14 +114,16 @@ class GpuCells
         Nodes
     };
     void draw(VkCommandBuffer cb, VkPipelineLayout layout, uint32_t set, Kind kind,
-              std::span<const uint8_t> visible_blocks, int only_block,
+              std::span<const uint8_t> visible_blocks, const std::optional<ChunkCuller>& culler, int only_block,
               VkDescriptorSet override_set = VK_NULL_HANDLE) const;
     Buffer make_block_info(ScalarMode mode) const;
     void write_descriptors(VkDescriptorSet dst, const Buffer& block_info, const Buffer& scalars) const;
 
     const VulkanContext& m_ctx;
     std::vector<PerCellBlock> m_blocks;
-    Buffer m_positions, m_connectivity, m_centers, m_block_info, m_tables, m_scalars;
+    std::vector<DrawChunk> m_chunks;
+    // Connectivity and centers in the order the cells are drawn in, m_cell_ids says which cell it is.
+    Buffer m_positions, m_connectivity, m_centers, m_block_info, m_tables, m_scalars, m_cell_ids;
     VkDescriptorSetLayout m_layout = VK_NULL_HANDLE;
     VkDescriptorPool m_pool = VK_NULL_HANDLE;
     VkDescriptorSet m_set = VK_NULL_HANDLE;

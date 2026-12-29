@@ -279,9 +279,10 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
 
     // Offscreen rendering without a window (needs a Vulkan device, no display).
     out.test = s.executable("mesh_viewer_test");
-    out.test->add_sources("src/test", {.exclude = with_vr ? std::vector<std::string>{}
-                                                          : std::vector<std::string>{"headset_mode_test.cpp",
-                                                                                     "fake_headset.cpp"}});
+    out.test->add_sources("src/test",
+                          {.exclude = with_vr ? std::vector<std::string>{}
+                                              : std::vector<std::string>{"headset_mode_test.cpp",
+                                                                         "headset_benchmark.cpp", "fake_headset.cpp"}});
     if (with_vr)
     {
         out.test->define("MESH_VIEWER_VR").system_include_dir(openxr_include);

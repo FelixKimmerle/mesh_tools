@@ -87,6 +87,15 @@ class PipelineBuilder
     // Pushes geometry slightly back in depth, e.g. so edges drawn on top of faces don't z-fight.
     PipelineBuilder& depth_bias(float constant_factor, float slope_factor);
     PipelineBuilder& alpha_blending(bool enable);
+    // What blending does to the alpha that is there already.
+    enum class Alpha
+    {
+        Cover, // what is drawn covers it (premultiplied alpha)
+        Keep,  // nothing
+        Fade,  // it is less by what covers it
+    };
+    PipelineBuilder& blended_alpha(Alpha rule);
+    PipelineBuilder& depth_only(); // no colors are written
     PipelineBuilder& samples(VkSampleCountFlagBits samples);
     PipelineBuilder& push_constant_size(uint32_t size);
     // Descriptor set layouts, bound as sets 0, 1, ... (e.g. textures sampled by the fragment shader).
@@ -112,6 +121,8 @@ class PipelineBuilder
     float m_depth_bias_constant = 0.0f;
     float m_depth_bias_slope = 0.0f;
     bool m_blending = false;
+    Alpha m_alpha = Alpha::Cover;
+    bool m_color_write = true;
     VkSampleCountFlagBits m_samples = VK_SAMPLE_COUNT_1_BIT;
     uint32_t m_push_constant_size = 0;
     std::vector<VkDescriptorSetLayout> m_set_layouts;

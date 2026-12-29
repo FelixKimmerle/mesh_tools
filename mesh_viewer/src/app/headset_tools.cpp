@@ -1,6 +1,7 @@
 #include "headset_tools.hpp"
 
 #include "render/mesh_geometry.hpp"
+#include "scene/scene.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -40,7 +42,7 @@ ImU32 color_of(proc::EntityKind kind, float alpha)
 }
 
 // The rectangle `size` (scene units) around `at`, facing `z`.
-Eigen::Matrix4f rectangle(const Vector3d& at, const Vector3d& x, const Vector3d& y, const Vector3d& z,
+Eigen::Matrix4d rectangle(const Vector3d& at, const Vector3d& x, const Vector3d& y, const Vector3d& z,
                           const Eigen::Vector2d& size)
 {
     Eigen::Matrix4d m = Eigen::Matrix4d::Identity();
@@ -48,7 +50,7 @@ Eigen::Matrix4f rectangle(const Vector3d& at, const Vector3d& x, const Vector3d&
     m.col(1).head<3>() = y * size.y();
     m.col(2).head<3>() = z * size.y();
     m.col(3).head<3>() = at;
-    return m.cast<float>();
+    return m;
 }
 
 // Axes of something at `at` in the room that faces the eyes and stands upright, or as upright as the head from
@@ -104,6 +106,7 @@ void HeadsetTools::use_panel(double dt, const Isometry3d& head, const std::array
         else
         {
             panel.show(head);
+            m_shown = true;
         }
     }
     m_menu_button = button;
@@ -123,6 +126,10 @@ HeadsetMenuActions HeadsetTools::draw_menu(double dt, const HeadsetMenuState& st
             : std::nullopt;
     // (one notch of a wheel: 5 lines)
     m_menu.set_mouse(at, pointer && pointer->pressed, pointer ? static_cast<float>(pointer->scroll * dt / 5.0) : 0.0f);
+    if (std::exchange(m_shown, false) && state.scene.objects().empty())
+    {
+        m_page = HeadsetMenuPage::Open; // nothing else is of use
+    }
     HeadsetMenuActions actions;
     m_menu.draw(dt, [&] {
         actions = draw_headset_menu(state, m_page);

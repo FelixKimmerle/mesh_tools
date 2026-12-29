@@ -2,23 +2,28 @@
 
 #include "check.hpp"
 #include "core/generators/surface_generators.hpp"
-#include "offscreen/offscreen_renderer.hpp"
 #include "immersive/parallax/eye_filter.hpp"
 #include "immersive/parallax/parallax_controller.hpp"
 #include "immersive/parallax/window_box.hpp"
+#include "offscreen/offscreen_renderer.hpp"
 #include "picking/ray_picker.hpp"
 #include "platform/displays.hpp"
+#include "render/png.hpp"
 #include "scene/scene.hpp"
 #include "tracking/face_models.hpp"
 #include "tracking/head_pose.hpp"
 #include "ui/imgui_layer.hpp"
 #include "vulkan/image_frame.hpp"
 
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <numbers>
 #include <random>
+#include <thread>
+#include <vector>
 
 using namespace mesh_tools;
 using namespace mesh_tools::viewer;
@@ -87,7 +92,7 @@ void test_views()
 
         // rays go through the points they are cast for
         const Frustum f = camera.frustum(aspect);
-        const Vector3f far = f.eye + 7.0f * f.ray_direction(at);
+        const Vector3f far = f.eye.cast<float>() + 7.0f * f.ray_direction(at);
         worst_ray = std::max(worst_ray, (to_image(camera, aspect, far).head<2>() - at).norm());
 
         // nothing of the scene is cut off by the near and far planes (unless the eye is inside of it)
@@ -201,7 +206,24 @@ void test_settings()
     s.outputs[1].open = true;
     s.outputs[1].continue_scene = true;
     s.outputs[1].pose.center = {600.0f, 0.5f, -3.0f};
+    s.auto_latency = false;
+    s.latency_ms = 33.0f;
     check(parallax_settings_from_text(to_text(s)) == s, "settings are the same after saving and loading");
+    check(parallax_settings_from_text("latency_ms=45\n").auto_latency, "older files: looks ahead as far as is right");
+    // The slower the camera, the further ahead.
+    check(std::abs(automatic_latency_ms(1000.0f / 30.0f) - 7.0f) < 0.1f &&
+              std::abs(automatic_latency_ms(1000.0f / 60.0f) - 7.0f) < 0.1f &&
+              std::abs(automatic_latency_ms(1000.0f / 15.0f) - 45.0f) < 0.1f,
+          "how far it looks ahead at 60, 30 and 15 images per second");
+    float previous = 0.0f;
+    bool rises = true;
+    for (float interval = 5.0f; interval < 1000.0f; interval *= 1.1f)
+    {
+        const float ahead = automatic_latency_ms(interval);
+        rises = rises && ahead >= previous && ahead <= 100.0f;
+        previous = ahead;
+    }
+    check(rises, "never less for a slower camera, nor too much");
     check(parallax_settings_from_text("motion=nan\nmotion\n=\nrelief=99\nviewer=77\noutputs=-4\nfoo=1\n").relief <=
                   5.0f &&
               parallax_settings_from_text("motion=nan").motion == ParallaxSettings{}.motion,
@@ -266,6 +288,58 @@ void test_filter()
     lag = std::sqrt(lag / float(count));
     check(jitter < 1.2f, std::format("jitter at rest: {:.2f} mm (camera: 1 mm)", jitter));
     check(lag < 6.0f, std::format("error in motion: {:.2f} mm (300 mm/s, 50 ms ahead)", lag));
+}
+
+// The controller takes the look ahead from the rate of the camera (here: a recording, as fast as it is told).
+void test_automatic_latency()
+{
+    std::cout << "parallax: looking ahead\n";
+    using namespace parallax;
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / std::format("mesh_viewer_camera_{:x}", std::random_device{}());
+    std::filesystem::create_directories(dir);
+    for (int i = 0; i < 3; ++i)
+    {
+        write_png(dir / std::format("{}.png", i), 64, 48, std::vector<uint8_t>(64 * 48 * 4, 90));
+    }
+    const auto look_ahead = [&](int fps, bool automatic) {
+        ParallaxController controller;
+        controller.settings.camera = {.source = dir.string(), .fps = fps};
+        controller.settings.auto_latency = automatic;
+        controller.settings.latency_ms = 21.0f;
+        controller.set_enabled(true);
+        const double start = tracking::steady_seconds();
+        while (tracking::steady_seconds() < start + 20.0 && (!controller.frame() || controller.frame()->number < 12))
+        {
+            controller.update(tracking::steady_seconds(), 0.005f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(controller.frame() && controller.frame()->number >= 12, "the recording plays");
+        return controller.settings.latency_ms;
+    };
+    const float slow = look_ahead(15, true), fast = look_ahead(30, true), fixed = look_ahead(30, false);
+    check(std::abs(slow - 45.0f) < 8.0f, std::format("15 images per second: {:.1f} ms", slow));
+    check(fast >= 7.0f && fast < 14.0f, std::format("30 images per second: {:.1f} ms", fast));
+    check(fixed == 21.0f, "set by hand, it stays");
+
+    // A tracker that is too slow for the camera does not make the camera slower.
+    const auto camera = tracking::open_camera({.source = dir.string(), .fps = 200});
+    tracking::Image image;
+    double time = 0.0, first = 0.0;
+    int images = 0, skipped = 0;
+    for (int i = 0; i < 12; ++i)
+    {
+        while (!camera->read(image, time))
+        {
+        }
+        first = i == 0 ? time : first;
+        images += i > 0;
+        skipped += i > 0 ? camera->skipped() : 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(22));
+    }
+    check(skipped > 20 && std::abs((time - first) / (images + skipped) - 0.005) < 1e-6,
+          std::format("{} images seen, {} skipped", images, skipped));
+    std::filesystem::remove_all(dir);
 }
 
 void test_tracking()
@@ -362,6 +436,7 @@ void test_parallax()
     test_room();
     test_settings();
     test_filter();
+    test_automatic_latency();
     test_tracking();
 }
 

@@ -62,13 +62,36 @@ std::vector<FieldInfo> describe_fields(const std::unordered_map<std::string, Fie
 
 } // namespace
 
-void update_mesh_fields_info(MeshInfo& info, const proc::Mesh64& mesh)
+FieldsInfo describe_fields(const proc::Mesh64& mesh)
+{
+    FieldsInfo out;
+    for (const auto& block : mesh.cell_blocks)
+    {
+        out.blocks.push_back(describe_fields(block.cell_data));
+    }
+    out.point_fields = describe_fields(mesh.point_data);
+    out.field_data = describe_fields(mesh.field_data);
+    return out;
+}
+
+FieldsInfo describe_fields(const TimeStep& step)
+{
+    FieldsInfo out;
+    for (const auto& cell_data : step.cell_data)
+    {
+        out.blocks.push_back(describe_fields(cell_data));
+    }
+    out.point_fields = describe_fields(step.point_data);
+    out.field_data = describe_fields(step.field_data);
+    return out;
+}
+
+void update_mesh_fields_info(MeshInfo& info, const FieldsInfo& fields)
 {
     info.cell_fields.clear();
-    const size_t nblk = std::min(info.blocks.size(), mesh.cell_blocks.size());
-    for (size_t i = 0; i < nblk; ++i)
+    for (size_t i = 0; i < info.blocks.size(); ++i)
     {
-        info.blocks[i].cell_fields = describe_fields(mesh.cell_blocks[i].cell_data);
+        info.blocks[i].cell_fields = i < fields.blocks.size() ? fields.blocks[i] : std::vector<FieldInfo>{};
         for (const auto& f : info.blocks[i].cell_fields)
         {
             auto it = std::find_if(info.cell_fields.begin(), info.cell_fields.end(),
@@ -86,8 +109,8 @@ void update_mesh_fields_info(MeshInfo& info, const proc::Mesh64& mesh)
     }
     std::sort(info.cell_fields.begin(), info.cell_fields.end(),
               [](const FieldInfo& a, const FieldInfo& b) { return a.name < b.name; });
-    info.point_fields = describe_fields(mesh.point_data);
-    info.field_data = describe_fields(mesh.field_data);
+    info.point_fields = fields.point_fields;
+    info.field_data = fields.field_data;
 }
 
 MeshInfo describe_mesh(const proc::Mesh64& mesh)
@@ -109,7 +132,7 @@ MeshInfo describe_mesh(const proc::Mesh64& mesh)
         info.num_cells += b.num_cells;
         info.blocks.push_back(std::move(b));
     }
-    update_mesh_fields_info(info, mesh);
+    update_mesh_fields_info(info, describe_fields(mesh));
     info.bounds = proc::compute_bounds(mesh);
     return info;
 }

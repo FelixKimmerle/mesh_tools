@@ -12,6 +12,6 @@ layout(location = 0) out float out_alpha;
 void main()
 {
     vec3 p = in_center + (in_position - in_center) * pc.params.x;
-    vec4 clip = pc.mvp * vec4(p, 1.0);
+    vec4 clip = placed(p);
     out_alpha = place_node(clip, in_position, in_center);
 }

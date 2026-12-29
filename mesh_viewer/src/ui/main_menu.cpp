@@ -195,8 +195,8 @@ MenuActions draw_main_menu(const MenuState& state)
             if (ImGui::BeginMenu("On the monitor", state.headset))
             {
                 using headset::MonitorView;
-                for (const MonitorView view :
-                     {MonitorView::RightEye, MonitorView::LeftEye, MonitorView::BothEyes, MonitorView::Scene})
+                for (const MonitorView view : {MonitorView::RightEye, MonitorView::LeftEye, MonitorView::BothEyes,
+                                               MonitorView::Scene, MonitorView::Off})
                 {
                     if (ImGui::MenuItem(monitor_view_name(view), nullptr, state.monitor_view == view))
                     {

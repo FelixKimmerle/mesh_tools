@@ -78,6 +78,7 @@ class HeadsetTools
     Canvas m_menu, m_sheet;
     HeadsetMenuPage m_page = HeadsetMenuPage::Scene;
     bool m_menu_button = false;
+    bool m_shown = false;   // the menu, just now
     unsigned m_hovered = 0; // the widget pointed at
 
     Texts m_texts;

@@ -9,6 +9,7 @@ layout(location = 2) in vec3 in_center; // center of the owning cell
 
 void main()
 {
-    vec3 p = in_center + (in_position - in_center) * pc.params.x;
-    gl_Position = pc.mvp * vec4(p, 1.0);
+    // (without a gap exactly where display_surface.vert has it: the fill lies on the surface)
+    vec3 p = pc.params.x == 1.0 ? in_position : in_center + (in_position - in_center) * pc.params.x;
+    gl_Position = placed(p);
 }

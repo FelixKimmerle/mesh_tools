@@ -119,6 +119,11 @@ VulkanContext::~VulkanContext()
     if (m_device)
     {
         vkDeviceWaitIdle(m_device);
+        for (Released& r : m_released)
+        {
+            r.resource.reset();
+            vkDestroyFence(m_device, r.done, allocator());
+        }
         vkDestroyFence(m_device, m_upload_fence, allocator());
         vkDestroyCommandPool(m_device, m_upload_pool, allocator());
         vkDestroyDevice(m_device, allocator());
@@ -355,6 +360,7 @@ void VulkanContext::create_device()
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(m_physical_device, &supported);
     m_enabled_features.largePoints = supported.largePoints;
+    m_enabled_features.fullDrawIndexUint32 = supported.fullDrawIndexUint32;
     m_enabled_features.wideLines = supported.wideLines;
     m_enabled_features.fillModeNonSolid = supported.fillModeNonSolid;
 
@@ -446,6 +452,25 @@ void VulkanContext::immediate_submit(const std::function<void(VkCommandBuffer)>&
 void VulkanContext::wait_idle() const
 {
     VK_CHECK(vkDeviceWaitIdle(m_device));
+}
+
+void VulkanContext::keep_until_done(std::shared_ptr<void> resource) const
+{
+    std::erase_if(m_released, [&](Released& r) {
+        if (vkGetFenceStatus(m_device, r.done) != VK_SUCCESS)
+        {
+            return false;
+        }
+        r.resource.reset();
+        vkDestroyFence(m_device, r.done, allocator());
+        return true;
+    });
+    // An empty submission: its fence comes after all work before it.
+    const VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    Released released{VK_NULL_HANDLE, std::move(resource)};
+    VK_CHECK(vkCreateFence(m_device, &info, allocator(), &released.done));
+    VK_CHECK(vkQueueSubmit(m_queue, 0, nullptr, released.done));
+    m_released.push_back(std::move(released));
 }
 
 } // namespace mesh_tools::viewer

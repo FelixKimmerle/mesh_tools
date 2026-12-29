@@ -127,6 +127,18 @@ PipelineBuilder& PipelineBuilder::depth_bias(float constant_factor, float slope_
     return *this;
 }
 
+PipelineBuilder& PipelineBuilder::depth_only()
+{
+    m_color_write = false;
+    return *this;
+}
+
+PipelineBuilder& PipelineBuilder::blended_alpha(Alpha rule)
+{
+    m_alpha = rule;
+    return *this;
+}
+
 PipelineBuilder& PipelineBuilder::alpha_blending(bool enable)
 {
     m_blending = enable;
@@ -222,16 +234,18 @@ Pipeline PipelineBuilder::build(VkRenderPass render_pass, uint32_t subpass) cons
     depth.depthCompareOp = m_depth_op;
 
     VkPipelineColorBlendAttachmentState blend_attachment{};
-    blend_attachment.colorWriteMask =
-        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    blend_attachment.colorWriteMask = m_color_write ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT
+                                                    : 0;
     if (m_blending)
     {
         blend_attachment.blendEnable = VK_TRUE;
         blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
-        blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend_attachment.srcAlphaBlendFactor = m_alpha == Alpha::Cover ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO;
+        blend_attachment.dstAlphaBlendFactor =
+            m_alpha == Alpha::Keep ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};

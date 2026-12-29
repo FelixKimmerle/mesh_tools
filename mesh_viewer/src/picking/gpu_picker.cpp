@@ -23,7 +23,8 @@ constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
 // Must match the push_constant block in pick.vert / pick.frag.
 struct PickPushConstants
 {
-    std::array<float, 16> mvp;
+    std::array<float, 16> place; // ToPicture::rows
+    float depth_offset = 0.0f;
     float shrink = 1.0f;
     uint32_t object = 0;
 };
@@ -38,17 +39,15 @@ VertexInputLayout pick_vertex_layout()
          {4, 1, VK_FORMAT_R32_UINT, 0}}};
 }
 
-// Maps the clicked pixel onto the whole NDC square: x' = W * (x/w - x_ndc), likewise for y.
-Eigen::Matrix4f pick_matrix(const Eigen::Vector2f& pixel, const Eigen::Vector2f& viewport)
+// The part of the view that the clicked pixel shows.
+Frustum pixel_frustum(const Frustum& eye, const Eigen::Vector2f& pixel, const Eigen::Vector2f& viewport)
 {
-    const float x_ndc = 2.0f * (pixel.x() + 0.5f) / viewport.x() - 1.0f;
-    const float y_ndc = 2.0f * (pixel.y() + 0.5f) / viewport.y() - 1.0f;
-    Eigen::Matrix4f m = Eigen::Matrix4f::Identity();
-    m(0, 0) = viewport.x();
-    m(0, 3) = -viewport.x() * x_ndc;
-    m(1, 1) = viewport.y();
-    m(1, 3) = -viewport.y() * y_ndc;
-    return m;
+    const Eigen::Vector2f at = 2.0f * (pixel + Eigen::Vector2f::Constant(0.5f)).cwiseQuotient(viewport) -
+                               Eigen::Vector2f::Ones(); // -1..1, y down
+    Frustum f = eye;
+    f.center += Eigen::Vector2f(at.x(), -at.y()).cwiseProduct(eye.half);
+    f.half = eye.half.cwiseQuotient(viewport);
+    return f;
 }
 
 } // namespace
@@ -137,8 +136,8 @@ PickResult GpuPicker::pick(const PickRequest& req)
     const auto start = std::chrono::steady_clock::now();
     PickResult result;
 
-    const Eigen::Matrix4f view_proj =
-        pick_matrix(req.pixel, req.viewport) * req.camera->view_projection(req.viewport.x() / req.viewport.y());
+    const Frustum eye =
+        pixel_frustum(req.camera->frustum(req.viewport.x() / req.viewport.y()), req.pixel, req.viewport);
 
     m_ctx.immediate_submit([&](VkCommandBuffer cb) {
         VkClearValue clear[2]{};
@@ -163,8 +162,9 @@ PickResult GpuPicker::pick(const PickRequest& req)
             const Pipeline& pipeline = item.cells ? m_cell_pipeline : m_pipeline;
             pipeline.bind(cb);
             PickPushConstants pc{};
-            const Eigen::Matrix4f mvp = view_proj * item.model;
-            std::copy_n(mvp.data(), 16, pc.mvp.begin());
+            const ToPicture place = eye.to_picture(item.model);
+            pc.place = place.rows;
+            pc.depth_offset = place.depth_offset;
             pc.shrink = req.shrink;
             pc.object = static_cast<uint32_t>(i + 1);
             pipeline.push_constants(cb, pc);

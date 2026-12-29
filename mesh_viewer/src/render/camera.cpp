@@ -33,10 +33,10 @@ Eigen::Quaternionf frame_looking_along(const Eigen::Vector3f& direction, const E
 
 Eigen::Matrix4f Frustum::view_matrix() const
 {
-    const Eigen::Matrix3f rot_t = orientation.toRotationMatrix().transpose(); // world -> view
+    const Eigen::Matrix3d rot_t = orientation.cast<double>().toRotationMatrix().transpose(); // world -> view
     Eigen::Matrix4f view = Eigen::Matrix4f::Identity();
-    view.topLeftCorner<3, 3>() = rot_t;
-    view.topRightCorner<3, 1>() = -rot_t * eye;
+    view.topLeftCorner<3, 3>() = rot_t.cast<float>();
+    view.topRightCorner<3, 1>() = (-rot_t * eye).cast<float>();
     return view;
 }
 
@@ -51,6 +51,31 @@ Eigen::Matrix4f Frustum::projection_matrix() const
     proj(2, 3) = -(z_far * z_near) / (z_far - z_near);
     proj(3, 2) = -1.0f;
     return proj;
+}
+
+ToPicture Frustum::to_picture(const Eigen::Matrix4d& model) const
+{
+    const Eigen::Matrix4d projection = projection_matrix().cast<double>();
+    const Eigen::Matrix3d linear = model.topLeftCorner<3, 3>();
+    const Eigen::Matrix3d to_view = orientation.cast<double>().toRotationMatrix().transpose() * linear;
+    const Eigen::Vector3d at = linear.inverse() * (eye - model.topRightCorner<3, 1>()); // the eye, in the model
+    // The shader gets it rounded. The rest is a tiny shift of the picture, exact enough as it is.
+    const Eigen::Vector3d near = at.allFinite() ? Eigen::Vector3d(at.cast<float>().cast<double>()) // (a flat model)
+                                                : Eigen::Vector3d(Eigen::Vector3d::Zero());
+    const Eigen::Vector3d rest =
+        to_view * near + orientation.cast<double>().conjugate() * (model.topRightCorner<3, 1>() - eye);
+    ToPicture out;
+    for (int i = 0; i < 3; ++i)
+    {
+        const Eigen::RowVector3d row = projection.row(i < 2 ? i : 3).head<3>();
+        const Eigen::RowVector3d per_position = row * to_view;
+        std::copy_n(Eigen::RowVector3f(per_position.cast<float>()).data(), 3, out.rows.begin() + 4 * i);
+        out.rows[size_t(4 * i + 3)] = static_cast<float>(row.dot(rest));
+    }
+    std::copy_n(Eigen::Vector3f(near.cast<float>()).data(), 3, out.rows.begin() + 12);
+    out.rows[15] = static_cast<float>(-projection(2, 2));
+    out.depth_offset = static_cast<float>(projection(2, 3));
+    return out;
 }
 
 Eigen::Vector3f Frustum::ray_direction(const Eigen::Vector2f& ndc) const
@@ -101,7 +126,7 @@ Eigen::Vector3f Camera::eye() const
 {
     if (head)
     {
-        return head->eye;
+        return head->eye.cast<float>();
     }
     if (!window)
     {
@@ -140,7 +165,7 @@ std::pair<float, float> Camera::clip_planes() const
 Frustum Camera::frustum(float view_aspect) const
 {
     Frustum f;
-    f.eye = eye();
+    f.eye = head ? head->eye : Eigen::Vector3d(eye().cast<double>());
     f.orientation = shown_orientation();
     if (head)
     {

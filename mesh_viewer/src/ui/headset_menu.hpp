@@ -3,6 +3,7 @@
 #include "headset_ui.hpp"
 
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,6 +11,8 @@
 namespace mesh_tools::viewer
 {
 
+class MeshFolder;
+class Scene;
 struct SceneObject;
 struct Transport;
 struct View;
@@ -17,7 +20,9 @@ struct View;
 enum class HeadsetMenuPage
 {
     Scene,
-    Vr,
+    Open,
+    Moving,
+    Picture,
     Controls,
 };
 
@@ -27,6 +32,8 @@ struct HeadsetMenuState
     headset::HeadsetSettings& settings;
     const HeadsetStatus& status;
     View& view;
+    const Scene& scene;             // what is open, and being opened
+    MeshFolder& folder;             // to open others from
     SceneObject* colored = nullptr; // the mesh "Color by" is about, if it is clear which
     Transport* time = nullptr;      // the time steps, if there are any
     bool can_undo = false;
@@ -37,11 +44,13 @@ struct HeadsetMenuActions
 {
     bool close = false;
     bool place = false; // the scene in front of the viewer
+    bool go_inside = false;
     bool undo = false;
     bool return_parts = false;
     bool resolution = false;         // changed, and let go
     std::optional<double> true_size; // meters per unit
     std::optional<size_t> time_step;
+    std::optional<std::filesystem::path> open; // this mesh, instead of what there is
 };
 
 // Fills the current ImGui display (a Canvas) with the menu. Made for pointing at from a distance: everything is

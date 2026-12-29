@@ -4,6 +4,7 @@
 #include "vk_check.hpp"
 
 #include <cstring>
+#include <stdexcept>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -108,6 +109,41 @@ Buffer Buffer::create_device_local(const VulkanContext& ctx, const void* data, V
         vkCmdCopyBuffer(cb, staging.handle(), buffer.handle(), 1, &region);
     });
     return buffer;
+}
+
+Buffer Buffer::create_host_visible(const VulkanContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage)
+{
+    constexpr VkMemoryPropertyFlags visible =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    try
+    {
+        return Buffer(ctx, size, usage, visible | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    }
+    catch (const std::runtime_error&) // no such memory, or none left
+    {
+        return Buffer(ctx, size, usage, visible);
+    }
+}
+
+Buffer Buffer::create_for_values(const VulkanContext& ctx, const void* data, VkDeviceSize size,
+                                 VkBufferUsageFlags usage)
+{
+    if (size == 0)
+    {
+        return {};
+    }
+    try
+    {
+        Buffer buffer(ctx, size, usage,
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        buffer.write(data, size);
+        return buffer;
+    }
+    catch (const std::runtime_error&) // no such memory, or (on some GPUs there is little of it) none left
+    {
+        return create_device_local(ctx, data, size, usage);
+    }
 }
 
 } // namespace mesh_tools::viewer

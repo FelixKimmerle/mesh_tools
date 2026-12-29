@@ -5,9 +5,13 @@
 #include "headset_tools.hpp"
 #include "immersive/headset/headset_connection.hpp"
 #include "immersive/headset/headset_settings.hpp"
+#include "immersive/headset/picture_pace.hpp"
+#include "immersive/headset/picture_times.hpp"
 #include "immersive/headset/scene_hands.hpp"
+#include "platform/gpu_load.hpp"
+#include "render/eye_picture.hpp"
 #include "render/view.hpp"
-#include "render/viewport_renderer.hpp"
+#include "scene/mesh_folder.hpp"
 #include "scene/scene.hpp"
 #include "scene/selection.hpp"
 #include "ui/headset_ui.hpp"
@@ -53,7 +57,7 @@ class HeadsetMode
         return m_connection.wanted();
     }
     void set_enabled(bool enabled); // connects and disconnects in update()
-    void next_monitor_view();       // right eye -> left eye -> both -> the scene
+    void next_monitor_view();       // right eye -> left eye -> both -> the scene -> off
 
     // The settings file. `save`: save_settings() writes it if something changed.
     void load_settings(const std::filesystem::path& file, bool save);
@@ -67,14 +71,21 @@ class HeadsetMode
     {
         bool draw_window = true; // after it
         bool selected = false;   // the selection has changed
+        std::optional<std::filesystem::path> open; // they want to see this mesh, instead of the scene
     };
     // Waits until the headset needs its next picture and draws `view` there (after Scene::sync_views()).
-    Done frame(View& view);
+    // `window_gpu_ms`: what the 3D views in the window cost, to see if there is time for it.
+    Done frame(View& view, double window_gpu_ms = 0.0);
 
     // Where the scene is in the room, and what the hands do with it.
     const headset::SceneHands& hands() const
     {
         return m_hands;
+    }
+    // With the next picture, like the menu's button.
+    void go_inside()
+    {
+        m_go_inside = true;
     }
 
     // --- The window ---
@@ -87,14 +98,20 @@ class HeadsetMode
     RoomItems add_room(const View& view, std::vector<MarkItem>& marks) const;
     // This view has the ID labels somebody with the headset sees: no others then.
     bool shows_labels(const View& view) const;
+    // MonitorView::Off, and somebody wears the headset: the 3D views need not be drawn, and the window only now and
+    // then.
+    bool window_rests() const;
     // For ViewportPanelState: the pictures of both eyes instead of the view's, and a caption.
     bool shows_pictures() const;
     std::array<ImTextureID, 2> pictures() const;
     float picture_aspect() const;
+    Eigen::Vector2f picture_part() const; // of the textures (from the top left)
     std::string caption() const;
 
     void draw_ui(bool panels);
     HeadsetStatus status() const;
+    // What the GPU did for the last pictures, both eyes together: parts and their milliseconds.
+    std::vector<std::pair<std::string, double>> gpu_sections() const;
 
     // Enough pictures were made, or there is no headset (batch screenshots).
     bool settled() const;
@@ -107,13 +124,16 @@ class HeadsetMode
     {
         std::optional<headset::SceneHands::Click> click;
         std::optional<size_t> time_step;
+        std::optional<std::filesystem::path> open;
     };
 
     void prepare(); // for a new session
     void release(); // it is gone
     void create_renderers();
-    void resize_pictures(); // to settings.resolution
-    Done draw_next(View& view);
+    float image_resolution() const; // that the images must have for settings.resolution
+    void resize_images();           // to it
+    void choose_size();             // of the next pictures, in the images
+    Done draw_next(View& view, double window_gpu_ms);
     void see(const headset::HeadsetFrame& frame, const View& view);
     void place_scene(const View& view, const headset::SceneProbe& probe);
     Wishes use_hands(View& view, const headset::SceneProbe& probe);
@@ -122,7 +142,10 @@ class HeadsetMode
     // What the menu's time buttons move: the scene's shared timeline, or the view's time series.
     Transport* transport(const View& view);
     Tunnel tunnel(const View& view, size_t eye) const;
+    Eigen::Vector3f light() const; // the direction to it, in the scene as it stands
     headset::SceneProbe probe(const View& view, const ViewDrawLists& lists) const;
+    double gpu_ms() const; // for the pictures of both eyes
+    void finish_work();    // m_work
     bool worn() const; // somebody looks into the headset, and it knows where they are
 
     const VulkanContext& m_ctx;
@@ -133,14 +156,28 @@ class HeadsetMode
     bool m_focus_panel = false;
 
     headset::HeadsetConnection m_connection;
-    bool m_resize = false;                                   // the pictures
-    int m_msaa = 0;                                          // of m_eyes
-    std::array<std::unique_ptr<ViewportRenderer>, 2> m_eyes; // left, right
-    bool m_drawn = false;                                    // they hold a picture
+    bool m_resize = false;                             // the images, if they do not fit
+    float m_image_resolution = 1.0f;                   // of m_eyes
+    EyeQuality m_quality;                              // of m_eyes
+    std::array<std::unique_ptr<EyePicture>, 2> m_eyes; // left, right
+    std::unique_ptr<SurfaceOrder> m_order;             // of transparent surfaces, for both
+    bool m_drawn = false;                              // they hold a picture
+    headset::PicturePace m_pace;
+    headset::PictureTimes m_times;
+    struct Work // on the last picture, and on the window after it
+    {
+        headset::PictureTime time;
+        std::chrono::steady_clock::time_point start;
+        double waited = 0.0; // s
+    };
+    std::optional<Work> m_work;
+    std::unique_ptr<GpuLoadOfOthers> m_runtime_load; // the headset's software, while there is a session
 
     headset::SceneHands m_hands;
+    std::unordered_map<ObjectId, Eigen::Isometry3d> m_parts_before; // SceneHands::parts() of the last picture
     std::unique_ptr<HeadsetProps> m_props;
     std::unique_ptr<HeadsetTools> m_tools; // while there is a session
+    MeshFolder m_folder;                   // that the menu shows
     HeadsetSpectator m_spectator;
     bool m_labels_waiting = false; // for the numbering of edges and faces
     double m_tunnel = 0.0;         // how far the view has narrowed, 0..1
@@ -148,10 +185,12 @@ class HeadsetMode
     headset::HeadsetFrame m_frame; // the last one with a valid head
     bool m_seen = false;           // there was one
     bool m_placed = false;
+    bool m_go_inside = false; // asked for
     Eigen::Quaterniond m_facing = Eigen::Quaterniond::Identity();
+    Eigen::Vector3d m_light = Eigen::Vector3d::UnitY(); // in the room, where it stays
     std::pair<Eigen::Vector3f, float> m_bounds{Eigen::Vector3f::Zero(), 0.0f};
+    std::vector<ObjectId> m_objects; // of the scene, in the last picture
     uint64_t m_frames = 0;
-    uint64_t m_late = 0;
     double m_seconds_per_frame = 0.0; // smoothed
 };
 

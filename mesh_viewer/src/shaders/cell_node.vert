@@ -14,6 +14,6 @@ layout(location = 0) out float out_alpha;
 void main()
 {
     CellVertex v = node_vertex(blocks[uint(gl_InstanceIndex)], uint(gl_VertexIndex));
-    vec4 clip = pc.mvp * vec4(shrink_to(v.position, v.center, pc.params.x), 1.0);
+    vec4 clip = placed(shrink_to(v.position, v.center, pc.params.x));
     out_alpha = place_node(clip, v.position, v.center);
 }

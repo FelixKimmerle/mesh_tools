@@ -4,6 +4,7 @@
 #include "core/progress.hpp"
 #include "core/spatial/bvh.hpp"
 #include "core/topology/element_boundary.hpp"
+#include "draw_chunks.hpp"
 #include "face_geometry.hpp"
 
 #include <Eigen/Dense>
@@ -63,6 +64,17 @@ class PerCellGeometry final : public FaceGeometry
     {
         return m_blocks;
     }
+    // The order to draw cells in, neighbors together: per block, the cell to draw at every place (at
+    // first_cell + place).
+    const std::vector<uint32_t>& draw_order() const
+    {
+        return m_draw_order;
+    }
+    // What is where, for leaving out what does not show. `first` and `count` are places of the order.
+    const std::vector<DrawChunk>& chunks() const
+    {
+        return m_chunks;
+    }
     size_t num_cells() const
     {
         return m_centers.size() / 3;
@@ -100,6 +112,7 @@ class PerCellGeometry final : public FaceGeometry
     size_t edge_count() const override;
 
   private:
+    void make_chunks();
     struct FaceRef
     {
         uint32_t block, cell, local;
@@ -118,6 +131,8 @@ class PerCellGeometry final : public FaceGeometry
     std::vector<uint32_t> m_connectivity;
     std::vector<float> m_centers;
     std::vector<PerCellBlock> m_blocks;
+    std::vector<uint32_t> m_draw_order;
+    std::vector<DrawChunk> m_chunks;
     // Over global cell indices, from the data above (no mesh needed): built on first use or by
     // build_bvh() (FaceGeometry::build_bvh()).
     const proc::spatial::Bvh& bvh() const;

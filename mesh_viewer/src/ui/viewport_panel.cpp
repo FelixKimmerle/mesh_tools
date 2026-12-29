@@ -686,7 +686,8 @@ void draw_caption(const std::string& text, ImVec2 view_min, ImVec2 view_max)
 }
 
 // Two pictures side by side, as large as they fit.
-void draw_pictures(const std::array<ImTextureID, 2>& pictures, float aspect, ImVec2 view_min, ImVec2 view_max)
+void draw_pictures(const std::array<ImTextureID, 2>& pictures, float aspect, ImVec2 part, ImVec2 view_min,
+                   ImVec2 view_max)
 {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(view_min, view_max, IM_COL32(0, 0, 0, 255));
@@ -694,8 +695,15 @@ void draw_pictures(const std::array<ImTextureID, 2>& pictures, float aspect, ImV
     const float height = std::min(view_max.y - view_min.y, 0.5f * (view_max.x - view_min.x - gap) / aspect);
     const float width = height * aspect;
     const float x = 0.5f * (view_min.x + view_max.x), y = 0.5f * (view_min.y + view_max.y - height);
-    dl->AddImage(pictures[0], ImVec2(x - 0.5f * gap - width, y), ImVec2(x - 0.5f * gap, y + height));
-    dl->AddImage(pictures[1], ImVec2(x + 0.5f * gap, y), ImVec2(x + 0.5f * gap + width, y + height));
+    dl->AddImage(pictures[0], ImVec2(x - 0.5f * gap - width, y), ImVec2(x - 0.5f * gap, y + height), ImVec2(0.0f, 0.0f),
+                 part);
+    dl->AddImage(pictures[1], ImVec2(x + 0.5f * gap, y), ImVec2(x + 0.5f * gap + width, y + height), ImVec2(0.0f, 0.0f),
+                 part);
+}
+
+bool shows_view(const ViewportPanelState& state) // and not something else in its place
+{
+    return !state.pictures[0] && !state.resting;
 }
 
 struct ViewportInputState
@@ -718,7 +726,7 @@ ViewportInputState handle_viewport_input(Camera& camera, RenderSettings& setting
     input.active = ImGui::IsItemActive();
 
     const ImGuiIO& io = ImGui::GetIO();
-    const bool own_camera = !camera.head && !state.pictures[0]; // else somebody's head is the camera
+    const bool own_camera = !camera.head && shows_view(state); // else somebody's head is the camera
     if (own_camera && input.hovered && io.MouseWheel != 0.0f)
     {
         camera.zoom(io.MouseWheel);
@@ -807,7 +815,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
                             const View& shown, ImVec2 view_min, ImVec2 view_max, float strip,
                             ViewportPanelResult& result)
 {
-    if (state.labels && !state.pictures[0])
+    if (state.labels && shows_view(state))
     {
         draw_id_labels(*state.labels, settings.labels, view_min, view_max);
         if (state.labels->inspect)
@@ -846,7 +854,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
             result.set_lock_range = {state.time_object->id, lock};
         }
     }
-    const bool over_triad = !state.pictures[0] && draw_axis_triad(camera, view_min, view_max);
+    const bool over_triad = shows_view(state) && draw_axis_triad(camera, view_min, view_max);
     if (state.reduced_ui)
     {
         // Bottom right of the view: toggle only-the-view <-> full app with a fixed-size Nerd Font
@@ -902,7 +910,11 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         const ImVec2 view_max(view_min.x + size.x, view_min.y + size.y);
         if (state.pictures[0])
         {
-            draw_pictures(state.pictures, state.picture_aspect, view_min, view_max);
+            draw_pictures(state.pictures, state.picture_aspect, state.picture_part, view_min, view_max);
+        }
+        else if (state.resting)
+        {
+            ImGui::GetWindowDrawList()->AddRectFilled(view_min, view_max, IM_COL32(0, 0, 0, 255));
         }
         else if (renderer.ready())
         {
@@ -966,7 +978,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         result.legend_strip = strip;
         const ImGuiIO& io = ImGui::GetIO();
         // The lens follows the mouse over the view, also while orbiting (item active).
-        if ((input.hovered || input.active) && !over_triad && !state.pictures[0])
+        if ((input.hovered || input.active) && !over_triad && shows_view(state))
         {
             result.hover = Eigen::Vector2f(io.MousePos.x - view_min.x, io.MousePos.y - view_min.y);
         }
@@ -975,7 +987,7 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         constexpr float click_tolerance_px = 3.0f;
         if (input.released && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !over_triad &&
             io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] <= click_tolerance_px * click_tolerance_px &&
-            renderer.ready() && !state.pictures[0])
+            renderer.ready() && shows_view(state))
         {
             const Eigen::Vector2f target = renderer.size();
             ViewportClick click;

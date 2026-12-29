@@ -4,9 +4,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -94,14 +96,22 @@ class VulkanContext
 
     // Records `record` into a temporary command buffer, submits it and waits
     // for completion. Meant for uploads and other rare setup work.
-    // Note: resource replacement (meshes, scalar caches, viewports) intentionally uses
-    // synchronous `wait_idle()` rather than per-frame deferred deletion queues to keep
-    // ownership simple; uploads happen on user actions or time steps, not per-frame.
+    // Note: resource replacement (meshes, viewports) intentionally uses synchronous `wait_idle()`
+    // to keep ownership simple: it happens on user actions. What changes while things play (values of
+    // time steps) must not hold up a headset: release_later() and Buffer::create_for_values().
     void immediate_submit(const std::function<void(VkCommandBuffer)>& record) const;
 
     void wait_idle() const;
 
+    // Destroys `resource` when the GPU is done with everything submitted so far. Only for resources that
+    // no command buffer uses that is still to be submitted. Main thread.
+    template <typename T> void release_later(T resource) const
+    {
+        keep_until_done(std::make_shared<T>(std::move(resource)));
+    }
+
   private:
+    void keep_until_done(std::shared_ptr<void> resource) const;
     void create_instance(std::span<const char* const> instance_extensions);
     void select_physical_device();
     void create_device();
@@ -119,6 +129,12 @@ class VulkanContext
 
     VkCommandPool m_upload_pool = VK_NULL_HANDLE;
     VkFence m_upload_fence = VK_NULL_HANDLE;
+    struct Released
+    {
+        VkFence done = VK_NULL_HANDLE;
+        std::shared_ptr<void> resource;
+    };
+    mutable std::vector<Released> m_released; // release_later()
     bool m_swapchain_support = false;
 };
 

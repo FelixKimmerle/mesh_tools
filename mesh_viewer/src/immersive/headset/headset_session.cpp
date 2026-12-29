@@ -11,9 +11,11 @@
 #include <SDL3/SDL_stdinc.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <span>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -62,6 +64,7 @@ struct HeadsetRuntime::Impl
     XrInstance instance = XR_NULL_HANDLE;
     XrSystemId system = XR_NULL_SYSTEM_ID;
     HeadsetInfo info;
+    bool other_rates = false; // XR_FB_display_refresh_rate
 
     ~Impl()
     {
@@ -103,6 +106,10 @@ struct HeadsetSession::Impl
     void destroy_images();
     void create_commands();
     void read_hands(XrTime time, HeadsetFrame& frame);
+    void find_rates();
+    void ask_for_rate();
+    XrFrameState wait_and_begin();
+    void end(XrTime time, bool show);
 
     const VulkanContext& ctx;
     std::unique_ptr<HeadsetRuntime> runtime;
@@ -119,11 +126,22 @@ struct HeadsetSession::Impl
     struct Eye
     {
         XrSwapchain swapchain = XR_NULL_HANDLE;
-        std::vector<VkImage> images;
+        std::vector<VkImageView> images;
         XrView view{XR_TYPE_VIEW};
     };
     std::array<Eye, 2> eyes;
     XrTime display_time = 0, last_time = 0;
+    double waited = 0.0; // in end_frame()
+
+    // The picture that the headset shows now, once there is one.
+    std::array<XrCompositionLayerProjectionView, 2> shown{};
+    bool has_shown = false;
+
+    PFN_xrEnumerateDisplayRefreshRatesFB enumerate_rates = nullptr;
+    PFN_xrRequestDisplayRefreshRateFB request_rate = nullptr;
+    float wanted_rate = 0.0f;    // set_rate()
+    float requested_rate = 0.0f; // from the headset, 0: none
+    PictureRate rate;            // now
 
     XrActionSet actions = XR_NULL_HANDLE;
     std::array<XrPath, 2> hands{};
@@ -164,14 +182,18 @@ HeadsetSession::Impl::~Impl()
 
 void HeadsetSession::Impl::destroy_images()
 {
+    has_shown = false;
     for (Eye& eye : eyes)
     {
+        for (const VkImageView view : std::exchange(eye.images, {}))
+        {
+            vkDestroyImageView(ctx.device(), view, ctx.allocator());
+        }
         if (eye.swapchain)
         {
             xrDestroySwapchain(eye.swapchain);
         }
         eye.swapchain = XR_NULL_HANDLE;
-        eye.images.clear();
     }
 }
 
@@ -205,23 +227,29 @@ std::unique_ptr<HeadsetRuntime> HeadsetRuntime::find()
     {
         throw HeadsetUnavailable(Reason::NoRuntime, "No OpenXR runtime is active on this computer.");
     }
-    const bool vulkan = std::any_of(available.begin(), available.end(), [](const XrExtensionProperties& e) {
-        return std::strcmp(e.extensionName, XR_KHR_VULKAN_ENABLE_EXTENSION_NAME) == 0;
-    });
-    if (!vulkan)
+    const auto has = [&](const char* name) {
+        return std::any_of(available.begin(), available.end(),
+                           [&](const XrExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+    };
+    if (!has(XR_KHR_VULKAN_ENABLE_EXTENSION_NAME))
     {
         throw HeadsetUnavailable(Reason::Unsuitable, "The OpenXR runtime does not support Vulkan.");
     }
 
     // (XR_KHR_vulkan_enable, not its second version: there the runtime creates the Vulkan device, which
     // has to exist before the headset here)
-    const char* extensions[] = {XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
+    std::vector<const char*> extensions{XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
+    out->m->other_rates = has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+    if (out->m->other_rates)
+    {
+        extensions.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+    }
     XrInstanceCreateInfo create{XR_TYPE_INSTANCE_CREATE_INFO};
     copy_text(create.applicationInfo.applicationName, "mesh_viewer");
     copy_text(create.applicationInfo.engineName, "mesh_tools");
     create.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 34);
-    create.enabledExtensionCount = 1;
-    create.enabledExtensionNames = extensions;
+    create.enabledExtensionCount = uint32_t(extensions.size());
+    create.enabledExtensionNames = extensions.data();
     result = xrCreateInstance(&create, &instance);
     if (XR_FAILED(result))
     {
@@ -323,6 +351,51 @@ void HeadsetSession::Impl::create_session()
     create.next = &binding;
     create.systemId = system;
     check(xrCreateSession(instance, &create, &session), "xrCreateSession");
+}
+
+// (some runtimes know them only once the headset is there, or not at all)
+void HeadsetSession::Impl::find_rates()
+{
+    if (!runtime->m->other_rates)
+    {
+        return;
+    }
+    if (!enumerate_rates)
+    {
+        const auto function = [&]<typename Fn>(const char* name, Fn& fn) {
+            check(xrGetInstanceProcAddr(instance, name, reinterpret_cast<PFN_xrVoidFunction*>(&fn)), name);
+        };
+        function("xrEnumerateDisplayRefreshRatesFB", enumerate_rates);
+        function("xrRequestDisplayRefreshRateFB", request_rate);
+    }
+    uint32_t count = 0;
+    if (XR_FAILED(enumerate_rates(session, 0, &count, nullptr)) || count == 0)
+    {
+        return;
+    }
+    std::vector<float> rates(count);
+    if (XR_SUCCEEDED(enumerate_rates(session, count, &count, rates.data())))
+    {
+        rates.resize(count);
+        info.rates = std::move(rates);
+    }
+}
+
+void HeadsetSession::Impl::ask_for_rate()
+{
+    // Without a choice there is at least the headset's own rate, and half of it.
+    const float own[] = {rate.headset};
+    const PictureRate chosen = nearest_rate(info.rates.empty() ? std::span<const float>(own) : info.rates, wanted_rate);
+    rate.every = chosen.every;
+    if (!info.rates.empty() && chosen.headset != requested_rate)
+    {
+        requested_rate = chosen.headset;
+        if (const XrResult result = request_rate(session, chosen.headset); XR_FAILED(result))
+        {
+            viewer_log.warning("The headset does not want to show {:.0f} pictures per second: {}", chosen.headset,
+                               result_name(instance, result));
+        }
+    }
 }
 
 void HeadsetSession::Impl::create_space()
@@ -480,22 +553,23 @@ void HeadsetSession::Impl::create_images(float resolution)
     const auto scaled = [&](uint32_t recommended, uint32_t largest) {
         return std::clamp(uint32_t(std::lround(float(recommended) * resolution / 4.0f)) * 4u, 64u, largest);
     };
-    info.eye_width = scaled(views[0].recommendedImageRectWidth, views[0].maxImageRectWidth);
-    info.eye_height = scaled(views[0].recommendedImageRectHeight, views[0].maxImageRectHeight);
+    info.recommended_width = views[0].recommendedImageRectWidth;
+    info.recommended_height = views[0].recommendedImageRectHeight;
+    info.eye_width = scaled(info.recommended_width, views[0].maxImageRectWidth);
+    info.eye_height = scaled(info.recommended_height, views[0].maxImageRectHeight);
 
     check(xrEnumerateSwapchainFormats(session, 0, &count, nullptr), "xrEnumerateSwapchainFormats");
     std::vector<int64_t> formats(count);
     check(xrEnumerateSwapchainFormats(session, count, &count, formats.data()), "xrEnumerateSwapchainFormats");
-    // The renderer's images have the same bits: copied as they are.
-    if (std::find(formats.begin(), formats.end(), int64_t(VK_FORMAT_R8G8B8A8_SRGB)) == formats.end())
+    if (std::find(formats.begin(), formats.end(), int64_t(format)) == formats.end())
     {
         throw HeadsetUnavailable(HeadsetUnavailable::Reason::Unsuitable, "The headset does not take sRGB images.");
     }
     for (Eye& eye : eyes)
     {
         XrSwapchainCreateInfo create{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        create.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
-        create.format = VK_FORMAT_R8G8B8A8_SRGB;
+        create.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        create.format = format;
         create.sampleCount = 1;
         create.width = info.eye_width;
         create.height = info.eye_height;
@@ -510,7 +584,12 @@ void HeadsetSession::Impl::create_images(float resolution)
               "xrEnumerateSwapchainImages");
         for (const XrSwapchainImageVulkanKHR& image : images)
         {
-            eye.images.push_back(image.image);
+            VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            view.image = image.image;
+            view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            view.format = format;
+            view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            VK_CHECK(vkCreateImageView(ctx.device(), &view, ctx.allocator(), &eye.images.emplace_back()));
         }
     }
 }
@@ -598,6 +677,7 @@ HeadsetSession::HeadsetSession(const VulkanContext& ctx, std::unique_ptr<Headset
 {
     m->check_device();
     m->create_session();
+    m->find_rates();
     m->create_space();
     m->create_actions();
     m->create_images(resolution);
@@ -616,6 +696,21 @@ void HeadsetSession::set_resolution(float resolution)
     m->ctx.wait_idle();
     m->destroy_images();
     m->create_images(resolution);
+}
+
+void HeadsetSession::set_rate(float wanted)
+{
+    m->wanted_rate = wanted;
+}
+
+PictureRate HeadsetSession::rate() const
+{
+    return m->rate;
+}
+
+double HeadsetSession::waited() const
+{
+    return m->waited;
 }
 
 HeadsetSession::State HeadsetSession::poll()
@@ -646,6 +741,8 @@ HeadsetSession::State HeadsetSession::poll()
             begin.primaryViewConfigurationType = stereo;
             m->check(xrBeginSession(m->session, &begin), "xrBeginSession");
             m->running = true;
+            m->find_rates();
+            m->requested_rate = 0.0f; // it may have forgotten
             break;
         }
         case XR_SESSION_STATE_STOPPING:
@@ -678,21 +775,55 @@ bool HeadsetSession::running() const
     return m->running;
 }
 
+XrFrameState HeadsetSession::Impl::wait_and_begin()
+{
+    XrFrameState state{XR_TYPE_FRAME_STATE};
+    check(xrWaitFrame(session, nullptr, &state), "xrWaitFrame");
+    check(xrBeginFrame(session, nullptr), "xrBeginFrame");
+    if (state.predictedDisplayPeriod > 0)
+    {
+        rate.headset = float(1e9 / double(state.predictedDisplayPeriod));
+    }
+    return state;
+}
+
+// `show`: the picture in `shown`, else nothing.
+void HeadsetSession::Impl::end(XrTime time, bool show)
+{
+    XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    layer.space = room;
+    layer.viewCount = uint32_t(shown.size());
+    layer.views = shown.data();
+    const auto* layers = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+    XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+    end.displayTime = time;
+    end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    end.layerCount = show ? 1 : 0;
+    end.layers = show ? &layers : nullptr;
+    check(xrEndFrame(session, &end), "xrEndFrame");
+}
+
 std::optional<HeadsetFrame> HeadsetSession::begin_frame()
 {
     if (!m->running)
     {
         return std::nullopt;
     }
-    XrFrameState state{XR_TYPE_FRAME_STATE};
-    m->check(xrWaitFrame(m->session, nullptr, &state), "xrWaitFrame");
-    m->check(xrBeginFrame(m->session, nullptr), "xrBeginFrame");
+    m->ask_for_rate();
+    for (int i = 1; i < m->rate.every && m->has_shown; ++i)
+    {
+        // The last picture once more. The headset fits it to where the head is by then.
+        const XrFrameState state = m->wait_and_begin();
+        m->end(state.predictedDisplayTime, state.shouldRender);
+    }
+    const XrFrameState state = m->wait_and_begin();
 
     HeadsetFrame frame;
     m->display_time = state.predictedDisplayTime;
     frame.dt = m->last_time > 0 ? std::clamp(1e-9 * double(m->display_time - m->last_time), 0.0, 0.1) : 0.0;
     m->last_time = m->display_time;
-    frame.period = 1e-9 * double(state.predictedDisplayPeriod);
+    frame.period = 1e-9 * double(state.predictedDisplayPeriod) * m->rate.every;
+    frame.late = frame.dt > frame.period + 0.5e-9 * double(state.predictedDisplayPeriod);
     frame.draw = state.shouldRender;
 
     XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
@@ -727,22 +858,16 @@ std::optional<HeadsetFrame> HeadsetSession::begin_frame()
     return frame;
 }
 
-void HeadsetSession::end_frame(const HeadsetFrame& frame, const std::array<VkImage, 2>& images,
-                               const std::function<void(VkCommandBuffer)>& record)
+void HeadsetSession::end_frame(const HeadsetFrame& frame, VkExtent2D size,
+                               const std::function<void(VkCommandBuffer, const Targets&)>& record)
 {
-    std::array<XrCompositionLayerProjectionView, 2> views{};
-    XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-    layer.space = m->room;
-    layer.viewCount = uint32_t(views.size());
-    layer.views = views.data();
-    const auto* layers = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
-    XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
-    end.displayTime = m->display_time;
-    end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-
-    if (frame.draw && frame.valid)
+    size = {std::min(size.width, m->info.eye_width), std::min(size.height, m->info.eye_height)};
+    m->waited = 0.0;
+    m->has_shown = frame.draw && frame.valid;
+    if (m->has_shown)
     {
-        std::array<VkImage, 2> targets{};
+        const auto start = std::chrono::steady_clock::now();
+        Targets targets{};
         for (size_t i = 0; i < 2; ++i)
         {
             uint32_t index = 0;
@@ -756,56 +881,12 @@ void HeadsetSession::end_frame(const HeadsetFrame& frame, const std::array<VkIma
         Impl::Frame& f = m->frames[m->frame_index];
         m->frame_index = (m->frame_index + 1) % m->frames.size();
         VK_CHECK(vkWaitForFences(m->ctx.device(), 1, &f.done, VK_TRUE, UINT64_MAX));
+        m->waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         VK_CHECK(vkResetFences(m->ctx.device(), 1, &f.done));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(f.cb, &begin));
-        record(f.cb);
-        const auto barriers = [&](bool before) {
-            std::array<VkImageMemoryBarrier, 4> b{};
-            for (size_t i = 0; i < 4; ++i)
-            {
-                const bool source = i < 2;
-                b[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                b[i].image = source ? images[i] : targets[i - 2];
-                b[i].srcQueueFamilyIndex = b[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                b[i].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-                const VkImageLayout copying =
-                    source ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-                const VkImageLayout around =
-                    source ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                const VkAccessFlags copy = source ? VK_ACCESS_TRANSFER_READ_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
-                if (before)
-                {
-                    b[i].oldLayout = source ? around : VK_IMAGE_LAYOUT_UNDEFINED; // (overwritten)
-                    b[i].newLayout = copying;
-                    b[i].srcAccessMask = source ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : 0;
-                    b[i].dstAccessMask = copy;
-                }
-                else
-                {
-                    b[i].oldLayout = copying;
-                    b[i].newLayout = around;
-                    b[i].srcAccessMask = copy;
-                    b[i].dstAccessMask = source ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-                }
-            }
-            const VkPipelineStageFlags outside =
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-            vkCmdPipelineBarrier(f.cb, before ? outside : VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 before ? VK_PIPELINE_STAGE_TRANSFER_BIT : outside, 0, 0, nullptr, 0, nullptr,
-                                 uint32_t(b.size()), b.data());
-        };
-        barriers(true);
-        for (size_t i = 0; i < 2; ++i)
-        {
-            VkImageCopy copy{};
-            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.extent = {m->info.eye_width, m->info.eye_height, 1};
-            vkCmdCopyImage(f.cb, images[i], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, targets[i],
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        }
-        barriers(false);
+        record(f.cb, targets);
         VK_CHECK(vkEndCommandBuffer(f.cb));
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount = 1;
@@ -815,16 +896,15 @@ void HeadsetSession::end_frame(const HeadsetFrame& frame, const std::array<VkIma
         for (size_t i = 0; i < 2; ++i)
         {
             m->check(xrReleaseSwapchainImage(m->eyes[i].swapchain, nullptr), "xrReleaseSwapchainImage");
-            views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-            views[i].pose = m->eyes[i].view.pose;
-            views[i].fov = m->eyes[i].view.fov;
-            views[i].subImage.swapchain = m->eyes[i].swapchain;
-            views[i].subImage.imageRect = {{0, 0}, {int32_t(m->info.eye_width), int32_t(m->info.eye_height)}};
+            XrCompositionLayerProjectionView& view = m->shown[i];
+            view = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+            view.pose = m->eyes[i].view.pose;
+            view.fov = m->eyes[i].view.fov;
+            view.subImage.swapchain = m->eyes[i].swapchain;
+            view.subImage.imageRect = {{0, 0}, {int32_t(size.width), int32_t(size.height)}};
         }
-        end.layerCount = 1;
-        end.layers = &layers;
     }
-    m->check(xrEndFrame(m->session, &end), "xrEndFrame");
+    m->end(m->display_time, m->has_shown);
 }
 
 void HeadsetSession::vibrate(int hand, float strength, float seconds)

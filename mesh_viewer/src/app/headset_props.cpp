@@ -60,9 +60,9 @@ std::array<float, 4> hand_color(SceneHands::Activity activity)
 DrawItem prop(const GpuMesh& mesh, const Placement& place, const Isometry3d& pose, const Vector3d& offset,
               const Vector3d& size, const std::array<float, 4>& color)
 {
-    Eigen::Matrix4f local = Eigen::Matrix4f::Identity();
-    local.topLeftCorner<3, 3>() = size.cast<float>().asDiagonal();
-    local.topRightCorner<3, 1>() = offset.cast<float>();
+    Eigen::Matrix4d local = Eigen::Matrix4d::Identity();
+    local.topLeftCorner<3, 3>() = size.asDiagonal();
+    local.topRightCorner<3, 1>() = offset;
     DrawItem item;
     item.mesh = &mesh;
     item.model = place.model_of(pose) * local;
@@ -150,7 +150,7 @@ void HeadsetProps::add_hands(const SceneHands& scene, const headset::HeadsetFram
             ray.color = active && !on_menu ? color : line_color(look, 0.5f);
             ray.size = 2.0f;
             ray.model = place.model_of(along);
-            ray.model.col(2) *= static_cast<float>(length);
+            ray.model.col(2) *= length;
             room.pointers.push_back(ray);
             if (!on_menu)
             {

@@ -15,6 +15,7 @@ enum class MonitorView
     LeftEye,
     BothEyes, // the two pictures as they are sent to the headset, with some figures
     Scene,    // the usual view, with them in it
+    Off,      // nothing: all of the computer for the headset
 };
 
 // The view gets narrower while a stick moves a scene around the viewer, and they see the floor of their
@@ -34,6 +35,23 @@ enum class Hints
     Never,
 };
 
+// What is around the middle of the pictures. The lenses blur it, and software that streams the pictures to the headset
+// (WiVRn) sends fewer pixels of it: several of them become one, which smooths it anyway.
+enum class OuterView
+{
+    Full,    // drawn like the middle
+    Lighter, // without anti-aliasing
+    Coarse,  // and with fewer pixels, and more of the view
+};
+
+// Lines about as thin as a pixel flicker while the head moves.
+enum class CalmLines
+{
+    Off,
+    Filter,   // each picture is made a bit softer (EyePicture::set_calm())
+    OverTime, // each picture is mixed into the ones before it (PictureHistory): calmer, and sharper than the filter
+};
+
 struct HeadsetSettings
 {
     SceneHands::Settings hands;
@@ -41,12 +59,18 @@ struct HeadsetSettings
     Hints hints = Hints::WithMenu;
     bool label_pointed = true; // ID labels also on what a hand points at, not only on the selection
     float resolution = 1.0f;   // of the pictures, relative to what the runtime recommends
-    int msaa_samples = 4;
+    bool auto_resolution = true; // PicturePace sets it: lower while the GPU is too slow
+    float picture_rate = 0.0f;   // pictures per second, see nearest_rate(); 0: up to the headset
+    int msaa_samples = 2;
+    CalmLines calm_lines = CalmLines::OverTime;
+    float sharpness = 0.5f; // of calm lines
+    OuterView outer_view = OuterView::Lighter;
     bool floor = true; // a grid on the floor of the room
     MonitorView monitor = MonitorView::RightEye;
     bool steady = true;          // RightEye, LeftEye: without the trembling of the head
     float field_of_view = 65.0f; // RightEye, LeftEye: vertical, degrees
-    int monitor_interval = 2;    // draw the window with every n-th picture of the headset
+    int monitor_interval = 2;    // draw the window with every n-th picture of the headset (less often if it is slow)
+    std::string mesh_folder;     // that a mesh was opened from in VR the last time (UTF-8)
 
     bool operator==(const HeadsetSettings&) const = default;
 };

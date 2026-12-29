@@ -5,6 +5,8 @@
 #include "core/spatial/bvh.hpp"
 #include "core/topology/extraction.hpp"
 #include "core/topology/mesh_topology.hpp"
+#include "display_surface.hpp"
+#include "draw_chunks.hpp"
 #include "face_geometry.hpp"
 
 #include <mutex>
@@ -123,6 +125,12 @@ struct MeshGeometry final : FaceGeometry
     std::vector<WireVertex> node_vertices; // point list
     std::vector<BlockRange> blocks;        // one per cell block of the source mesh
     float edge_length = 0.0f;              // mean edge length: typical element size (node sprites scale with it)
+
+    // --- For drawing (GpuMesh): the same surface in a form that is faster to draw, and what is where ---
+    DisplaySurface display;
+    std::vector<DrawChunk> edge_chunks; // of edge_vertices
+    std::vector<DrawChunk> node_chunks; // of node_vertices
+    bool closed = false;                // is_closed_surface()
 
     // --- Face bookkeeping (picking, highlighting, coloring) ---
     // Faces are stored sorted by (block, cell), so all faces of a cell are contiguous.

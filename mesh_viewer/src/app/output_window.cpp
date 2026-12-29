@@ -47,6 +47,7 @@ OutputWindow::OutputWindow(const VulkanContext& ctx, SDL_DisplayID display, cons
     // slower one.
     m_swapchain.set_vsync(false);
     m_swapchain.set_clear_color({0.0f, 0.0f, 0.0f, 1.0f});
+    m_renderer->set_max_sorting_ms(ViewportRenderer::window_sorting_ms);
     m_window.show();
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "picture_rates.hpp"
 #include "placement.hpp"
 #include "scene_hands.hpp"
 
@@ -12,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -48,7 +50,10 @@ struct HeadsetInfo
 {
     std::string runtime; // "WiVRn 26.11.0"
     std::string headset;
-    uint32_t eye_width = 0, eye_height = 0; // of the pictures (0 without a session)
+    // Of the pictures (0 without a session): at most, and as the runtime recommends them.
+    uint32_t eye_width = 0, eye_height = 0;
+    uint32_t recommended_width = 0, recommended_height = 0;
+    std::vector<float> rates; // pictures per second it can show (HeadsetSession::set_rate())
 };
 
 // An OpenXR runtime (Meta Quest: WiVRn on Linux, Meta Horizon Link on Windows; anything else with an
@@ -77,7 +82,8 @@ class HeadsetRuntime
 struct HeadsetFrame
 {
     double dt = 0.0;     // seconds since the last frame
-    double period = 0.0; // seconds between two pictures of the headset
+    double period = 0.0; // seconds there are for a picture (PictureRate::drawn())
+    bool late = false;   // the headset had to show the last picture longer than that
     bool draw = false;   // false: nobody sees it
     bool valid = false;  // head and eyes are tracked
     Eigen::Isometry3d head = Eigen::Isometry3d::Identity();
@@ -90,7 +96,7 @@ struct HeadsetFrame
 //
 //     session.poll();
 //     if (auto frame = session.begin_frame())             // waits for the headset's rhythm
-//         session.end_frame(*frame, eye_images, record);  // record: draws the two images
+//         session.end_frame(*frame, size, record);       // record: draws the two pictures
 //
 // All of it may throw: HeadsetLost when the connection breaks, std::runtime_error with another reason. Destroy the
 // session then (HeadsetConnection does).
@@ -108,6 +114,10 @@ class HeadsetSession
     // Another size of the pictures, between two frames.
     void set_resolution(float resolution);
 
+    // Pictures per second, as close to this as the headset can: see nearest_rate(). 0: as it likes. At any time.
+    void set_rate(float wanted);
+    PictureRate rate() const; // (headset: 0 before the first frame)
+
     enum class State
     {
         Idle,    // connected, not in use (e.g. not worn)
@@ -121,10 +131,17 @@ class HeadsetSession
 
     // Waits until the next frame should be made. Nothing while the session is idle.
     std::optional<HeadsetFrame> begin_frame();
-    // `images`: R8G8B8A8_UNORM color images of info()'s size with display (sRGB) values and
-    // TRANSFER_SRC usage, in SHADER_READ_ONLY_OPTIMAL after `record`.
-    void end_frame(const HeadsetFrame& frame, const std::array<VkImage, 2>& images,
-                   const std::function<void(VkCommandBuffer)>& record);
+    // `record`: draws the pictures for both eyes into the headset's own images, color attachments of this format and
+    // of info()'s size, whatever is in them. They are in COLOR_ATTACHMENT_OPTIMAL afterwards. Not called if
+    // nobody would see it. `size`: the picture is the top left part of them. The views stay the same until
+    // set_resolution().
+    static constexpr VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
+    using Targets = std::array<VkImageView, 2>;
+    void end_frame(const HeadsetFrame& frame, VkExtent2D size,
+                   const std::function<void(VkCommandBuffer, const Targets&)>& record);
+
+    // Of the last end_frame(): waiting for the GPU and for the headset's software, seconds.
+    double waited() const;
 
     void vibrate(int hand, float strength, float seconds);
 

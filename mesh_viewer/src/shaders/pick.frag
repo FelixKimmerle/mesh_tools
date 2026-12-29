@@ -4,7 +4,8 @@ layout(location = 0) flat in uint v_face;
 
 layout(push_constant) uniform Push
 {
-    mat4 mvp;
+    vec4 place[4];
+    float depth_offset;
     float shrink;
     uint object;
 } pc;

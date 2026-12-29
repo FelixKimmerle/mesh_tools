@@ -21,7 +21,7 @@ proc::spatial::Ray RayPicker::pixel_ray(const Camera& camera, const Eigen::Vecto
     const Frustum frustum = camera.frustum(viewport.x() / viewport.y());
 
     proc::spatial::Ray ray;
-    ray.origin = frustum.eye;
+    ray.origin = frustum.eye.cast<float>();
     ray.direction = frustum.ray_direction({x, y}); // view depth 1 per unit t
     ray.t_min = frustum.z_near;                    // t = view depth: clip exactly like the rasterizer
     ray.t_max = frustum.z_far;
@@ -43,7 +43,7 @@ PickResult RayPicker::pick(const PickRequest& req)
             continue;
         }
         // Model space ray; t stays comparable between items (affine transform).
-        proc::spatial::Ray ray = world_ray.transformed(item.model.inverse());
+        proc::spatial::Ray ray = world_ray.transformed(item.model.inverse().cast<float>());
         ray.t_max = best_t;
         if (const auto hit = item.faces->closest_hit(ray, req.shrink, item.visible_blocks))
         {

@@ -2,7 +2,7 @@
 
 layout(push_constant) uniform Push
 {
-    mat4 mvp;
+    vec4 place[4];
     vec4 uv;
     vec4 params;
 } pc;

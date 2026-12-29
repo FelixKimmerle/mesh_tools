@@ -134,4 +134,14 @@ double GpuTimer::total_ms() const
     return sum;
 }
 
+double GpuTimer::last_total_ms() const
+{
+    double sum = 0.0;
+    for (const Section& s : m_sections)
+    {
+        sum += s.last_ms;
+    }
+    return sum;
+}
+
 } // namespace mesh_tools::viewer

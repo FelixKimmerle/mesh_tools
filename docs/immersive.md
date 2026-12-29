@@ -20,8 +20,9 @@ Coloring, edges, time series, the exploded view and everything else stay as they
   [slow computers](#on-a-slow-computer), [problems](#problems-with-vr)
 - [Settings files and command line](#settings-files-and-command-line)
 
-**Tried so far:** the parallax view and VR on a Linux desktop (Arch, AMD graphics card, Quest 2 with WiVRn). The
-Windows version is built and tested automatically, but not yet with a real webcam or headset.
+**Tried so far:** the parallax view and VR on Linux, with a Quest 2 and WiVRn: a desktop with an AMD graphics card, and a
+laptop with only the graphics of its AMD processor. The Windows version is built and tested automatically, but not yet
+with a real webcam or headset.
 
 ## Getting the viewer
 
@@ -90,7 +91,7 @@ Hover over a setting in the *Parallax* panel for what it does. The important one
 | *Behind the glass* | 0: the front of the mesh sticks out of the display; 0.5 or more: all of it lies behind |
 | *Follow* | whose eyes count when several people are in the picture: *First stays*, *Nearest*, *Who looks at it*, *Pinned* (click a face in the camera picture) or *Middle of all* |
 | *Smoothing* | higher if the picture trembles, lower if it lags |
-| *Look ahead* | makes up for the delay of camera and display. Higher if the scene swims after you, lower if it overshoots when you stop |
+| *Look ahead* | makes up for the delay of camera and display. *Automatic* follows the images per second of the camera: in the dark it needs more light per image and is late. Move the slider yourself if the scene swims after you (higher), or trembles or overshoots when you stop (lower); your value then stays |
 
 *Reset all of this* at the bottom brings the defaults back. The size of the scene is the zoom, as always.
 
@@ -121,7 +122,7 @@ The *Parallax* panel says what is wrong and tries again by itself.
 | *no permission to use /dev/video...* | Linux: `sudo usermod -aG video $USER`, then log out and in again |
 | *not enough USB bandwidth* | choose a smaller *Picture* under *Camera*, or another USB port |
 | *Few images per second* | more light; on Linux also try *Hold the frame rate in the dark* |
-| the picture trembles | more light on your face, more *Smoothing* |
+| the picture trembles | more light on your face, *Look ahead* on *Automatic*, more *Smoothing* |
 | the depth looks wrong | [set it up](#set-it-up-for-your-display); on Wayland press `F11` |
 
 ---
@@ -248,7 +249,7 @@ Cards beside the controllers explain the buttons in the first seconds and while 
 | Grip | hold the whole scene, near or far. It moves and turns with your hand, also when you twist the wrist. Pull your hand back and it comes closer |
 | Both grips | pull apart: larger, together: smaller; turn |
 | Grip + a stick | up / down: larger / smaller around the hand; left / right: turn |
-| Left stick | fly where this hand points: the further away that is, the faster |
+| Left stick | up / down: fly where this hand points, the further away that is, the faster; left / right: turn the scene, or step aside when you stand in it |
 | `Y` / `X` | up / down |
 | Right stick | left / right: turn the scene, or yourself when you stand in it; up / down: larger / smaller around what you point at |
 | Trigger, short | select a mesh, again: its element. With ID labels the element at once |
@@ -271,6 +272,44 @@ of you; undo is also in the menu.
 
 Nothing you move in VR changes the data or the other views.
 
+What you hold follows your hand without its trembling. *Smoothing* in the menu (page *Moving*) sets how much: higher is
+calmer, lower follows more directly, 0 is off. Above 3, it takes larger and slower movements for trembling, too.
+
+With the button *every movement* beside it, all of them are smoothed: what you hold starts and stops softly like
+something heavy, always a bit behind your hand, and glides on for a moment when you let go. At 1 it is a tenth of a
+second behind, at 10 a whole one; 2 to 3 is a good start.
+
+**Inside of something: _Go inside_.** This button in the menu puts you into the middle of the scene, or keeps you where
+you are if you are inside already, and makes it so large that you have room around you. Close walls are what makes the
+view shake there: at 5 cm, every tiny error of the headset's position moves the picture twenty times as far as at one
+meter.
+
+**Room: _push close walls away_.** This switch in the menu (page *Moving*, normally on) does the same by itself: when you
+let go inside a mesh and the walls are less than a meter around you, the scene grows around your head until they are 1.5 m
+away. The picture stays the same, because everything gets larger and moves away at once. You only notice that the walls
+feel further away and that a step takes you less far through the mesh. Switch it off if you want to put your head close
+to a wall. Undo takes a single step back.
+
+**The light** stays where it is in the room. It does not turn with your head as it does with the camera on the monitor,
+so a surface keeps its brightness while you look around. To see something from its bright side, turn the scene.
+
+**Lines that flicker.** The lines of a mesh are about as thin as a pixel of the headset, so with every small movement of
+your head they land on the pixels differently. *Calm lines* (page *Picture*) is against that:
+
+- *over time* (normally): each picture is mixed into the ones before it, which follow the movement of your head. The
+  calmest and sharpest of the three. It needs a bit of time, which you can save again with *Anti-aliasing*: 2x is enough
+  with it, and off is fine as well on a slow computer. (Not with *Outer view: full* there: that makes it slow.) A mesh that you move with your hand is only calm again when it stands still, and with
+  transparent surfaces the filter is used instead.
+- *filter*: spreads each line a little. Hardly costs any time, but fine details get softer.
+- *off*
+
+*Sharpness* below it sets the balance: lower is calmer and softer, higher is crisper. If it still flickers:
+
+- WiVRn's app in the headset has the page *Post-processing*. Try *Supersampling: Normal* there, which is made against
+  flickering edges, and *Sharpening* if the picture is too soft. The headset does this itself, so it costs the computer
+  nothing.
+- Switch the edges off, or make the mesh larger, so that the lines are further apart.
+
 **Maps and landscapes: _Keep level_.** Normally the scene turns freely in every direction. For something you want to
 stand on, take it, lay it down roughly flat, and switch *Keep level* on in the menu. It is straightened and stays
 upright. You then drag it by the ground you point at, and twisting the wrist turns it like a knob.
@@ -280,10 +319,15 @@ upright. You then drag it by the ground you point at, and twisting the wrist tur
 The menu hangs in the room to your left. Point at it: the trigger clicks, the stick scrolls, the grip carries it
 elsewhere.
 
-- **Scene:** life size (choose what one unit of the mesh is: mm, cm, m or km), *Keep level*, faces, edges, nodes,
-  exploded view, opacity, coloring, time steps, ID labels.
-- **VR:** comfort, speed, which stick flies, start size, resolution, anti-aliasing, floor, hints, and what the monitor
-  shows.
+- **Scene:** in front of you, *Go inside*, undo, life size (choose what one unit of the mesh is: mm, cm, m or km),
+  *Keep level*, faces, edges, nodes, exploded view, opacity, coloring, time steps, ID labels.
+- **Open:** the meshes in a folder. The one you choose takes the place of everything that is open, once it has been
+  read; if it cannot be read, everything stays. The list begins beside the mesh that is open, or in the folder you used
+  the last time. Several meshes at once: open them on the monitor.
+- **Moving:** smoothing, comfort, speed, which stick flies, start size, *push close walls away*, the grid on the floor,
+  hints.
+- **Picture:** how long the last pictures took, pictures per second, resolution, anti-aliasing, *Calm lines* and
+  *Sharpness*, outer view, and what the monitor shows. More is in the *VR* panel on the monitor.
 - **Controls:** the table above.
 
 **Feeling dizzy?** While a stick or button moves you, the edge of the view fades to the floor of your real room.
@@ -300,18 +344,98 @@ magnified copy appears around it, like under a lens.
 - *Right eye* / *Left eye*: what the person with the headset sees, without the small shaking of the head
 - *Both eyes*: the pictures as they are sent to the headset, with figures (pictures per second, late ones, ...)
 - *Spectator*: the person in the scene, seen from beside them; rotate and zoom with the mouse as usual
+- *Off*: nothing, and the window hardly costs any time. Its menus work as usual
+
+The view on the monitor is drawn in addition to the pictures for the headset, in its own time: with every second of
+them, or every fourth when the graphics card is busy.
 
 ### On a slow computer
 
-The figures at the top of the *VR* panel count the *late* pictures. If there are many and the view stutters:
+The viewer keeps the pictures on time by itself: with *Auto* beside *Resolution* (menu, page *Picture*; *Automatic
+resolution* in the *VR* panel), it moves this slider down to 60 % while the graphics card is too slow, and up to 100 %
+again when there is time. It tries how much is possible: a bit more every few seconds, until pictures come too late, then
+it stays below that for a minute. Move the slider yourself, and your value stays until you switch *Auto* on again.
 
-1. *Resolution* down to 70 %, *Anti-aliasing* to 2x or off (menu, page *VR*).
-2. Edges and transparent surfaces off, smaller meshes, no exploded view for large ones.
-3. Lower the resolution, the bit rate or the picture rate (72 instead of 90 Hz) in the software of the headset.
-4. If the picture is blocky or freezes but nothing is late, the connection is too slow: use a USB cable.
+**What is too slow?** The plot on the page *Picture* (also in the *VR* panel) shows the last 10 seconds: how long the
+processor (blue) and the graphics card (orange) worked for each picture, and the line is the time there was. Red marks
+the pictures that came too late. Below the settings is what that means:
 
-100 % is what the headset's software asks for. That is more than its displays have, because the lenses stretch the
-middle of the picture.
+| The plot | The reason |
+|---|---|
+| red, and the colors reach the line | drawing takes too long: see the list below |
+| red, but the colors stay well below the line | something else on this computer: mostly the headset's software, which corrects the lenses and encodes the video on the same graphics card. With WiVRn and an AMD or Intel chip, its share is written below |
+| no red, but the view stutters, freezes or gets blocky | the pictures leave the viewer in time, so it is the encoding, the network or the headset. WiVRn shows these times itself, in the headset: press both sticks at once for its own menu, page *Statistics* |
+
+If the picture gets too blurred, or there are still many late ones and the view stutters:
+
+1. Fewer *Pictures/s* (menu, page *Picture*), for example 72 instead of 90: every picture then has a quarter more time.
+   *Auto* leaves the choice to the headset. 40, 45 and 60 are half of what the headset shows: it then shows each picture
+   twice, but still turns it with your head, so looking around stays smooth. Only what moves in the picture, and near
+   things when you walk, move in larger steps. Which rates there are depends on the headset; if its software does not
+   let the viewer choose, only its own rate and half of it are offered.
+2. *Outer view: coarse* (menu, page *Picture*). Around the middle, the lenses blur the picture and WiVRn sends fewer pixels of
+   it. With *lighter*, which is the default, that part has no anti-aliasing, and in the headset you should hardly see a
+   difference: it can halve the work. *Coarse* also draws it with half the pixels, and more of the view, which can be
+   seen at the sides when you turn only your eyes. *Full* draws everything like the middle, for a fast computer.
+3. *Anti-aliasing* off instead of 2x (menu, page *Picture*). With *Calm lines: over time* there is hardly a difference,
+   except for the hands and for what you hold. Or a *Resolution* below 60 %: 100 % is what the headset's software asks for, which is more than its displays
+   have, because the lenses stretch the middle of the picture.
+4. No exploded view of large volume meshes: it draws all faces of every cell, and fewer pixels do not help. With
+   millions of cells it is too much for a laptop without a graphics card.
+5. *Opacity* at 1 for large meshes. Of transparent surfaces every layer is drawn, not only the nearest one. Small
+   meshes do not mind, but one with hundreds of thousands of triangles takes about half as long again, most of all when
+   you are inside of it. Edges off help as well.
+6. *Monitor: off* if nobody watches (`Shift+V`; menu, page *Picture*), or *Every n-th picture* higher (*VR* panel, *On the
+   monitor*). Close other programs that draw a lot.
+7. A laptop has to be plugged in, and not in its power saving mode.
+
+If the picture is too coarse at the sides, that is mostly WiVRn: it sends every pixel only up to about 14° around the
+middle (a bit below straight ahead), every second one in each direction up to 26°, and down to every sixth outside. In
+its app in the headset, *Streaming > Foveated encoding* sets how much it leaves out: 50 % normally, and at 30 % every
+pixel arrives up to about 25°. (Disconnect first to change it.) The video then has twice as many pixels, so it needs a
+higher bit rate, and the computer longer to encode it: on a laptop, go down in small steps.
+
+If the picture is blocky, freezes or lags behind, but no picture is late, it is the connection:
+
+- A USB cable is best ([how to with WiVRn](https://github.com/WiVRn/WiVRn#readme), "wired connection"); switch the
+  headset's Wi-Fi off then.
+- Without a cable: 5 GHz Wi-Fi, close to the access point, and the computer on a network cable. If the computer is on
+  the same Wi-Fi as well, every picture goes through the air twice. A laptop can open a
+  [hotspot of its own](#a-hotspot-for-the-headset) for the headset instead, which also works where there is no network.
+- Lower the bit rate in the software of the headset.
+
+### A hotspot for the headset
+
+A laptop on Linux can be the access point itself. With GNOME: *Settings > Wi-Fi > Turn On Wi-Fi Hotspot*. The laptop
+then leaves the Wi-Fi it was in, so it has internet only through a cable.
+
+1. With firewalld, the hotspot has a zone of its own (`nm-shared`), which rejects the headset (*connection refused*)
+   even if the ports are open otherwise. Open them there as well, once:
+
+   ```sh
+   sudo firewall-cmd --permanent --zone=nm-shared --add-port=9757/tcp --add-port=9757/udp
+   sudo firewall-cmd --permanent --zone=nm-shared --add-service=mdns
+   sudo firewall-cmd --reload
+   ```
+
+2. Set it to 5 GHz, once: 2.4 GHz is too slow and too crowded for the pictures. `Hotspot` is the name that GNOME gives
+   it.
+
+   ```sh
+   nmcli connection modify Hotspot 802-11-wireless.band a 802-11-wireless.channel 36
+   ```
+
+   Opening a 5 GHz hotspot is only allowed if the computer knows which country it is in, and many know it only from the
+   Wi-Fi they are connected to, which they leave for the hotspot. It then fails with *802.1X supplicant took too long to
+   authenticate*. Set the country (here Germany):
+
+   ```sh
+   sudo iw reg set DE   # until the next restart
+   # Arch, for good: remove the # before WIRELESS_REGDOM="DE"
+   sudo nano /etc/conf.d/wireless-regdom
+   ```
+
+3. Turn the hotspot on, connect the headset to it, then start WiVRn on the computer.
 
 ### Problems with VR
 
@@ -326,7 +450,7 @@ The *VR* panel shows these messages.
 | *This mesh_viewer was built without VR* | build it without `--no-vr` |
 | *VR was switched off after 3 errors* | the reason is behind it. Restart the headset's software and press `V` again |
 | Linux: the headset does not list the computer | is `avahi-daemon` running, are both in the same network, is the firewall open? |
-| Linux: it is listed but does not connect | is port 9757 open (TCP and UDP), are both parts of WiVRn the same version? |
+| Linux: it is listed but does not connect | is port 9757 open (TCP and UDP), are both parts of WiVRn the same version? *Connection refused* with a hotspot: [open the port there too](#a-hotspot-for-the-headset) |
 | Windows: the headset stays in its waiting room | switch *Unknown Sources* on in the Link app |
 | the scene is gone | press `A` |
 | the floor is too high or too low | set the floor again in the headset |
@@ -346,18 +470,20 @@ The settings are saved for each computer when the viewer closes: `parallax.ini` 
 | `--camera <source>` | with this camera, or a recording (`.mjpeg` or a directory of images) |
 | `--eye <x>,<y>,<z>` | without a camera, for a fixed position of the eyes: mm from the middle of the display, right, up, towards you |
 | `--vr` | start with VR |
-| `--vr-monitor <view>` | the same, with `right`, `left`, `both` or `scene` (spectator) on the monitor |
+| `--vr-monitor <view>` | the same, with `right`, `left`, `both`, `scene` (spectator) or `off` on the monitor |
 | `--fullscreen` | start in fullscreen |
 | `--device <name>` | use this graphics card; `--list-devices` lists them |
 
-**Scenes to try.** `python examples/parallax_scenes.py` makes three of them in `tmp/scenes`: Mount Everest, the center
-of Stuttgart, and eddy currents above a coil. It downloads open map data and needs `numpy` and `Pillow`.
+**Scenes to try** are in `res/`: Mount Everest, the center of Stuttgart, eddy currents above a coil, and a heart.
 
 ```sh
-mesh_viewer tmp/scenes/stuttgart.vtu --color height --view -z --parallax
-mesh_viewer tmp/scenes/everest.vtu --color height --vr
+mesh_viewer res/stuttgart.vtu --color height --view -z --parallax
+mesh_viewer res/everest.vtu --color height --vr
 mesh_viewer res/heart_wave.exo --color wave --vr
 ```
+
+`python examples/parallax_scenes.py` makes the first three from open map data and our own simulation (in `tmp/scenes`).
+It needs `numpy` and `Pillow`; change it for another mountain or city.
 
 How both modes are built is described in the [README of mesh_viewer](../mesh_viewer/README.md#source-layout).
 

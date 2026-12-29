@@ -1,8 +1,11 @@
 #include "headset_menu.hpp"
 
 #include "coloring_ui.hpp"
+#include "picture_plot.hpp"
+#include "platform/paths.hpp"
 #include "render/view.hpp"
-#include "scene/scene_object.hpp"
+#include "scene/mesh_folder.hpp"
+#include "scene/scene.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
 
@@ -14,6 +17,8 @@
 #include <initializer_list>
 #include <iterator>
 #include <span>
+#include <system_error>
+#include <vector>
 
 namespace mesh_tools::viewer
 {
@@ -21,6 +26,7 @@ namespace mesh_tools::viewer
 namespace
 {
 
+using headset::CalmLines;
 using headset::Comfort;
 using headset::HeadsetSettings;
 using headset::Hints;
@@ -100,11 +106,20 @@ void switches(const char* name, std::initializer_list<std::pair<const char*, boo
 }
 
 // One of several: buttons side by side, instead of a list that has to be opened first.
-bool choice(const char* name, std::initializer_list<const char*> items, int& current)
+bool choice(const char* name, std::span<const char* const> items, int& current)
 {
     label(name);
     ImGui::PushID(name);
+    // All as wide as each other, or as their texts need it if that is too narrow for one of them.
     const float width = share_of_row(items.size());
+    float widest = 0.0f, texts = 0.0f;
+    for (const char* text : items)
+    {
+        const float w = ImGui::CalcTextSize(text).x;
+        widest = std::max(widest, w);
+        texts += w / float(items.size());
+    }
+    const bool equal = widest + 2.0f * ImGui::GetStyle().FramePadding.x <= width;
     bool changed = false;
     int i = 0;
     for (const char* text : items)
@@ -113,7 +128,7 @@ bool choice(const char* name, std::initializer_list<const char*> items, int& cur
         {
             ImGui::SameLine();
         }
-        if (toggle(text, i == current, width))
+        if (toggle(text, i == current, equal ? width : width - texts + ImGui::CalcTextSize(text).x))
         {
             changed = i != current;
             current = i;
@@ -122,6 +137,11 @@ bool choice(const char* name, std::initializer_list<const char*> items, int& cur
     }
     ImGui::PopID();
     return changed;
+}
+
+bool choice(const char* name, std::initializer_list<const char*> items, int& current)
+{
+    return choice(name, std::span(items.begin(), items.size()), current);
 }
 
 template <typename E> void choice_of(const char* name, std::initializer_list<const char*> items, E& value)
@@ -133,10 +153,12 @@ template <typename E> void choice_of(const char* name, std::initializer_list<con
     }
 }
 
-bool slider(const char* name, float& value, float lo, float hi, const char* format, ImGuiSliderFlags flags = 0)
+// `beside`: room for something to the right of it.
+bool slider(const char* name, float& value, float lo, float hi, const char* format, ImGuiSliderFlags flags = 0,
+            float beside = 0.0f)
 {
     label(name);
-    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::SetNextItemWidth(beside > 0.0f ? -(beside + ImGui::GetStyle().ItemSpacing.x) : -1.0f);
     ImGui::PushID(name);
     const bool changed = ImGui::SliderFloat("##slider", &value, lo, hi, format, flags | ImGuiSliderFlags_NoInput);
     ImGui::PopID();
@@ -160,15 +182,17 @@ void note(const std::string& text)
 void scene_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
 {
     RenderSettings& look = state.view.settings;
-    const float third = share_of_row(3);
-    actions.place = ImGui::Button("In front of me (A)", ImVec2(third, 0.0f));
+    const float width = share_of_row(4);
+    actions.place = ImGui::Button("In front (A)", ImVec2(width, 0.0f));
+    ImGui::SameLine();
+    actions.go_inside = ImGui::Button("Go inside", ImVec2(width, 0.0f));
     ImGui::SameLine();
     ImGui::BeginDisabled(!state.can_undo);
-    actions.undo = ImGui::Button("Undo (B)", ImVec2(third, 0.0f));
+    actions.undo = ImGui::Button("Undo (B)", ImVec2(width, 0.0f));
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(state.status.moved_parts == 0);
-    actions.return_parts = ImGui::Button("Meshes back", ImVec2(third, 0.0f));
+    actions.return_parts = ImGui::Button("Meshes back", ImVec2(width, 0.0f));
     ImGui::EndDisabled();
     label("Life size, in");
     const std::pair<const char*, double> units[] = {{"mm", 1e-3}, {"cm", 1e-2}, {"m", 1.0}, {"km", 1e3}};
@@ -251,10 +275,180 @@ void scene_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     }
 }
 
-void vr_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
+// With "..." for what does not fit. `start`: how much of the rest is from the beginning, 0..1.
+std::string fitted(const std::string& text, float width, double start)
 {
-    HeadsetSettings& s = state.settings;
-    heading("Moving");
+    const auto width_of = [](const std::string& s) { return ImGui::CalcTextSize(s.data(), s.data() + s.size()).x; };
+    if (width_of(text) <= width)
+    {
+        return text;
+    }
+    // Where characters begin (UTF-8)
+    std::vector<size_t> at;
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80)
+        {
+            at.push_back(i);
+        }
+    }
+    at.push_back(text.size());
+    const size_t count = at.size() - 1;
+    std::string out;
+    size_t lo = 0, hi = count; // how many of them fit
+    while (lo < hi)
+    {
+        const size_t keep = (lo + hi + 1) / 2;
+        const auto first = static_cast<size_t>(double(keep) * start);
+        std::string shorter = text.substr(0, at[first]) + "..." + text.substr(at[count - (keep - first)]);
+        if (width_of(shorter) <= width)
+        {
+            lo = keep;
+            out = std::move(shorter);
+        }
+        else
+        {
+            hi = keep - 1;
+        }
+    }
+    return out;
+}
+
+std::string file_size_text(uint64_t bytes)
+{
+    return bytes >= 1'000'000 ? std::format("{:.1f} MB", double(bytes) / 1e6)
+                              : std::format("{:.0f} kB", std::ceil(double(bytes) / 1e3));
+}
+
+// A button as wide as the page: `text` to the left, `beside` to the right.
+bool list_row(const std::string& text, const std::string& beside, const ImVec4& color, bool on)
+{
+    const bool clicked = toggle("##row", on, ImGui::GetContentRegionAvail().x);
+    const ImVec2 pad = ImGui::GetStyle().FramePadding, min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    const float right = max.x - pad.x - ImGui::CalcTextSize(beside.c_str()).x;
+    const std::string shown = fitted(text, right - min.x - 2.0f * pad.x, 0.6);
+    ImDrawList* const list = ImGui::GetWindowDrawList();
+    list->AddText(ImVec2(min.x + pad.x, min.y + pad.y), ImGui::ColorConvertFloat4ToU32(color), shown.c_str());
+    list->AddText(ImVec2(right, min.y + pad.y), ImGui::GetColorU32(ImGuiCol_Text, 0.6f), beside.c_str());
+    return clicked;
+}
+
+// Beside the mesh that is open, else where the last one was opened.
+std::filesystem::path first_folder(const HeadsetMenuState& state)
+{
+    const auto& objects = state.scene.objects();
+    for (auto it = objects.rbegin(); it != objects.rend(); ++it)
+    {
+        if (!(*it)->source.empty())
+        {
+            return full_path((*it)->source).parent_path();
+        }
+    }
+    std::error_code ec;
+    const std::filesystem::path last = from_utf8(state.settings.mesh_folder);
+    return std::filesystem::is_directory(last, ec) ? last : std::filesystem::current_path(ec);
+}
+
+void open_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
+{
+    MeshFolder& folder = state.folder;
+    if (folder.path().empty() && !folder.reading())
+    {
+        folder.open(first_folder(state));
+    }
+    folder.update();
+    const std::filesystem::path here = folder.path(); // (a click changes it)
+    const float width = 4.5f * unit();
+    ImGui::BeginDisabled(!here.has_relative_path());
+    if (ImGui::Button("Up", ImVec2(width, 0.0f)))
+    {
+        folder.open(here.parent_path());
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Home", ImVec2(width, 0.0f)))
+    {
+        folder.open(home_dir());
+    }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    const std::string path = to_utf8(here);
+    ImGui::TextUnformatted(fitted(path, ImGui::GetContentRegionAvail().x, 0.0).c_str());
+
+    std::vector<std::filesystem::path> open;
+    for (const auto& object : state.scene.objects())
+    {
+        open.push_back(object->source.empty() ? object->source : full_path(object->source));
+    }
+    std::filesystem::path next; // (opened after the list has been drawn, which it changes)
+    const float below = 2.6f * ImGui::GetTextLineHeightWithSpacing();
+    // (a list for each folder, which keeps its place)
+    if (ImGui::BeginChild(("##list" + path).c_str(), ImVec2(0.0f, -below)))
+    {
+        const std::vector<MeshFolder::Entry>& entries = folder.entries();
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(entries.size()));
+        while (clipper.Step())
+        {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+            {
+                const MeshFolder::Entry& entry = entries[size_t(i)];
+                ImGui::PushID(i);
+                if (entry.folder)
+                {
+                    if (list_row(entry.name + "/", "", action_color(), false))
+                    {
+                        next = entry.path;
+                    }
+                }
+                else if (list_row(entry.name, file_size_text(entry.size), ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                                  std::find(open.begin(), open.end(), entry.path) != open.end()))
+                {
+                    actions.open = entry.path;
+                    state.settings.mesh_folder = path;
+                }
+                ImGui::PopID();
+            }
+        }
+        if (!folder.problem().empty())
+        {
+            widgets::wrapped_text(folder.problem());
+        }
+        else if (!path.empty() && std::all_of(entries.begin(), entries.end(), [](const auto& e) { return e.folder; }))
+        {
+            ImGui::TextDisabled("No meshes in this folder.");
+        }
+    }
+    ImGui::EndChild();
+    if (!next.empty())
+    {
+        folder.open(next);
+    }
+
+    ImGui::Separator();
+    const std::vector<JobProgress::Snapshot> jobs = state.scene.jobs();
+    const std::string& problem = state.scene.import_problem();
+    if (!jobs.empty())
+    {
+        widgets::job_progress_bar(jobs.front().name, jobs.front().stage, jobs.front().fraction, -1.0f);
+        return;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          problem.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : error_text_color());
+    widgets::wrapped_text(problem.empty() ? "A mesh from this list replaces everything that is open." : problem);
+    ImGui::PopStyleColor();
+}
+
+void moving_page(HeadsetSettings& s)
+{
+    using Smooths = SceneHands::Smooths;
+    const float every_width = 8.0f * unit();
+    slider("Smoothing", s.hands.smoothing, 0.0f, 10.0f, s.hands.smoothing > 0.0f ? "%.1f" : "off", 0, every_width);
+    ImGui::SameLine();
+    if (toggle("every movement", s.hands.smooths == Smooths::EveryMovement, every_width))
+    {
+        s.hands.smooths = s.hands.smooths == Smooths::EveryMovement ? Smooths::Trembling : Smooths::EveryMovement;
+    }
     choice_of("Comfort", {"off", "narrower view", "much narrower"}, s.comfort);
     slider("Speed", s.hands.speed, 0.25f, 4.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
     const float steps[] = {15.0f, 30.0f, 45.0f, 90.0f};
@@ -273,29 +467,81 @@ void vr_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
         s.hands.swap_sticks = flies == 1;
     }
     slider("Start size", s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
+    switches("Room", {{"push close walls away", &s.hands.grow_inside}, {"grid on the floor", &s.floor}});
+    choice_of("Hints", {"with the menu", "always", "never"}, s.hints);
+}
 
-    heading("Picture");
+void rate_choice(HeadsetSettings& s, const HeadsetStatus& status)
+{
+    std::vector<std::string> texts{"auto"};
+    std::vector<float> rates{0.0f};
+    int current = 0;
+    for (const headset::PictureRate& rate : choices_of_rate(status))
+    {
+        rates.push_back(std::round(rate.drawn()));
+        texts.push_back(std::format("{:.0f}", rates.back()));
+        if (s.picture_rate > 0.0f && (current == 0 || std::abs(rates.back() - s.picture_rate) <
+                                                          std::abs(rates[size_t(current)] - s.picture_rate)))
+        {
+            current = int(rates.size()) - 1;
+        }
+    }
+    std::vector<const char*> names;
+    for (const std::string& text : texts)
+    {
+        names.push_back(text.c_str());
+    }
+    if (choice("Pictures/s", names, current))
+    {
+        s.picture_rate = rates[size_t(current)];
+    }
+}
+
+void picture_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
+{
+    HeadsetSettings& s = state.settings;
+    const HeadsetStatus& now = state.status;
+    if (now.times)
+    {
+        picture_plot(*now.times, 7.0f * unit());
+    }
+    ImGui::Dummy(ImVec2(0.0f, 0.2f * unit()));
+    rate_choice(s, now);
     float percent = 100.0f * s.resolution;
-    if (slider("Resolution", percent, 40.0f, 150.0f, "%.0f %%"))
+    const float auto_width = 4.0f * unit();
+    if (slider("Resolution", percent, 40.0f, 150.0f, "%.0f %%", 0, auto_width))
     {
         s.resolution = std::round(percent / 5.0f) * 0.05f;
+        s.auto_resolution = false;
     }
     actions.resolution = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SameLine();
+    if (toggle("Auto", s.auto_resolution, auto_width))
+    {
+        s.auto_resolution = !s.auto_resolution;
+    }
     int samples = s.msaa_samples >= 8 ? 3 : s.msaa_samples >= 4 ? 2 : s.msaa_samples >= 2 ? 1 : 0;
     if (choice("Anti-aliasing", {"off", "2x", "4x", "8x"}, samples))
     {
         s.msaa_samples = 1 << samples;
     }
-    switches("Floor", {{"grid at the height of the real floor", &s.floor}});
-    choice_of("Hints", {"with the menu", "always", "never"}, s.hints);
-    choice_of("Monitor", {"right eye", "left eye", "both", "spectator"}, s.monitor);
+    choice_of("Calm lines", {"off", "filter", "over time"}, s.calm_lines);
+    ImGui::BeginDisabled(s.calm_lines == CalmLines::Off);
+    float sharpness = 100.0f * s.sharpness;
+    if (slider("Sharpness", sharpness, 0.0f, 100.0f, "%.0f %%"))
+    {
+        s.sharpness = 0.01f * sharpness;
+    }
+    ImGui::EndDisabled();
+    choice_of("Outer view", {"full", "lighter", "coarse"}, s.outer_view);
+    choice_of("Monitor", {"right eye", "left eye", "both", "spectator", "off"}, s.monitor);
 
+    // (below everything that can be clicked: its length changes)
     ImGui::Dummy(ImVec2(0.0f, 0.2f * unit()));
-    const HeadsetStatus& now = state.status;
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
-    widgets::wrapped_text(std::format("{} x {} per eye, {:.0f} pictures/s, {} late, GPU {:.1f} ms", now.info.eye_width,
-                                      now.info.eye_height, now.pictures_per_second, now.late, now.gpu_ms));
+    widgets::wrapped_text(std::format("{}, {:.0f} pictures/s", picture_size_text(now), now.pictures_per_second));
     ImGui::PopStyleColor();
+    picture_times_text(now);
 }
 
 void controls_page(const HeadsetSettings& settings)
@@ -328,8 +574,11 @@ HeadsetMenuActions draw_headset_menu(HeadsetMenuState state, HeadsetMenuPage& pa
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoDocking))
     {
-        const std::pair<const char*, HeadsetMenuPage> pages[] = {
-            {"Scene", HeadsetMenuPage::Scene}, {"VR", HeadsetMenuPage::Vr}, {"Controls", HeadsetMenuPage::Controls}};
+        const std::pair<const char*, HeadsetMenuPage> pages[] = {{"Scene", HeadsetMenuPage::Scene},
+                                                                 {"Open", HeadsetMenuPage::Open},
+                                                                 {"Moving", HeadsetMenuPage::Moving},
+                                                                 {"Picture", HeadsetMenuPage::Picture},
+                                                                 {"Controls", HeadsetMenuPage::Controls}};
         const float width = share_of_row(std::size(pages) + 1);
         for (const auto& [name, which] : pages)
         {
@@ -348,8 +597,14 @@ HeadsetMenuActions draw_headset_menu(HeadsetMenuState state, HeadsetMenuPage& pa
             case HeadsetMenuPage::Scene:
                 scene_page(state, actions);
                 break;
-            case HeadsetMenuPage::Vr:
-                vr_page(state, actions);
+            case HeadsetMenuPage::Open:
+                open_page(state, actions);
+                break;
+            case HeadsetMenuPage::Moving:
+                moving_page(state.settings);
+                break;
+            case HeadsetMenuPage::Picture:
+                picture_page(state, actions);
                 break;
             case HeadsetMenuPage::Controls:
                 controls_page(state.settings);
@@ -379,7 +634,9 @@ std::vector<ControlHint> control_hints(size_t hand, const HeadsetSettings& setti
         out.push_back({now.by_this ? "Other grip" : "Grip", "pull apart: larger"});
         return out;
     }
-    out.push_back({"Stick", flies ? "fly where you point" : now.object ? "turn it, zoom" : "look around, zoom"});
+    out.push_back({"Stick", flies        ? now.object ? "fly, turn it" : "fly where you point"
+                            : now.object ? "turn it, zoom"
+                                         : "look around, zoom"});
     out.push_back({"Trigger", "select; hold: take it"});
     out.push_back({"Grip", "hold the scene"});
     if (flies && now.up_down)

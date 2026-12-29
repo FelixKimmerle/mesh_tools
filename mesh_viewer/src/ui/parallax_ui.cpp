@@ -307,9 +307,17 @@ void motion_section(ParallaxSettings& s)
     ImGui::SliderFloat("Smoothing", &s.smoothing, 0.0f, 5.0f, "%.2f");
     widgets::item_tooltip(
         "Less: quicker, but the picture trembles with the camera's noise. 1: tuned for a 30 Hz webcam");
-    ImGui::SliderFloat("Look ahead", &s.latency_ms, 0.0f, 150.0f, "%.0f ms");
-    widgets::item_tooltip("Delay of camera and display that is made up for by predicting your motion.\n"
-                          "Too little: the scene swims after you. Too much: it overshoots when you stop.");
+    if (ImGui::SliderFloat("Look ahead", &s.latency_ms, 0.0f, 150.0f, "%.0f ms"))
+    {
+        s.auto_latency = false;
+    }
+    widgets::item_tooltip(
+        "Delay of camera and display that is made up for by predicting your motion.\n"
+        "Too little: the scene swims after you. Too much: it trembles, and overshoots when you stop.");
+    widgets::checkbox("Automatic look ahead", &s.auto_latency);
+    widgets::item_tooltip(
+        "Moves the slider: further ahead when the camera takes fewer images per second, as in the dark. "
+        "Moving it yourself switches this off");
     ImGui::SliderFloat("Glide", &s.glide_ms, 0.0f, 200.0f, "%.0f ms");
     widgets::item_tooltip("Spreads the corrections of each camera image over the display's frames");
 }

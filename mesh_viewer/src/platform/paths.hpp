@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
+#include <string_view>
 
 namespace mesh_tools::viewer
 {
@@ -31,5 +33,11 @@ std::filesystem::path parallax_file();
 std::filesystem::path headset_file();
 // F12 screenshots: "screenshots/" next to the executable, else the working directory.
 std::filesystem::path screenshot_dir();
+// The user's own folder, e.g. /home/<name>.
+std::filesystem::path home_dir();
+
+// Paths as the user interface and settings files have them.
+std::string to_utf8(const std::filesystem::path& path);
+std::filesystem::path from_utf8(std::string_view text);
 
 } // namespace mesh_tools::viewer

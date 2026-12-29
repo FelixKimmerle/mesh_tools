@@ -72,10 +72,20 @@ struct SceneProbe
 //   A         puts the scene in front of the viewer again; B takes back what was done last. The same two
 //             buttons of the hand that flies: down and up (HandState::up_down).
 //
+// What is held follows the hand without its trembling (Settings::smoothing), or like something heavy that glides on
+// for a moment after it was let go (Smooths::EveryMovement). When somebody stops in a narrow place
+// inside the scene, it grows around them (Settings::grow_inside): as seen from there, the picture stays the same, but
+// with walls right before their eyes, every small mistake about where their head is would shake it.
+//
 // A part let go near its place slips back into it. Plain math on poses, no OpenXR: see headset_test.cpp.
 class SceneHands
 {
   public:
+    enum class Smooths
+    {
+        Trembling,     // what is held keeps still in a trembling hand, and stays with one that moves
+        EveryMovement, // it starts and stops softly, always a bit behind the hand
+    };
     struct Settings
     {
         float size = 0.7f; // diameter of the scene when it is put in front of the viewer, m
@@ -85,6 +95,11 @@ class SceneHands
         float turn_step = 30.0f;  // degrees
         float speed = 1.0f;       // of the sticks
         bool swap_sticks = false; // the right one flies, the left one turns and enlarges
+        // Of the hands' movements while they hold something; 0: none. Trembling: above 3, movements count as trembling
+        // that are larger than any hand trembles.
+        float smoothing = 1.0f;
+        Smooths smooths = Smooths::Trembling;
+        bool grow_inside = true;
 
         bool operator==(const Settings&) const = default;
     };
@@ -130,6 +145,9 @@ class SceneHands
     void bring_back(const Eigen::Isometry3d& head, const SceneProbe& probe);
     // With `scale` meters per unit: in front of the viewer, or around them, standing on it, if it is large.
     void true_size(double scale, const Eigen::Isometry3d& head, const SceneProbe& probe);
+    // Around the viewer, so large that they have space: they are where they are in the scene if that is inside of it,
+    // else in its widest hollow. Without one (a landscape), they stand on it.
+    void go_inside(const Eigen::Isometry3d& head, const SceneProbe& probe);
     // Nobody has moved the scene since place().
     bool untouched() const
     {
@@ -217,9 +235,14 @@ class SceneHands
         ObjectId part = 0; // what it has: 0 the whole scene
         bool squeezed = false, triggered = false, primary = false, secondary = false;
         bool tracked = false;
-        Eigen::Isometry3d grip = Eigen::Isometry3d::Identity(); // last frame's
+        // last frame's: as reported, and as what it holds follows it
+        Eigen::Isometry3d seen_grip = Eigen::Isometry3d::Identity();
+        Eigen::Isometry3d seen_aim = Eigen::Isometry3d::Identity();
+        Eigen::Isometry3d grip = Eigen::Isometry3d::Identity();
         Eigen::Isometry3d aim = Eigen::Isometry3d::Identity();
-        std::optional<Far> far; // holding the scene
+        Eigen::Vector3d speed = Eigen::Vector3d::Zero();      // of `grip`: m/s, Smooths::EveryMovement
+        Eigen::Vector3d turn_speed = Eigen::Vector3d::Zero(); // around these axes, rad/s
+        std::optional<Far> far;                               // holding the scene
         double twisted = 0.0;   // since then, around the ray
         // a trigger that may become a click
         std::optional<PartHit> pressed_on;
@@ -239,6 +262,7 @@ class SceneHands
             None,
             Turn,
             Zoom,
+            Fly,
         } axis = Axis::None;                             // until it is back in the middle
         bool stepped = false;                            // Turn: the step is done
         Eigen::Vector3d pivot = Eigen::Vector3d::Zero(); // Zoom: scene
@@ -266,10 +290,20 @@ class SceneHands
     void press_grip(int i, const HandState& state, const Eigen::Isometry3d& head, const SceneProbe& probe,
                     Feedback& feedback);
     void press_trigger(int i, const HandState& state, const SceneProbe& probe, Feedback& feedback);
-    void release(int i, const HandState& state, const SceneProbe& probe, Feedback& feedback);
-    void hold_scene(double dt, const std::array<HandState, 2>& hands, const Eigen::Vector3d& step_of_head,
+    // `calm`: see smoothed().
+    void release(int i, const HandState& state, const HandState& calm, const SceneProbe& probe, Feedback& feedback);
+    // Takes the thing out of this hand: back into its place, if it is near.
+    void let_part_go(ObjectId part, const SceneProbe& probe, float& pulse);
+    // How long a hand is followed with a delay (time constant, s) that is `off` away from what it holds. `trembling`:
+    // how far it does so without meaning it.
+    double delay(double off, double trembling) const;
+    HandState smoothed(double dt, Hand& hand, const HandState& state) const;
+    // `pulls`: how far each hand was pulled towards the viewer, m.
+    void hold_scene(double dt, const std::array<HandState, 2>& hands, const std::array<double, 2>& pulls,
                     const SceneProbe& probe);
-    void drag_from_afar(Hand& hand, double dt, const HandState& state, const Eigen::Vector3d& step_of_head);
+    void hold_scene(Hand& hand, double dt, const HandState& state, double pull); // by one hand
+    void glide(double dt, const Placement& before, const SceneProbe& probe, Feedback& feedback);
+    void drag_from_afar(Hand& hand, double dt, const HandState& state, double pull);
     void level_out(double dt, const Eigen::Vector3d& pivot);
     void hold_part(Hand& hand, const HandState& state, const Placement& before);
     void fetch(int i, double dt, const HandState& state, Feedback& feedback);
@@ -286,8 +320,13 @@ class SceneHands
     double limited(double factor, const SceneProbe& probe) const;
     void look(int i, const HandState& state, const SceneProbe& probe, Feedback& feedback);
 
+    // How far it is from `at` (scene) to what is around it, in the scene's units. None: that place is not inside.
+    static std::optional<double> space_around(const Eigen::Vector3d& at, const SceneProbe& probe);
+    void grow_around(const Eigen::Vector3d& head, const SceneProbe& probe);
+
     void remember(); // before something moves
-    void travel(const Placement& to, bool untouched, const SceneProbe& probe);
+    // `center` (scene) moves on a straight line.
+    void travel(const Placement& to, bool untouched, const Eigen::Vector3d& center);
     void send_part(ObjectId part, const std::optional<Eigen::Isometry3d>& to); // none: to its own place
     void move_travellers(double dt);
     void arrive(); // at once, before somebody takes over
@@ -317,8 +356,16 @@ class SceneHands
         double time = 0.0;
     };
     std::optional<Trip> m_trip;
+    // Let go, but still on its way to where the hand was: as if the hand stayed there (Smooths::EveryMovement).
+    struct Gliding
+    {
+        Hand hand;
+        HandState state;
+    };
+    std::optional<Gliding> m_gliding;
     std::vector<State> m_history; // the last one last
     double m_since_stick = 1e9;   // s
+    bool m_moving = false;        // the hands move the scene
     std::optional<Zoom> m_zoom;
     double m_motion = 0.0;
 };

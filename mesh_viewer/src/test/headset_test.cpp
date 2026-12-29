@@ -2,11 +2,15 @@
 
 #include "check.hpp"
 #include "immersive/headset/headset_settings.hpp"
+#include "immersive/headset/picture_pace.hpp"
+#include "immersive/headset/picture_rates.hpp"
+#include "immersive/headset/picture_times.hpp"
 #include "immersive/headset/placement.hpp"
 #include "immersive/headset/room_panel.hpp"
 #include "immersive/headset/scene_hands.hpp"
 #include "immersive/headset/scene_probe.hpp"
 #include "labels/spatial_labels.hpp"
+#include "platform/gpu_load.hpp"
 #include "render/camera.hpp"
 #include "render/mesh_geometry.hpp"
 #include "render/render_settings.hpp"
@@ -28,6 +32,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <thread>
 
 namespace proc = mesh_tools::proc;
 using namespace mesh_tools::viewer;
@@ -83,7 +88,7 @@ void test_placement()
 
         const Isometry3d hand = pose(random_vector(2.0), random_turn(3.0));
         const Vector3d local = random_vector(0.1);
-        const Vector3d by_model = (p.model_of(hand) * local.cast<float>().homogeneous()).head<3>().cast<double>();
+        const Vector3d by_model = (p.model_of(hand) * local.homogeneous()).head<3>();
         model = std::max(model, (p.to_room(by_model) - hand * local).norm());
 
         // an eye sees a point of the scene where it is in the room
@@ -105,8 +110,25 @@ void test_placement()
         moved = std::max(moved, (p.to_room(in_scene) - to).norm());
     }
     check(inverse < 1e-9 && moved < 1e-9, std::format("to the room and back: {} {}", inverse, moved));
-    check(model < 1e-3, std::format("things in the room are drawn in the scene: {}", model));
+    check(model < 1e-9, std::format("things in the room are drawn in the scene: {}", model));
     check(image < 1e-3 && stereo, std::format("an eye's picture: {}", image));
+
+    // Both eyes look at the same place, a meter away.
+    const Isometry3d somebody = pose({0.3, 1.6, -0.2}, random_turn(3.0));
+    Vector3d met[2];
+    for (const int i : {0, 1})
+    {
+        const Isometry3d turned =
+            pose(Vector3d::Zero(), Quaterniond(Eigen::AngleAxisd(i ? 0.1 : -0.1, Vector3d::UnitY())));
+        const EyeView eye{.pose = somebody * pose({i ? 0.032 : -0.032, 0.0, 0.0}) * turned};
+        const Eigen::Vector2d gaze = resting_gaze(eye, somebody).cast<double>();
+        const Vector3d way = turned.linear() * Vector3d(gaze.x(), gaze.y(), -1.0);
+        met[i] = Vector3d(i ? 0.032 : -0.032, 0.0, 0.0) - way / way.z();
+    }
+    check((met[0] - met[1]).norm() < 1e-6 && (met[0] - Vector3d(0.0, -0.1763, -1.0)).norm() < 1e-3,
+          "the eyes meet a bit below straight ahead");
+    check(resting_gaze(EyeView{.pose = pose({0.0, 0.0, -5.0})}, Isometry3d::Identity()).norm() == 0.0f,
+          "no head: ahead");
 
     // Whatever the camera shows as up (roughly) stands upright, and nothing is mirrored.
     bool upright = true;
@@ -198,6 +220,7 @@ struct Rig
             center = Vector3d::Zero();
             radius = country->probe().radius;
         }
+        hands.settings.smoothing = 0.0f; // (the tests look at every single step; test_smoothing())
         state[0].tracked = state[1].tracked = true;
         put(0, {-0.3, 1.2, -0.1});
         put(1, {0.3, 1.2, -0.1});
@@ -331,6 +354,57 @@ struct Rig
         return in_room(it == hands.parts().end() ? part.center : Vector3d(it->second * part.center));
     }
 };
+
+// to_picture.glsl, on the CPU
+Eigen::Vector4f as_shader(const ToPicture& to, const Eigen::Vector3f& position)
+{
+    const auto row = [&](size_t i) { return Eigen::Vector4f(Eigen::Map<const Eigen::Vector4f>(&to.rows[4 * i])); };
+    const Eigen::Vector4f near = row(3);
+    const Eigen::Vector4f p = Eigen::Vector3f(position - near.head<3>()).homogeneous();
+    const float w = row(2).dot(p);
+    return {row(0).dot(p), row(1).dot(p), near.w() * w + to.depth_offset, w};
+}
+
+// Somebody stands in a scene that is kilometers wide, far from the origin of its coordinates. What is near them must
+// not shake because floats end there.
+void test_huge_scene()
+{
+    std::cout << "headset: in a huge scene\n";
+    double prop = 0.0, corner = 0.0, depth = 0.0;
+    for (int i = 0; i < 500; ++i)
+    {
+        Placement p;
+        p.rotation = random_turn(3.0);
+        p.scale = 2000.0; // of a mesh with a radius of 1
+        const Vector3d where = random_vector(10.0);
+        p.position = Vector3d(0.0, 1.6, 0.0) - p.scale * (p.rotation * where);
+        const EyeView eye{.pose = pose(Vector3d(0.0, 1.6, 0.0) + random_vector(0.05), random_turn(3.0)),
+                          .center = {0.2f, -0.1f},
+                          .half = {1.1f, 1.0f}};
+        const ClipRange clip{0.05, 5000.0};
+        const Frustum f = eye_frustum(eye, p, clip);
+        const auto off = [&](const Eigen::Vector4f& shown, const Vector3d& room) { // px, of 2200
+            const Vector3d v = eye.pose.inverse() * room;
+            const Eigen::Vector2d at((v.x() / -v.z() - eye.center.x()) / eye.half.x(),
+                                     -(v.y() / -v.z() - eye.center.y()) / eye.half.y());
+            const double z = clip.far / (clip.far - clip.near) * (1.0 - clip.near / -v.z());
+            depth = std::max(depth, std::abs(shown.z() / shown.w() - z));
+            return 1100.0 * ((shown.head<2>() / shown.w()).cast<double>() - at).norm();
+        };
+        const Vector3d ahead = eye.pose * Vector3d(uniform(-0.2, 0.2), uniform(-0.2, 0.2), -uniform(0.2, 1.0));
+        // a controller
+        const Isometry3d hand = pose(ahead, random_turn(3.0));
+        const Vector3d local = random_vector(0.05);
+        prop = std::max(prop, off(as_shader(f.to_picture(p.model_of(hand)), local.cast<float>()), hand * local));
+        // a corner of the mesh: it is where its rounded coordinates say, but does not move there
+        const Eigen::Vector3f rounded = p.to_scene(ahead).cast<float>();
+        corner = std::max(corner, off(as_shader(f.to_picture(Eigen::Matrix4d::Identity()), rounded),
+                                      p.to_room(rounded.cast<double>())));
+    }
+    check(prop < 0.01, std::format("a controller is at most {:.4f} px off", prop));
+    check(corner < 0.01, std::format("a corner of the mesh is at most {:.4f} px off", corner));
+    check(depth < 1e-6, std::format("the depth is at most {} off", depth));
+}
 
 void test_whole_scene()
 {
@@ -628,6 +702,16 @@ void test_sticks()
         check((r.in_room(r.center) - middle).norm() < 1e-9 && angle > 30.0 && angle < 90.0 && r.hands.motion() == 0.0,
               std::format("an object turns in place: {} degrees", angle));
 
+        // So does the other stick, which flies: up and down along the ray, but not to the side around an object.
+        const Placement then = r.hands.placement();
+        r.stick(0, -1.0f, 0.2f, 45);
+        const double back = turned(then, r.hands.placement());
+        check((r.in_room(r.center) - middle).norm() < 1e-9 && std::abs(back + angle) < 1.0 && r.hands.motion() == 0.0,
+              std::format("the other stick turns it, too: {} degrees", back));
+        r.stick(0, 0.2f, 0.0f, 20);
+        check(r.difference(then) > 0.0 && (r.in_room(r.center) - middle).norm() < 1e-6,
+              "a little to the side: nothing");
+
         // Enlarged around the place pointed at.
         r.aim_at(1, {0.4, 1.2, 0.5}, r.part_in_room(2));
         const auto hit = r.hands.looks()[1].hit;
@@ -745,6 +829,392 @@ void test_sticks()
               "turned around it");
         r.squeeze(1, false);
     }
+}
+
+// What is held follows the hand, but not its trembling.
+void test_smoothing()
+{
+    std::cout << "headset: a calm hand\n";
+    const auto shake = [](double t, double size) { // about 1.4 mm and 0.4 degrees, 7 to 11 times per second
+        const double a = 2.0 * std::numbers::pi * t;
+        const Vector3d way(std::sin(7.1 * a), std::sin(9.3 * a + 1.0), std::sin(10.7 * a + 2.0));
+        const Vector3d turn(std::sin(8.3 * a + 0.5), std::sin(7.7 * a + 2.5), std::sin(9.9 * a));
+        return pose(size * 0.0014 * way, Quaterniond(Eigen::AngleAxisd(
+                                             size * 0.4 * std::numbers::pi / 180.0 * turn.norm(), turn.normalized())));
+    };
+    // How far a point of the scene, a meter from the hand, moves per second while a hand trembles.
+    const auto unrest = [&](float smoothing, double rate, bool both, bool stick, double size = 1.0) {
+        Rig r;
+        r.hands.settings.smoothing = smoothing;
+        r.put(0, r.in_room(r.center) - Vector3d(0.1, 0.0, 0.0));
+        r.put(1, r.in_room(r.center) + Vector3d(0.1, 0.0, 0.0));
+        r.step();
+        const Isometry3d still[2] = {r.state[0].grip, r.state[1].grip};
+        const Vector3d point = r.hands.placement().to_scene(r.in_room(r.center) + Vector3d(0.0, 1.0, 0.0));
+        double moved = 0.0;
+        for (int i = 0; i < int(3.0 * rate); ++i)
+        {
+            const double t = double(i) / rate;
+            r.state[0].squeeze = 1.0f;
+            r.state[1].squeeze = both ? 1.0f : 0.0f;
+            r.state[1].stick.y() = stick ? 0.3f : 0.0f;
+            for (size_t h = 0; h < 2; ++h)
+            {
+                r.state[h].grip = r.state[h].aim = still[h] * shake(t + 0.3 * double(h), size);
+            }
+            const Vector3d before = r.in_room(point);
+            r.hands.update(1.0 / rate, r.head, r.state, r.probe());
+            moved += t > 1.0 ? (r.in_room(point) - before).norm() : 0.0;
+        }
+        return moved / 2.0;
+    };
+    for (const bool both : {false, true})
+    {
+        const std::string name = both ? "two hands: " : "one hand: ";
+        const double none = unrest(0.0f, 90.0, both, false), some = unrest(1.0f, 90.0, both, false),
+                     more = unrest(3.0f, 90.0, both, false);
+        check(none > 0.2, std::format("{}without smoothing it shakes: {:.2f} m/s", name, none));
+        check(some < 0.2 * none, std::format("{}the scene shakes with {:.3f} instead of {:.3f} m/s", name, some, none));
+        check(more < 0.6 * some, std::format("{}more smoothing: {:.3f} instead of {:.3f} m/s", name, more, some));
+        // Trembling twice as much as a hand does (or moving a bit): higher numbers count that as trembling, too.
+        const double wild3 = unrest(3.0f, 90.0, both, false, 5.0), wild10 = unrest(10.0f, 90.0, both, false, 5.0);
+        check(wild10 < 0.7 * wild3, std::format("{}wild: {:.3f} instead of {:.3f} m/s", name, wild10, wild3));
+        for (const double rate : {45.0, 180.0})
+        {
+            const double here = unrest(1.0f, rate, both, false);
+            check(here < 1.7 * some && here > 0.5 * some,
+                  std::format("{}{} pictures per second: {:.3f} instead of {:.3f} m/s", name, rate, here, some));
+        }
+    }
+
+    // Moving on purpose: it stays with the hand, and arrives there.
+    Rig r;
+    r.hands.settings.smoothing = 1.0f;
+    r.put(0, r.in_room(r.center));
+    r.step();
+    const Vector3d held = r.hands.placement().to_scene(SceneHands::palm(r.state[0]));
+    const Quaterniond before = r.hands.placement().rotation;
+    const Quaterniond hand_before(r.state[0].grip.linear());
+    r.squeeze(0, true);
+    double lag = 0.0, lag_turn = 0.0;
+    const Isometry3d from = r.state[0].grip;
+    for (int i = 1; i <= 90; ++i) // half a meter and 60 degrees in a second
+    {
+        const Isometry3d step = pose({0.5 * i / 90.0, 0.0, 0.0});
+        r.state[0].grip = r.state[0].aim =
+            step * from * Eigen::AngleAxisd(i / 90.0 * std::numbers::pi / 3.0, Vector3d::UnitY());
+        r.step();
+        lag = std::max(lag, (r.in_room(held) - SceneHands::palm(r.state[0])).norm());
+        const Quaterniond turned = r.hands.placement().rotation * before.conjugate();
+        lag_turn =
+            std::max(lag_turn, turned.angularDistance(Quaterniond(r.state[0].grip.linear()) * hand_before.conjugate()));
+    }
+    lag_turn *= 180.0 / std::numbers::pi;
+    check(lag > 1e-4 && lag < 0.025 && lag_turn < 2.5,
+          std::format("it is {:.1f} mm and {:.1f} degrees behind the hand", 1e3 * lag, lag_turn));
+    r.step(180);
+    lag = (r.in_room(held) - SceneHands::palm(r.state[0])).norm();
+    check(lag < 5e-4, std::format("it arrives: {:.2f} mm", 1e3 * lag));
+
+    // Letting go and grabbing again, or a hand the headset has lost for a while: nothing jumps.
+    const auto still = [&](const std::string& what) {
+        const Placement was = r.hands.placement();
+        r.step();
+        check(r.difference(was) < 2e-3, std::format("{}: nothing jumps: {:.1f} mm", what, 1e3 * r.difference(was)));
+    };
+    r.state[0].squeeze = 0.0f;
+    still("letting go");
+    r.put(0, SceneHands::palm(r.state[0]) + Vector3d(0.02, 0.01, 0.0));
+    r.step(10);
+    r.state[0].squeeze = 1.0f;
+    still("grabbing");
+    still("holding");
+    r.state[0].tracked = false;
+    still("lost");
+    r.state[0].tracked = true;
+    r.state[0].grip.translation() += Vector3d(0.3, 0.0, 0.0);
+    r.state[0].aim = r.state[0].grip;
+    still("found again elsewhere");
+}
+
+// Like something heavy: it starts and stops softly, and glides on when it is let go.
+void test_soft_movements()
+{
+    std::cout << "headset: soft movements\n";
+    const auto rig = [](float smoothing) {
+        Rig r;
+        r.hands.settings.smoothing = smoothing;
+        r.hands.settings.smooths = SceneHands::Smooths::EveryMovement;
+        r.put(0, r.in_room(r.center));
+        r.step();
+        return r;
+    };
+    const auto behind = [](const Rig& r, const Vector3d& held) { // m
+        return (r.in_room(held) - SceneHands::palm(r.state[0])).norm();
+    };
+    double lag_before = 0.0;
+    for (const float smoothing : {1.0f, 3.0f, 10.0f})
+    {
+        Rig r = rig(smoothing);
+        const Vector3d held = r.hands.placement().to_scene(SceneHands::palm(r.state[0]));
+        r.squeeze(0, true);
+        // Half a meter per second, for as long as it takes to come along
+        const Isometry3d from = r.state[0].grip;
+        const double seconds = 1.0 + 0.6 * smoothing;
+        double fastest = 0.0, jerk = 0.0, speed_before = 0.0;
+        for (int i = 1; i <= int(seconds / Rig::dt); ++i)
+        {
+            const Vector3d was = r.in_room(held);
+            r.state[0].grip = r.state[0].aim = pose({0.5 * i * Rig::dt, 0.0, 0.0}) * from;
+            r.step();
+            const double speed = (r.in_room(held) - was).norm() / Rig::dt;
+            fastest = std::max(fastest, speed);
+            jerk = std::max(jerk, std::abs(speed - speed_before));
+            speed_before = speed;
+        }
+        const double lag = behind(r, held);
+        check(std::abs(lag / 0.5 - 0.1 * smoothing) < 0.01 * smoothing + 0.006,
+              std::format("smoothing {}: {:.0f} ms behind the hand", smoothing, 1e3 * lag / 0.5));
+        check(fastest < 0.501 && jerk < 0.5 / smoothing * 0.2,
+              std::format("up to {:.3f} m/s, {:.3f} m/s from picture to picture", fastest, jerk));
+        check(lag > lag_before, "more smoothing, more behind");
+        lag_before = lag;
+
+        // Letting go: on to where the hand was, wherever that goes, and not beyond.
+        const Vector3d hand = SceneHands::palm(r.state[0]);
+        r.state[0].squeeze = 0.0f;
+        double nearest = lag, beyond = 0.0, first = -1.0;
+        for (int i = 0; i < int((1.0 + smoothing) / Rig::dt); ++i)
+        {
+            const Vector3d was = r.in_room(held);
+            r.step();
+            r.state[0].grip.translation() += Vector3d(0.0, 0.01, 0.0);
+            first = first < 0.0 ? (r.in_room(held) - was).norm() / Rig::dt : first;
+            nearest = (r.in_room(held) - hand).norm();
+            beyond = std::max(beyond, (r.in_room(held) - hand).x());
+        }
+        check(std::abs(first - 0.5) < 0.05, std::format("it keeps its speed at first: {:.2f} m/s", first));
+        check(nearest < 1e-3 && beyond < 1e-3,
+              std::format("and arrives: {:.2f} mm, {:.2f} mm too far", 1e3 * nearest, 1e3 * beyond));
+        const Placement there = r.hands.placement();
+        r.step(20);
+        check(r.difference(there) == 0.0, "then it rests");
+    }
+
+    // Turning by 90 degrees within half a second
+    {
+        Rig r = rig(2.0f);
+        const Quaterniond before = r.hands.placement().rotation;
+        r.squeeze(0, true);
+        const Isometry3d from = r.state[0].grip;
+        r.move(0, from * Eigen::AngleAxisd(0.5 * std::numbers::pi, Vector3d::UnitX()), 0.5);
+        const auto turned = [&] {
+            return (r.hands.placement().rotation * before.conjugate()).angularDistance(Quaterniond::Identity());
+        };
+        check(turned() > 0.3 && turned() < 1.3, std::format("on its way: {:.2f}", turned()));
+        r.step(180);
+        check(std::abs(turned() - 0.5 * std::numbers::pi) < 1e-3, std::format("turned: {:.4f}", turned()));
+    }
+
+    // Caught while it glides: it stays with the hand. Taken back: it stays there.
+    for (const bool taken_back : {false, true})
+    {
+        Rig r = rig(5.0f);
+        const Placement start = r.hands.placement();
+        r.squeeze(0, true);
+        r.move(0, pose({0.5, 0.0, 0.0}) * r.state[0].grip, 0.4);
+        r.squeeze(0, false);
+        r.step(5);
+        if (taken_back)
+        {
+            r.secondary(0);
+            r.step(300);
+            check(r.difference(start) < 1e-6, std::format("back where it was: {:.4f} m", r.difference(start)));
+            continue;
+        }
+        const Placement caught = r.hands.placement();
+        r.squeeze(0, true);
+        r.step(200);
+        check(r.difference(caught) < 0.02, std::format("caught: {:.3f} m", r.difference(caught)));
+    }
+
+    // One hand lets go, the other holds on: nothing glides away from it.
+    {
+        Rig r = rig(4.0f);
+        r.put(0, r.in_room(r.center) - Vector3d(0.1, 0.0, 0.0));
+        r.put(1, r.in_room(r.center) + Vector3d(0.1, 0.0, 0.0));
+        r.step();
+        r.state[0].squeeze = r.state[1].squeeze = 1.0f;
+        r.step(2);
+        r.move(0, pose({-0.1, 0.0, 0.0}) * r.state[0].grip, 0.3);
+        r.squeeze(0, false);
+        const Vector3d held = r.hands.placement().to_scene(SceneHands::palm(r.state[1]));
+        r.step(200);
+        check((r.in_room(held) - SceneHands::palm(r.state[1])).norm() < 2e-3, "it stays in the other hand");
+    }
+
+    // A part glides, too, and slips into its place when it stops near it.
+    for (const double away : {0.02, 0.6})
+    {
+        Rig r;
+        r.hands.settings.smoothing = 2.0f;
+        r.hands.settings.smooths = SceneHands::Smooths::EveryMovement;
+        r.put(0, r.part_in_room(1) + Vector3d(0.0, 0.0, 0.04 + 3.0 * r.hands.placement().scale));
+        r.step();
+        r.trigger(0, true);
+        r.step(30);
+        const Vector3d before = r.part_in_room(1);
+        r.move(0, pose({0.0, away, 0.0}) * r.state[0].grip, 0.3);
+        r.trigger(0, false);
+        const double soon = (r.part_in_room(1) - before).norm();
+        r.step(300);
+        const double later = (r.part_in_room(1) - before).norm();
+        const bool back = away < 0.1;
+        check(back ? later < 1e-6 && r.hands.parts().empty() : later > soon + 0.05 && std::abs(later - away) < 0.01,
+              std::format("a part moved by {} m: {:.3f} m, later {:.3f} m", away, soon, later));
+    }
+}
+
+// A ball with a hollow in it, not in its middle.
+struct Cave
+{
+    double radius = 10.0, hollow = 2.5;
+    Vector3d middle{3.0, 1.0, -2.0};
+
+    SceneProbe probe() const
+    {
+        SceneProbe p;
+        p.radius = radius;
+        p.ray = [*this](const Vector3d& o, const Vector3d& d) -> std::optional<PartHit> {
+            double nearest = 1e30;
+            for (const auto& [center, r] : {std::pair{Vector3d(Vector3d::Zero()), radius}, std::pair{middle, hollow}})
+            {
+                const double b = (o - center).dot(d), disc = b * b - (o - center).squaredNorm() + r * r;
+                for (const double t : {-b - std::sqrt(std::max(disc, 0.0)), -b + std::sqrt(std::max(disc, 0.0))})
+                {
+                    nearest = disc > 0.0 && t > 1e-9 ? std::min(nearest, t) : nearest;
+                }
+            }
+            return nearest < 1e30 ? std::optional(PartHit{1, o + nearest * d}) : std::nullopt;
+        };
+        p.touch = [*this](const Vector3d& at, double reach) -> std::optional<PartHit> { // (also in what is solid)
+            const bool solid = at.norm() < radius + reach && (at - middle).norm() > hollow - reach;
+            return solid ? std::optional(PartHit{1, at}) : std::nullopt;
+        };
+        p.part_sphere = [this](ObjectId) { return std::pair{Vector3d(Vector3d::Zero()), radius}; };
+        return p;
+    }
+    // m, from the viewer's head to the wall; negative: they are somewhere else
+    double space(const Placement& placement, const Isometry3d& head) const
+    {
+        return (hollow - (placement.to_scene(head.translation()) - middle).norm()) * placement.scale;
+    }
+};
+
+void test_inside()
+{
+    std::cout << "headset: inside of something\n";
+    const Cave cave;
+    const SceneProbe probe = cave.probe();
+    SceneHands hands;
+    hands.settings.smoothing = 0.0f;
+    std::array<HandState, 2> state;
+    state[0].tracked = state[1].tracked = true;
+    state[0].grip = state[0].aim = pose({-0.3, 1.2, -0.1});
+    state[1].grip = state[1].aim = pose({0.3, 1.2, -0.1});
+    const Isometry3d head = pose({0.0, 1.7, 0.0});
+    const auto step = [&](int frames) {
+        for (int i = 0; i < frames; ++i)
+        {
+            hands.update(1.0 / 90.0, head, state, probe);
+        }
+    };
+    const auto same = [](const Placement& a, const Placement& b) {
+        return (a.position - b.position).norm() < 1e-6 && std::abs(a.scale / b.scale - 1.0) < 1e-6 &&
+               a.rotation.angularDistance(b.rotation) < 1e-6;
+    };
+    hands.place(head, Quaterniond::Identity(), probe);
+    step(1);
+    const Placement outside = hands.placement();
+    hands.go_inside(head, probe);
+    step(90);
+    const Placement inside = hands.placement();
+    check(cave.space(inside, head) > 1.2 && cave.space(inside, head) < 1.8,
+          std::format("in the hollow, {:.2f} m from the wall", cave.space(inside, head)));
+    check(inside.rotation.angularDistance(outside.rotation) < 1e-9, "not turned");
+    hands.go_inside(head, probe);
+    step(90);
+    check(same(hands.placement(), inside), "whoever is there already stays");
+    hands.undo(probe);
+    step(200);
+    check(same(hands.placement(), outside), "outside again, and it stays like that");
+
+    // Somebody pulls themselves to a wall.
+    const auto to_the_wall = [&] {
+        hands.go_inside(head, probe);
+        step(90);
+        state[0].squeeze = 1.0f;
+        step(1);
+        for (int i = 0; i < 45; ++i)
+        {
+            state[0].grip.translation().x() += 0.02;
+            state[0].aim = state[0].grip;
+            step(1);
+        }
+    };
+    to_the_wall();
+    const Placement held = hands.placement();
+    check(cave.space(held, head) < 0.8 && cave.space(held, head) > 0.2,
+          std::format("the wall is near: {:.2f} m", cave.space(held, head)));
+    step(30);
+    check(same(hands.placement(), held), "nothing grows while it is held");
+    state[0].squeeze = 0.0f;
+    double moved = 0.0;
+    for (int i = 0; i < 90; ++i)
+    {
+        step(1);
+        const Vector3d here = held.to_scene(head.translation());
+        moved = std::max(moved, (hands.placement().to_room(here) - head.translation()).norm());
+    }
+    check(hands.placement().scale > 1.3 * held.scale,
+          std::format("let go, it grows {:.2f} times", hands.placement().scale / held.scale));
+    check(moved < 1e-6, std::format("the viewer stays where they are in it: {:.1e} m", moved));
+    hands.undo(probe);
+    step(200);
+    check(same(hands.placement(), inside), "both are one step to take back, and nothing grows again");
+    hands.undo(probe);
+    step(90);
+
+    hands.settings.grow_inside = false;
+    state[0].grip.translation().x() -= 0.9;
+    state[0].aim = state[0].grip;
+    step(1);
+    to_the_wall();
+    const Placement kept = hands.placement();
+    state[0].squeeze = 0.0f;
+    step(90);
+    check(same(hands.placement(), kept), "switched off, it stays as it is");
+
+    // Nothing grows around somebody outside of it; and in a landscape they are put on the ground.
+    Rig out;
+    out.put(1, out.in_room(out.center));
+    out.step();
+    out.squeeze(1, true);
+    out.move(1, pose({0.1, 1.5, 0.2}), 0.2);
+    out.squeeze(1, false);
+    const Placement beside = out.hands.placement();
+    out.step(90);
+    check(out.difference(beside) < 1e-9, "outside nothing grows");
+    const Country country(1, hills);
+    Rig land(&country);
+    land.hands.go_inside(land.head, land.probe());
+    land.step(90);
+    const Placement& on = land.hands.placement();
+    const auto ground =
+        land.probe().ray(on.to_scene(land.head.translation()), on.rotation.conjugate() * -Vector3d::UnitY());
+    check(std::abs(on.scale * land.radius - 10.0) < 1e-6,
+          std::format("a landscape of {:.1f} m", on.scale * land.radius));
+    check(ground && std::abs(on.to_room(ground->point).y()) < 0.05, "they stand on it");
 }
 
 void test_undo()
@@ -1266,7 +1736,7 @@ void test_labels()
 
     // The labels of the window, when it shows what somebody with a headset sees: they follow the head.
     Camera camera;
-    camera.head = HeadView{.eye = {0.0f, 0.0f, 4.0f}};
+    camera.head = HeadView{.eye = {0.0, 0.0, 4.0}};
     IdLabelRequest flat;
     flat.camera = &camera;
     flat.viewport = {800.0f, 600.0f};
@@ -1274,27 +1744,239 @@ void test_labels()
     flat.settings = &settings;
     IdLabelCache cache;
     check(cache.changed(flat) && !cache.changed(flat), "labels are computed once for the same picture");
-    camera.head->eye.x() += 0.001f;
+    camera.head->eye.x() += 0.001;
     check(cache.changed(flat) && !cache.changed(flat), "and again when the head moves");
     round.model(0, 3) += 0.001f;
     check(cache.changed(flat) && !cache.changed(flat), "or a mesh");
+}
+
+// A GPU that needs `fixed` ms for a picture, and `pixels` ms more for all of its pixels.
+struct SlowGpu
+{
+    double fixed = 0.0, pixels = 0.0;
+    double smoothed = 0.0;
+
+    double picture(double resolution)
+    {
+        const double ms = fixed + pixels * resolution * resolution;
+        smoothed = smoothed == 0.0 ? ms : 0.9 * smoothed + 0.1 * ms;
+        return smoothed;
+    }
+};
+
+void test_pace()
+{
+    std::cout << "headset: pictures on time\n";
+    constexpr double period = 1000.0 / 90.0;
+    PicturePace pace;
+    SlowGpu gpu;
+    float resolution = 1.0f;
+    int changes = 0;
+    const auto draw = [&](int pictures) {
+        changes = 0;
+        for (int i = 0; i < pictures; ++i)
+        {
+            const float before = resolution;
+            pace.add(gpu.picture(before), period);
+            resolution = pace.next_resolution(before);
+            changes += resolution != before ? 1 : 0;
+        }
+    };
+    const auto start = [&](SlowGpu with, float at = 1.0f) {
+        pace = {};
+        gpu = with;
+        resolution = at;
+    };
+    start({.fixed = 1.0, .pixels = 4.0});
+    draw(500);
+    check(resolution == 1.0f, "all pixels while there is time");
+    check(pace.window_interval(1, 1.0) == 1 && pace.window_interval(3, 1.0) == 3, "the window as often as wanted");
+    check(pace.window_interval(1, 5.0) == 4 && pace.window_interval(6, 5.0) == 6, "less often if there is no time");
+
+    for (const double fixed : {0.5, 2.0, 4.0})
+    {
+        for (const double pixels : {8.0, 9.0, 12.0})
+        {
+            const std::string name = std::format("{} + {} ms", fixed, pixels);
+            start({.fixed = fixed, .pixels = pixels});
+            draw(200); // 2 s
+            check(resolution < 1.0f && (gpu.smoothed < 0.72 * period || resolution == PicturePace::least),
+                  std::format("{}: {:.1f} ms with a resolution of {:.2f}", name, gpu.smoothed, resolution));
+            draw(4000);
+            draw(2000);
+            check(changes == 0 && (gpu.smoothed > 0.75 * period || resolution == PicturePace::least) &&
+                      gpu.smoothed < 0.86 * period + (resolution == PicturePace::least ? 100.0 : 0.0),
+                  std::format("{}: nearly all of the time, then it stays the same ({:.1f} ms, {} changes)", name,
+                              gpu.smoothed, changes));
+            gpu = {.fixed = 1.0, .pixels = 3.0};
+            draw(1000);
+            check(resolution == 1.0f, name + ": and comes back");
+        }
+    }
+    {
+        // The headset's software needs some of the time as well: pictures are late if there is not enough for it.
+        for (const double other : {0.2, 0.3, 0.45})
+        {
+            start({.fixed = 1.0, .pixels = 10.0});
+            int late = 0, last = 0;
+            for (int i = 0; i < 9000; ++i)
+            {
+                const bool too_late = gpu.smoothed > (1.0 - other) * period && i % 5 == 0;
+                late += too_late;
+                last += too_late && i >= 5000;
+                pace.add(gpu.picture(resolution), period, too_late);
+                resolution = pace.next_resolution(resolution);
+            }
+            check(gpu.smoothed < (1.0 - other) * period && gpu.smoothed > (0.86 - other) * period,
+                  std::format("it finds out that {:.0f} % are taken: {:.0f} % are used", 100.0 * other,
+                              100.0 * gpu.smoothed / period));
+            check(late < 60 && last < 15, std::format("{} late pictures, {} of them later on", late, last));
+        }
+        // Late for another reason: it does not give away everything.
+        start({.fixed = 0.5, .pixels = 9.0});
+        for (int i = 0; i < 2000; ++i)
+        {
+            pace.add(gpu.picture(resolution), period, i % 10 == 0);
+            resolution = pace.next_resolution(resolution);
+        }
+        check(gpu.smoothed > 0.42 * period, std::format("{:.0f} % are left", 100.0 * gpu.smoothed / period));
+    }
+    start({.fixed = 80.0, .pixels = 5.0});
+    draw(500);
+    check(resolution == PicturePace::least && pace.window_interval(1, 0.0) == 4, "hopeless: not below the least");
+    start({.fixed = 80.0, .pixels = 5.0});
+    draw(5);
+    check(resolution == 1.0f, "a few slow pictures (the first ones) do not count");
+
+    // from what the user has set
+    start({.fixed = 1.0, .pixels = 3.0}, 0.87f);
+    draw(100);
+    check(resolution == 1.0f, std::format("up at once if there is time: {}", resolution));
+    start({.fixed = 1.0, .pixels = 3.0}, 0.4f);
+    draw(1500);
+    check(resolution == 1.0f, std::format("up from anywhere: {}", resolution));
+    start({.fixed = 80.0, .pixels = 5.0}, 0.45f);
+    draw(500);
+    check(resolution == 0.45f, "never up because the GPU is slow");
+    start({.fixed = 1.0, .pixels = 1.0}, 1.3f);
+    draw(1);
+    check(resolution == 1.0f, "not above 100 %");
+    draw(500);
+    resolution = 0.7f;
+    draw(80);
+    check(resolution == 0.7f, "a new value gets some time first");
+
+    check(PicturePace().window_interval(2, 5.0) == 2, "nothing is known yet");
+    pace = {};
+    pace.add(0.0, period);
+    check(pace.next_resolution(0.8f) == 0.8f, "no clock: it stays");
+}
+
+void test_picture_rates()
+{
+    std::cout << "headset: pictures per second\n";
+    const auto texts = [](const std::vector<float>& offered) {
+        std::string out;
+        for (const PictureRate& r : picture_rates(offered))
+        {
+            out += std::format("{:.0f}{} ", r.drawn(), r.every == 2 ? "*" : "");
+        }
+        return out;
+    };
+    check(texts({72.0f, 80.0f, 90.0f, 120.0f}) == "40* 45* 60* 72 80 90 120 ",
+          "a Quest 2: " + texts({72, 80, 90, 120}));
+    check(texts({60.0f, 72.0f, 80.0f, 120.0f}) == "40* 60 72 80 120 ", "no trick if it is not needed");
+    check(texts({72.0f}) == "72 " && texts({}).empty() && texts({144.0f, 90.0f}) == "45* 72* 90 144 ", "others");
+    const float quest[] = {72.0f, 80.0f, 90.0f, 120.0f};
+    check(nearest_rate(quest, 0.0f) == PictureRate{} && nearest_rate({}, 72.0f) == PictureRate{}, "as it likes");
+    check(nearest_rate(quest, 40.0f) == PictureRate{80.0f, 2} && nearest_rate(quest, 90.0f) == PictureRate{90.0f, 1} &&
+              nearest_rate(quest, 119.0f) == PictureRate{120.0f, 1} && nearest_rate(quest, 1.0f).drawn() == 40.0f,
+          "the closest one");
+
+    // The last seconds
+    PictureTimes times;
+    check(times.late() == 0 && picture_verdict(times, {}).empty(), "nothing yet");
+    const auto add = [&](int count, double cpu, double gpu, bool late = false) {
+        for (int i = 0; i < count; ++i)
+        {
+            times.add(
+                {.interval_ms = late ? 20.0 : 10.0, .period_ms = 10.0, .cpu_ms = cpu, .gpu_ms = gpu, .late = late});
+        }
+    };
+    const auto blames = [&](const char* what, const RuntimeWork& runtime = {}) {
+        return picture_verdict(times, runtime).find(what) != std::string::npos;
+    };
+    add(500, 1.0, 5.0);
+    check(blames("encoder", {.gpu_ms = 3.0, .encoder_ms = 9.8}) &&
+              blames("in time", {.gpu_ms = 3.0, .encoder_ms = 8.5}),
+          "the encoder, although all are in time");
+    check(blames("in time") && times.recent().size() == 500, "all in time");
+    add(7, 1.0, 5.0, true);
+    check(times.late() == 7 && blames("not because of drawing"), "somebody else");
+    check(blames("warps and encodes", {.gpu_ms = 4.5}), "the headset's software");
+    add(400, 1.0, 5.0);
+    check(times.late() == 7, "still among the last ones");
+    add(600, 1.0, 5.0);
+    check(times.late() == 0 && times.recent().size() == 1000, "10 seconds later they are forgotten");
+    times.clear();
+    add(100, 1.0, 5.0);
+    add(20, 1.0, 11.0, true);
+    check(blames("because of the graphics card:"), "the graphics card");
+    times.clear();
+    add(300, 1.0, 5.0);
+    add(1, 1.0, 5.0, true);
+    add(1, 1.0, 5.0);
+    add(1, 1.0, 14.0); // (known later)
+    add(300, 1.0, 5.0);
+    check(blames("because of the graphics card:"), "even if it was only once");
+    times.clear();
+    add(100, 9.5, 3.0);
+    add(3, 9.5, 3.0, true);
+    check(blames("processor"), "the processor");
+}
+
+void test_gpu_load()
+{
+    std::cout << "what other programs do with the graphics card\n";
+    const GpuClient client = parse_gpu_client("pos:\t0\ndrm-driver:\tamdgpu\ndrm-client-id:\t26\n"
+                                              "drm-pdev:\t0000:07:00.0\ndrm-engine-gfx:\t1000 ns\n"
+                                              "drm-engine-capacity-gfx:\t2\ndrm-engine-compute:\t30 ns\n"
+                                              "drm-engine-enc:\t500 ns\ndrm-engine-dec:\t7 ns\n");
+    check(client.id == "26 0000:07:00.0 " && client.drawing_ns == 1030 && client.video_ns == 507, "amdgpu");
+    check(parse_gpu_client("pos:\t0\nflags:\t02\n").id.empty() && parse_gpu_client("").id.empty(), "another file");
+    const GpuLoadOfOthers nobody({"no such program"});
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    check(nobody.load().drawing == 0.0 && nobody.load().video == 0.0, "nobody");
 }
 
 void test_settings()
 {
     std::cout << "headset: settings\n";
     HeadsetSettings s;
-    s.hands = {.size = 1.25f, .keep_level = true, .turn_step = 45.0f, .speed = 0.5f, .swap_sticks = true};
+    s.hands = {.size = 1.25f,
+               .keep_level = true,
+               .turn_step = 45.0f,
+               .speed = 0.5f,
+               .swap_sticks = true,
+               .smoothing = 7.5f,
+               .smooths = SceneHands::Smooths::EveryMovement,
+               .grow_inside = false};
     s.comfort = Comfort::Strong;
     s.hints = Hints::Never;
     s.label_pointed = false;
     s.resolution = 0.8f;
+    s.auto_resolution = false;
     s.msaa_samples = 2;
+    s.calm_lines = CalmLines::Filter;
+    s.picture_rate = 45.0f;
+    s.sharpness = 0.25f;
+    s.outer_view = OuterView::Coarse;
     s.floor = false;
-    s.monitor = MonitorView::Scene;
+    s.monitor = MonitorView::Off;
     s.steady = false;
     s.field_of_view = 80.0f;
     s.monitor_interval = 3;
+    s.mesh_folder = "/home/somebody/my = meshes/\xc3\xa4";
     check(headset_settings_from_text(to_text(s)) == s, "settings survive the file");
     check(headset_settings_from_text("size=99\nmonitor=17\nnonsense=1\nresolution=nan\n").hands.size == 5.0f,
           "values out of range are limited");
@@ -1307,15 +1989,22 @@ void test_settings()
 void test_headset()
 {
     test_placement();
+    test_huge_scene();
     test_whole_scene();
     test_from_afar();
     test_level();
     test_sticks();
+    test_smoothing();
+    test_soft_movements();
+    test_inside();
     test_undo();
     test_parts();
     test_clicks();
     test_panel();
     test_probe();
     test_labels();
+    test_pace();
+    test_picture_rates();
+    test_gpu_load();
     test_settings();
 }

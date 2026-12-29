@@ -12,8 +12,8 @@ layout(location = 0) noperspective out float out_offset; // px from the middle o
 
 void main()
 {
-    vec4 a = pc.mvp * vec4(in_a, 1.0);
-    vec4 b = pc.mvp * vec4(in_b, 1.0);
+    vec4 a = placed(in_a);
+    vec4 b = placed(in_b);
     const float w_min = 1e-4 * max(a.w, b.w);
     if (w_min <= 0.0) // behind the camera
     {

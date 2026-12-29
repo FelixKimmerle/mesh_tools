@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace mesh_tools::viewer::tracking
 {
@@ -65,7 +66,9 @@ class Recording final : public CameraSource
     {
         const auto due = [&] { return m_start + double(m_next) / m_fps; };
         // (like a camera: images nobody fetched in time are gone)
+        const size_t wanted = m_next;
         m_next = std::max(m_next, static_cast<size_t>(std::max(0.0, (steady_seconds() - m_start) * m_fps - 1.0)));
+        m_missed += static_cast<int>(m_next - wanted);
         const double wait = due() - steady_seconds();
         if (wait > 0.0)
         {
@@ -76,7 +79,13 @@ class Recording final : public CameraSource
             }
         }
         time = due();
+        m_skipped = std::exchange(m_missed, 0);
         return decode_image(m_images[m_next++ % m_images.size()], out);
+    }
+
+    int skipped() const override
+    {
+        return m_skipped;
     }
 
     std::string description() const override
@@ -118,6 +127,8 @@ class Recording final : public CameraSource
     double m_fps = 30.0;
     double m_start = 0.0;
     size_t m_next = 0;
+    int m_missed = 0; // since the last image
+    int m_skipped = 0;
 };
 
 // Turns the images of a camera mounted sideways.
@@ -136,6 +147,10 @@ class Turned final : public CameraSource
         }
         rotate_image(m_image, m_quarter_turns, out);
         return true;
+    }
+    int skipped() const override
+    {
+        return m_camera->skipped();
     }
     std::string description() const override
     {

@@ -72,6 +72,8 @@ ValueRange data_range(const proc::Mesh64& mesh, const ColorBy& color);
 // Point data is looked up through the vertex's mesh node, cell data through
 // the cell owning the vertex's face.
 std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color);
+// The same for the vertices of the surface as it is drawn (MeshGeometry::display).
+std::vector<float> display_scalars(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color);
 
 // The values of the per-cell geometry (vertex pulling): one per mesh node for point
 // data, one per cell (global index over all blocks) for cell data (NaN where there

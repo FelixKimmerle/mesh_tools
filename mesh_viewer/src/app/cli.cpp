@@ -49,7 +49,7 @@ namespace mesh_tools::viewer
 //   --eye <x>,<y>,<z>        the parallax view for a fixed eye position instead of a camera: mm from the
 //                            middle of the display, right, up, towards the viewer
 //   --vr                     start with VR on: the scene stands in the room of whoever wears the headset
-//   --vr-monitor <view>      --vr; the monitor shows: right (eye), left, both, or scene (the person in it)
+//   --vr-monitor <view>      --vr; the monitor shows: right (eye), left, both, scene (the person in it) or off
 //   --fullscreen             start in fullscreen (F11)
 //   --benchmark <frames>     once loaded, orbit the camera for that many frames, log CPU / GPU
 //                            timings per phase and pass, then quit
@@ -182,12 +182,13 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
                 const std::pair<std::string_view, MonitorView> views[] = {{"right", MonitorView::RightEye},
                                                                           {"left", MonitorView::LeftEye},
                                                                           {"both", MonitorView::BothEyes},
-                                                                          {"scene", MonitorView::Scene}};
+                                                                          {"scene", MonitorView::Scene},
+                                                                          {"off", MonitorView::Off}};
                 const auto it = std::find_if(std::begin(views), std::end(views),
                                              [&](const auto& v) { return v.first == view; });
                 if (it == std::end(views))
                 {
-                    std::fprintf(stderr, "--vr-monitor needs right, left, both or scene\n");
+                    std::fprintf(stderr, "--vr-monitor needs right, left, both, scene or off\n");
                     return 1;
                 }
                 config.headset = true;
@@ -248,48 +249,49 @@ int run_cli(int argc, const char* const* argv, std::string* fatal_error)
             }
             else if (arg == "--help" || arg == "-h")
             {
-                std::puts("Usage: mesh_viewer [options] [mesh files...]\n"
-                          "  --screenshot <file.png>  save the 3D view once everything is loaded, then quit\n"
-                          "  --explode                start in the exploded view\n"
-                          "  --nodes                  start with nodes shown\n"
-                          "  --no-edges               start without the lines of the mesh\n"
-                          "  --size <W>x<H>           window size (logical pixels), e.g. 1600x1000\n"
-                          "  --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)\n"
-                          "  --labels-everywhere      camera-only zoomed-in id labels across the view\n"
-                          "  --labels-hover           also label what is under the mouse (see --mouse)\n"
-                          "  --labels-element         hover shows the whole element instead of only the surface face\n"
-                          "  --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)\n"
-                          "  --focus                  frame the selection once loaded (the F key), before --zoom\n"
-                          "  --zoom <steps>           zoom in by mouse wheel steps after fitting the view\n"
-                          "  --view <direction>       look along +x, -x, +y, -y, +z, -z (from above), or iso (default)\n"
-                          "  --mouse <fx>,<fy>        assumed mouse position (fractions of the view)\n"
-                          "  --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh\n"
-                          "  --color <field>          color the first loaded mesh by point or cell field\n"
-                          "  --step <k>               switch the first time-series mesh to 0-based step <k>\n"
-                          "  --lock-range             keep the color bar min/max fixed across time steps\n"
-                          "  --compare                one 3D view per file (each shows its file), cameras linked\n"
-                          "  --screenshot-window      --screenshot saves the whole window, not only the 3D view\n"
-                          "  --screenshot-delay <s>   --screenshot waits this long once everything is there\n"
-                          "  --offscreen              --screenshot / --benchmark without a window: nothing shows up\n"
-                          "                           or takes the focus (--size in pixels); also MESH_VIEWER_OFFSCREEN=1\n"
-                          "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
-                          "  --back-faces             tint surface faces seen from behind (orientation check)\n"
-                          "                           (with --step k: show step k, paused)\n"
-                          "  --parallax               start with the parallax view on: the camera follows your eyes, and\n"
-                          "                           the 3D view becomes a window into the scene\n"
-                          "  --camera <source>        --parallax with this camera, or a recording (a directory of images or\n"
-                          "                           a .mjpeg file)\n"
-                          "  --eye <x>,<y>,<z>        the parallax view for a fixed eye position (mm from the middle of the\n"
-                          "                           display: right, up, towards the viewer) instead of a camera\n"
-                          "  --vr                     start with VR on (needs an OpenXR headset, e.g. a Quest with WiVRn\n"
-                          "                           on Linux or Meta Horizon Link on Windows)\n"
-                          "  --vr-monitor <view>      --vr; what the monitor shows: right, left (eye), both, or scene (the\n"
-                          "                           person in it)\n"
-                          "  --fullscreen             start in fullscreen (F11)\n"
-                          "  --benchmark <frames>     orbit the camera for N frames, log timings, then quit\n"
-                          "  --device <n|name>        Vulkan device: index or part of the name (default: a discrete GPU,\n"
-                          "                           then integrated, then the CPU); also MESH_VIEWER_DEVICE\n"
-                          "  --list-devices           list the Vulkan devices and quit");
+                std::puts(
+                    "Usage: mesh_viewer [options] [mesh files...]\n"
+                    "  --screenshot <file.png>  save the 3D view once everything is loaded, then quit\n"
+                    "  --explode                start in the exploded view\n"
+                    "  --nodes                  start with nodes shown\n"
+                    "  --no-edges               start without the lines of the mesh\n"
+                    "  --size <W>x<H>           window size (logical pixels), e.g. 1600x1000\n"
+                    "  --labels <kinds>         id labels: nodes,edges,faces,cells (comma separated)\n"
+                    "  --labels-everywhere      camera-only zoomed-in id labels across the view\n"
+                    "  --labels-hover           also label what is under the mouse (see --mouse)\n"
+                    "  --labels-element         hover shows the whole element instead of only the surface face\n"
+                    "  --select-cell <id>       select cell <id> (block 0) of the first loaded mesh (repeatable)\n"
+                    "  --focus                  frame the selection once loaded (the F key), before --zoom\n"
+                    "  --zoom <steps>           zoom in by mouse wheel steps after fitting the view\n"
+                    "  --view <direction>       look along +x, -x, +y, -y, +z, -z (from above), or iso (default)\n"
+                    "  --mouse <fx>,<fy>        assumed mouse position (fractions of the view)\n"
+                    "  --filter <Type>          add a filter (e.g. Gradient, Glyphs) on the first mesh\n"
+                    "  --color <field>          color the first loaded mesh by point or cell field\n"
+                    "  --step <k>               switch the first time-series mesh to 0-based step <k>\n"
+                    "  --lock-range             keep the color bar min/max fixed across time steps\n"
+                    "  --compare                one 3D view per file (each shows its file), cameras linked\n"
+                    "  --screenshot-window      --screenshot saves the whole window, not only the 3D view\n"
+                    "  --screenshot-delay <s>   --screenshot waits this long once everything is there\n"
+                    "  --offscreen              --screenshot / --benchmark without a window: nothing shows up\n"
+                    "                           or takes the focus (--size in pixels); also MESH_VIEWER_OFFSCREEN=1\n"
+                    "  --harmonic <n>           play the complex fields of the first mesh as n steps per period\n"
+                    "  --back-faces             tint surface faces seen from behind (orientation check)\n"
+                    "                           (with --step k: show step k, paused)\n"
+                    "  --parallax               start with the parallax view on: the camera follows your eyes, and\n"
+                    "                           the 3D view becomes a window into the scene\n"
+                    "  --camera <source>        --parallax with this camera, or a recording (a directory of images or\n"
+                    "                           a .mjpeg file)\n"
+                    "  --eye <x>,<y>,<z>        the parallax view for a fixed eye position (mm from the middle of the\n"
+                    "                           display: right, up, towards the viewer) instead of a camera\n"
+                    "  --vr                     start with VR on (needs an OpenXR headset, e.g. a Quest with WiVRn\n"
+                    "                           on Linux or Meta Horizon Link on Windows)\n"
+                    "  --vr-monitor <view>      --vr; what the monitor shows: right, left (eye), both, scene (the\n"
+                    "                           person in it) or off\n"
+                    "  --fullscreen             start in fullscreen (F11)\n"
+                    "  --benchmark <frames>     orbit the camera for N frames, log timings, then quit\n"
+                    "  --device <n|name>        Vulkan device: index or part of the name (default: a discrete GPU,\n"
+                    "                           then integrated, then the CPU); also MESH_VIEWER_DEVICE\n"
+                    "  --list-devices           list the Vulkan devices and quit");
                 return 0;
             }
             else if (arg.starts_with("--"))

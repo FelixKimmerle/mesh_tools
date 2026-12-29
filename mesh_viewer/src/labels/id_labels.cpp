@@ -70,8 +70,8 @@ struct ProjectedPoint
 struct Projector
 {
     Projector(const Frustum& frustum, const Eigen::Vector2f& viewport)
-        : eye(frustum.eye), to_view(frustum.orientation.conjugate().toRotationMatrix()), center(frustum.center),
-          half(frustum.half), viewport(viewport)
+        : eye(frustum.eye.cast<float>()), to_view(frustum.orientation.conjugate().toRotationMatrix()),
+          center(frustum.center), half(frustum.half), viewport(viewport)
     {
     }
 
@@ -1778,9 +1778,9 @@ bool IdLabelCache::changed(const IdLabelRequest& r)
                                                window.eye.z(),
                                                window.depth,
                                                window.scale,
-                                               head.eye.x(),
-                                               head.eye.y(),
-                                               head.eye.z(),
+                                               float(head.eye.x()),
+                                               float(head.eye.y()),
+                                               float(head.eye.z()),
                                                head.orientation.w(),
                                                head.orientation.x(),
                                                head.orientation.y(),

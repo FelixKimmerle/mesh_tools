@@ -2,6 +2,8 @@
 
 #include "platform/settings_text.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace mesh_tools::viewer::parallax
@@ -23,6 +25,7 @@ template <typename Io> void visit(Io& io, ParallaxSettings& s)
     io("box", s.box);
     io("smoothing", s.smoothing, 0.0f, 10.0f);
     io("latency_ms", s.latency_ms, 0.0f, 150.0f);
+    io("auto_latency", s.auto_latency);
     io("glide_ms", s.glide_ms, 0.0f, 500.0f);
     io("hold_seconds", s.hold_seconds, 0.0f, 60.0f);
     io("viewer", s.viewer, ViewerChoice::Middle);
@@ -73,6 +76,14 @@ template <typename Io> void visit(Io& io, ParallaxSettings& s)
 }
 
 } // namespace
+
+float automatic_latency_ms(float camera_interval_ms)
+{
+    // Found by trying: 7 ms with 30 images per second (faster cameras: the same), 45 ms with 15 in a dark room.
+    constexpr float bright = 1000.0f / 30.0f, dark = 1000.0f / 15.0f;
+    const float t = std::max((camera_interval_ms - bright) / (dark - bright), 0.0f);
+    return std::min(std::lerp(7.0f, 45.0f, t), 100.0f);
+}
 
 std::string to_text(const ParallaxSettings& settings)
 {

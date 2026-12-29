@@ -36,6 +36,20 @@ class Buffer
         return create_device_local(ctx, data.data(), data.size_bytes(), usage);
     }
 
+    // For values that change while things play: written directly, without waiting for the GPU, where its
+    // memory allows it (else as create_device_local()).
+    static Buffer create_for_values(const VulkanContext& ctx, const void* data, VkDeviceSize size,
+                                    VkBufferUsageFlags usage);
+
+    template <typename T>
+    static Buffer create_for_values(const VulkanContext& ctx, std::span<const T> data, VkBufferUsageFlags usage)
+    {
+        return create_for_values(ctx, data.data(), data.size_bytes(), usage);
+    }
+
+    // For what the CPU writes anew for (almost) every picture: write() works, in the GPU's own memory if possible.
+    static Buffer create_host_visible(const VulkanContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage);
+
     // Copies `size` bytes into a host-visible buffer.
     void write(const void* data, VkDeviceSize size, VkDeviceSize offset = 0);
     // Copies `size` bytes out of a host-visible (coherent) buffer, e.g. after a GPU readback.

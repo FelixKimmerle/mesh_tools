@@ -42,7 +42,7 @@ struct Finder
     Eigen::Matrix4f model(const DrawItem& item) const
     {
         const auto it = parts.find(item.object);
-        return it == parts.end() ? item.model : (it->second.matrix() * item.model.cast<double>()).cast<float>();
+        return (it == parts.end() ? item.model : Eigen::Matrix4d(it->second.matrix() * item.model)).cast<float>();
     }
 
     struct Hit

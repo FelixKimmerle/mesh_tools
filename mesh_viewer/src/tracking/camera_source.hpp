@@ -40,6 +40,11 @@ class CameraSource
     // False: none yet, try again. Throws std::runtime_error when the camera is gone.
     // `time`: when it was taken, seconds on std::chrono::steady_clock.
     virtual bool read(Image& out, double& time) = 0;
+    // Images that the camera took between the last two read() returned, and nobody saw.
+    virtual int skipped() const
+    {
+        return 0;
+    }
     // What was opened, for people ("IW-2000-1, 1280x720 MJPG, 30 Hz").
     virtual std::string description() const = 0;
 };

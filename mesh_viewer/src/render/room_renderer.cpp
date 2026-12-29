@@ -15,7 +15,7 @@ namespace
 // Must match picture.vert / picture.frag.
 struct PicturePushConstants
 {
-    std::array<float, 16> mvp;
+    std::array<float, 16> place; // ToPicture::rows
     std::array<float, 4> uv;
     std::array<float, 4> params;
 };
@@ -35,11 +35,12 @@ static_assert(sizeof(TunnelPushConstants) <= 128);
 } // namespace
 
 RoomRenderer::RoomRenderer(const VulkanContext& ctx, VkRenderPass pass, VkSampleCountFlagBits samples,
-                           VkDescriptorSetLayout picture_layout)
+                           VkDescriptorSetLayout picture_layout, PipelineBuilder::Alpha alpha)
     : m_picture(PipelineBuilder(ctx)
                     .shaders(shader_path("picture.vert.spv"), shader_path("picture.frag.spv"))
                     .topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP)
                     .alpha_blending(true)
+                    .blended_alpha(alpha)
                     .depth(true, true, VK_COMPARE_OP_ALWAYS)
                     .samples(samples)
                     .push_constant_size(sizeof(PicturePushConstants))
@@ -48,6 +49,7 @@ RoomRenderer::RoomRenderer(const VulkanContext& ctx, VkRenderPass pass, VkSample
       m_tunnel(PipelineBuilder(ctx)
                    .shaders(shader_path("fullscreen.vert.spv"), shader_path("tunnel.frag.spv"))
                    .alpha_blending(true)
+                   .blended_alpha(alpha)
                    .depth(false, false)
                    .samples(samples)
                    .push_constant_size(sizeof(TunnelPushConstants))
@@ -81,8 +83,7 @@ void RoomRenderer::record_tunnel(VkCommandBuffer cb, const Frustum& eye, const E
     vkCmdDraw(cb, 3, 1, 0, 0);
 }
 
-void RoomRenderer::record_pictures(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
-                                   std::span<const PictureItem> pictures) const
+void RoomRenderer::record_pictures(VkCommandBuffer cb, const Frustum& eye, std::span<const PictureItem> pictures) const
 {
     if (pictures.empty())
     {
@@ -98,10 +99,10 @@ void RoomRenderer::record_pictures(VkCommandBuffer cb, const Eigen::Matrix4f& vi
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_picture.layout(), 0, 1, &bound, 0, nullptr);
         }
         PicturePushConstants pc{};
-        const Eigen::Matrix4f mvp = view_proj * picture.model;
-        std::copy_n(mvp.data(), 16, pc.mvp.begin());
+        const ToPicture place = eye.to_picture(picture.model);
+        pc.place = place.rows;
         pc.uv = picture.part;
-        pc.params = {picture.opacity, 0.0f, 0.0f, 0.0f};
+        pc.params = {picture.opacity, place.depth_offset, 0.0f, 0.0f};
         m_picture.push_constants(cb, pc);
         vkCmdDraw(cb, 4, 1, 0, 0);
     }

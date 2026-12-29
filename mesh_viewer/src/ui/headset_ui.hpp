@@ -2,6 +2,7 @@
 
 #include "immersive/headset/headset_session.hpp"
 #include "immersive/headset/headset_settings.hpp"
+#include "immersive/headset/picture_times.hpp"
 
 #include <array>
 #include <cstddef>
@@ -20,9 +21,12 @@ struct HeadsetStatus
     bool worn = false;
     std::string problem; // not connected: why
     headset::HeadsetInfo info;
+    uint32_t picture_width = 0, picture_height = 0; // of each eye
     double pictures_per_second = 0.0;
     double gpu_ms = 0.0;          // both eyes
-    uint64_t late = 0;            // pictures that missed their time
+    headset::PictureRate rate;    // that is asked for
+    const headset::PictureTimes* times = nullptr; // of the last ones
+    headset::RuntimeWork runtime;
     double head_height = 0.0;     // m
     double meters_per_unit = 1.0; // of the scene, in the room
     double scene_size = 0.0;      // in the room, m
@@ -31,6 +35,14 @@ struct HeadsetStatus
     size_t moved_parts = 0;
 };
 
+// Pictures per second that can be chosen, from slow to fast.
+std::vector<headset::PictureRate> choices_of_rate(const HeadsetStatus& status);
+
+// Why some of the last pictures were late (see picture_plot()).
+void picture_times_text(const HeadsetStatus& status);
+
+// "2088 x 2296 per eye (95 %)".
+std::string picture_size_text(const HeadsetStatus& status);
 // The figures as a few lines of text.
 std::string headset_figures(const HeadsetStatus& status);
 

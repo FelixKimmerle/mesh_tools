@@ -17,7 +17,6 @@ using Eigen::Isometry3d;
 namespace
 {
 
-constexpr int64_t period = 1'000'000'000 / 72;
 constexpr double eye_distance = 0.064;
 
 struct Space
@@ -48,6 +47,8 @@ struct Runtime
     XrSessionState state = XR_SESSION_STATE_UNKNOWN;
     std::deque<XrSessionState> changes;
     bool losing_instance = false;
+    bool can_change_rate = false;       // the extension was asked for
+    std::optional<float> rate_before;   // it has just been changed
     std::vector<std::string> paths{""}; // XrPath: the index
     std::map<uint64_t, XrActionType> actions;
     std::set<uint64_t> action_sets;
@@ -58,6 +59,7 @@ struct Runtime
     bool waited = false, begun = false; // a frame
     int64_t time = 1'000'000'000;
     std::array<uint64_t, 2> shown{}; // swapchains of the last picture
+    std::array<XrExtent2Di, 2> shown_size{};
 };
 
 FakeHeadset g_headset;
@@ -296,6 +298,31 @@ XrResult XRAPI_CALL device_extensions(XrInstance, XrSystemId, uint32_t capacity,
     return give(capacity, count, out, 1, [](char& c, uint32_t) { c = '\0'; }); // needs none
 }
 
+XrResult XRAPI_CALL enumerate_rates(XrSession session, uint32_t capacity, uint32_t* count, float* out)
+{
+    if (number(session) != g_runtime.session)
+    {
+        return wrong("xrEnumerateDisplayRefreshRatesFB: not a session", XR_ERROR_HANDLE_INVALID);
+    }
+    return give(capacity, count, out, uint32_t(g_headset.rates.size()),
+                [](float& rate, uint32_t i) { rate = g_headset.rates[i]; });
+}
+XrResult XRAPI_CALL request_rate(XrSession session, float rate)
+{
+    if (number(session) != g_runtime.session)
+    {
+        return wrong("xrRequestDisplayRefreshRateFB: not a session", XR_ERROR_HANDLE_INVALID);
+    }
+    if (rate != 0.0f && std::find(g_headset.rates.begin(), g_headset.rates.end(), rate) == g_headset.rates.end())
+    {
+        return wrong("xrRequestDisplayRefreshRateFB: not one of them", XR_ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB);
+    }
+    g_headset.requested_rates.push_back(rate);
+    g_runtime.rate_before = float(g_headset.rate);
+    g_headset.rate = rate == 0.0f ? g_headset.rates.front() : rate;
+    return XR_SUCCESS;
+}
+
 } // namespace
 
 FakeHeadset& fake_headset()
@@ -325,7 +352,8 @@ mesh_tools::viewer::RgbaImage FakeHeadset::picture(const mesh_tools::viewer::Vul
         return {};
     }
     const Swapchain& chain = it->second;
-    return read_image(ctx, chain.images[*chain.released], chain.width, chain.height,
+    const XrExtent2Di size = g_runtime.shown_size[size_t(eye)];
+    return read_image(ctx, chain.images[*chain.released], uint32_t(size.width), uint32_t(size.height),
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
 
@@ -346,11 +374,14 @@ void FakeHeadset::reset()
     least_vulkan_minor = 0;
     width = 256;
     height = 272;
+    rate = 72.0;
+    rates.clear();
+    requested_rates.clear();
     srgb = knows_floor = worn = sees_room = true;
     head = at(0.0, 1.6, 0.0);
     hands = {};
     complaints.clear();
-    sessions = frames = pictures = 0;
+    sessions = frames = pictures = drawings = 0;
     vibration = {};
 }
 
@@ -380,8 +411,10 @@ extern "C"
         {
             return XR_ERROR_RUNTIME_UNAVAILABLE;
         }
-        return give(capacity, count, out, 1, [](XrExtensionProperties& e, uint32_t) {
-            copy_text(e.extensionName, g_headset.vulkan ? XR_KHR_VULKAN_ENABLE_EXTENSION_NAME : "XR_KHR_opengl_enable");
+        return give(capacity, count, out, g_headset.rates.empty() ? 1 : 2, [](XrExtensionProperties& e, uint32_t i) {
+            copy_text(e.extensionName, i == 1             ? XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME
+                                       : g_headset.vulkan ? XR_KHR_VULKAN_ENABLE_EXTENSION_NAME
+                                                          : "XR_KHR_opengl_enable");
         });
     }
 
@@ -392,6 +425,17 @@ extern "C"
         if (g_runtime.instance)
         {
             return wrong("xrCreateInstance: there is one already", XR_ERROR_LIMIT_REACHED);
+        }
+        g_runtime.can_change_rate = false;
+        for (uint32_t i = 0; i < info->enabledExtensionCount; ++i)
+        {
+            const std::string name = info->enabledExtensionNames[i];
+            const bool rates = name == XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
+            if (rates ? g_headset.rates.empty() : name != XR_KHR_VULKAN_ENABLE_EXTENSION_NAME)
+            {
+                return wrong("xrCreateInstance: no " + name, XR_ERROR_EXTENSION_NOT_PRESENT);
+            }
+            g_runtime.can_change_rate |= rates;
         }
         *out = make_handle<XrInstance>();
         g_runtime.instance = number(*out);
@@ -475,6 +519,14 @@ extern "C"
         else if (wanted == "xrGetVulkanDeviceExtensionsKHR")
         {
             *out = reinterpret_cast<PFN_xrVoidFunction>(&device_extensions);
+        }
+        else if (wanted == "xrEnumerateDisplayRefreshRatesFB" && g_runtime.can_change_rate)
+        {
+            *out = reinterpret_cast<PFN_xrVoidFunction>(&enumerate_rates);
+        }
+        else if (wanted == "xrRequestDisplayRefreshRateFB" && g_runtime.can_change_rate)
+        {
+            *out = reinterpret_cast<PFN_xrVoidFunction>(&request_rate);
         }
         else
         {
@@ -654,7 +706,7 @@ extern "C"
         return give(capacity, count, out, 2, [](XrViewConfigurationView& view, uint32_t) {
             view.recommendedImageRectWidth = g_headset.width;
             view.recommendedImageRectHeight = g_headset.height;
-            view.maxImageRectWidth = view.maxImageRectHeight = 1024;
+            view.maxImageRectWidth = view.maxImageRectHeight = std::max({1024u, g_headset.width, g_headset.height});
             view.recommendedSwapchainSampleCount = 1;
             view.maxSwapchainSampleCount = 4;
         });
@@ -683,6 +735,12 @@ extern "C"
         for (int i = 0; i < 3; ++i)
         {
             VkImageCreateInfo create{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+#ifndef _WIN32
+            // Shared with another program, like those of a real runtime: drivers do not compress them.
+            VkExternalMemoryImageCreateInfo shared{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+            shared.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+            create.pNext = vkGetMemoryFdKHR ? &shared : nullptr;
+#endif
             create.imageType = VK_IMAGE_TYPE_2D;
             create.format = VkFormat(info->format);
             create.extent = {info->width, info->height, 1};
@@ -705,6 +763,12 @@ extern "C"
             vkGetImageMemoryRequirements(vk.device, image, &needs);
             VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
             allocate.allocationSize = needs.size;
+            VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+            dedicated.image = image;
+            VkExportMemoryAllocateInfo exported{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+            exported.pNext = &dedicated;
+            exported.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+            allocate.pNext = create.pNext ? &exported : nullptr;
             while (!(needs.memoryTypeBits & (1u << allocate.memoryTypeIndex)) ||
                    !(memory.memoryTypes[allocate.memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
             {
@@ -747,6 +811,12 @@ extern "C"
         if (std::exchange(g_runtime.losing_instance, false))
         {
             out->type = XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING;
+            return XR_SUCCESS;
+        }
+        if (const auto before = std::exchange(g_runtime.rate_before, std::nullopt))
+        {
+            auto& event = reinterpret_cast<XrEventDataDisplayRefreshRateChangedFB&>(*out);
+            event = {XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB, nullptr, *before, float(g_headset.rate)};
             return XR_SUCCESS;
         }
         if (g_runtime.changes.empty())
@@ -804,6 +874,7 @@ extern "C"
             return wrong("xrWaitFrame twice", XR_ERROR_CALL_ORDER_INVALID); // (a real one would wait forever)
         }
         g_runtime.waited = true;
+        const auto period = XrDuration(std::llround(1e9 / g_headset.rate));
         g_runtime.time += period;
         out->predictedDisplayTime = g_runtime.time;
         out->predictedDisplayPeriod = period;
@@ -970,6 +1041,7 @@ extern "C"
             return wrong("xrReleaseSwapchainImage: not now", XR_ERROR_CALL_ORDER_INVALID);
         }
         chain.released = std::exchange(chain.acquired, std::nullopt);
+        ++g_headset.drawings;
         return XR_SUCCESS;
     }
 
@@ -1012,6 +1084,7 @@ extern "C"
                     return wrong("xrEndFrame: not a pose or a field of view", XR_ERROR_POSE_INVALID);
                 }
                 g_runtime.shown.at(eye) = it->first;
+                g_runtime.shown_size.at(eye) = part.extent;
             }
             ++g_headset.pictures;
         }

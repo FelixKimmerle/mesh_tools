@@ -8,7 +8,8 @@
 // Must match PickPushConstants in picking/gpu_picker.cpp
 layout(push_constant) uniform Push
 {
-    mat4 mvp;
+    vec4 place[4];
+    float depth_offset;
     float shrink;
     uint object;
 } pc;
@@ -20,7 +21,8 @@ void main()
     Block b = blocks[uint(gl_InstanceIndex)];
     CellVertex v = triangle_vertex(b, uint(gl_VertexIndex));
     // Faces turned away are never the nearest hit (cells are convex): skip them.
-    gl_Position = triangle_faces_away(b, v, pc.mvp, pc.shrink) ? cull_triangle
-                                                               : pc.mvp * vec4(shrink_to(v.position, v.center, pc.shrink), 1.0);
+    gl_Position = triangle_faces_away(b, v, pc.place, pc.shrink)
+                      ? cull_triangle
+                      : to_picture(pc.place, pc.depth_offset, shrink_to(v.position, v.center, pc.shrink));
     v_face = v.face;
 }

@@ -44,6 +44,8 @@ struct ViewportPanelState
     bool headset = false;                    // VR is on (toolbar button)
     std::array<ImTextureID, 2> pictures{};   // shown side by side instead of the view (0: the view)
     float picture_aspect = 1.0f;             // of each of them
+    ImVec2 picture_part{1.0f, 1.0f};         // of the textures (from the top left)
+    bool resting = false;                    // the view is not drawn: nothing instead
     std::string caption;                     // at the bottom of the view (empty: none)
     bool frame_rate = true;                  // the status line shows the frame rate (not offscreen: no real frames)
 };

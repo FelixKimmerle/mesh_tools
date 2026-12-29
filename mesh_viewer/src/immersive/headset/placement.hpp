@@ -26,7 +26,7 @@ struct Placement
         return rotation.conjugate() * (room - position) / scale;
     }
     // The model matrix, in the scene, of something that has the pose `pose` in the room (and is made of meters).
-    Eigen::Matrix4f model_of(const Eigen::Isometry3d& pose) const;
+    Eigen::Matrix4d model_of(const Eigen::Isometry3d& pose) const;
 
     // Turns by `turn` and scales by `factor`, `from` (room) ends up at `to`.
     void move(const Eigen::Vector3d& from, const Eigen::Vector3d& to, const Eigen::Quaterniond& turn,
@@ -50,6 +50,11 @@ struct ClipRange
 };
 ClipRange clip_range(const Placement& placement, const Eigen::Vector3d& eye, const Eigen::Vector3d& center,
                      double radius);
+
+// Where an eye looks when nothing in particular calls it: a meter away and a bit down, as a point at depth 1 (x right,
+// y up). Both eyes meet there, so near things are in the same part of both pictures. WiVRn sends that place with the
+// most pixels (default_foveation_pitch, default_convergence_distance in its headset app).
+Eigen::Vector2f resting_gaze(const EyeView& eye, const Eigen::Isometry3d& head);
 
 Frustum eye_frustum(const EyeView& eye, const Placement& placement, const ClipRange& clip);
 HeadView head_view(const Eigen::Isometry3d& head, const Placement& placement, const ClipRange& clip);

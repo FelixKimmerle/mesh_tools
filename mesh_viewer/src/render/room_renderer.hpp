@@ -20,7 +20,7 @@ struct PictureItem
 {
     VkDescriptorSet texture = VK_NULL_HANDLE;             // SampledImageSet::set() of an image with premultiplied alpha
     std::array<float, 4> part = {0.0f, 0.0f, 1.0f, 1.0f}; // left, top, right, bottom (0..1)
-    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();  // of the unit square around 0, facing +z
+    Eigen::Matrix4d model = Eigen::Matrix4d::Identity();  // of the unit square around 0, facing +z
     float opacity = 1.0f;
 };
 
@@ -40,15 +40,14 @@ struct Tunnel
 class RoomRenderer
 {
   public:
-    // `picture_layout`: SampledImageSet::layout() (of any: they are all alike).
+    // `picture_layout`: SampledImageSet::layout() (of any: they are all alike). `alpha`: see ViewportRenderer.
     RoomRenderer(const VulkanContext& ctx, VkRenderPass pass, VkSampleCountFlagBits samples,
-                 VkDescriptorSetLayout picture_layout);
+                 VkDescriptorSetLayout picture_layout, PipelineBuilder::Alpha alpha);
 
     void record_tunnel(VkCommandBuffer cb, const Frustum& eye, const Eigen::Vector2f& pixels,
                        const Tunnel& tunnel) const;
     // In this order, over everything drawn before. They write depth: what comes later can be in front of them.
-    void record_pictures(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
-                         std::span<const PictureItem> pictures) const;
+    void record_pictures(VkCommandBuffer cb, const Frustum& eye, std::span<const PictureItem> pictures) const;
 
   private:
     Pipeline m_picture;

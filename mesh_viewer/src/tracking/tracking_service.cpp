@@ -108,7 +108,7 @@ void TrackingService::run(const std::stop_token& stop, const CameraConfig& confi
             const std::unique_ptr<CameraSource> camera = open_camera(config);
             HeadTracker tracker;
             set_state(TrackingState::Running, camera->description());
-            double previous = 0.0, interval = 0.0;
+            double previous = 0.0, interval = 0.0, camera_interval = 0.0;
             while (!stop.stop_requested())
             {
                 auto frame = std::make_shared<TrackingFrame>();
@@ -132,9 +132,12 @@ void TrackingService::run(const std::stop_token& stop, const CameraConfig& confi
                 {
                     const double d = std::min(frame->time - previous, 1.0);
                     interval = interval > 0.0 ? interval + 0.1 * (d - interval) : d;
+                    const double c = d / (1 + camera->skipped());
+                    camera_interval = camera_interval > 0.0 ? camera_interval + 0.1 * (c - camera_interval) : c;
                 }
                 previous = frame->time;
                 frame->fps = interval > 0.0 ? static_cast<float>(1.0 / interval) : 0.0f;
+                frame->camera_interval_ms = static_cast<float>(1e3 * camera_interval);
                 shrink_image(frame->image, 640, frame->preview);
                 frame->number = ++number;
                 {

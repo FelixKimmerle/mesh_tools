@@ -253,9 +253,18 @@ class V4l2Camera final : public CameraSource
             {
                 time = now;
             }
+            // (the driver counts all images; the count begins again with the stream)
+            const uint32_t passed = newest->sequence - m_sequence;
+            m_skipped = ok && passed > 0 && passed < 100 ? static_cast<int>(passed) - 1 : 0;
+            m_sequence = ok ? newest->sequence : m_sequence;
         }
         control(fd, VIDIOC_QBUF, &*newest);
         return ok;
+    }
+
+    int skipped() const override
+    {
+        return m_skipped;
     }
 
     std::string description() const override
@@ -321,6 +330,8 @@ class V4l2Camera final : public CameraSource
     v4l2_pix_format m_format{};
     std::vector<std::span<const uint8_t>> m_buffers;
     std::optional<v4l2_control> m_restore_exposure;
+    uint32_t m_sequence = 0; // of the last image
+    int m_skipped = 0;
     std::string m_name;
 };
 

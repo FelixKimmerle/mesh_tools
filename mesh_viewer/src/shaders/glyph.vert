@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Arrow shape (shared by all glyphs, binding 0). Its proportions are applied
 // here, so the arrows keep a constant shaft thickness while their length
@@ -10,14 +11,16 @@ layout(location = 1) in vec2 in_kind;  // x: radius (0 axis, 1 shaft, 2 tip), y:
 layout(location = 2) in vec3 in_anchor;
 layout(location = 3) in vec3 in_vector;
 
+#include "to_picture.glsl"
+
 // Must match GlyphPushConstants in render/viewport_renderer.cpp
 layout(push_constant) uniform Push
 {
-    mat4 mvp;
-    vec4 light; // xyz: direction towards the light (model space), w: lighting on/off
+    vec4 place[4];
+    vec4 light; // xyz: direction towards the light (model space), w: 0 no lighting, 1 headlight, 2 light in the room
     vec4 color; // solid color
     vec4 size;  // x: length scale, y: 1 uniform length / 0 proportional to |v|, z: shaft radius, w: color map row (< 0 solid)
-    vec4 range; // x: min, y: 1 / (max - min) of the color mapped magnitudes
+    vec4 range; // x: min, y: 1 / (max - min) of the color mapped magnitudes, z: depth offset (to_picture())
 } pc;
 
 layout(location = 0) out vec3 v_normal;
@@ -45,7 +48,7 @@ void main()
                    : in_kind.y < 1.5 ? normalize(vec3(in_shape.xy * tip, tip_radius))
                                      : vec3(0.0, 0.0, -1.0);
     vec3 p = in_anchor + (in_shape.x * t + in_shape.y * b) * r + d * z;
-    gl_Position = pc.mvp * vec4(p, 1.0);
+    gl_Position = to_picture(pc.place, pc.range.z, p);
     v_normal = n_local.x * t + n_local.y * b + n_local.z * d;
     v_scalar = magnitude;
 }

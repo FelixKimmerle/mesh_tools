@@ -1,12 +1,17 @@
 // Offscreen rendering without a window: needs a Vulkan device, no display.
-//   mesh_viewer_test [out_dir]   (out_dir: where the rendered PNGs go, for looking at them)
+//   mesh_viewer_test [out_dir]           (out_dir: where the rendered PNGs go, for looking at them)
+//   mesh_viewer_test --vr-benchmark ...  (no tests: headset_benchmark.hpp)
 
 #include "canvas_test.hpp"
 #include "check.hpp"
 #include "core/generators/surface_generators.hpp"
+#include "draw_chunks_test.hpp"
+#include "eye_picture_test.hpp"
+#include "headset_benchmark.hpp"
 #include "headset_mode_test.hpp"
 #include "headset_test.hpp"
 #include "offscreen/offscreen_renderer.hpp"
+#include "open_mesh_test.hpp"
 #include "parallax_test.hpp"
 #include "picking/gpu_picker.hpp"
 #include "picking/ray_picker.hpp"
@@ -14,9 +19,11 @@
 #include "scene/harmonic_series.hpp"
 #include "scene/scene.hpp"
 #include "scene/selection.hpp"
+#include "surface_order_test.hpp"
 #include "ui/color_legend.hpp"
 #include "vulkan/context.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdlib>
@@ -27,6 +34,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 
 using namespace mesh_tools;
@@ -241,6 +249,10 @@ int run_tests(int argc, char** argv)
     VulkanContext ctx({}); // no window: no instance extensions
     test_parallax_rendering(ctx); // (has an ImGui context of its own, so before `renderer`)
     test_canvas(ctx);
+    test_draw_chunks(ctx);
+    test_eye_picture(ctx);
+    test_surface_order(ctx);
+    test_open_mesh(ctx);
 #ifdef MESH_VIEWER_VR
     test_headset_mode(ctx);
 #endif
@@ -440,6 +452,63 @@ int run_tests(int argc, char** argv)
               std::format("unlocked harmonic step 0 spans [0, 1] (got [{}, {}])", unlocked_h.min, unlocked_h.max));
     }
 
+    std::cout << "time steps that are read ahead\n";
+    {
+        Scene series(ctx);
+        proc::Mesh64 ball = proc::gen::icosphere(1.0, 2);
+        std::vector<std::complex<double>> wave;
+        for (size_t i = 0; i < ball.points.size(); i += 3)
+        {
+            wave.push_back(std::polar(1.0, 3.0 * ball.points[i]));
+        }
+        ball.point_data["wave"] = Field{"wave", 1, std::move(wave)};
+        const ObjectId id = series.add_mesh("ball", std::move(ball)).id;
+        check(series.animate_harmonic(id, 12), "a harmonic animation");
+        SceneObject& shown = *series.find(id);
+        SceneObject::TimeSeriesState& state = *shown.time_series;
+        View view;
+        View* views[] = {&view};
+        const auto values = [](const TimeStep& step) {
+            return std::get<std::vector<double>>(step.point_data.at("wave").data);
+        };
+        const auto shows = [&](size_t step) {
+            return state.current_step == step &&
+                   std::get<std::vector<double>>(shown.mesh->point_data.at("wave").data) ==
+                       values(state.reader->read_step(step));
+        };
+        series.timeline().playing = true;
+        const auto play = [&](int steps) { // every one of them
+            for (int i = 0; i < steps; ++i)
+            {
+                const size_t before = state.current_step;
+                for (int k = 0; k < 2000 && state.current_step == before; ++k)
+                {
+                    series.update_time_series(0.01f);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                series.sync_views(views);
+                check(shows((before + 1) % 12), std::format("step {} after {}", state.current_step, before));
+            }
+        };
+        play(2);
+        check(state.next.valid() && state.next_index == state.next_step(), "the next step is read ahead");
+        state.next.wait();
+        check(series.set_time_step(id, 7) && shows(7), "a jump");
+        check(state.next.valid() && state.next_index == 8, "then the step after that is read");
+        play(1);
+
+        // like the job of a filter
+        const std::shared_ptr<const proc::Mesh64> held = shown.mesh;
+        const auto held_values = held->point_data;
+        play(2);
+        check(held != shown.mesh, "somebody who reads the mesh keeps it");
+        check(std::get<std::vector<double>>(held->point_data.at("wave").data) ==
+                  std::get<std::vector<double>>(held_values.at("wave").data),
+              "as it was");
+        play(8); // around the end, all of them from the cache
+        ctx.wait_idle();
+    }
+
     if (g_failures == 0)
     {
         std::cout << "All offscreen rendering tests passed.\n";
@@ -451,6 +520,12 @@ int main(int argc, char** argv)
 {
     try
     {
+#ifdef MESH_VIEWER_VR
+        if (argc > 1 && std::string(argv[1]) == "--vr-benchmark")
+        {
+            return run_headset_benchmark(argc - 2, argv + 2);
+        }
+#endif
         return run_tests(argc, argv);
     }
     catch (const std::exception& e)

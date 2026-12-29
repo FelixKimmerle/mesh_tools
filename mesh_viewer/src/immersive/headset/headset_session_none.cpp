@@ -42,6 +42,20 @@ void HeadsetSession::set_resolution(float)
 {
 }
 
+void HeadsetSession::set_rate(float)
+{
+}
+
+PictureRate HeadsetSession::rate() const
+{
+    return {};
+}
+
+double HeadsetSession::waited() const
+{
+    return 0.0;
+}
+
 HeadsetSession::State HeadsetSession::poll()
 {
     return State::Lost;
@@ -57,8 +71,8 @@ std::optional<HeadsetFrame> HeadsetSession::begin_frame()
     return std::nullopt;
 }
 
-void HeadsetSession::end_frame(const HeadsetFrame&, const std::array<VkImage, 2>&,
-                               const std::function<void(VkCommandBuffer)>&)
+void HeadsetSession::end_frame(const HeadsetFrame&, VkExtent2D,
+                               const std::function<void(VkCommandBuffer, const Targets&)>&)
 {
 }
 

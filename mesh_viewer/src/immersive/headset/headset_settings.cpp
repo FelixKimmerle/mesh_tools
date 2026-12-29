@@ -16,16 +16,25 @@ template <typename Io> void visit(Io& io, HeadsetSettings& s)
     io("turn_step", s.hands.turn_step, 5.0f, 90.0f);
     io("speed", s.hands.speed, 0.25f, 4.0f);
     io("swap_sticks", s.hands.swap_sticks);
+    io("smoothing", s.hands.smoothing, 0.0f, 10.0f);
+    io("smooths", s.hands.smooths, SceneHands::Smooths::EveryMovement);
+    io("grow_inside", s.hands.grow_inside);
     io("comfort", s.comfort, Comfort::Strong);
     io("hints", s.hints, Hints::Never);
     io("label_pointed", s.label_pointed);
     io("resolution", s.resolution, 0.4f, 1.5f);
+    io("auto_resolution", s.auto_resolution);
+    io("picture_rate", s.picture_rate, 0.0f, 120.0f);
     io("msaa_samples", s.msaa_samples, 1, 8);
+    io("calm_lines", s.calm_lines, CalmLines::OverTime);
+    io("sharpness", s.sharpness, 0.0f, 1.0f);
+    io("outer_view", s.outer_view, OuterView::Coarse);
     io("floor", s.floor);
-    io("monitor", s.monitor, MonitorView::Scene);
+    io("monitor", s.monitor, MonitorView::Off);
     io("steady", s.steady);
     io("field_of_view", s.field_of_view, 30.0f, 110.0f);
     io("monitor_interval", s.monitor_interval, 1, 8);
+    io("mesh_folder", s.mesh_folder);
 }
 
 } // namespace
