@@ -26,6 +26,12 @@ the viewer executable). Versions: [nobcpp.lock](../nobcpp.lock).
 | MediaPipe Face Mesh network and canonical face model, The MediaPipe Authors (same file, converted the same way) | mesh_viewer | Apache-2.0 | [mediapipe.txt](mediapipe.txt) |
 | Ioskeley Mono Nerd Font (`res/`) | mesh_viewer | SIL OFL 1.1 | [ioskeley-mono-OFL.txt](ioskeley-mono-OFL.txt) |
 
+Map data in `res/`, made by [parallax_scenes.py](../examples/parallax_scenes.py) (not in the binary distributions):
+
+- `everest.vtu`, `stuttgart.vtu`: terrain from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (SRTM,
+  EU-DEM and others, [attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md))
+- `stuttgart.vtu`: buildings © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright)
+
 Linux wheels also bundle the GCC OpenMP runtime (`libgomp`, GPL-3.0 with the GCC Runtime
 Library Exception) through auditwheel.
 
