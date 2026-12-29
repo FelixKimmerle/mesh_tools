@@ -34,6 +34,7 @@
 #include <random>
 #include <set>
 #include <thread>
+#include <utility>
 
 namespace proc = mesh_tools::proc;
 using namespace mesh_tools::viewer;
@@ -1913,6 +1914,62 @@ void test_pace()
         check(sum < 1.0 - other && sum > 0.88 - other,
               std::format("it finds out that {:.0f} % are taken: {:.0f} % are used", 100.0 * other, 100.0 * sum));
         check(first < 60 && all < 120, std::format("{} late pictures, {} of 20000 later on", first, all));
+    }
+    // The GPU does both at the same time if they do not fit one after the other, and that takes longer. With and
+    // without knowing how much the software needs.
+    for (const double other : {0.25, 0.4})
+    {
+        for (const double pixels : {6.0, 12.0})
+        {
+            for (const bool known : {true, false})
+            {
+                start({.fixed = 0.8, .pixels = pixels});
+                most = 1.5f;
+                std::mt19937 random(3);
+                std::normal_distribution<double> noise(1.0, 0.03);
+                bool crowded = false;
+                double busy = 0.0; // the software, as it is measured: every half a second
+                double measured = 0.0;
+                int too_late = 0, turns = 0;
+                float turn = resolution;
+                bool up = false;
+                constexpr int warm_up = 1500, pictures = 20000;
+                double work = 0.0;
+                for (int i = 0; i < warm_up + pictures; ++i)
+                {
+                    const double alone = (gpu.fixed + gpu.pixels * resolution * resolution) * noise(random) / period;
+                    crowded = alone > (crowded ? 0.9 : 1.0) * (1.0 - other);
+                    const double share = crowded ? alone + 1.2 * other : alone;
+                    gpu.smoothed = 0.9 * gpu.smoothed + 0.1 * share * period;
+                    busy += (crowded ? 1.8 : 1.0) * other / 45.0;
+                    if (i % 45 == 44)
+                    {
+                        measured = std::exchange(busy, 0.0);
+                    }
+                    pace.set_budget(budget, most);
+                    pace.set_others(known ? measured : 0.0);
+                    pace.add(gpu.smoothed, period, share > 1.0);
+                    resolution = pace.next_resolution(resolution);
+                    if (i >= warm_up)
+                    {
+                        too_late += share > 1.0;
+                        work += alone / pictures;
+                        turn = up ? std::max(turn, resolution) : std::min(turn, resolution);
+                        if (up ? resolution < 0.9f * turn : resolution > 1.1f * turn)
+                        {
+                            up = !up;
+                            turn = resolution;
+                            ++turns;
+                        }
+                    }
+                }
+                const std::string name =
+                    std::format("{:.0f} % taken{}, {} ms", 100.0 * other, known ? "" : " (not known)", pixels);
+                check(turns <= (known ? 8 : 16) && too_late < pictures / (known ? 100 : 50),
+                      std::format("{}: calm ({} turns, {} late)", name, turns, too_late));
+                check(work > 0.8 * (1.0 - other), std::format("{}: and it is used: {:.0f} %", name, 100.0 * work));
+            }
+        }
     }
     // Late for another reason: it does not give anything away for long.
     start({.fixed = 0.5, .pixels = 9.0});

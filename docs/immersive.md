@@ -357,10 +357,10 @@ The viewer keeps the pictures on time by itself: with *Auto* beside *Resolution*
 resolution* in the *VR* panel), it moves this slider between 60 and 150 %, so that the graphics card has as much to do as
 *GPU budget* says. Move the slider yourself, and your value stays until you switch *Auto* on again.
 
-**_GPU budget_** is how much of the time for a picture the viewer may use, 85 % normally. The headset's software needs the
-rest on the same graphics card. Higher is sharper, but with less left for what comes unexpectedly: try it, and go back if
-there is red in the plot. If pictures are late because of that, the viewer takes less by itself for about a minute; how
-much it uses now is written below the settings.
+**_GPU budget_** is how much of the time for a picture the viewer may use at most, 85 % normally. The headset's software
+needs the same graphics card: WiVRn alone can take 40 % of a laptop's graphics chip. If there is not enough time for both,
+the viewer uses less by itself, and tries more again later; how much it uses now is written below the settings. Higher is
+sharper, but with less left for what comes unexpectedly: try it, and go back if there is red in the plot.
 
 **What is too slow?** The plot on the page *Picture* (also in the *VR* panel) shows the last 10 seconds: how long the
 processor (blue) and the graphics card (orange) worked for each picture of the headset, and in violet on top of both

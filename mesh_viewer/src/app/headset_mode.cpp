@@ -683,6 +683,7 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
     if (drawn)
     {
         m_pace.set_budget(settings.gpu_budget, most_resolution());
+        m_pace.set_others(m_runtime_load ? 1e-3 * m_runtime_load->load().drawing : 0.0);
         m_pace.add(gpu_ms(), 1e3 * f->period, f->late, window_gpu_ms);
         if (settings.auto_resolution)
         {

@@ -218,10 +218,9 @@ void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPan
     }
     ImGui::EndDisabled();
     widgets::item_tooltip(
-        "How much of the time for a picture the graphics card may draw, for the headset and the monitor together. "
-        "Higher: more resolution, but sooner a late picture, because the headset's software needs the same card. "
-        "Lower: "
-        "more reserve, and a cooler computer. If pictures are late anyway, less is used for a while");
+        "How much of the time for a picture the graphics card may draw at most, for the headset and the monitor "
+        "together. Higher: more resolution, but sooner a late picture. Lower: more reserve, and a cooler computer. "
+        "The headset's software needs the same card: if there is not enough time for both, less is used");
     const int samples[] = {1, 2, 4, 8};
     const char* names[] = {"off", "2x", "4x", "8x"};
     int current = static_cast<int>(std::find(std::begin(samples), std::end(samples), s.msaa_samples) - samples);

@@ -137,13 +137,26 @@ also when the connection is lost in between. After three errors in a row it swit
 is drawn with every second picture of the headset, which always goes first.
 
 `PicturePace` moves the resolution (the setting itself, unless the user has set it), up to 150 %, so that the GPU needs
-the share of the time between two pictures that *GPU budget* says (85 % normally), for the headset and the window
-together. The runtime needs the rest, on the same GPU, and does not say how much. If pictures are late while the GPU is
-about as busy as it may be, the share goes down, by 4 % first and by more if that was not enough. It comes back 3 % after
-every 150 pictures of which none was late, to just below what failed, for about a minute. What is late while the GPU has
-less to do was something else, and changes nothing; and if even 50 % does not help, it was not the drawing either, and
-the budget is used again. Up to a resolution of 100 %, only a part of the images is drawn and given to the headset, so it
-can change at any time without allocating anything. The first time that more is possible, larger images are made, once.
+the share of the time that *GPU budget* says (85 % normally), for the headset and the window together. Up to a resolution
+of 100 %, only a part of the images is drawn and given to the headset, so it can change at any time without allocating
+anything. The first time that more is possible, larger images are made, once.
+
+The runtime warps and encodes on the same GPU. With WiVRn, a laptop's graphics chip is busy with that for 40 % of the
+time. Once both do not fit one after the other, they run at the same time and slow each other down: with a few more
+pixels, a picture takes 100 % of the time instead of 60 %. A controller that takes this for the price of the pixels goes
+up and down every second. So:
+
+* On Linux, `GpuLoadOfOthers` tells how long the GPU works for the runtime. If that and the pictures need more than 120 %
+  of the time together, it is crowded, and the resolution goes down to what the runtime leaves: the least that it needed
+  in the last seconds, because it takes longer while it is crowded. That holds for 14 s at first, and longer each time it
+  turns out to be the same again.
+* Elsewhere, a change of the resolution shows it: if the time grew by much more than the pixels did, and shrank by much
+  more afterwards, it was crowded, and the resolution stays below that, for as long.
+* It goes up in small steps (12 % more time each) once half of the time is used, and down in one.
+* If pictures are late while the GPU is about as busy as it may be, the share goes down as well, by 4 % first and by more
+  if that was not enough. It comes back 3 % after every 150 pictures of which none was late, to just below what failed,
+  for about a minute. What is late while the GPU has less to do was something else, and changes nothing; and if even 50 %
+  does not help, it was not the drawing either, and the budget is used again.
 
 `HeadsetSession::set_rate()` asks for a picture rate with `XR_FB_display_refresh_rate` (WiVRn, not all others). Displays
 only know a few rates, and pictures come evenly only if each one is shown equally often. So there are the rates of the
