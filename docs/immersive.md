@@ -1,26 +1,31 @@
-# Seeing meshes in 3D: parallax view and VR
+# Seeing meshes in 3D: parallax view, stereo and VR
 
-`mesh_viewer` has two ways to look at a scene as if it stood in front of you. Both are off until you switch them on.
+`mesh_viewer` has three ways to look at a scene as if it stood in front of you. All are off until you switch them on.
 
-| | Parallax view | VR |
-|---|---|---|
-| Key | `P` | `V` |
-| What it does | the display becomes a window: move your head and look around the mesh | the mesh stands in your room: walk around it, look inside, take it in your hands |
-| You need | a webcam | a VR headset, e.g. a Meta Quest |
-| To install | nothing | the headset's software on the computer (below) |
-| Works on | Linux, Windows | Linux, Windows |
+| | Parallax view | Stereo | VR |
+|---|---|---|---|
+| Key | `P` | `S` | `V` |
+| What it does | the display becomes a window: move your head and look around the mesh | a picture for each eye: the mesh stands before and behind the display | the mesh stands in your room: walk around it, look inside, take it in your hands |
+| For | one person | everybody with glasses | one person, the others watch the monitor |
+| You need | a webcam | cheap glasses with colored lenses (red / cyan or green / magenta) | a VR headset, e.g. a Meta Quest |
+| To install | nothing | nothing | the headset's software on the computer (below) |
+| Works on | Linux, Windows | Linux, Windows | Linux, Windows |
+
+They can be combined: [stereo with the other two](#together-with-vr-or-the-parallax-view).
 
 Coloring, edges, time series, the exploded view and everything else stay as they are set in the 3D view.
 
 - [Getting the viewer](#getting-the-viewer)
 - [Parallax view](#parallax-view): [start](#start), [set it up](#set-it-up-for-your-display), [settings](#settings),
   [several displays](#several-displays), [problems](#problems-with-the-parallax-view)
+- [Stereo](#stereo): [start](#start-stereo), [settings](#stereo-settings), [calibrate it](#calibrate-it),
+  [with VR or the parallax view](#together-with-vr-or-the-parallax-view), [problems](#problems-with-stereo)
 - [VR](#vr): [install on Linux](#install-on-linux), [install on Windows](#install-on-windows),
   [start](#start-vr), [controllers](#controllers), [menu](#the-menu), [monitor](#on-the-monitor),
   [slow computers](#on-a-slow-computer), [problems](#problems-with-vr)
 - [Settings files and command line](#settings-files-and-command-line)
 
-**Tried so far**, with a Quest 2:
+**VR tried so far**, with a Quest 2:
 
 | | Linux | Windows |
 |---|---|---|
@@ -32,7 +37,7 @@ On such a laptop, Linux is the better choice. With Steam Link, the button `☰` 
 
 ## Getting the viewer
 
-- **Build it** as described in the [main README](../README.md#building). Nothing extra is needed for either mode.
+- **Build it** as described in the [main README](../README.md#building). Nothing extra is needed for any of them.
   `./nobcpp --no-vr` leaves VR out.
 - **Test builds** of a branch: on GitHub under *Actions > Preview*, open the newest run and scroll down to
   *Artifacts*: `viewer-windows` or `viewer-linux` (needs a GitHub login). Unpack it and start `mesh_viewer`. If
@@ -101,8 +106,8 @@ Hover over a setting in the *Parallax* panel for what it does. The important one
 
 *Reset all of this* at the bottom brings the defaults back. The size of the scene is the zoom, as always.
 
-A picture can only be right for one person at a time. The depth comes from the motion alone: a normal display shows
-both eyes the same picture.
+A picture can only be right for one person at a time. The depth comes from the motion alone, because both eyes see the
+same picture. With [stereo](#together-with-vr-or-the-parallax-view) as well, each eye gets its own.
 
 ### Several displays
 
@@ -130,6 +135,96 @@ The *Parallax* panel says what is wrong and tries again by itself.
 | *Few images per second* | more light; on Linux also try *Hold the frame rate in the dark* |
 | the picture trembles | more light on your face, *Look ahead* on *Automatic*, more *Smoothing* |
 | the depth looks wrong | [set it up](#set-it-up-for-your-display); on Wayland press `F11` |
+
+---
+
+## Stereo
+
+![A heart for red / cyan glasses, Mount Everest for green / magenta ones](images/stereo.png)
+
+*A heart for red / cyan glasses, Mount Everest for green / magenta ones.*
+
+The two pictures for the eyes are shown in one, in two colors, and each lens lets only one of them through
+("anaglyph"). This works on every display and projector, and in screenshots, for as many people as have glasses. They
+all need the same kind.
+
+### Start stereo
+
+1. Put the glasses on: **red or green in front of the left eye**.
+2. Open a mesh and press `S` (or *Stereo* at the top left of the 3D view).
+3. If your glasses are not red / cyan, choose them in the panel *3D / VR > Stereo panel*. Do near things seem far away?
+   Then the lenses are the other way round: `Shift+S`.
+
+Give your eyes some seconds. It is easiest from a bit further back, straight in front of the display, in a room that is
+not too bright.
+
+For guests: `F11` fills the display, `Ctrl+H` hides the panels.
+
+### Stereo settings
+
+| Setting | What it does |
+|---|---|
+| *Lenses* | *Red / cyan*, *Green / magenta*, or *Other colors* of your own |
+| *Method* | *Best match*: colors as close as possible. *Plain*: the strongest colors, but red or blue things can flicker. *Half color*: calmer. *Gray*: no colors, best for depth |
+| *Color strength* | lower if colors flicker |
+| *Depth* | how far the two pictures may be apart, 2.5 % of the view's width normally. Higher is deeper, lower easier to look at |
+| *In front* | how much of the depth comes out of the display, 30 % normally. If the view's edge cuts off something that stands before the display, that disturbs: use 0 % then |
+| *Eye distance* | of those who watch: 63 mm is usual, 50 to 60 for children |
+
+With *Automatic* on, the eyes move closer together in the scene when it would be too deep to look at. You can zoom in
+and out freely then. The line below the sliders tells what is used now.
+
+**What looks best:** light or gray surfaces, or a color map that also changes its brightness. An eye that sees only red
+or only cyan cannot see all colors as they are. The color bar is shown in the colors that the mesh has through the
+glasses.
+
+### Calibrate it
+
+Every display and every pair of glasses is a bit different, and what one lens lets through of the other picture is seen
+as a faint double: a *ghost*. The defaults are for usual displays. To do better, go through the steps under
+*Calibration* in the *Stereo* panel. Each shows a picture to look at and what to look for; a second click brings the
+scene back.
+
+1. **Which eye is which:** a circle for the left eye, a square for the right one.
+2. **Shades of gray**, without glasses: *Gamma*, until circles and lines are equally bright. Do this first, because the
+   next two build on it.
+3. **Ghosts for the left eye:** close the right one, and move *Remove, left* until the squares are gone.
+4. **Ghosts for the right eye:** the same the other way round.
+5. **Brightness for each eye:** with both eyes open, *Balance* until both squares are equally bright.
+6. **How much depth is comfortable:** *Depth*, until no ring is double.
+
+Then look at a real scene. If there are still ghosts on a dark background, raise *Brighter black*, or choose a gray
+*Background* in the *Settings* panel: nothing can be taken away from black.
+
+This is saved for each display and each kind of glasses. For a second display or a projector, move the window there and
+go through it again. A projector does not know how large its picture is: switch *Size as the display says* off and enter
+the width. Switch off what changes colors by itself on the display (night light, dynamic contrast, HDR) before you
+start.
+
+### Together with VR or the parallax view
+
+**With VR**, everybody else watches the monitor in depth. Press `S` as well, or switch it on in the
+[menu](#the-menu) (page *Picture*). `Shift+V` still chooses [what they see](#on-the-monitor): in *Both eyes* it is the
+very picture that the person in the headset sees with each eye, put into one; *Right eye* and *Spectator* get a second eye
+of their own. *Spectator* is the calmest to watch.
+
+**With the parallax view**, the scene also turns with your head, as real things do. That is the most realistic picture a
+normal display can give, but for one person only: for everybody else it moves and is distorted. So for a group, switch the
+parallax view off (`P`). The camera has to find your eyes behind the colored lenses; if it often loses you, more light
+on your face helps. All displays of the parallax view are in stereo then.
+
+### Problems with stereo
+
+| Problem | What to do |
+|---|---|
+| near and far are swapped | `Shift+S` |
+| things are double | lower *Depth*; sit further away |
+| faint doubles beside bright things | [calibrate it](#calibrate-it), steps 2 to 4; lower *Depth*; gray background |
+| colors flicker or seem to shine | lower *Color strength*, or another *Method* |
+| no depth at all | are the right *Lenses* chosen? Some people cannot see depth from two pictures |
+| it is hard to look at | *In front* 0 %, lower *Depth* |
+
+Labels, the axes and the buttons lie flat on the display, not in the scene.
 
 ---
 
@@ -354,6 +449,8 @@ magnified copy appears around it, like under a lens.
 - *Spectator*: the person in the scene, seen from beside them; rotate and zoom with the mouse as usual
 - *Off*: nothing, and the window hardly costs any time. Its menus work as usual
 
+With `S`, those with colored glasses see it [in depth](#together-with-vr-or-the-parallax-view).
+
 The view on the monitor is drawn in addition to the pictures for the headset, in its own time: with every second of
 them, or every fourth when the graphics card is busy.
 
@@ -477,7 +574,7 @@ More details are in the *Log* panel of the viewer.
 
 ## Settings files and command line
 
-The settings are saved for each computer when the viewer closes: `parallax.ini` and `headset.ini` in
+The settings are saved for each computer when the viewer closes: `parallax.ini`, `stereo.ini` and `headset.ini` in
 `~/.local/share/mesh_viewer/` (Linux) or `%APPDATA%\mesh_viewer\` (Windows). Delete a file to start from the defaults.
 
 | Option | |
@@ -485,6 +582,7 @@ The settings are saved for each computer when the viewer closes: `parallax.ini` 
 | `--parallax` | start with the parallax view |
 | `--camera <source>` | with this camera, or a recording (`.mjpeg` or a directory of images) |
 | `--eye <x>,<y>,<z>` | without a camera, for a fixed position of the eyes: mm from the middle of the display, right, up, towards you |
+| `--stereo <glasses>` | start in stereo, for `red-cyan` or `green-magenta` glasses |
 | `--vr` | start with VR |
 | `--vr-monitor <view>` | the same, with `right`, `left`, `both`, `scene` (spectator) or `off` on the monitor |
 | `--fullscreen` | start in fullscreen |
@@ -495,12 +593,13 @@ The settings are saved for each computer when the viewer closes: `parallax.ini` 
 ```sh
 mesh_viewer res/stuttgart.vtu --color height --view -z --parallax
 mesh_viewer res/everest.vtu --color height --vr
+mesh_viewer res/everest.vtu --stereo red-cyan
 mesh_viewer res/heart_wave.exo --color wave --vr
 ```
 
 `python examples/parallax_scenes.py` makes the first three from open map data and our own simulation (in `tmp/scenes`).
 It needs `numpy` and `Pillow`; change it for another mountain or city.
 
-How both modes are built is described in the [README of mesh_viewer](../mesh_viewer/README.md#source-layout).
+How all of this is built is described in the [README of mesh_viewer](../mesh_viewer/README.md#source-layout).
 
 [devmode]: https://developers.meta.com/horizon/documentation/android-apps/enable-developer-mode
