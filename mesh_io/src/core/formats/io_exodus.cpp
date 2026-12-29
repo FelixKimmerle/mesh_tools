@@ -40,6 +40,14 @@ namespace mesh_tools::io::exodus
 namespace
 {
 
+// netCDF and HDF5 (built without thread safety) have state that all files share: one thread at a time, also
+// with different files.
+std::recursive_mutex& library_mutex()
+{
+    static std::recursive_mutex mutex;
+    return mutex;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers & error checking
 // ---------------------------------------------------------------------------
@@ -446,6 +454,7 @@ class ExodusTimeSeriesReader final : public TimeSeriesReader
           m_merge_complex(bool_arg(args, "merge_complex", false)),
           m_group_vectors(bool_arg(args, "group_vectors", true))
     {
+        const std::lock_guard lock(library_mutex());
         silence_exodus_stderr();
 
         int comp_ws = static_cast<int>(sizeof(double));
@@ -490,7 +499,7 @@ class ExodusTimeSeriesReader final : public TimeSeriesReader
 
     TimeStep read_step(size_t step_index) const override
     {
-        std::lock_guard lock(m_mutex);
+        const std::lock_guard lock(library_mutex());
         if (m_exoid < 0)
         {
             throw std::runtime_error("ExodusTimeSeriesReader is closed.");
@@ -592,7 +601,7 @@ class ExodusTimeSeriesReader final : public TimeSeriesReader
 
     void close() override
     {
-        std::lock_guard lock(m_mutex);
+        const std::lock_guard lock(library_mutex());
         if (m_exoid >= 0)
         {
             ex_close(m_exoid);
@@ -760,7 +769,6 @@ class ExodusTimeSeriesReader final : public TimeSeriesReader
     bool m_merge_complex = false;
     bool m_group_vectors = true;
 
-    mutable std::mutex m_mutex;
     int m_exoid = -1;
     int64_t m_num_nodes = 0;
     size_t m_num_file_blocks = 0;
@@ -805,6 +813,7 @@ class ExodusTimeSeriesWriter final : public TimeSeriesWriter
 
     void write_mesh(const DynamicMesh& mesh) override
     {
+        const std::lock_guard lock(library_mutex());
         if (m_mesh_written)
         {
             throw std::runtime_error("ExodusTimeSeriesWriter::write_mesh() was already called.");
@@ -941,6 +950,7 @@ class ExodusTimeSeriesWriter final : public TimeSeriesWriter
 
     void write_step(const TimeStep& step) override
     {
+        const std::lock_guard lock(library_mutex());
         if (!m_mesh_written || m_exoid < 0)
         {
             throw std::runtime_error("ExodusTimeSeriesWriter: call write_mesh() before write_step().");
@@ -1121,6 +1131,7 @@ class ExodusTimeSeriesWriter final : public TimeSeriesWriter
 
     void close() override
     {
+        const std::lock_guard lock(library_mutex());
         if (m_exoid >= 0)
         {
             const int id = m_exoid;

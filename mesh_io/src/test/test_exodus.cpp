@@ -1,5 +1,6 @@
 #include "tests.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <print>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <mesh.hpp>
@@ -194,6 +196,41 @@ void test_exodus_time_series()
         check(approx(std::get<std::vector<double>>(back.mesh.point_data.at("temperature").data),
                      std::get<std::vector<double>>(ts.steps[2].point_data.at("temperature").data)),
               "TimeSeries::apply_step(2) updates mesh in-place");
+    }
+
+    // Several files at once, each read by a thread of its own (the libraries below cannot do that by themselves)
+    {
+        std::atomic<int> wrong = 0;
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t)
+        {
+            threads.emplace_back([&, t] {
+                try
+                {
+                    const std::string own = test_output_path("exo_thread_" + std::to_string(t) + ".exo");
+                    io::write_time_series(ts, own);
+                    const auto reader = io::open_time_series_reader(own, {});
+                    for (size_t i = 0; i < 100; ++i)
+                    {
+                        const size_t idx = (i + size_t(t)) % times.size();
+                        const TimeStep got = reader->read_step(idx);
+                        wrong += approx(std::get<std::vector<double>>(got.point_data.at("temperature").data),
+                                        std::get<std::vector<double>>(ts.steps[idx].point_data.at("temperature").data))
+                                     ? 0
+                                     : 1;
+                    }
+                }
+                catch (const std::exception&)
+                {
+                    ++wrong;
+                }
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join();
+        }
+        check(wrong == 0, "exodus: several threads with several files");
     }
 
     // 3. Single-mesh io::read with `step` selector (default 0, explicit 2, and -1 for last)
