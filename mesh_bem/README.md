@@ -112,7 +112,12 @@ oldest NVIDIA GPU in this machine, without one for nvcc's default; newer cards r
 host compiler, or `--cuda-host-cxx=`; the device code only sees the plain C++17 header
 `mesh_bem/gpu/gpu.hpp`). At run time: `MESH_BEM_GPU=0` uses the CPU only,
 `MESH_BEM_GPU_FP32_FAR=1` evaluates well separated pairs in single precision (faster on consumer cards,
-errors ≈ 10⁻⁷ relative, below the ACA tolerance), `MESH_BEM_GPU_TIMING=1` prints kernel times. Supported
+errors ≈ 10⁻⁷ relative, below the ACA tolerance), `MESH_BEM_GPU_TIMING=1` prints kernel times. The first use
+tries a tiny kernel: if the GPU does not run it (e.g. built for another one), the CPU does the work, and
+`gpu::device_info()` says why. So it does for AMD chips on which HIP would abort the program: those of the
+`gfx9` family whose driver does not say whether they retry page faults ("xnack"), like `gfx90c` in Ryzen 5000 laptops.
+These can be talked into it with kernels for a similar chip (`--gpu-arch=gfx900`, and `HSA_OVERRIDE_GFX_VERSION=9.0.0` at
+run time). The results are right, but a Ryzen 7 PRO 5850U takes 1.6 times as long as with its CPU alone. Supported
 on the GPU: 3D Laplace / Helmholtz / Maxwell forms on triangle meshes (P0, P1, RWG); quads and 2D stay
 on the CPU. Speed-ups in [doc/benchmarks](doc/benchmarks/README.md#gpu-offload-rx-9070-xt-gtx-1080-ti).
 
