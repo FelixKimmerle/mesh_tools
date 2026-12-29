@@ -1926,7 +1926,15 @@ void test_pace()
                 start({.fixed = 0.8, .pixels = pixels});
                 most = 1.5f;
                 std::mt19937 random(3);
-                std::normal_distribution<double> noise(1.0, 0.03);
+                // (std::normal_distribution gives other numbers with every standard library)
+                const auto noise = [&] {
+                    double sum = -6.0;
+                    for (int k = 0; k < 12; ++k)
+                    {
+                        sum += double(random()) / 4294967296.0;
+                    }
+                    return 1.0 + 0.03 * sum;
+                };
                 bool crowded = false;
                 double busy = 0.0; // the software, as it is measured: every half a second
                 double measured = 0.0;
@@ -1937,7 +1945,7 @@ void test_pace()
                 double work = 0.0;
                 for (int i = 0; i < warm_up + pictures; ++i)
                 {
-                    const double alone = (gpu.fixed + gpu.pixels * resolution * resolution) * noise(random) / period;
+                    const double alone = (gpu.fixed + gpu.pixels * resolution * resolution) * noise() / period;
                     crowded = alone > (crowded ? 0.9 : 1.0) * (1.0 - other);
                     const double share = crowded ? alone + 1.2 * other : alone;
                     gpu.smoothed = 0.9 * gpu.smoothed + 0.1 * share * period;
@@ -1965,7 +1973,8 @@ void test_pace()
                 }
                 const std::string name =
                     std::format("{:.0f} % taken{}, {} ms", 100.0 * other, known ? "" : " (not known)", pixels);
-                check(turns <= (known ? 8 : 16) && too_late < pictures / (known ? 100 : 50),
+                // (over 200 sequences of random numbers: at most 27 and 440; without looking at this: 435 and 8900)
+                check(turns <= 40 && too_late < 600,
                       std::format("{}: calm ({} turns, {} late)", name, turns, too_late));
                 check(work > 0.8 * (1.0 - other), std::format("{}: and it is used: {:.0f} %", name, 100.0 * work));
             }

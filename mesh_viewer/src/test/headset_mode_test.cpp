@@ -1000,7 +1000,7 @@ void test_mode(const VulkanContext& ctx)
         mode.settings.monitor = MonitorView::BothEyes;
         mode.update_cameras(0.01f, {&view});
         check(view.camera.target == target && view.camera.distance == distance, "then the camera is the user's again");
-        draw(mode.settings.monitor_interval);
+        draw(4); // (as rarely as that if the computer is slow)
         check(mode.shows_pictures() && mode.pictures()[0] && mode.pictures()[1], "both pictures");
 
         mode.settings.msaa_samples = 4;
