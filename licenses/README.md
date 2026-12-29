@@ -26,6 +26,13 @@ the viewer executable). Versions: [nobcpp.lock](../nobcpp.lock).
 | MediaPipe Face Mesh network and canonical face model, The MediaPipe Authors (same file, converted the same way) | mesh_viewer | Apache-2.0 | [mediapipe.txt](mediapipe.txt) |
 | Ioskeley Mono Nerd Font (`res/`) | mesh_viewer | SIL OFL 1.1 | [ioskeley-mono-OFL.txt](ioskeley-mono-OFL.txt) |
 
+Heart in `res/` (not in the binary distributions):
+
+- `heart.vtu`: `result_mesh_init_final.vtu` of the [Geodesic-BP Dataset](https://zenodo.org/records/8027712)
+  (doi:10.5281/zenodo.8027712) by Thomas Grandits, Jan Verhülsdonk, Gundolf Haase, Alexander Effland and Simone Pezzuto,
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- `heart_coarse.vtu`: our own coarser remeshing of it; `heart_wave.exo`: this mesh with a field of our own
+
 Map data in `res/`, made by [parallax_scenes.py](../examples/parallax_scenes.py) (not in the binary distributions):
 
 - `everest.vtu`, `stuttgart.vtu`: terrain from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (SRTM,
