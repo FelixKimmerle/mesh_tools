@@ -20,9 +20,15 @@ Coloring, edges, time series, the exploded view and everything else stay as they
   [slow computers](#on-a-slow-computer), [problems](#problems-with-vr)
 - [Settings files and command line](#settings-files-and-command-line)
 
-**Tried so far:** the parallax view and VR on Linux, with a Quest 2 and WiVRn: a desktop with an AMD graphics card, and a
-laptop with only the graphics of its AMD processor. The Windows version is built and tested automatically, but not yet
-with a real webcam or headset.
+**Tried so far**, with a Quest 2:
+
+| | Linux | Windows |
+|---|---|---|
+| Desktop with an AMD graphics card | works well (WiVRn) | works well |
+| Laptop with only the graphics of its AMD processor | works well (WiVRn) | too slow with Meta Horizon Link, usable with SteamVR and Steam Link |
+
+On such a laptop, Linux is the better choice. With Steam Link, the button `☰` opens Steam's own menu instead of the
+[viewer's](#the-menu); the *VR* panel on the monitor has the settings as well.
 
 ## Getting the viewer
 
