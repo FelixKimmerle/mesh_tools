@@ -147,6 +147,13 @@ All controls, CLI options (`--screenshot`, `--filter`, `--color`, `--step`, `--s
 - **Vulkan SDK** (headers, loader, and `glslc`; only for `mesh_viewer`)
 - **OpenMP** (for `mesh_bem`; `--no-openmp` builds it serial), optionally ROCm (`hipcc`) or CUDA (`nvcc`) for its GPU offload (`--gpu=auto|hip|cuda|off`, see [`mesh_bem/README.md`](mesh_bem/README.md#building))
 
+The Python modules are built for the `python3` on `PATH` (Windows: `python`); `--python=.venv/bin/python` takes another one, `--no-python-module` leaves them out. Building needs no Python packages. *Using* the modules needs NumPy (and SciPy for parts of `mesh_bem`) in the Python that imports them, best in a virtual environment rather than installed for the whole system:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install numpy scipy pytest
+PYTHONPATH=build/nob/release/python .venv/bin/python -c "import mesh_viewer"
+```
+
 All other dependencies (zlib, HDF5, netCDF-c, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, OpenXR, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built statically from source from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
 
 ### With `nobcpp`

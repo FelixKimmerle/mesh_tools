@@ -51,30 +51,36 @@ def _drop_name(m: re.Match[str], name: str) -> str:
     return f"from typing import {', '.join(names)}" if names else ""
 
 
+# How stubgen is started, in an interpreter of its own:
+#
+# NumPy is not needed to build. stubgen imports each module, and the packages mesh_bem and mesh_viewer
+# import numpy at their top; they only use it in functions, which stubgen does not call. So where the
+# interpreter has no NumPy, an empty module takes its place (any use of it would still fail loudly).
+#
 # Windows: Python (3.8+) does not search PATH for the DLLs an extension module links, so a module
 # that links a runtime DLL of the toolchain (mesh_bem: LLVM's libomp.dll next to clang-cl) does not
-# import in a plain build. stubgen runs with PATH's directories added (os.add_dll_directory); the
-# wheels bundle those DLLs (delvewheel).
-_WINDOWS_STUBGEN = """
-import os, runpy, sys
-for d in os.environ.get("PATH", "").split(os.pathsep):
-    if d and os.path.isdir(d):
-        try:
-            os.add_dll_directory(d)
-        except OSError:
-            pass
+# import in a plain build. PATH's directories are added (os.add_dll_directory); the wheels bundle
+# those DLLs (delvewheel).
+_RUN_STUBGEN = """
+import importlib.util, os, runpy, sys, types
+if importlib.util.find_spec("numpy") is None:
+    sys.modules["numpy"] = types.ModuleType("numpy")
+if sys.platform == "win32":
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if d and os.path.isdir(d):
+            try:
+                os.add_dll_directory(d)
+            except OSError:
+                pass
 sys.argv = sys.argv[1:]
-sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+sys.path[:] = [os.path.dirname(os.path.abspath(sys.argv[0])), *(p for p in sys.path if p)]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
 def main() -> int:
     stubgen, args = sys.argv[1], sys.argv[2:]
-    if sys.platform == "win32":
-        cmd = [sys.executable, "-c", _WINDOWS_STUBGEN, stubgen, *args]
-    else:
-        cmd = [sys.executable, stubgen, *args]
+    cmd = [sys.executable, "-c", _RUN_STUBGEN, stubgen, *args]
     code = subprocess.run(cmd).returncode
     if code != 0:
         return code
