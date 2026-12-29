@@ -370,7 +370,7 @@ void HeadsetTools::add(const Placement& place, const Isometry3d& head, const std
     }
 }
 
-std::optional<std::pair<RoomItems, std::array<Vector3d, 4>>> HeadsetTools::menu_alone(const RoomItems& room) const
+std::optional<RoomItems> HeadsetTools::menu_alone(const RoomItems& room) const
 {
     if (!panel.open() || room.pictures.empty())
     {
@@ -380,11 +380,7 @@ std::optional<std::pair<RoomItems, std::array<Vector3d, 4>>> HeadsetTools::menu_
     alone.tunnel = {};
     alone.overlays.clear();
     alone.pictures = {room.pictures.back()};
-    const Eigen::Vector2d half = 0.5 * panel.size();
-    const auto corner = [&](double x, double y) -> Vector3d {
-        return panel.pose() * Vector3d(x * half.x(), y * half.y(), 0.0);
-    };
-    return std::pair{std::move(alone), std::array{corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)}};
+    return alone;
 }
 
 } // namespace mesh_tools::viewer

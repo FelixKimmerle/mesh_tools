@@ -685,10 +685,11 @@ the headset: 1.0 to 1.3 ms of the graphics chip in 1920 x 1080 for `everest.vtu`
 or the person in the scene. With *Off* this time is free.
 
 **The menu is always sharp** (`panel_view()`, `--menu`). Small text is what suffers most from a low resolution. So the
-menu is not in the pictures of the eyes, but in a second, transparent layer over them: only the part of the view where it
-hangs, in the resolution that the headset's software asks for, whatever *Resolution* and *Save outside* say. It takes
-1 ms of the laptop's graphics chip while the menu is open. The headset's software has to put two layers
-together then; what that takes is not measured.
+menu is not in the pictures of the eyes, but in layers over them: rectangles that hang in the room (OpenXR: quad layers),
+one for each eye, because what is in front of the menu, like a hand, is drawn into them, too. They have the pixels that
+the headset can show there, whatever *Resolution* and *Save outside* say. The headset's software has to put the layers
+together then; what that takes is not measured. (A second projection layer with only this part of the view works with
+WiVRn, but Meta Horizon Link shows it distorted.)
 
 *Automatic resolution* helps where that is not enough (`--auto --hz 72 --budget 0.85`). What could still be gained: the
 corners of the headset's pictures, which nobody can see through the lenses (OpenXR has a mask for them), and simplified

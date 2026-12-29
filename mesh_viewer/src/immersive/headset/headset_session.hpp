@@ -139,8 +139,8 @@ class HeadsetSession
     static constexpr VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
     using Targets = std::array<VkImageView, 2>;
     using Record = std::function<void(VkCommandBuffer, const Targets&)>;
-    // Pictures of a part of the view, over the others and with an image of their own, at most as large as
-    // info().recommended_width x recommended_height. With premultiplied alpha.
+    // Pictures of a panel in the room, over the others, at most as large as info().recommended_width x
+    // recommended_height. With premultiplied alpha.
     struct Inset
     {
         PanelView view;

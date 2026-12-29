@@ -64,8 +64,15 @@ struct FakeHeadset
     int pictures = 0; // of these frames with something to see
     int drawings = 0; // images that were drawn into (two for a picture)
     std::vector<float> requested_rates;
-    // What was laid over the last picture: left, right, up, down (radians); all 0: nothing.
-    std::array<std::array<float, 4>, 2> inset_views{};
+    // What was laid over the last picture, for each eye: a rectangle in the room, with its size in meters (0: nothing).
+    struct Quad
+    {
+        Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+        Eigen::Vector2d size = Eigen::Vector2d::Zero();
+    };
+    std::array<Quad, 2> quads{};
+    // The view of an eye, in the room.
+    mesh_tools::viewer::headset::EyeView eye_view(int eye) const;
     std::array<float, 2> vibration{};
     // The last picture given to the headset (the part of the image it was told to show). Waits for the GPU.
     mesh_tools::viewer::RgbaImage picture(const mesh_tools::viewer::VulkanContext& ctx, int eye,

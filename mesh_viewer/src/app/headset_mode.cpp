@@ -178,6 +178,7 @@ void HeadsetMode::release()
     m_eyes = {};
     m_menu_eyes = {};
     m_menu_drawn = false;
+    m_menu_pixels.setZero();
     m_order.reset();
     m_tools.reset();
     m_runtime_load.reset();
@@ -549,11 +550,13 @@ std::optional<HeadsetSession::Inset> HeadsetMode::menu_pictures(const headset::H
     }
     const headset::HeadsetInfo& info = m_connection.session()->info();
     const auto seen =
-        headset::panel_view(menu->second, frame.eyes, {int(info.recommended_width), int(info.recommended_height)});
+        headset::panel_view(m_tools->panel.pose(), m_tools->panel.size(), frame.eyes,
+                            {int(info.recommended_width), int(info.recommended_height)}, m_menu_pixels);
     if (!seen)
     {
         return std::nullopt;
     }
+    m_menu_pixels = seen->pixels;
     if (!m_menu_eyes[0])
     {
         for (auto& eye : m_menu_eyes)
@@ -565,7 +568,7 @@ std::optional<HeadsetSession::Inset> HeadsetMode::menu_pictures(const headset::H
     RenderSettings look = view.settings;
     look.background[3] = 0.0f;
     look.show_surface = look.show_edges = look.show_nodes = false;
-    const auto record = [this, items = menu->first, view = *seen, look](VkCommandBuffer cb, const auto& targets) {
+    const auto record = [this, items = *menu, view = *seen, look](VkCommandBuffer cb, const auto& targets) {
         const Placement& place = m_hands.placement();
         for (size_t i = 0; i < 2; ++i)
         {
@@ -573,8 +576,8 @@ std::optional<HeadsetSession::Inset> HeadsetMode::menu_pictures(const headset::H
             const headset::ClipRange clip =
                 headset::clip_range(place, eye.pose.translation(), m_bounds.first.cast<double>(), m_bounds.second);
             EyePicture& picture = *m_menu_eyes[i];
-            picture.draw_part(uint32_t(view.pixels[i].x()), uint32_t(view.pixels[i].y()), 1.0f);
-            picture.set_outline(view.outlines[i]);
+            picture.draw_part(uint32_t(view.pixels.x()), uint32_t(view.pixels.y()), view.pixel_scale);
+            picture.set_outline(view.outline);
             picture.record(cb, targets[i], headset::eye_frustum(eye, place, clip), {}, {}, {}, look, {}, items);
         }
     };

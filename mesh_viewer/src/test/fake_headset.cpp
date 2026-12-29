@@ -126,6 +126,11 @@ template <size_t N> void copy_text(char (&to)[N], const char* from)
     to[N - 1] = '\0';
 }
 
+XrFovf fov_of(uint32_t eye)
+{
+    return eye == 0 ? XrFovf{-0.9f, 0.7f, 0.75f, -0.8f} : XrFovf{-0.7f, 0.9f, 0.75f, -0.8f};
+}
+
 XrPosef to_xr(const Isometry3d& pose)
 {
     const Eigen::Quaternionf q(pose.linear().cast<float>());
@@ -358,6 +363,18 @@ mesh_tools::viewer::RgbaImage FakeHeadset::picture(const mesh_tools::viewer::Vul
     const XrExtent2Di size = (over ? g_runtime.inset_size : g_runtime.shown_size)[size_t(eye)];
     return read_image(ctx, chain.images[*chain.released], uint32_t(size.width), uint32_t(size.height),
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+}
+
+mesh_tools::viewer::headset::EyeView FakeHeadset::eye_view(int eye) const
+{
+    const XrFovf fov = fov_of(uint32_t(eye));
+    const float left = std::tan(fov.angleLeft), right = std::tan(fov.angleRight);
+    const float up = std::tan(fov.angleUp), down = std::tan(fov.angleDown);
+    mesh_tools::viewer::headset::EyeView view;
+    view.pose = head * at((eye == 0 ? -0.5 : 0.5) * eye_distance, 0.0, 0.0);
+    view.center = {0.5f * (left + right), 0.5f * (up + down)};
+    view.half = {0.5f * (right - left), 0.5f * (up - down)};
+    return view;
 }
 
 size_t FakeHeadset::open_objects() const
@@ -941,10 +958,8 @@ extern "C"
             state->viewStateFlags = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
         }
         return give(capacity, count, views, 2, [&](XrView& view, uint32_t i) {
-            const double side = i == 0 ? -0.5 : 0.5;
-            view.pose = to_xr((from ? from->inverse() : Isometry3d::Identity()) * g_headset.head *
-                              FakeHeadset::at(side * eye_distance, 0.0, 0.0));
-            view.fov = i == 0 ? XrFovf{-0.9f, 0.7f, 0.75f, -0.8f} : XrFovf{-0.7f, 0.9f, 0.75f, -0.8f};
+            view.pose = to_xr((from ? from->inverse() : Isometry3d::Identity()) * g_headset.eye_view(int(i)).pose);
+            view.fov = fov_of(i);
         });
     }
 
@@ -1075,44 +1090,80 @@ extern "C"
         }
         ++g_headset.frames;
         g_runtime.inset = {};
-        g_headset.inset_views = {};
+        g_headset.quads = {};
         g_headset.pictures += info->layerCount > 0 ? 1 : 0;
+        const auto finished = [](const XrSwapchainSubImage& image) {
+            const auto it = g_runtime.swapchains.find(number(image.swapchain));
+            if (it == g_runtime.swapchains.end() || !it->second.released || it->second.acquired)
+            {
+                return wrong("xrEndFrame: a picture that is not finished", XR_ERROR_LAYER_INVALID);
+            }
+            const XrRect2Di& part = image.imageRect;
+            if (part.offset.x < 0 || part.offset.y < 0 || part.extent.width <= 0 || part.extent.height <= 0 ||
+                uint32_t(part.offset.x + part.extent.width) > it->second.width ||
+                uint32_t(part.offset.y + part.extent.height) > it->second.height)
+            {
+                return wrong("xrEndFrame: a part beside the picture", XR_ERROR_SWAPCHAIN_RECT_INVALID);
+            }
+            return XR_SUCCESS;
+        };
+        const auto turned = [](const XrQuaternionf& q) {
+            return std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0f) < 0.01f;
+        };
         for (uint32_t i = 0; i < info->layerCount; ++i)
         {
-            const auto* layer = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]);
-            EXPECT_TYPE(layer, XR_TYPE_COMPOSITION_LAYER_PROJECTION)
-            if (i > 1 || (i == 1) != (layer->layerFlags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT))
+            const XrCompositionLayerBaseHeader* const base = info->layers[i];
+            if ((i > 0) != (base->layerFlags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT))
             {
                 return wrong("xrEndFrame: this layer hides the ones below", XR_ERROR_LAYER_INVALID);
             }
+            if (i > 0)
+            {
+                // Rectangles, not parts of the view: Meta's runtime distorts those.
+                const auto* quad = reinterpret_cast<const XrCompositionLayerQuad*>(base);
+                EXPECT_TYPE(quad, XR_TYPE_COMPOSITION_LAYER_QUAD)
+                if (const XrResult result = finished(quad->subImage); XR_FAILED(result))
+                {
+                    return result;
+                }
+                const auto from = pose_of(g_runtime.spaces.at(number(quad->space)));
+                if (!turned(quad->pose.orientation) || quad->size.width <= 0.0f || quad->size.height <= 0.0f || !from)
+                {
+                    return wrong("xrEndFrame: not a rectangle in the room", XR_ERROR_POSE_INVALID);
+                }
+                for (size_t eye = 0; eye < 2; ++eye)
+                {
+                    if (quad->eyeVisibility == (eye == 0 ? XR_EYE_VISIBILITY_RIGHT : XR_EYE_VISIBILITY_LEFT))
+                    {
+                        continue;
+                    }
+                    Isometry3d pose = Isometry3d::Identity();
+                    const XrQuaternionf& q = quad->pose.orientation;
+                    pose.linear() = Eigen::Quaterniond(q.w, q.x, q.y, q.z).normalized().toRotationMatrix();
+                    pose.translation() = Eigen::Vector3d(quad->pose.position.x, quad->pose.position.y,
+                                                         quad->pose.position.z);
+                    g_runtime.inset[eye] = number(quad->subImage.swapchain);
+                    g_runtime.inset_size[eye] = quad->subImage.imageRect.extent;
+                    g_headset.quads[eye] = {*from * pose, {quad->size.width, quad->size.height}};
+                }
+                continue;
+            }
+            const auto* layer = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+            EXPECT_TYPE(layer, XR_TYPE_COMPOSITION_LAYER_PROJECTION)
             for (uint32_t eye = 0; eye < layer->viewCount; ++eye)
             {
                 const XrCompositionLayerProjectionView& view = layer->views[eye];
-                const auto it = g_runtime.swapchains.find(number(view.subImage.swapchain));
-                if (it == g_runtime.swapchains.end() || !it->second.released || it->second.acquired)
+                if (const XrResult result = finished(view.subImage); XR_FAILED(result))
                 {
-                    return wrong("xrEndFrame: a picture that is not finished", XR_ERROR_LAYER_INVALID);
+                    return result;
                 }
-                const XrRect2Di& part = view.subImage.imageRect;
-                if (part.offset.x < 0 || part.offset.y < 0 || part.extent.width <= 0 || part.extent.height <= 0 ||
-                    uint32_t(part.offset.x + part.extent.width) > it->second.width ||
-                    uint32_t(part.offset.y + part.extent.height) > it->second.height)
-                {
-                    return wrong("xrEndFrame: a part beside the picture", XR_ERROR_SWAPCHAIN_RECT_INVALID);
-                }
-                const XrQuaternionf& q = view.pose.orientation;
-                if (std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0f) > 0.01f ||
-                    view.fov.angleLeft >= view.fov.angleRight || view.fov.angleDown >= view.fov.angleUp)
+                if (!turned(view.pose.orientation) || view.fov.angleLeft >= view.fov.angleRight ||
+                    view.fov.angleDown >= view.fov.angleUp)
                 {
                     return wrong("xrEndFrame: not a pose or a field of view", XR_ERROR_POSE_INVALID);
                 }
-                (i == 0 ? g_runtime.shown : g_runtime.inset).at(eye) = it->first;
-                (i == 0 ? g_runtime.shown_size : g_runtime.inset_size).at(eye) = part.extent;
-                if (i == 1)
-                {
-                    g_headset.inset_views.at(eye) = {view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp,
-                                                     view.fov.angleDown};
-                }
+                g_runtime.shown.at(eye) = number(view.subImage.swapchain);
+                g_runtime.shown_size.at(eye) = view.subImage.imageRect.extent;
             }
         }
         return XR_SUCCESS;

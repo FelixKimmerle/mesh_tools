@@ -2025,7 +2025,7 @@ void test_pace()
     check(pace.next_resolution(0.8f) == 0.8f, "no clock: it stays");
 }
 
-// The part of both eyes' pictures with the menu.
+// The menu as pictures that hang in the room.
 void test_panel_view()
 {
     std::cout << "headset: the pictures of the menu\n";
@@ -2036,48 +2036,52 @@ void test_panel_view()
     eyes[1].center = {0.1f, 0.05f};
     eyes[0].half = eyes[1].half = {1.0f, 1.2f};
     const Eigen::Vector2i pixels(1000, 1200);
-    const std::array<Vector3d, 4> corners{Vector3d(-0.3, 1.9, -1.0), Vector3d(0.3, 1.9, -1.2), Vector3d(0.3, 1.3, -1.2),
-                                          Vector3d(-0.3, 1.3, -1.0)};
-    const auto seen = panel_view(corners, eyes, pixels);
+    const Eigen::Vector2d size(0.6, 0.5);
+    const Quaterniond turn(Eigen::AngleAxisd(0.4, Vector3d(0.2, 1.0, 0.1).normalized()));
+    const auto at = [&](double x, double z, const Eigen::Vector2i& before = Eigen::Vector2i::Zero()) {
+        return panel_view(pose({x, 1.5, z}, turn), size, eyes, pixels, before);
+    };
+    const auto seen = at(-0.2, -1.0);
     check(seen.has_value(), "it is in front");
     for (size_t e = 0; seen && e < 2; ++e)
     {
         const EyeView& part = seen->eyes[e];
-        const Eigen::Vector2d per_pixel = 2.0 * part.half.cast<double>().cwiseQuotient(seen->pixels[e].cast<double>());
-        check(std::abs(per_pixel.x() - 0.002) < 1e-8 && std::abs(per_pixel.y() - 0.002) < 1e-8, "with all pixels");
-        double nearest = 1e9, inside = 1e9;
-        for (const Vector3d& corner : corners)
+        check((part.pose.translation() - eyes[e].pose.translation()).norm() < 1e-12, "seen from the eye");
+        double outside = 0.0, inside = 0.0;
+        for (const Eigen::Vector2d& corner : {Eigen::Vector2d(-0.5, -0.5), Eigen::Vector2d(0.5, -0.5),
+                                              Eigen::Vector2d(0.5, 0.5), Eigen::Vector2d(-0.5, 0.5)})
         {
-            const Vector3d p = part.pose.inverse() * corner;
-            const Eigen::Vector2d at = (Eigen::Vector2d(p.x(), p.y()) / -p.z() - part.center.cast<double>())
-                                           .cwiseQuotient(part.half.cast<double>()); // -1..1, y up
-            nearest = std::min(nearest, 1.0 - at.cwiseAbs().maxCoeff());
-            const Eigen::Vector2d px =
-                Eigen::Vector2d(at.x() + 1.0, 1.0 - at.y()).cwiseProduct(0.5 * seen->pixels[e].cast<double>());
-            for (const Eigen::Vector3f& line : seen->outlines[e])
+            const auto place = [&](const Eigen::Vector2d& all) -> Eigen::Vector2d { // in the picture: -1..1, y up
+                const Vector3d p = part.pose.inverse() * (seen->pose * Vector3d(corner.x() * all.x(), corner.y() * all.y(), 0.0));
+                return (p.head<2>() / -p.z() - part.center.cast<double>()).cwiseQuotient(part.half.cast<double>());
+            };
+            outside = std::max(outside, (place(seen->size) - 2.0 * corner).cwiseAbs().maxCoeff());
+            const Eigen::Vector2d in = place(size);
+            const Eigen::Vector2d px = Eigen::Vector2d(in.x() + 1.0, 1.0 - in.y()).cwiseProduct(0.5 * seen->pixels.cast<double>());
+            double nearest = 1e9;
+            for (const Eigen::Vector3f& line : seen->outline)
             {
-                inside = std::min(inside, line.cast<double>().dot(Vector3d(px.x(), px.y(), 1.0)));
+                nearest = std::min(nearest, line.cast<double>().dot(Vector3d(px.x(), px.y(), 1.0)));
             }
+            inside = std::max(inside, std::abs(nearest));
         }
-        check(nearest > 0.0 && nearest < 0.02, std::format("all of it, and not much more: {}", nearest));
-        check(std::abs(inside) < 1e-2, std::format("the corners are on the outline: {}", inside));
-        const Eigen::Vector2d middle = 0.5 * seen->pixels[e].cast<double>();
-        for (const Eigen::Vector3f& line : seen->outlines[e])
-        {
-            check(line.cast<double>().dot(Vector3d(middle.x(), middle.y(), 1.0)) > 100.0, "the middle is inside");
-        }
+        check(outside < 1e-5, std::format("the picture is the rectangle: {}", outside));
+        check(inside < 1e-2, std::format("the panel's corners are on the outline: {}", inside));
     }
-    auto moved = corners;
-    const auto move = [&](double x, double z) {
-        for (size_t i = 0; i < 4; ++i)
-        {
-            moved[i] = corners[i] + Vector3d(x, 0.0, z);
-        }
-        return panel_view(moved, eyes, pixels);
-    };
-    const auto half = move(1.0, 0.0);
-    check(half && half->eyes[0].center.x() + half->eyes[0].half.x() < 0.9f + 1e-5f, "partly beside the picture");
-    check(!move(4.0, 0.0) && !move(0.0, 2.0) && !move(0.0, 1.0), "beside it, behind, or too close");
+    check(seen && seen->pixel_scale > 1.3f && seen->pixel_scale < 1.36f && seen->pixels.x() > 350 &&
+              seen->pixels.x() < 700,
+          std::format("somewhat more pixels than the headset has there: {}", seen ? seen->pixels.x() : 0));
+    const auto nearer = at(-0.2, -0.9, seen->pixels), close = at(-0.2, -0.6, seen->pixels);
+    check(nearer && nearer->pixels == seen->pixels, "the same pixels after a small step");
+    check(close && close->pixels.x() > seen->pixels.x() && close->pixels.x() <= 1000 && close->pixels.y() <= 1200,
+          "more if one goes close");
+    const auto most = at(0.0, -0.25, seen->pixels);
+    check(most && (most->pixels - pixels).maxCoeff() == 0, "at most what the headset recommends");
+    check(most && at(0.0, -0.26, Eigen::Vector2i(4000, 3300))->pixels.x() <= 1000, "also after a larger headset");
+    check(at(-1.25, -1.0).has_value(), "partly beside the picture, or seen by one eye only");
+    check(!at(4.0, -1.0) && !at(0.0, 1.0) && !at(0.0, -0.05), "beside it, behind, or too close");
+    check(!panel_view(pose({0.0, 1.5, -1.0}, Quaterniond(Eigen::AngleAxisd(3.0, Vector3d::UnitY()))), size, eyes, pixels),
+          "nor from behind");
 }
 
 void test_picture_rates()

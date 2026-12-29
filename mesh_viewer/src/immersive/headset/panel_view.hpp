@@ -3,6 +3,7 @@
 #include "placement.hpp"
 
 #include <Eigen/Dense>
+#include <Eigen/Geometry>
 
 #include <array>
 #include <optional>
@@ -10,19 +11,24 @@
 namespace mesh_tools::viewer::headset
 {
 
-// The part of both eyes' pictures in which a flat panel is. The menu gets pictures of its own there, with all pixels,
-// however few the scene has at the moment: text is what one sees it at first.
+// A flat panel as pictures that hang in the room where it is, one for each eye: what the eye sees through the panel's
+// rectangle as if that were a window. So the menu has all its pixels, however few the scene has at the moment (text is
+// what one sees it at first), and what is in front of it, like a hand, is in the right place, too.
 struct PanelView
 {
-    std::array<EyeView, 2> eyes;           // the same, but only that part
-    std::array<Eigen::Vector2i, 2> pixels; // of it
-    // The edges of the panel in each of them, see EyePicture::Outline.
-    std::array<std::array<Eigen::Vector3f, 4>, 2> outlines;
+    Eigen::Isometry3d pose; // of the pictures' middle, in the room; x right, y up, z towards the viewer
+    Eigen::Vector2d size;   // of the pictures (m): the panel and a transparent border, which makes its edges smooth
+    Eigen::Vector2i pixels; // the same for both eyes
+    float pixel_scale;      // how many of them there are for one of the headset's
+    std::array<EyeView, 2> eyes; // at the eyes, but facing the panel, whichever way they look
+    std::array<Eigen::Vector3f, 4> outline; // the edges of the panel, see EyePicture::Outline
 };
 
-// `corners`: of the panel, in the room, one after the other; `pixels`: that the whole pictures would have.
-// None if one of the eyes does not see it.
-std::optional<PanelView> panel_view(const std::array<Eigen::Vector3d, 4>& corners, const std::array<EyeView, 2>& eyes,
-                                    const Eigen::Vector2i& pixels);
+// `pose`, `size`: of the panel, in the room; `pixels`: that the headset recommends for the whole view, also the most
+// that the panel gets; `before`: PanelView::pixels of the last time, kept as long as they fit, so texts stay calm.
+// None if neither eye sees it, or if one is behind it or nearly in its plane.
+std::optional<PanelView> panel_view(const Eigen::Isometry3d& pose, const Eigen::Vector2d& size,
+                                    const std::array<EyeView, 2>& eyes, const Eigen::Vector2i& pixels,
+                                    const Eigen::Vector2i& before = Eigen::Vector2i::Zero());
 
 } // namespace mesh_tools::viewer::headset

@@ -29,6 +29,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace proc = mesh_tools::proc;
 using namespace mesh_tools::viewer;
@@ -80,6 +81,58 @@ Isometry3d looking(const Vector3d& from, const Vector3d& to)
     pose.linear() = Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), to - from).toRotationMatrix();
     pose.translation() = from;
     return pose;
+}
+
+// Lays `over` onto `below` like a headset's software does it with a rectangle in the room. How far that is from
+// `wanted` where the rectangle is, and how far `below` alone (mean of the colors, 0..255).
+std::pair<double, double> differences(const RgbaImage& wanted, const RgbaImage& below, const RgbaImage& over,
+                                      const FakeHeadset::Quad& quad, const EyeView& eye)
+{
+    const auto to_light = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    const auto to_value = [](double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; };
+    const Isometry3d to_quad = quad.pose.inverse() * eye.pose;
+    const Vector3d from = to_quad.translation();
+    double with = 0.0, without = 0.0;
+    size_t count = 0;
+    for (uint32_t y = 0; y < below.height; ++y)
+    {
+        for (uint32_t x = 0; x < below.width; ++x)
+        {
+            std::array<double, 4> sum{}; // of 5x5 places in the pixel
+            bool inside = true;
+            for (int k = 0; k < 25 && inside; ++k)
+            {
+                const double px = (x + (k % 5 + 0.5) / 5) / below.width, py = (y + (k / 5 + 0.5) / 5) / below.height;
+                const Vector3d ray = to_quad.linear() * Vector3d(eye.center.x() + (2 * px - 1) * eye.half.x(),
+                                                                 eye.center.y() + (1 - 2 * py) * eye.half.y(), -1.0);
+                const Vector3d at = from - ray * (from.z() / ray.z());
+                const double u = at.x() / quad.size.x() + 0.5, v = 0.5 - at.y() / quad.size.y();
+                inside = ray.z() < 0.0 && u > 0.0 && u < 1.0 && v > 0.0 && v < 1.0;
+                if (inside)
+                {
+                    const size_t p = 4 * (size_t(v * over.height) * over.width + size_t(u * over.width));
+                    for (size_t c = 0; c < 4; ++c)
+                    {
+                        const double value = over.rgba[p + c] / 255.0;
+                        sum[c] += (c < 3 ? to_light(value) : value) / 25;
+                    }
+                }
+            }
+            if (!inside)
+            {
+                continue;
+            }
+            for (size_t c = 0; c < 3; ++c)
+            {
+                const size_t p = 4 * (size_t(y) * below.width + x) + c;
+                const double both = to_value(sum[c] + (1.0 - sum[3]) * to_light(below.rgba[p] / 255.0)) * 255.0;
+                with += std::abs(both - wanted.rgba[p]);
+                without += std::abs(double(below.rgba[p]) - wanted.rgba[p]);
+                ++count;
+            }
+        }
+    }
+    return {with / double(std::max<size_t>(count, 1)), without / double(std::max<size_t>(count, 1))};
 }
 
 bool same_pose(const Isometry3d& a, const Isometry3d& b)
@@ -959,9 +1012,46 @@ void test_mode(const VulkanContext& ctx)
             const RgbaImage sharp = menu(1.0f), same = menu(0.5f);
             check(sharp.width > 60 && sharp.rgba == same.rgba && fake.picture(ctx, 0).width == 128,
                   std::format("the menu keeps its pixels: {} x {}", sharp.width, sharp.height));
-            const auto& there = fake.inset_views[0];
-            const double wide = (std::tan(there[1]) - std::tan(there[0])) / (std::tan(0.7) - std::tan(-0.9)) * 256.0;
-            check(std::abs(wide - sharp.width) < 0.01, std::format("as large as in the picture: {:.2f}", wide));
+            // Where it hangs in the room it looks like it was drawn into the pictures of the eyes, which happens when
+            // the monitor shows both. With a hand in front of it.
+            const Vector3d panel = fake.quads[0].pose.translation();
+            const std::array hands = fake.hands;
+            fake.hands[1].tracked = true;
+            fake.hands[1].grip = looking(0.45 * fake.head.translation() + 0.55 * panel, panel);
+            fake.hands[1].aim = fake.hands[1].grip;
+            mode.settings.resolution = 1.0f;
+            draw(3);
+            const std::array below{fake.picture(ctx, 0), fake.picture(ctx, 1)};
+            const std::array over{fake.picture(ctx, 0, true), fake.picture(ctx, 1, true)};
+            const std::array quads = fake.quads;
+            const MonitorView monitor = std::exchange(mode.settings.monitor, MonitorView::BothEyes);
+            draw(3);
+            for (int eye = 0; eye < 2; ++eye)
+            {
+                const RgbaImage wanted = fake.picture(ctx, eye);
+                const auto compare = [&](const Isometry3d& moved, double larger) {
+                    FakeHeadset::Quad quad = quads[size_t(eye)];
+                    quad.pose = quad.pose * moved;
+                    quad.size *= larger;
+                    return differences(wanted, below[size_t(eye)], over[size_t(eye)], quad, fake.eye_view(eye));
+                };
+                const auto [with, without] = compare(Isometry3d::Identity(), 1.0);
+                check(without > 15.0 && with < 0.25 * without,
+                      std::format("eye {}: it is where it belongs: {:.1f}, without it {:.1f}", eye, with, without));
+                // (what is left are the texts, which are blurred there: anywhere else it fits worse)
+                double next = std::min(compare(Isometry3d::Identity(), 1.03).first,
+                                       compare(Isometry3d::Identity(), 0.97).first);
+                for (const double by : {-0.01, 0.01}) // m
+                {
+                    next = std::min({next, compare(FakeHeadset::at(by, 0.0, 0.0), 1.0).first,
+                                     compare(FakeHeadset::at(0.0, by, 0.0), 1.0).first});
+                    const Eigen::AngleAxisd turn(5.0 * by, Vector3d::UnitZ());
+                    next = std::min(next, compare(Isometry3d(turn), 1.0).first);
+                }
+                check(with < next, std::format("eye {}: and only there: {:.2f}, {:.2f}", eye, with, next));
+            }
+            mode.settings.monitor = monitor;
+            fake.hands = hands;
             size_t opaque = 0, none = 0;
             for (size_t p = 3; p < sharp.rgba.size(); p += 4)
             {

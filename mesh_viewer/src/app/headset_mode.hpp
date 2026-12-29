@@ -166,6 +166,7 @@ class HeadsetMode
     std::array<std::unique_ptr<EyePicture>, 2> m_eyes;      // left, right
     std::array<std::unique_ptr<EyePicture>, 2> m_menu_eyes; // the menu alone, from the first time on that it is open
     bool m_menu_drawn = false;                              // in the last picture
+    Eigen::Vector2i m_menu_pixels = Eigen::Vector2i::Zero(); // of these pictures
     std::pair<float, int> m_outer_saving{-1.0f, 0};         // the setting, and for how many pictures it was the same
     std::unique_ptr<SurfaceOrder> m_order;                  // of transparent surfaces, for both
     bool m_drawn = false;                                   // they hold a picture

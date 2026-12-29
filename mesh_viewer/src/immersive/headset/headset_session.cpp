@@ -46,6 +46,13 @@ Eigen::Isometry3d to_pose(const XrPosef& p)
     return out;
 }
 
+XrPosef from_pose(const Eigen::Isometry3d& p)
+{
+    const Eigen::Quaternionf q = Eigen::Quaterniond(p.linear()).normalized().cast<float>();
+    const Eigen::Vector3f at = p.translation().cast<float>();
+    return {{q.x(), q.y(), q.z(), q.w()}, {at.x(), at.y(), at.z()}};
+}
+
 constexpr XrPosef identity_pose{{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
 constexpr XrViewConfigurationType stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr XrSpaceLocationFlags pose_valid =
@@ -140,7 +147,7 @@ struct HeadsetSession::Impl
     // The picture that the headset shows now, once there is one.
     std::array<XrCompositionLayerProjectionView, 2> shown{};
     bool has_shown = false;
-    std::array<XrCompositionLayerProjectionView, 2> shown_inset{}; // over it
+    std::array<XrCompositionLayerQuad, 2> shown_inset{}; // over it, one for each eye
     bool has_inset = false;
 
     PFN_xrEnumerateDisplayRefreshRatesFB enumerate_rates = nullptr;
@@ -823,15 +830,13 @@ void HeadsetSession::Impl::end(XrTime time, bool show)
     layer.space = room;
     layer.viewCount = uint32_t(shown.size());
     layer.views = shown.data();
-    XrCompositionLayerProjection over = layer;
-    over.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-    over.views = shown_inset.data();
     const std::array layers{reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer),
-                            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&over)};
+                            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&shown_inset[0]),
+                            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&shown_inset[1])};
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = time;
     end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    end.layerCount = !show ? 0 : has_inset ? 2 : 1;
+    end.layerCount = !show ? 0 : has_inset ? uint32_t(layers.size()) : 1;
     end.layers = show ? layers.data() : nullptr;
     check(xrEndFrame(session, &end), "xrEndFrame");
 }
@@ -946,14 +951,17 @@ void HeadsetSession::end_frame(const HeadsetFrame& frame, VkExtent2D size, const
             if (m->has_inset)
             {
                 m->check(xrReleaseSwapchainImage(m->inset[i].swapchain, nullptr), "xrReleaseSwapchainImage");
-                const EyeView& part = inset->view.eyes[i];
-                const Eigen::Vector2i pixels = inset->view.pixels[i];
-                XrCompositionLayerProjectionView& over = m->shown_inset[i];
-                over = view;
-                over.fov = {std::atan(part.center.x() - part.half.x()), std::atan(part.center.x() + part.half.x()),
-                            std::atan(part.center.y() + part.half.y()), std::atan(part.center.y() - part.half.y())};
+                // (Not a second projection layer with only this part of the view: Meta's runtime distorts that.)
+                const PanelView& panel = inset->view;
+                XrCompositionLayerQuad& over = m->shown_inset[i];
+                over = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+                over.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                over.space = m->room;
+                over.eyeVisibility = i == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT;
+                over.pose = from_pose(panel.pose);
+                over.size = {float(panel.size.x()), float(panel.size.y())};
                 over.subImage.swapchain = m->inset[i].swapchain;
-                over.subImage.imageRect = {{0, 0}, {pixels.x(), pixels.y()}};
+                over.subImage.imageRect = {{0, 0}, {panel.pixels.x(), panel.pixels.y()}};
             }
         }
     }
