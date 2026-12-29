@@ -554,6 +554,13 @@ extern "C"
         {
             return wrong("xrCreateSession: there is one already", XR_ERROR_LIMIT_REACHED);
         }
+        // Meta's runtime calls this one, and crashes if it is not there (see VulkanContext::create_device()).
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(binding->physicalDevice, &properties);
+        if (properties.apiVersion >= VK_API_VERSION_1_2 && !vkGetDeviceProcAddr(binding->device, "vkWaitSemaphores"))
+        {
+            return wrong("xrCreateSession: the Vulkan device has no vkWaitSemaphores");
+        }
         g_runtime.graphics = *binding;
         *out = make_handle<XrSession>();
         g_runtime.session = number(*out);

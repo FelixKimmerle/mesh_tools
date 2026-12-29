@@ -364,6 +364,17 @@ void VulkanContext::create_device()
     m_enabled_features.wideLines = supported.wideLines;
     m_enabled_features.fillModeNonSolid = supported.fillModeNonSolid;
 
+    // Not used here, but by the runtime of a headset: Meta's (Windows) calls vkWaitSemaphores on this device
+    // without asking for it. The function is only there with Vulkan 1.2 (VK_KHR_timeline_semaphore adds it
+    // under another name), else the runtime calls a null pointer.
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+    if (m_properties.apiVersion >= VK_API_VERSION_1_2)
+    {
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &timeline;
+        vkGetPhysicalDeviceFeatures2(m_physical_device, &query);
+    }
+
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     queue_info.queueFamilyIndex = m_queue_family;
@@ -376,6 +387,10 @@ void VulkanContext::create_device()
     info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     info.ppEnabledExtensionNames = extensions.data();
     info.pEnabledFeatures = &m_enabled_features;
+    if (timeline.timelineSemaphore)
+    {
+        info.pNext = &timeline;
+    }
     VK_CHECK(vkCreateDevice(m_physical_device, &info, allocator(), &m_device));
     vkGetDeviceQueue(m_device, m_queue_family, 0, &m_queue);
     m_device_extensions.assign(extensions.begin(), extensions.end());

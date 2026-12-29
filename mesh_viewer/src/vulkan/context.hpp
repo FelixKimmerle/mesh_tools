@@ -22,7 +22,9 @@ namespace mesh_tools::viewer
 class VulkanContext
 {
   public:
-    static constexpr uint32_t api_version = VK_API_VERSION_1_1;
+    // The newest version used, not a requirement: drivers with 1.1 work, too. 1.2 is for the runtimes of
+    // headsets, see create_device().
+    static constexpr uint32_t api_version = VK_API_VERSION_1_2;
 
     // `instance_extensions`: extensions the windowing system needs (e.g. from SDL); none for
     // offscreen rendering only.
