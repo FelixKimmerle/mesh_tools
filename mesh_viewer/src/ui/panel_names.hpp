@@ -8,4 +8,6 @@ inline constexpr const char* scene = "Scene";
 inline constexpr const char* properties = "Properties";
 inline constexpr const char* settings = "Settings";
 inline constexpr const char* log = "Log";
+inline constexpr const char* parallax = "Parallax";
+inline constexpr const char* headset = "VR";
 } // namespace mesh_tools::viewer::panel_names

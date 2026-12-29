@@ -96,7 +96,60 @@ PerCellGeometry::PerCellGeometry(const proc::Mesh64& mesh, const Eigen::Vector3d
     proc::report(progress, "Element size", 0.4f);
     m_mean_edge_length = float(proc::mean_edge_length(mesh));
 
+    proc::report(progress, "Preparing to draw", 0.6f);
+    make_chunks();
+
     proc::report(progress, "Done", 1.0f);
+}
+
+void PerCellGeometry::make_chunks()
+{
+    m_draw_order.resize(num_cells());
+    for (uint32_t bi = 0; bi < m_blocks.size(); ++bi)
+    {
+        const PerCellBlock& b = m_blocks[bi];
+        if (!b.drawn || b.num_cells == 0)
+        {
+            continue;
+        }
+        std::vector<Eigen::Vector3f> centers(b.num_cells);
+        parallel::for_each_index(centers.size(), [&](size_t c) { centers[c] = center(b.first_cell + uint32_t(c)); });
+        const std::vector<uint32_t> order = spatial_order(centers);
+        std::copy(order.begin(), order.end(), m_draw_order.begin() + b.first_cell);
+
+        const uint32_t cells = std::max(chunk_size / std::max(b.triangles_per_cell, 1u), 1u);
+        for (uint32_t first = 0; first < b.num_cells; first += cells)
+        {
+            DrawChunk& chunk = m_chunks.emplace_back();
+            chunk.first = first;
+            chunk.count = std::min(cells, b.num_cells - first);
+            chunk.block = bi;
+        }
+    }
+    parallel::for_each_index(
+        m_chunks.size(),
+        [&](size_t i) {
+            DrawChunk& chunk = m_chunks[i];
+            const PerCellBlock& b = m_blocks[chunk.block];
+            for (uint32_t place = chunk.first; place < chunk.first + chunk.count; ++place)
+            {
+                const uint32_t cell = m_draw_order[b.first_cell + place];
+                const uint32_t* ids = m_connectivity.data() + b.first_connectivity + size_t(cell) * b.nodes_per_cell;
+                const Eigen::Vector3f c = center(b.first_cell + cell);
+                chunk.extend({c.x(), c.y(), c.z()});
+                for (uint32_t k = 0; k < b.nodes_per_cell; ++k)
+                {
+                    const Eigen::Vector3f p = node(ids[k]);
+                    chunk.extend({p.x(), p.y(), p.z()});
+                }
+                for (const auto& e : b.edges)
+                {
+                    const Eigen::Vector3f p = node(ids[e[0]]);
+                    chunk.max_area2 = std::max(chunk.max_area2, (node(ids[e[1]]) - p).cross(c - p).norm());
+                }
+            }
+        },
+        8);
 }
 
 const proc::spatial::Bvh& PerCellGeometry::bvh() const

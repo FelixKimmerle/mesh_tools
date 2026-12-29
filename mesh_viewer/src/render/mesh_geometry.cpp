@@ -6,7 +6,9 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -16,13 +18,102 @@ using namespace proc;
 namespace
 {
 
-template <typename T> void sort_by_block(std::vector<T>& items)
+// Groups edges / nodes by block (per-block draw ranges), within a block neighbors together (chunks).
+// `position_of(item)`: where it is.
+template <typename T, typename PositionOf> void sort_for_drawing(std::vector<T>& items, PositionOf&& position_of)
 {
+    std::vector<Eigen::Vector3f> positions(items.size());
+    parallel::for_each_index(items.size(), [&](size_t i) { positions[i] = position_of(items[i]); });
+    const std::vector<uint32_t> order = spatial_order(positions);
+    std::vector<T> sorted(items.size());
+    parallel::for_each_index(items.size(), [&](size_t i) { sorted[i] = items[order[i]]; });
+    items.swap(sorted);
     auto by_block = [](const T& a, const T& b) { return a.cell.block < b.cell.block; };
     if (!std::is_sorted(items.begin(), items.end(), by_block))
     {
         std::stable_sort(items.begin(), items.end(), by_block);
     }
+}
+
+// The normals of the faces at every node, as a cone: axis and the cosine of its angle.
+struct NodeCones
+{
+    std::vector<Eigen::Vector4f> cones; // empty: unknown
+
+    // `num_points`: of the mesh.
+    NodeCones(const MeshGeometry& g, size_t num_points) : cones(num_points, Eigen::Vector4f(0.0f, 0.0f, 0.0f, 1.0f))
+    {
+        const auto position = [&](uint32_t index) {
+            const auto& p = g.surface_vertices[g.surface_indices[index]].position;
+            return Eigen::Vector3f(p[0], p[1], p[2]);
+        };
+        std::vector<Eigen::Vector3f> normals(g.surface_indices.size() / 3);
+        parallel::for_each_index(normals.size(), [&](size_t t) {
+            const Eigen::Vector3f a = position(uint32_t(3 * t));
+            const Eigen::Vector3f n = (position(uint32_t(3 * t + 1)) - a).cross(position(uint32_t(3 * t + 2)) - a);
+            normals[t] = n.norm() > 0.0f ? Eigen::Vector3f(n.normalized()) : Eigen::Vector3f(n);
+        });
+        const auto cone_at = [&](size_t index) -> Eigen::Vector4f& {
+            return cones[g.surface_vertex_node[g.surface_indices[index]]];
+        };
+        for (size_t i = 0; i < g.surface_indices.size(); ++i)
+        {
+            cone_at(i).head<3>() += normals[i / 3];
+        }
+        parallel::for_each_index(cones.size(), [&](size_t n) {
+            const float length = cones[n].head<3>().norm();
+            cones[n].head<3>() *= length > 0.0f ? 1.0f / length : 0.0f;
+        });
+        for (size_t i = 0; i < g.surface_indices.size(); ++i)
+        {
+            const Eigen::Vector3f& normal = normals[i / 3];
+            if (!normal.isZero(0.0f))
+            {
+                Eigen::Vector4f& cone = cone_at(i);
+                cone.w() = std::min(cone.w(), normal.dot(cone.head<3>()));
+            }
+        }
+    }
+
+    // The cone around those of `nodes(k)`, k < count.
+    template <typename NodeAt> void around(DrawChunk& chunk, size_t count, NodeAt&& node_at) const
+    {
+        Eigen::Vector3f axis = Eigen::Vector3f::Zero();
+        for (size_t k = 0; k < count; ++k)
+        {
+            axis += cones[size_t(node_at(k))].template head<3>();
+        }
+        if (!(axis.norm() > 0.0f))
+        {
+            return;
+        }
+        chunk.axis = axis.normalized();
+        float angle = 0.0f; // the largest one
+        for (size_t k = 0; k < count; ++k)
+        {
+            const Eigen::Vector4f& cone = cones[size_t(node_at(k))];
+            angle = std::max(angle, std::acos(std::clamp(cone.head<3>().dot(chunk.axis), -1.0f, 1.0f)) +
+                                        std::acos(std::clamp(cone.w(), -1.0f, 1.0f)));
+        }
+        chunk.cos_angle = std::cos(std::min(angle, 3.14159265f));
+    }
+};
+
+// Chunks of `count` items that `block_of(i)` groups, `vertices` draw vertices each.
+template <typename BlockOf> std::vector<DrawChunk> make_chunks(size_t count, uint32_t vertices, BlockOf&& block_of)
+{
+    std::vector<DrawChunk> chunks;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (chunks.empty() || chunks.back().block != block_of(i) || chunks.back().count == vertices * chunk_size)
+        {
+            DrawChunk& chunk = chunks.emplace_back();
+            chunk.first = uint32_t(vertices * i);
+            chunk.block = block_of(i);
+        }
+        chunks.back().count += vertices;
+    }
+    return chunks;
 }
 
 // Calls fn(block, first, end) for every run [first, end) of items 0 .. count-1 that
@@ -62,8 +153,11 @@ MeshGeometry build_mesh_geometry(const Mesh64& mesh, TopologyMode mode, const Ei
     {
         std::stable_sort(topo.faces.begin(), topo.faces.end(), by_cell);
     }
-    sort_by_block(topo.edges);
-    sort_by_block(topo.nodes);
+    const auto place_of = [&](int64_t node) { return Eigen::Vector3f((point(mesh, node) - origin).cast<float>()); };
+    sort_for_drawing(topo.edges, [&](const Edge& e) {
+        return Eigen::Vector3f(0.5f * (place_of(e.nodes[0]) + place_of(e.nodes[1])));
+    });
+    sort_for_drawing(topo.nodes, [&](const Node& n) { return place_of(n.node); });
 
     if (num_points(mesh) > std::numeric_limits<uint32_t>::max())
     {
@@ -180,6 +274,55 @@ MeshGeometry build_mesh_geometry(const Mesh64& mesh, TopologyMode mode, const Ei
             g.blocks[b].first_node = static_cast<uint32_t>(first);
             g.blocks[b].node_count = static_cast<uint32_t>(end - first);
         });
+
+    // --- Chunks: what is where, for leaving out what does not show ---
+    report(progress, "Preparing to draw", 0.9f);
+    g.display = build_display_surface(g);
+    g.edge_chunks = make_chunks(topo.edges.size(), 2, [&](size_t i) { return topo.edges[i].cell.block; });
+    g.node_chunks = make_chunks(topo.nodes.size(), 1, [&](size_t i) { return topo.nodes[i].cell.block; });
+    const bool volume_cells_only = std::all_of(g.face_cells.begin(), g.face_cells.end(), [&](const CellRef& c) {
+        return mesh.cell_blocks[c.block].element_type.dim == 3;
+    });
+    g.closed = mode == TopologyMode::Boundary && is_closed_surface(g, volume_cells_only);
+    const std::optional<NodeCones> cones =
+        g.closed ? std::optional<NodeCones>(std::in_place, g, size_t(num_points(mesh))) : std::nullopt;
+    parallel::for_each_index(
+        g.edge_chunks.size(),
+        [&](size_t c) {
+            DrawChunk& chunk = g.edge_chunks[c];
+            const auto vec = [](const std::array<float, 3>& a) { return Eigen::Vector3f(a[0], a[1], a[2]); };
+            for (uint32_t v = chunk.first; v < chunk.first + chunk.count; v += 2)
+            {
+                const WireVertex& e = g.edge_vertices[v];
+                chunk.extend(e.position);
+                chunk.extend(e.other);
+                chunk.extend(e.center);
+                const Eigen::Vector3f a = vec(e.position);
+                chunk.max_area2 = std::max(chunk.max_area2, (vec(e.other) - a).cross(vec(e.center) - a).norm());
+            }
+            // (a line element may bridge a gap anywhere: its ends do not tell from where it shows)
+            if (cones && mesh.cell_blocks[chunk.block].element_type.dim >= 2)
+            {
+                cones->around(chunk, chunk.count,
+                              [&](size_t k) { return topo.edges[(chunk.first + k) / 2].nodes[(chunk.first + k) % 2]; });
+            }
+        },
+        8);
+    parallel::for_each_index(
+        g.node_chunks.size(),
+        [&](size_t c) {
+            DrawChunk& chunk = g.node_chunks[c];
+            for (uint32_t v = chunk.first; v < chunk.first + chunk.count; ++v)
+            {
+                chunk.extend(g.node_vertices[v].position);
+                chunk.extend(g.node_vertices[v].center);
+            }
+            if (cones)
+            {
+                cones->around(chunk, chunk.count, [&](size_t k) { return topo.nodes[chunk.first + k].node; });
+            }
+        },
+        8);
 
     // --- Mean edge length (typical element size) ---
     // Parallel partial sums (per-cell geometry has tens of millions of edges); sqrt instead

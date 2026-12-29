@@ -1,0 +1,30 @@
+# Test builds of a branch, without a release: no tag, no version, nothing on PyPI or the Releases
+# page. Runs only when something is pushed to a branch preview/<name>:
+#
+#     git push origin my-branch:preview/my-branch
+#
+# The viewer for Linux and Windows is then under Actions > Preview > the run > Artifacts (kept for 90
+# days, download needs a GitHub login). Delete the branch when done:
+#
+#     git push origin --delete preview/my-branch
+name: Preview
+
+on:
+  push:
+    branches: ["preview/**"]
+
+concurrency:
+  group: preview-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # build and C++ tests, then mesh_viewer-windows-x64.zip (CI does not run on these branches)
+  windows:
+    uses: ./.github/workflows/build-windows.yml
+
+  # mesh_viewer-linux-x86_64.tar.gz, started on several distros
+  linux:
+    uses: ./.github/workflows/viewer-linux.yml

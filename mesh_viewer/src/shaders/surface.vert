@@ -19,7 +19,7 @@ void main()
 {
     // Exploded view: shrink every cell towards its center.
     vec3 p = in_center + (in_position - in_center) * pc.params.x;
-    gl_Position = pc.mvp * vec4(p, 1.0);
+    gl_Position = placed(p);
     v_normal = in_normal;
     v_color = block_palette[in_block % 8u];
     v_scalar = in_scalar;

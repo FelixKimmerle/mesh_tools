@@ -1,5 +1,7 @@
 // Shading of surfaces (surface.frag, cell_surface.frag): color map lookup, block / solid
-// colors, back-face tint and a two-sided headlight. Include after draw_push.glsl.
+// colors, back-face tint and light. Include after draw_push.glsl.
+
+#include "lighting.glsl"
 
 // Color map lookup table (render/color_map_texture.hpp): one row per color map,
 // texels [0, w-1) map t = 0 ... 1, the last texel is the NaN color.
@@ -32,16 +34,17 @@ vec3 map_scalar(float value)
     return texture(color_maps, vec2(u, v)).rgb;
 }
 
-// `normal` in model space, any length and orientation (zero: no lighting). `front`: the face is
+// `normal` in model space, towards the viewer, any length (zero: no lighting). `front`: the face is
 // seen from its front side (gl_FrontFacing, or outward for faces of volume cells in the exploded
 // view: cell_surface.frag); back faces get the tint and are pushed back in depth.
 void shade_surface(vec3 normal, vec3 block_color, float scalar, bool front)
 {
     vec3 color = pc.params.w >= 0.0   ? map_scalar(scalar)
-                 : pc.params.w > -1.5 ? v_color      // block colors
+                 : pc.params.w > -1.5 ? block_color  // block colors
                                       : pc.color.rgb; // solid color
-    const bool lighting = mod(pc.params.z, 2.0) > 0.5;
-    const bool tint_back = pc.params.z > 1.5;
+    const int flags = int(pc.params.z + 0.5);
+    const bool lighting = (flags & 1) != 0;
+    const bool tint_back = (flags & 2) != 0;
     if (tint_back && !front)
     {
         // seen from behind: a flipped cell on a closed, outward oriented surface
@@ -49,9 +52,7 @@ void shade_surface(vec3 normal, vec3 block_color, float scalar, bool front)
     }
     if (lighting && dot(normal, normal) > 0.0)
     {
-        // Two-sided headlight: faces of surface cells have no inside / outside.
-        float diffuse = abs(dot(normalize(normal), normalize(pc.light_dir.xyz)));
-        color *= 0.25 + 0.75 * diffuse;
+        color *= 0.25 + 0.75 * light_on(normal, pc.light_dir.xyz, (flags & 8) != 0);
     }
     out_color = vec4(color, pc.light_dir.w);
     gl_FragDepth = gl_FragCoord.z;

@@ -63,8 +63,14 @@ class Scene
         return m_interactive;
     }
 
-    // Starts loading a mesh file in the background.
-    void import_file(const std::filesystem::path& path);
+    // Starts loading a mesh file in the background. `replace`: it takes the place of everything else, but only once
+    // it has been read; files that are still being read are given up.
+    void import_file(const std::filesystem::path& path, bool replace = false);
+    // Why the file that was imported last could not be read (empty: it could, or is not finished).
+    const std::string& import_problem() const
+    {
+        return m_import_problem;
+    }
     // Loads a mesh or time series file now (scripts, Python). Throws if it cannot be read.
     SceneObject& load_file(const std::filesystem::path& path);
 
@@ -165,6 +171,11 @@ class Scene
     std::vector<ObjectId> data_objects(DataKind kind) const;
     std::vector<InputData> filter_inputs(const FilterNode& node) const;
 
+    // The mesh of this view that "Color by" is about: the selected one, or the only one it shows. Null: not clear.
+    SceneObject* colored_object(const View& view, const Selection& selection);
+    // The time series of this view that its time bar moves: the colored mesh, or the first one it shows.
+    SceneObject* time_object(const View& view, const Selection& selection);
+
     std::vector<GlyphDrawItem> glyph_draw_items(const View& view) const;
 
     std::vector<DrawItem> draw_items(const View& view) const;
@@ -207,10 +218,7 @@ class Scene
     {
         return m_filters;
     }
-    size_t pending_imports() const
-    {
-        return m_imports.size();
-    }
+    size_t pending_imports() const;
     bool busy() const;
     // Running background jobs (imports, exploded geometry) for progress display; jobs
     // younger than JobProgress::show_after_seconds() are left out.
@@ -222,7 +230,7 @@ class Scene
     void start_cell_geometry(SceneObject& obj);
     bool show_step(SceneObject& obj, size_t step);
     bool downstream_busy(ObjectId id) const;
-    void upload_scalars(SceneObject& obj, const ColorBy& color);
+    void upload_scalars(SceneObject& obj, const ColorBy& color, bool gap, bool cells);
     void replace_scalars(SceneObject& obj);
     void sync_view_colors(std::span<View* const> views);
     void sync_scalar_caches(std::span<View* const> views);
@@ -237,8 +245,11 @@ class Scene
 
     struct ImportJob
     {
+        std::filesystem::path path;
         std::future<PreparedMesh> result;
         std::shared_ptr<JobProgress> progress;
+        bool replace = false;
+        bool given_up = false; // nobody wants the result any more
     };
 
     const VulkanContext& m_ctx;
@@ -247,6 +258,7 @@ class Scene
     std::vector<std::unique_ptr<MarkSet>> m_marks;
     std::vector<std::unique_ptr<FilterNode>> m_filters;
     std::vector<ImportJob> m_imports;
+    std::string m_import_problem;
     ObjectId m_next_id = 1;
     bool m_interactive = true;
     Timeline m_timeline;

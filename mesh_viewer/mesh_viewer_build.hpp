@@ -1,13 +1,18 @@
 #pragma once
 
-// Reusable nobcpp build definition for mesh_viewer: SDL3, Vulkan, Dear ImGui (+ ImGuiFileDialog),
+// Reusable nobcpp build definition for mesh_viewer: SDL3, Vulkan, OpenXR, Dear ImGui (+ ImGuiFileDialog),
 // ImPlot, the SPIR-V shaders and the executable. Include after "nobcpp.hpp" and the mesh_io /
 // mesh_proc build modules and call:
 //   mesh_tools_build::add_mesh_viewer(b.scope("path/to/mesh_viewer"), common, io_targets, proc_targets);
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -16,7 +21,7 @@ namespace mesh_tools_build
 
 struct MeshViewerOptions
 {
-    std::vector<std::string> cmake_options{}; // for SDL3 (e.g. a cross toolchain file)
+    std::vector<std::string> cmake_options{}; // for SDL3 and OpenXR (e.g. a cross toolchain file)
     // Vulkan when cross-compiling for Windows: headers and an import library (empty: pkg-config
     // on Linux / macOS, %VULKAN_SDK% on Windows)
     std::filesystem::path vulkan_include{};
@@ -25,6 +30,7 @@ struct MeshViewerOptions
 
 struct MeshViewerTargets
 {
+    std::shared_ptr<nob::Target> tracking; // head tracking for the parallax view
     std::shared_ptr<nob::Target> core;   // everything but main.cpp: the app, the Python module, tests
     std::shared_ptr<nob::Target> viewer; // the app
     std::shared_ptr<nob::Target> test;
@@ -33,6 +39,36 @@ struct MeshViewerTargets
     std::shared_ptr<nob::Target> implot;
     std::shared_ptr<nob::Target> shaders;
 };
+
+// A binary file as a C++ source that defines `<name>_data` (uint64_t words) and `<name>_size` (bytes),
+// so programs do not have to find it at run time. (#embed needs newer compilers; whole words compile
+// much faster than bytes.) Written again only when the file is newer.
+inline std::filesystem::path embed_file(const std::filesystem::path& file, const std::filesystem::path& out,
+                                        const std::string& name_space, const std::string& name)
+{
+    namespace fs = std::filesystem;
+    if (fs::exists(out) && fs::last_write_time(out) > fs::last_write_time(file))
+    {
+        return out;
+    }
+    std::ifstream in(file, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
+    std::vector<std::uint64_t> words((bytes.size() + 7) / 8);
+    std::copy(bytes.begin(), bytes.end(), reinterpret_cast<char*>(words.data()));
+    std::ostringstream text;
+    text << "// generated from " << file.filename().string() << " (mesh_viewer_build.hpp)\n"
+         << "#include <cstddef>\n#include <cstdint>\nnamespace " << name_space << "\n{\nextern const std::uint64_t "
+         << name << "_data[];\nextern const std::size_t " << name << "_size;\nconst std::size_t " << name
+         << "_size = " << bytes.size() << ";\nconst std::uint64_t " << name << "_data[] = {" << std::hex;
+    for (std::size_t i = 0; i < words.size(); ++i)
+    {
+        text << (i % 8 == 0 ? "\n" : "") << "0x" << words[i] << "u,";
+    }
+    text << "\n};\n}\n";
+    fs::create_directories(out.parent_path());
+    std::ofstream(out, std::ios::binary) << text.str();
+    return out;
+}
 
 inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Target> common, const MeshIoTargets& io,
                                          const MeshProcTargets& proc, const MeshViewerOptions& opts = {})
@@ -48,6 +84,29 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     sdl_opts.insert(sdl_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
     auto sdl = b.cmake(b.fetch("SDL3", {.git = "https://github.com/libsdl-org/SDL", .ref = "release-3.2.0"}),
                        {.targets = {"SDL3::SDL3-static"}, .options = std::move(sdl_opts), .build_type = "Release"});
+
+    // OpenXR (VR headsets): its loader looks for the headset's runtime only when VR is switched on, so
+    // nothing has to be installed. Used by headset_session.cpp alone. The programs link it, not mesh_viewer_core:
+    // the tests bring a loader of their own (test/fake_headset.cpp).
+    const bool with_vr = b.flag("vr", true, "mesh_viewer: VR headsets (fetches and builds the OpenXR loader)");
+    std::shared_ptr<nob::Target> openxr;
+    fs::path openxr_include;
+    if (with_vr)
+    {
+        std::vector<std::string> openxr_opts = {"DYNAMIC_LOADER=OFF", "BUILD_API_LAYERS=OFF", "BUILD_TESTS=OFF",
+                                                "BUILD_CONFORMANCE_TESTS=OFF", "BUILD_WITH_SYSTEM_JSONCPP=OFF"};
+        openxr_opts.insert(openxr_opts.end(), opts.cmake_options.begin(), opts.cmake_options.end());
+        if (target_win)
+        {
+            openxr_opts.push_back("CMAKE_PROJECT_OPENXR_INCLUDE=" +
+                                  fs::absolute(s.path("third_party/openxr_static_runtime.cmake")).generic_string());
+        }
+        const auto openxr_src =
+            b.fetch("openxr", {.git = "https://github.com/KhronosGroup/OpenXR-SDK", .ref = "release-1.1.60"});
+        openxr = b.cmake(openxr_src, {.targets = {"OpenXR::openxr_loader"}, .options = std::move(openxr_opts),
+                                      .package = "OpenXR", .build_type = "Release"});
+        openxr_include = fs::absolute(*openxr_src / "include"); // (else relative to the scope)
+    }
 
     // Vulkan: only the headers. The loader (libvulkan.so.1 / vulkan-1.dll) is opened at run time
     // by volk, so the programs and the Python module load without a Vulkan driver and say what is
@@ -168,13 +227,33 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
         }
     }
 
+    // Head tracking (parallax view): camera and neural networks. Always optimized, also in debug
+    // builds: 40 times slower it could not follow anybody.
+    out.tracking = s.static_lib("mesh_viewer_tracking");
+    out.tracking->add_sources("src/tracking", {.recursive = true});
+    out.tracking->add_source(embed_file(s.path("src/tracking/models/face_models.bin"),
+                                        fs::absolute(b.build_dir) / "generated" / "face_models.cpp",
+                                        "mesh_tools::viewer::tracking", "face_models"));
+    out.tracking->include_dir("src");
+    out.tracking->system_include_dir(*filedialog_src / "stb"); // stb_image (the camera's JPEG images)
+    out.tracking->flags.opt = nob::Opt::O3;
+    out.tracking->link(common).link(proc.core).link(sdl);
+
     // The viewer without main(): the app, the Python module and the tests link it.
     out.core = s.static_lib("mesh_viewer_core");
-    out.core->add_sources("src", {.recursive = true, .exclude = {"main.cpp", "test/*", "python/*"}});
+    out.core->add_sources("src", {.recursive = true,
+                                  .exclude = {"main.cpp", "test/*", "python/*", "tracking/*",
+                                              with_vr ? "immersive/headset/headset_session_none.cpp"
+                                                      : "immersive/headset/headset_session.cpp"}});
     out.core->include_dir("src");
     // png.cpp (screenshots) uses zlib directly: link it explicitly instead of relying on it
     // leaking through mesh_io_core.
     out.core->link(common).link(proc.core).link(io.zlib).link(out.imgui).link(out.implot).link(out.shaders);
+    out.core->link(out.tracking);
+    if (openxr)
+    {
+        out.core->system_include_dir(openxr_include);
+    }
 
     out.viewer = s.executable("mesh_viewer");
     out.viewer->add_source("src/main.cpp");
@@ -183,6 +262,10 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
         out.viewer->output_name = "mesh_viewer.exe";
     }
     out.viewer->link(out.core);
+    if (openxr)
+    {
+        out.viewer->link(openxr);
+    }
     if (target_win)
     {
         // the icon and the manifest: rc.exe of the Windows SDK, or LLVM's when cross-compiling
@@ -195,7 +278,15 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     }
 
     // Offscreen rendering without a window (needs a Vulkan device, no display).
-    out.test = s.executable("mesh_viewer_test", "src/test");
+    out.test = s.executable("mesh_viewer_test");
+    out.test->add_sources("src/test",
+                          {.exclude = with_vr ? std::vector<std::string>{}
+                                              : std::vector<std::string>{"headset_mode_test.cpp",
+                                                                         "headset_benchmark.cpp", "fake_headset.cpp"}});
+    if (with_vr)
+    {
+        out.test->define("MESH_VIEWER_VR").system_include_dir(openxr_include);
+    }
     if (target_win && !nob::target_windows)
     {
         out.test->output_name = "mesh_viewer_test.exe";
@@ -208,6 +299,10 @@ inline MeshViewerTargets add_mesh_viewer(nob::Scope s, std::shared_ptr<nob::Targ
     {
         out.python = add_python_module(s, io.py, "mesh_viewer_python", "mesh_viewer/_core", "src/python");
         out.python->link(out.core);
+        if (openxr)
+        {
+            out.python->link(openxr);
+        }
         for (const auto& e : fs::directory_iterator(s.path("src/python/mesh_viewer")))
         {
             if (e.is_regular_file() && e.path().extension() == ".py")

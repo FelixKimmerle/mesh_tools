@@ -1,5 +1,6 @@
 #pragma once
 
+#include "immersive/headset/headset_settings.hpp"
 #include "render/camera.hpp"
 #include "ui/dock_layout.hpp"
 
@@ -27,12 +28,38 @@ struct MenuActions
     bool toggle_camera_link = false; // View > Link cameras
     bool toggle_explode = false;
     bool toggle_log = false;         // View > Log panel (Ctrl+~)
+    bool toggle_parallax = false;       // 3D / VR > Parallax view (P)
+    bool toggle_parallax_box = false;   // 3D / VR > Parallax box (Shift+P)
+    bool toggle_parallax_panel = false; // 3D / VR > Parallax panel
+    bool toggle_headset = false;        // 3D / VR > VR headset (V)
+    bool toggle_headset_panel = false;  // 3D / VR > VR panel
+    std::optional<headset::MonitorView> monitor_view; // 3D / VR > On the monitor
+    bool next_monitor_view = false;                   // Shift+V
+    bool toggle_fullscreen = false;     // View > Fullscreen (F11)
     std::optional<ViewPreset> view_preset;
     std::optional<LayoutPreset> reset_layout; // View > Reset layout
 };
 
+// What the menu shows as switched on.
+struct MenuState
+{
+    bool explode = false;
+    bool cameras_linked = false;
+    bool log = false;
+    bool parallax = false;
+    bool parallax_box = false;
+    bool parallax_panel = false;
+    bool headset = false;
+    bool headset_panel = false;
+    headset::MonitorView monitor_view = headset::MonitorView::RightEye;
+    bool fullscreen = false;
+    LayoutPreset layout = LayoutPreset::Compact;
+};
+
 // Draws the main menu bar and handles its global keyboard shortcuts (Ctrl+O, Ctrl+Space, Shift+Space, Ctrl+~).
-MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible, LayoutPreset layout_preset);
+MenuActions draw_main_menu(const MenuState& state);
+// The shortcuts of the 3D / VR menu (P, Shift+P, V, Shift+V): they work without the menu too, but not while typing.
+void immersive_shortcuts(MenuActions& actions);
 
 // "File -> Open" dialog for every format mesh_io can read (Glasscockpit themed).
 class MeshFileDialog

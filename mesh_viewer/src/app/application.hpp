@@ -1,7 +1,9 @@
 #pragma once
 
 #include "benchmark.hpp"
+#include "headset_mode.hpp"
 #include "log/sinks.hpp"
+#include "parallax_mode.hpp"
 #include "picking/gpu_picker.hpp"
 #include "picking/ray_picker.hpp"
 #include "platform/window.hpp"
@@ -43,6 +45,7 @@ struct ApplicationConfig
     std::filesystem::path screenshot;
     bool explode = false;    // start in the exploded view
     bool show_nodes = false; // start with nodes shown
+    bool show_edges = true;  // false: start without the edges
     // Filter types to chain on the first loaded mesh: each one gets the first
     // output of the previous one (e.g. {"Gradient", "Glyphs"}).
     std::vector<std::string> filters;
@@ -60,17 +63,27 @@ struct ApplicationConfig
     std::vector<uint64_t> select_cells; // select these cells of block 0 of the first loaded mesh
     bool focus = false;                  // frame the selection once loaded (like the F key)
     std::optional<Eigen::Vector2f> mouse;
+    std::optional<ViewPreset> view_preset; // look along an axis from the start (default: isometric)
     float zoom = 0.0f;        // mouse wheel steps applied once the view is fitted (screenshots)
     int benchmark_frames = 0; // > 0: orbit for that many frames once loaded, log the timings, quit
     bool log_file = true;     // also log into logs/ next to the executable (not for Python)
     bool reduced_ui = false;  // start with only the 3D view (a button switches to all panels)
     bool compare = false;     // one 3D view per file in files_to_open, each showing its file, cameras linked
     bool screenshot_window = false; // the batch screenshot is the whole window, not only the 3D view
+    double screenshot_delay = 0.0;  // seconds the batch screenshot waits once everything is there
     // Batch screenshot / benchmark without any window (window.headless): rendered into an image
     // like Python's offscreen plots, so nothing shows up on the desktop or takes the focus. The
     // scene is render-only (Scene::set_interactive(false)): no ray tracing BVH, no exploded view
     // geometry unless the screenshot shows it.
     bool offscreen = false;
+    // The parallax view, on from the start
+    bool parallax = false;
+    std::string camera;                       // tracking::CameraConfig::source, instead of the saved one
+    std::optional<Eigen::Vector3f> fixed_eye; // instead of a camera: the eye in mm from the middle of the display
+    bool fullscreen = false;
+    // VR, on from the start; what the monitor shows then (instead of the saved setting)
+    bool headset = false;
+    std::optional<headset::MonitorView> monitor_view;
 };
 
 // What an Application shows when it is not the whole program (Python's Figure.show()): the
@@ -116,12 +129,19 @@ class Application
 
   private:
     Application(const ApplicationConfig& config, const ExternalSession* session);
+    void set_up_immersive(const ApplicationConfig& config); // the parallax view and VR
     void frame();
+    // Draws the headset's next picture, once it wants one. False: the window can wait.
+    bool headset_frame();
+    // The view the headset shows: the one that was active when VR was switched on.
+    size_t headset_view() const;
+    void toggle_headset();
     void apply_pending_cli_actions(const std::vector<ObjectId>& added);
     void render_views(ImDrawData* draw_data, double& record_ms, double& draw_lists_ms, double& submit_ms);
     void draw_ui();
     void handle_menu_actions(const MenuActions& actions, bool linked);
     void sync_linked_cameras();
+    std::vector<ParallaxMode::View> parallax_views();
     void handle_scene_actions(const ScenePanelActions& actions);
     void handle_event(const SDL_Event& event);
     // The swapchain's capture, or the offscreen image's: requested now, taken after the next frame.
@@ -159,9 +179,11 @@ class Application
     {
         return active().view->settings;
     }
+    std::vector<View*> view_pointers(size_t first = 0) const; // all of them, m_views[first] in front
     // What the background work needs for all views (exploded geometry, topology for labels).
     RenderSettings merged_settings() const;
     void add_view(std::shared_ptr<View> view);
+    std::unique_ptr<ViewportRenderer> make_renderer() const;
     void update_id_labels(ViewSlot& slot, const ViewportPanelResult& viewport);
     void focus_object(ObjectId id);
     // Frames the selection and orbits around its center; fits the whole scene without one.
@@ -171,7 +193,7 @@ class Application
     void select_all();                            // Ctrl+A (select_all() in selection.hpp)
     void delete_selected_objects();               // Delete: Remove for the selected objects
     void add_uv_sphere();
-    void import_file(const std::filesystem::path& path);
+    void import_file(const std::filesystem::path& path, bool replace = false); // see Scene
     // Resolves a viewport click with the configured picker and updates the selection.
     void handle_click(ViewSlot& slot, const ViewportClick& click);
     // Saves the 3D view (cropped from a window capture) as PNG (F12: screenshots/ next to the executable).
@@ -196,6 +218,9 @@ class Application
     std::shared_ptr<Scene> m_scene;
     RayPicker m_ray_picker;
     std::unique_ptr<GpuPicker> m_gpu_picker;
+    std::unique_ptr<ParallaxMode> m_parallax;
+    std::unique_ptr<HeadsetMode> m_headset;
+    std::weak_ptr<View> m_headset_view;
 
     std::vector<ViewSlot> m_views; // the 3D views (at least one)
     size_t m_active = 0;           // the one menus, settings and keys act on (focused last)
@@ -215,8 +240,11 @@ class Application
     bool m_persist_layout = false;
     int m_events_this_frame = 0;
     std::chrono::steady_clock::time_point m_last_active = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point m_animated_at{};
+    std::chrono::steady_clock::time_point m_window_drawn_at{};
     std::vector<std::filesystem::path> m_compare_files; // --compare: the file of each view
     bool m_screenshot_window = false;                    // ApplicationConfig::screenshot_window
+    double m_screenshot_delay = 0.0;                     // ApplicationConfig::screenshot_delay
     DockLayoutState m_dock;
     MeshFileDialog m_file_dialog;
     QuickLauncher m_launcher;

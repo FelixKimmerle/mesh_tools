@@ -119,6 +119,11 @@ VulkanContext::~VulkanContext()
     if (m_device)
     {
         vkDeviceWaitIdle(m_device);
+        for (Released& r : m_released)
+        {
+            r.resource.reset();
+            vkDestroyFence(m_device, r.done, allocator());
+        }
         vkDestroyFence(m_device, m_upload_fence, allocator());
         vkDestroyCommandPool(m_device, m_upload_pool, allocator());
         vkDestroyDevice(m_device, allocator());
@@ -148,9 +153,18 @@ void VulkanContext::create_instance(std::span<const char* const> instance_extens
     std::vector<const char*> extensions(instance_extensions.begin(), instance_extensions.end());
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
 
-    if (has_extension(available, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
+    // (the external_*_capabilities: runtimes of headsets ask for them, see has_device_extension(); part
+    // of Vulkan 1.1, but some look for the functions under their old names)
+    for (const char* name :
+         {VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
+          VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME, VK_KHR_EXTERNAL_FENCE_CAPABILITIES_EXTENSION_NAME})
     {
-        extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+        const bool there = std::any_of(extensions.begin(), extensions.end(),
+                                       [name](const char* e) { return std::string_view(e) == name; });
+        if (!there && has_extension(available, name))
+        {
+            extensions.push_back(name);
+        }
     }
 #ifdef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
     if (has_extension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
@@ -323,12 +337,43 @@ void VulkanContext::create_device()
     }
 #endif
 
+    // Images shared with another process (an OpenXR runtime): see has_device_extension(). (By name: the
+    // Windows ones are only declared with the platform's headers.)
+    for (const char* sharing :
+         {"VK_KHR_get_memory_requirements2", "VK_KHR_dedicated_allocation", "VK_KHR_bind_memory2",
+          "VK_KHR_image_format_list", "VK_KHR_external_memory", "VK_KHR_external_semaphore", "VK_KHR_external_fence",
+#ifdef _WIN32
+          "VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32", "VK_KHR_external_fence_win32",
+          "VK_KHR_win32_keyed_mutex"
+#else
+          "VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd", "VK_KHR_external_fence_fd"
+#endif
+         })
+    {
+        if (has_extension(available, sharing))
+        {
+            extensions.push_back(sharing);
+        }
+    }
+
     // Optional features used by the mesh renderer (points > 1px, thick lines, wireframe).
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(m_physical_device, &supported);
     m_enabled_features.largePoints = supported.largePoints;
+    m_enabled_features.fullDrawIndexUint32 = supported.fullDrawIndexUint32;
     m_enabled_features.wideLines = supported.wideLines;
     m_enabled_features.fillModeNonSolid = supported.fillModeNonSolid;
+
+    // Not used here, but by the runtime of a headset: Meta's (Windows) calls vkWaitSemaphores on this device
+    // without asking for it. The function is only there with Vulkan 1.2 (VK_KHR_timeline_semaphore adds it
+    // under another name), else the runtime calls a null pointer.
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+    if (m_properties.apiVersion >= VK_API_VERSION_1_2)
+    {
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &timeline;
+        vkGetPhysicalDeviceFeatures2(m_physical_device, &query);
+    }
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -342,8 +387,18 @@ void VulkanContext::create_device()
     info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     info.ppEnabledExtensionNames = extensions.data();
     info.pEnabledFeatures = &m_enabled_features;
+    if (timeline.timelineSemaphore)
+    {
+        info.pNext = &timeline;
+    }
     VK_CHECK(vkCreateDevice(m_physical_device, &info, allocator(), &m_device));
     vkGetDeviceQueue(m_device, m_queue_family, 0, &m_queue);
+    m_device_extensions.assign(extensions.begin(), extensions.end());
+}
+
+bool VulkanContext::has_device_extension(std::string_view name) const
+{
+    return std::find(m_device_extensions.begin(), m_device_extensions.end(), name) != m_device_extensions.end();
 }
 
 void VulkanContext::create_upload_resources()
@@ -412,6 +467,25 @@ void VulkanContext::immediate_submit(const std::function<void(VkCommandBuffer)>&
 void VulkanContext::wait_idle() const
 {
     VK_CHECK(vkDeviceWaitIdle(m_device));
+}
+
+void VulkanContext::keep_until_done(std::shared_ptr<void> resource) const
+{
+    std::erase_if(m_released, [&](Released& r) {
+        if (vkGetFenceStatus(m_device, r.done) != VK_SUCCESS)
+        {
+            return false;
+        }
+        r.resource.reset();
+        vkDestroyFence(m_device, r.done, allocator());
+        return true;
+    });
+    // An empty submission: its fence comes after all work before it.
+    const VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    Released released{VK_NULL_HANDLE, std::move(resource)};
+    VK_CHECK(vkCreateFence(m_device, &info, allocator(), &released.done));
+    VK_CHECK(vkQueueSubmit(m_queue, 0, nullptr, released.done));
+    m_released.push_back(std::move(released));
 }
 
 } // namespace mesh_tools::viewer

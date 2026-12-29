@@ -57,6 +57,7 @@ class GpuTimer
         return m_sections;
     }
     double total_ms() const;
+    double last_total_ms() const; // not smoothed
     // Number of frames measured so far (results are valid when > 0).
     uint64_t frames() const
     {

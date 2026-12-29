@@ -513,7 +513,7 @@ void Scene::apply_glyph_output(FilterNode& node, size_t port, OutputData& out)
     }
     else
     {
-        m_ctx.wait_idle(); // the old instance buffer may be in use
+        m_ctx.release_later(std::move(g->gpu)); // (the old instance buffer may be in use)
     }
     g->name = output_name(node, port);
     g->data = std::move(out.glyphs);
@@ -572,7 +572,7 @@ std::vector<GlyphDrawItem> Scene::glyph_draw_items(const View& view) const
         }
         GlyphDrawItem item;
         item.glyphs = g->gpu.get();
-        item.model = g->model;
+        item.model = g->model.cast<double>();
         item.uniform_length = s.length == GlyphStyle::Length::Uniform;
         const float length = s.size * 0.9f * spacing;
         const float reference = s.reference > 0.0f ? s.reference : g->auto_reference();
@@ -582,6 +582,10 @@ std::vector<GlyphDrawItem> Scene::glyph_draw_items(const View& view) const
         item.range_min = s.range.valid() ? float(s.range.min) : 0.0f;
         item.range_max = s.range.valid() ? float(s.range.max) : 1.0f;
         item.color = s.color;
+        if (const FilterNode* producer = find_filter(g->producer); producer && !producer->inputs.empty())
+        {
+            item.object = producer->inputs.front();
+        }
         items.push_back(item);
     }
     return items;

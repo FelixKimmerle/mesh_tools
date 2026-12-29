@@ -99,10 +99,16 @@ ValueRange data_range(const proc::Mesh64& mesh, const ColorBy& color)
     return range;
 }
 
-std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color)
+namespace
+{
+
+// The values at `count` surface vertices, vertex_at(i) each.
+template <typename VertexAt>
+std::vector<float> scalars_at(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color,
+                              size_t count, VertexAt&& vertex_at)
 {
     constexpr float nan = std::numeric_limits<float>::quiet_NaN();
-    std::vector<float> scalars(geometry.surface_vertices.size(), nan);
+    std::vector<float> scalars(count, nan);
     if (!color.active())
     {
         return scalars;
@@ -112,29 +118,37 @@ std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& 
     {
         return scalars;
     }
-
     if (*color.association == FieldAssociation::Point)
     {
         const Field& f = *fields[0];
-        const size_t n = std::min(scalars.size(), geometry.surface_vertex_node.size());
-        parallel::for_each_index(n, [&](size_t v) {
-            scalars[v] = float(field_value(f, geometry.surface_vertex_node[v], color.component, color.complex_part));
+        parallel::for_each_index(count, [&](size_t i) {
+            scalars[i] =
+                float(field_value(f, geometry.surface_vertex_node[vertex_at(i)], color.component, color.complex_part));
         });
         return scalars;
     }
-
     // Cell data: one value per face (all vertices of a face share it).
-    std::vector<float> per_face(geometry.face_cells.size(), nan);
-    parallel::for_each_index(per_face.size(), [&](size_t i) {
-        const proc::CellRef c = geometry.face_cells[i];
+    parallel::for_each_index(count, [&](size_t i) {
+        const proc::CellRef c = geometry.face_cells[geometry.surface_vertex_face[vertex_at(i)]];
         if (c.block < fields.size() && fields[c.block])
         {
-            per_face[i] = float(field_value(*fields[c.block], c.cell, color.component, color.complex_part));
+            scalars[i] = float(field_value(*fields[c.block], c.cell, color.component, color.complex_part));
         }
     });
-    parallel::for_each_index(std::min(scalars.size(), geometry.surface_vertex_face.size()),
-                             [&](size_t v) { scalars[v] = per_face[geometry.surface_vertex_face[v]]; });
     return scalars;
+}
+
+} // namespace
+
+std::vector<float> vertex_scalars(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color)
+{
+    return scalars_at(mesh, geometry, color, geometry.surface_vertices.size(), [](size_t i) { return i; });
+}
+
+std::vector<float> display_scalars(const proc::Mesh64& mesh, const MeshGeometry& geometry, const ColorBy& color)
+{
+    const std::vector<uint32_t>& source = geometry.display.source;
+    return scalars_at(mesh, geometry, color, source.size(), [&](size_t i) { return source[i]; });
 }
 
 std::vector<float> mesh_scalars(const proc::Mesh64& mesh, const ColorBy& color)

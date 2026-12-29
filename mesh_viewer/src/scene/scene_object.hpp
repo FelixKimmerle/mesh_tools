@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -97,7 +98,8 @@ struct GeometrySet
     struct CachedScalars
     {
         ColorBy key;
-        Buffer buffer;
+        Buffer display; // of the surface as it is drawn
+        Buffer corners; // of every corner of every face: only while there is a gap between the cells
     };
 
     std::shared_ptr<const MeshGeometry> cpu;
@@ -110,13 +112,13 @@ struct GeometrySet
     std::shared_ptr<const std::vector<uint32_t>> face_ids;
     std::future<std::vector<uint32_t>> pending_face_ids;
 
-    const Buffer* find_scalars(const ColorBy& color) const
+    const CachedScalars* find_scalars(const ColorBy& color) const
     {
         for (const auto& entry : scalar_cache)
         {
             if (entry.key.same_values(color))
             {
-                return &entry.buffer;
+                return &entry;
             }
         }
         return nullptr;
@@ -215,6 +217,12 @@ struct SceneObject
         bool harmonic = false;  // steps computed from complex fields (HarmonicSeriesReader); times: phases
         double frequency = 0.0; // harmonic: the fields' frequency (0: none given)
         std::unordered_map<size_t, TimeStep> cache;
+        std::unordered_map<size_t, FieldsInfo> cached_info; // of steps shown before
+        // While it plays, the next step (next_index) is read ahead in the background.
+        std::future<std::pair<TimeStep, FieldsInfo>> next;
+        size_t next_index = 0;
+        // SceneObject::mesh as made for the steps: written again if nobody else (a filter's job) reads it.
+        std::shared_ptr<proc::Mesh64> own_mesh;
         // Cached global [min, max] across all steps, keyed by ColorBy::same_values().
         std::vector<std::pair<ColorBy, ValueRange>> range_cache;
 

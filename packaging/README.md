@@ -25,7 +25,7 @@ Wine) stays a local option.
 
 ## Workflows
 
-Two workflows start on events; four building blocks do the work, one per operating system and
+Three workflows start on events; four building blocks do the work, one per operating system and
 task. Every build and every test runs once per commit: the C++ tests in CI, the packages in the
 release.
 
@@ -33,6 +33,7 @@ release.
 |---|---|---|
 | `ci.yml` (CI) | every push to `main` and every pull request; pushes that only change docs (`*.md`, `docs/`, notebooks, `licenses/`) are skipped | `linux / build and test`, `windows / build and test` |
 | `release.yml` (Release) | a `v*` tag; by hand or on `main` when the dependencies / build scripts change, as a dry run | `version`, `sdist`, `linux-wheels / …`, `windows-wheels / …`, `windows-viewer / build and test`, `linux-viewer / build`, `linux-viewer / start on other distros`, `publish-mesh-io`, `publish-mesh-tools`, `github-release` |
+| `preview.yml` (Preview) | a push to a branch `preview/<name>` | `windows / build and test`, `linux / build`, `linux / start on other distros`: the viewer for both systems to try a branch, only as artifacts of the run (see [Test builds](#test-builds-of-a-branch)) |
 
 | building block | what it does |
 |---|---|
@@ -44,7 +45,7 @@ release.
 
 Shared Windows steps are the local actions `.github/actions/windows-toolchain` (Vulkan SDK, Visual
 Studio's clang-cl, ninja) and `.github/actions/lavapipe-windows`. `build-*` can also be started
-on their own from the Actions tab; `wheels-*` and `viewer-linux` are only called by the release.
+on their own from the Actions tab; `wheels-*` are only called by the release, `viewer-linux` by the release and previews.
 
 Details:
 
@@ -67,6 +68,19 @@ Details:
   run, which saves the caches on `main` for the next tags. After deleting caches, start a dry run
   by hand on `main` (`gh workflow run release.yml --ref main`). The repository has 10 GB of cache;
   above that GitHub evicts the least recently used.
+
+## Test builds of a branch
+
+To try a branch on other machines without a release or pre-release:
+
+```sh
+git push origin my-branch:preview/my-branch       # builds the viewer for Linux and Windows
+git push origin --delete preview/my-branch        # when done
+```
+
+The files are under *Actions > Preview > (the run) > Artifacts* for 90 days, or
+`gh run download <run id>`. No tag, no version, nothing on PyPI or the Releases page; ordinary pushes to
+other branches build nothing.
 
 ## Making a release
 

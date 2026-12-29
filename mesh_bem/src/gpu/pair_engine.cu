@@ -593,6 +593,38 @@ struct DeviceState
     std::string info;
 };
 
+__global__ void try_kernel(int* out)
+{
+    *out = 42;
+}
+
+// Computes something tiny on the GPU. What its properties do not tell shows here, above all kernels that were compiled
+// for another GPU. Returns what is wrong, or nothing.
+std::string try_device()
+{
+    int* out = nullptr;
+    int result = 0;
+    gpuError_t error = gpuMalloc(reinterpret_cast<void**>(&out), sizeof(int));
+    if (error == gpuSuccess)
+    {
+        try_kernel<<<1, 1>>>(out);
+        error = gpuGetLastError();
+    }
+    if (error == gpuSuccess)
+    {
+        error = gpuMemcpy(&result, out, sizeof(int), gpuMemcpyDeviceToHost);
+    }
+    if (out)
+    {
+        (void)gpuFree(out);
+    }
+    if (error != gpuSuccess)
+    {
+        return gpuGetErrorString(error);
+    }
+    return result == 42 ? "" : "wrong results";
+}
+
 DeviceState& device()
 {
     static DeviceState s;
@@ -612,12 +644,26 @@ DeviceState& device()
             return;
         }
 #if defined(__HIP__) || defined(__HIPCC__)
+        // Chips that can retry page faults ("xnack") say in their name whether they do ("gfx90c:xnack-"). With some
+        // Linux drivers integrated ones do not, and HIP then aborts the whole program at the first copy to them.
+        const std::string arch = prop.gcnArchName;
+        if (arch.rfind("gfx9", 0) == 0 && arch.find(":xnack") == std::string::npos)
+        {
+            s.count = 0;
+            s.info = std::string("none (HIP cannot use ") + prop.name + ", " + arch + ": its xnack mode is unknown)";
+            return;
+        }
         s.info = std::string("HIP: ") + prop.name + " (" + prop.gcnArchName + ", " +
                  std::to_string(prop.totalGlobalMem >> 20) + " MB)";
 #else
         s.info = std::string("CUDA: ") + prop.name + " (sm_" + std::to_string(prop.major) +
                  std::to_string(prop.minor) + ", " + std::to_string(prop.totalGlobalMem >> 20) + " MB)";
 #endif
+        if (const std::string problem = try_device(); !problem.empty())
+        {
+            s.count = 0;
+            s.info = "none (" + s.info + " does not run this program's kernels: " + problem + ")";
+        }
     });
     return s;
 }

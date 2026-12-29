@@ -1,6 +1,6 @@
 # Windows: the native build (clang-cl with the runner's Visual Studio) with the C++ tests (the
 # viewer's on lavapipe) and the viewer zip (artifact viewer-windows). Called by CI on every push
-# (build and tests) and by the release (viewer-only: just the zip); runnable on its own.
+# and by preview.yml (build and tests) and by the release (viewer-only: just the zip); runnable on its own.
 # (The Linux cross build for Windows stays a local option: ./nobcpp release --win, see README.)
 name: Windows build
 

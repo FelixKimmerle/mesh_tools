@@ -153,6 +153,7 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     }
     m_gpu_picker = std::make_unique<GpuPicker>(m_vulkan);
 
+    set_up_immersive(config);
     m_window.set_event_handler([this](const SDL_Event& e) { handle_event(e); });
 
     m_batch_screenshot = config.screenshot;
@@ -187,6 +188,10 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     m_pending_zoom = config.zoom;
     m_pending_focus = config.focus;
     settings().show_nodes = config.show_nodes;
+    if (!config.show_edges)
+    {
+        settings().show_edges = false;
+    }
     if (config.tint_back_faces) // (on by default; a figure's show() keeps the figure's setting)
     {
         settings().tint_back_faces = true;
@@ -196,7 +201,13 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
         settings().explode.toggle();
     }
 
+    if (config.view_preset)
+    {
+        camera().set_view(*config.view_preset, /*animate=*/false); // (kept when the files are framed)
+    }
+
     m_screenshot_window = config.screenshot_window;
+    m_screenshot_delay = config.screenshot_delay;
     if (config.compare && config.files_to_open.size() > 1)
     {
         m_compare_files = config.files_to_open;
@@ -219,9 +230,43 @@ Application::Application(const ApplicationConfig& config, const ExternalSession*
     }
 }
 
+void Application::set_up_immersive(const ApplicationConfig& config)
+{
+    m_parallax = std::make_unique<ParallaxMode>(m_vulkan, m_window, *m_imgui);
+    // Batch runs use the user's settings only if they are about the parallax view, and never save them.
+    const bool batch = !config.screenshot.empty() || config.benchmark_frames > 0;
+    if (!batch || config.parallax || config.fixed_eye)
+    {
+        m_parallax->load_settings(parallax_file(), /*save=*/!batch);
+    }
+    if (!config.camera.empty())
+    {
+        m_parallax->controller().settings.camera.source = config.camera;
+    }
+    m_parallax->controller().fixed_eye = config.fixed_eye;
+    m_parallax->set_enabled(config.parallax || config.fixed_eye);
+    m_window.set_fullscreen(config.fullscreen);
+    m_headset = std::make_unique<HeadsetMode>(m_vulkan, *m_scene, m_selection);
+    if (!batch)
+    {
+        m_headset->load_settings(headset_file(), /*save=*/true);
+    }
+    m_headset->settings.monitor = config.monitor_view.value_or(m_headset->settings.monitor);
+    if (config.headset)
+    {
+        toggle_headset();
+    }
+}
+
 Application::~Application()
 {
     m_vulkan.wait_idle();
+    for (const ViewSlot& slot : m_views) // (they may be shared with a Python figure)
+    {
+        slot.view->camera.window.reset();
+        slot.view->camera.head.reset();
+        slot.view->camera.also_visible.reset();
+    }
 }
 
 namespace
@@ -326,8 +371,7 @@ void Application::apply_app_settings()
         m_vulkan.wait_idle();
         for (ViewSlot& slot : m_views)
         {
-            slot.renderer =
-                std::make_unique<ViewportRenderer>(m_vulkan, static_cast<VkSampleCountFlagBits>(m_app.msaa_samples));
+            slot.renderer = make_renderer();
         }
         m_applied_msaa = m_app.msaa_samples;
         viewer_log.info("Anti-aliasing: {}", m_app.msaa_samples > 1 ? std::format("{}x MSAA", static_cast<int>(m_views.front().renderer->samples())) : std::string("off"));
@@ -338,7 +382,7 @@ bool Application::idle() const
 {
     // a grace period after the last activity: ImGui's hover effects and tooltip delays settle
     constexpr auto grace = std::chrono::milliseconds(1000);
-    return m_app.render_on_demand && std::chrono::steady_clock::now() - m_last_active > grace;
+    return !m_headset->running() && m_app.render_on_demand && std::chrono::steady_clock::now() - m_last_active > grace;
 }
 
 int Application::run()
@@ -349,7 +393,8 @@ int Application::run()
     {
         // Idle: nothing on screen would change, so wait for input instead of drawing. The
         // timeout only rechecks; whatever runs in the background keeps the app active anyway.
-        if (idle() && !m_window.wait_event(250))
+        // (with VR on, a headset can turn up)
+        if (idle() && !m_window.wait_event(m_headset->enabled() ? 100 : 250) && !m_headset->update())
         {
             continue;
         }
@@ -363,6 +408,8 @@ int Application::run()
         ++frames;
     }
     save_layout();
+    m_parallax->save_settings();
+    m_headset->save_settings();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     viewer_log.info("Drew {} frames in {:.1f} s{}", frames, seconds, m_app.render_on_demand ? " (render on demand)" : "");
     viewer_log.info("Shutting down");
@@ -371,6 +418,10 @@ int Application::run()
 
 void Application::handle_event(const SDL_Event& event)
 {
+    if (m_parallax->handle_event(event)) // on another display
+    {
+        return;
+    }
     if (event.type == SDL_EVENT_DROP_FILE && event.drop.data && event.drop.data[0] != '\0')
     {
         import_file(std::filesystem::path(event.drop.data));
@@ -379,6 +430,10 @@ void Application::handle_event(const SDL_Event& event)
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12)
     {
         m_screenshot_requested = true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11 && !event.key.repeat)
+    {
+        m_window.set_fullscreen(!m_window.fullscreen());
     }
     // ESC clears the selection first and quits on a second press, unless the user
     // is typing or ESC is meant for the file dialog or quick launcher.
@@ -411,7 +466,22 @@ void Application::frame()
     m_events_this_frame = m_window.poll_events();
     apply_app_settings(); // changed in the last frame's Settings panel
 
-    if (m_window.is_minimized())
+    // A headset sets the pace and goes first; the window is drawn with some of its pictures.
+    if (m_headset->update())
+    {
+        m_last_active = clock::now();
+    }
+    if (m_headset->running() && !headset_frame())
+    {
+        return;
+    }
+
+    // (somebody with a headset still sees the scene then: it goes on, only the window does not)
+    // With MonitorView::Off, twice a second is enough for the window, unless somebody uses it.
+    const bool rests = m_headset->running() && m_headset->window_rests() && !m_benchmark;
+    const bool due = clock::now() - m_window_drawn_at > std::chrono::milliseconds(500);
+    const bool minimized = m_window.is_minimized() || (rests && m_events_this_frame == 0 && !due);
+    if (minimized && !m_headset->running())
     {
         SDL_Delay(10);
         return;
@@ -419,7 +489,7 @@ void Application::frame()
 
     int width = 0, height = 0;
     m_window.framebuffer_size(width, height);
-    if (m_swapchain)
+    if (m_swapchain && !minimized)
     {
         m_swapchain->update(width, height);
     }
@@ -434,15 +504,17 @@ void Application::frame()
         {
             slot.view->camera.fit();
         }
-        m_fit_pending = m_scene->pending_imports() > 0;
     }
+    m_fit_pending = m_fit_pending && m_scene->pending_imports() > 0; // (also if one could not be read)
     std::erase_if(m_selection.items, [this](const SelectionItem& i) { return !m_scene->contains(i.object); });
     apply_pending_cli_actions(added);
 
     // Animations (delta time of the previous frame).
     // (clamped: after an idle wait the last frame's delta is the whole wait, and an animation
     // started now would jump to its end)
-    const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
+    const clock::time_point now = clock::now();
+    const float passed = std::chrono::duration<float>(now - std::exchange(m_animated_at, now)).count();
+    const float dt = std::min(minimized || rests ? passed : ImGui::GetIO().DeltaTime, 0.1f);
     if (m_pending_focus && !m_fit_pending && !camera().animating() && !m_scene->objects().empty())
     {
         focus_selection();
@@ -469,7 +541,14 @@ void Application::frame()
         animating = slot.view->camera.update(dt) || animating;
         animating = slot.view->settings.explode.update(dt) || animating;
     }
+    const bool looking_around = m_parallax->update(dt, parallax_views(), m_active);
+    m_headset->update_cameras(dt, view_pointers(headset_view()));
     end_phase(Benchmark::SceneJobs);
+    if (minimized)
+    {
+        return;
+    }
+    m_window_drawn_at = clock::now();
 
     if (m_image_frame)
     {
@@ -487,9 +566,14 @@ void Application::frame()
 
     if (draw_data)
     {
-        if (m_swapchain && m_swapchain->vsync() != m_app.vsync)
+        const bool vsync = m_app.vsync && !m_headset->running(); // (the headset must not wait for the monitor)
+        if (m_swapchain && m_swapchain->vsync() != vsync)
         {
-            m_swapchain->set_vsync(m_app.vsync);
+            m_swapchain->set_vsync(vsync);
+        }
+        if (m_swapchain)
+        {
+            m_swapchain->set_waiting(!m_headset->running());
         }
         double record_ms = 0.0, draw_lists_ms = 0.0, submit_ms = 0.0;
         render_views(draw_data, record_ms, draw_lists_ms, submit_ms);
@@ -502,6 +586,7 @@ void Application::frame()
     if (draw_data && m_swapchain)
     {
         m_swapchain->present();
+        m_parallax->present_outputs();
     }
     end_phase(Benchmark::Present);
     handle_screenshots(animating);
@@ -509,123 +594,53 @@ void Application::frame()
                      std::chrono::duration<double, std::milli>(clock::now() - frame_start).count());
 
     // Whatever can change the picture next frame keeps drawing (render on demand).
-    const bool active = m_events_this_frame > 0 || animating || m_scene->busy() || m_fit_pending ||
-                        ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() ||
-                        m_screenshot_requested || !m_filter_chain.empty() || m_pending_step.has_value() ||
-                        !m_pending_color.empty() || m_pending_focus || m_pending_zoom != 0.0f;
+    const bool active =
+        m_events_this_frame > 0 || animating || looking_around || m_scene->busy() || m_fit_pending ||
+        ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() || m_screenshot_requested ||
+        !m_filter_chain.empty() || m_pending_step.has_value() || !m_pending_color.empty() || m_pending_focus ||
+        m_pending_zoom != 0.0f ||
+        std::any_of(m_views.begin(), m_views.end(), [](const ViewSlot& v) { return v.renderer->sorting(); });
     if (active)
     {
         m_last_active = clock::now();
     }
 }
 
-void Application::apply_pending_cli_actions(const std::vector<ObjectId>& added)
+bool Application::headset_frame()
 {
-    // --compare: a loaded file shows only in its own view
-    for (ObjectId id : added)
+    m_scene->sync_views(view_pointers());
+    double window_gpu_ms = 0.0;
+    for (size_t i = 0; i < m_views.size(); ++i)
     {
-        const SceneObject* obj = m_scene->find(id);
-        for (size_t f = 0; obj && f < m_compare_files.size() && f < m_views.size(); ++f)
+        const bool drawn = !m_headset->window_rests() && (!m_headset->shows_pictures() || i != headset_view());
+        window_gpu_ms += drawn ? m_views[i].renderer->gpu_timer().total_ms() : 0.0;
+    }
+    const HeadsetMode::Done done = m_headset->frame(*m_views[headset_view()].view, window_gpu_ms);
+    m_reveal_selection = m_reveal_selection || done.selected;
+    if (done.open)
+    {
+        import_file(*done.open, /*replace=*/true);
+    }
+    return done.draw_window;
+}
+
+size_t Application::headset_view() const
+{
+    const std::shared_ptr<View> view = m_headset_view.lock();
+    for (size_t i = 0; view && i < m_views.size(); ++i)
+    {
+        if (m_views[i].view == view)
         {
-            if (std::filesystem::path(m_compare_files[f]).filename() == obj->source.filename())
-            {
-                for (size_t v = 0; v < m_views.size(); ++v)
-                {
-                    if (v != f)
-                    {
-                        m_views[v].view->hidden.insert(id);
-                    }
-                }
-                break;
-            }
+            return i;
         }
     }
-    if (!m_first_loaded && !added.empty())
-    {
-        m_first_loaded = added.front();
-        if (SceneObject* obj = m_scene->find(m_first_loaded))
-        {
-            if (m_lock_color_range && obj->time_series)
-            {
-                m_scene->set_lock_color_range(m_first_loaded, true);
-            }
-            for (const uint64_t cell_id : std::exchange(m_pending_select_cells, {}))
-            {
-                if (obj->mesh && !obj->mesh->cell_blocks.empty() &&
-                    cell_id < proc::num_cells(obj->mesh->cell_blocks[0]))
-                {
-                    m_selection.items.push_back(SelectionItem::make_cell(m_first_loaded, 0, cell_id));
-                }
-                else
-                {
-                    viewer_log.warning("{}: --select-cell {} out of range", obj->name, cell_id);
-                }
-            }
-        }
-    }
-    if (m_first_loaded && !m_pending_color.empty())
-    {
-        if (SceneObject* obj = m_scene->find(m_first_loaded))
-        {
-            if (const FieldInfo* f = obj->info.find_field(true, m_pending_color))
-            {
-                obj->set_color_by(FieldAssociation::Point, f->name, f->components == 1 ? 0 : magnitude_component);
-            }
-            else if (const FieldInfo* cf = obj->info.find_field(false, m_pending_color))
-            {
-                obj->set_color_by(FieldAssociation::Cell, cf->name, cf->components == 1 ? 0 : magnitude_component);
-            }
-            else
-            {
-                viewer_log.warning("{}: --color field '{}' not found", obj->name, m_pending_color);
-            }
-        }
-        m_pending_color.clear();
-    }
-    // --harmonic after --color, so the fixed range is the one of the colored field
-    if (m_first_loaded && m_pending_harmonic > 0 && m_pending_color.empty())
-    {
-        if (SceneObject* obj = m_scene->find(m_first_loaded))
-        {
-            if (!m_scene->animate_harmonic(m_first_loaded, m_pending_harmonic))
-            {
-                viewer_log.warning("{}: --harmonic: no complex fields to animate", obj->name);
-            }
-            else if (m_pending_step || !m_batch_screenshot.empty())
-            {
-                obj->time_series->playing = false; // a scripted step / screenshot shows one step
-                m_scene->timeline().playing = false;
-            }
-        }
-        m_pending_harmonic = 0;
-    }
-    advance_filter_chain(added);
-    // Apply --step once the initial mesh and any chained filters have run at least once, so switching
-    // to step > 0 exercises the live step-change + downstream filter re-run path.
-    const FilterNode* last_filter = m_chain_filter ? m_scene->find_filter(m_chain_filter) : nullptr;
-    const bool chain_done = !last_filter || (!last_filter->running() && !last_filter->ran_input_versions.empty());
-    if (m_pending_step && m_first_loaded && m_filter_chain.empty() && chain_done && !m_scene->busy())
-    {
-        const size_t step = *m_pending_step;
-        m_pending_step.reset();
-        if (SceneObject* obj = m_scene->find(m_first_loaded); obj && obj->has_time_series())
-        {
-            if (m_lock_color_range)
-            {
-                std::vector<View*> view_ptrs;
-                view_ptrs.reserve(m_views.size());
-                for (const auto& slot : m_views)
-                {
-                    view_ptrs.push_back(slot.view.get());
-                }
-                m_scene->set_lock_color_range(m_first_loaded, true, view_ptrs);
-            }
-            if (m_scene->set_time_step(m_first_loaded, step))
-            {
-                m_settled_frames = 0;
-            }
-        }
-    }
+    return m_active;
+}
+
+void Application::toggle_headset()
+{
+    m_headset_view = active().view;
+    m_headset->set_enabled(!m_headset->enabled());
 }
 
 void Application::render_views(ImDrawData* draw_data, double& record_ms, double& draw_lists_ms, double& submit_ms)
@@ -633,36 +648,57 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
     using clock = std::chrono::steady_clock;
     const clock::time_point lists_start = clock::now();
 
-    std::vector<View*> view_ptrs;
-    view_ptrs.reserve(m_views.size());
-    for (const ViewSlot& slot : m_views)
-    {
-        view_ptrs.push_back(slot.view.get());
-    }
-    m_scene->sync_views(view_ptrs);
+    m_scene->sync_views(view_pointers());
 
     std::vector<ViewDrawLists> lists;
     lists.reserve(m_views.size());
+    std::vector<RoomItems> rooms; // that somebody with a headset is in
+    rooms.reserve(m_views.size());
     for (const ViewSlot& slot : m_views)
     {
         lists.push_back(m_scene->draw_lists(*slot.view, m_selection));
+        m_headset->move_parts(lists.back());
+        rooms.push_back(m_headset->add_room(*slot.view, lists.back().marks));
     }
     const clock::time_point submit_start = clock::now();
     draw_lists_ms = std::chrono::duration<double, std::milli>(submit_start - lists_start).count();
 
+    // The marks of the view, and the parallax view's grid box as seen from this camera.
+    const auto marks = [&](const ViewDrawLists& list, const Camera& eye, const ViewportRenderer& renderer) {
+        std::vector<MarkItem> out = list.marks;
+        if (const auto box = m_parallax->box(eye, renderer.aspect()))
+        {
+            out.push_back(*box);
+        }
+        return out;
+    };
     auto record_views = [&](VkCommandBuffer cb) {
         const clock::time_point start = clock::now();
+        m_parallax->record(cb);
         for (size_t i = 0; i < m_views.size(); ++i)
         {
             const ViewSlot& slot = m_views[i];
-            slot.renderer->record(cb, slot.view->camera, lists[i].items, lists[i].glyphs, lists[i].highlight,
-                                  slot.view->settings, lists[i].marks);
+            if (m_headset->window_rests() || (m_headset->shows_pictures() && i == headset_view()))
+            {
+                continue; // nothing is shown there, or the headset's pictures
+            }
+            const Camera& eye = slot.view->camera;
+            slot.renderer->record(cb, eye.frustum(slot.renderer->aspect()), lists[i].items, lists[i].glyphs,
+                                  lists[i].highlight, slot.view->settings, marks(lists[i], eye, *slot.renderer),
+                                  rooms[i]);
         }
         record_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
     };
     if (m_swapchain)
     {
         m_swapchain->render(draw_data, record_views);
+        // the same scene on the other displays of the parallax view
+        m_parallax->draw_outputs(camera(), static_cast<VkSampleCountFlagBits>(m_app.msaa_samples),
+                                 [&](VkCommandBuffer cb, const ViewportRenderer& renderer, const Camera& eye) {
+                                     const ViewDrawLists& l = lists[m_active];
+                                     renderer.record(cb, eye.frustum(renderer.aspect()), l.items, l.glyphs,
+                                                     l.highlight, settings(), marks(l, eye, renderer), rooms[m_active]);
+                                 });
     }
     else
     {
@@ -676,179 +712,6 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
         }
     }
     submit_ms = std::chrono::duration<double, std::milli>(clock::now() - submit_start).count() - record_ms;
-}
-
-bool Application::is_settled(bool animating) const
-{
-    return !animating && !m_scene->busy() && !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus &&
-           !m_pending_step.has_value() && m_pending_color.empty();
-}
-
-void Application::update_benchmark(bool animating, const std::array<double, Benchmark::num_phases>& phase_ms,
-                                   double frame_ms)
-{
-    if (!m_benchmark)
-    {
-        return;
-    }
-    if (!m_benchmark_running)
-    {
-        // Start once everything is loaded, like the batch screenshot.
-        m_benchmark_settled = is_settled(animating) ? m_benchmark_settled + 1 : 0;
-        if (m_benchmark_settled >= 10)
-        {
-            m_benchmark_running = true;
-        }
-        return;
-    }
-    m_benchmark->add_frame(phase_ms, frame_ms, active().renderer->gpu_timer());
-    if (!m_benchmark->finished())
-    {
-        return;
-    }
-    size_t triangles = 0;
-    for (const DrawItem& item : m_scene->draw_items(*active().view))
-    {
-        if (item.faces)
-        {
-            triangles += item.faces->triangle_count();
-        }
-    }
-    const Eigen::Vector2f view = active().renderer->size();
-    m_benchmark->report(std::format("{}x{} px, {} triangles{}{}{}", int(view.x()), int(view.y()), triangles,
-                                    settings().explode.enabled ? ", exploded" : "",
-                                    settings().show_nodes ? ", nodes" : "",
-                                    settings().labels.needs_topology() ? ", labels" : ""));
-    m_benchmark.reset();
-    m_window.request_close();
-}
-
-void Application::handle_screenshots(bool animating)
-{
-    // A capture requested last frame: the window image of the frame just rendered.
-    if (auto capture = take_capture())
-    {
-        save_screenshot(*capture, m_screenshot_path);
-        if (m_screenshot_quit)
-        {
-            m_window.request_close();
-        }
-        return;
-    }
-    if (m_screenshot_requested)
-    {
-        m_screenshot_requested = false;
-        const auto now = std::chrono::system_clock::now();
-        const auto dir = screenshot_dir();
-        std::filesystem::create_directories(dir);
-        m_screenshot_path =
-            dir / std::format("mesh_viewer_{:%Y-%m-%d_%H-%M-%S}.png", std::chrono::floor<std::chrono::seconds>(now));
-        request_capture();
-    }
-    if (m_batch_screenshot.empty() || m_screenshot_quit)
-    {
-        return;
-    }
-    // Some time after everything settled: the last results are uploaded and drawn, and the
-    // mesh has come into view (frames alone are too short at a few hundred FPS).
-    const bool settled = is_settled(animating);
-    const auto now = std::chrono::steady_clock::now();
-    if (settled && m_settled_frames == 0)
-    {
-        m_settled_since = now;
-    }
-    m_settled_frames = settled ? m_settled_frames + 1 : 0;
-    if (m_settled_frames < 5 || now - m_settled_since < std::chrono::milliseconds(150))
-    {
-        return;
-    }
-    m_screenshot_path = m_batch_screenshot;
-    m_screenshot_quit = true;
-    request_capture();
-}
-
-void Application::advance_filter_chain(const std::vector<ObjectId>& added)
-{
-    if (m_filter_chain.empty())
-    {
-        return;
-    }
-    if (!m_chain_input && !m_chain_filter && !added.empty())
-    {
-        m_chain_input = added.front(); // the first loaded mesh
-    }
-    if (const FilterNode* last = m_scene->find_filter(m_chain_filter))
-    {
-        m_chain_input = last->outputs.empty() ? 0 : last->outputs.front(); // 0 until it has run
-    }
-    if (!m_chain_input)
-    {
-        return;
-    }
-    m_chain_filter = m_scene->add_filter(m_filter_chain.front(), m_chain_input);
-    m_chain_input = 0;
-    m_filter_chain.erase(m_filter_chain.begin());
-    if (!m_chain_filter)
-    {
-        m_filter_chain.clear(); // unknown type (logged): stop the chain
-    }
-}
-
-void Application::request_capture()
-{
-    if (m_swapchain)
-    {
-        m_swapchain->request_capture();
-    }
-    else
-    {
-        m_offscreen_capture_requested = true;
-    }
-}
-
-std::optional<Swapchain::Capture> Application::take_capture()
-{
-    if (m_swapchain)
-    {
-        return m_swapchain->take_capture();
-    }
-    return std::exchange(m_offscreen_capture, std::nullopt);
-}
-
-void Application::save_screenshot(const Swapchain::Capture& capture, const std::filesystem::path& path)
-{
-    // The 3D view with its overlays (labels, legends, toolbar): crop the window image to it.
-    const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
-    const ImVec2 window = ImGui::GetMainViewport()->Pos;
-    if (m_screenshot_window && path == m_batch_screenshot)
-    {
-        if (write_png(path, capture.width, capture.height, capture.rgba))
-        {
-            viewer_log.info("Screenshot saved: {}", path.string());
-        }
-        return;
-    }
-    const ViewSlot& v = active(); // the 3D view focused last
-    const int x0 = std::clamp(int((v.origin.x() - window.x) * scale.x), 0, int(capture.width));
-    const int y0 = std::clamp(int((v.origin.y() - window.y) * scale.y), 0, int(capture.height));
-    const float width = v.size.x() + v.legend_strip; // the 3D view with its legend strip
-    const int x1 = std::clamp(int((v.origin.x() + width - window.x) * scale.x), x0, int(capture.width));
-    const int y1 = std::clamp(int((v.origin.y() + v.size.y() - window.y) * scale.y), y0, int(capture.height));
-    std::vector<uint8_t> pixels;
-    pixels.reserve(size_t(x1 - x0) * size_t(y1 - y0) * 4);
-    for (int y = y0; y < y1; ++y)
-    {
-        const auto row = capture.rgba.begin() + (size_t(y) * capture.width + x0) * 4;
-        pixels.insert(pixels.end(), row, row + size_t(x1 - x0) * 4);
-    }
-    if (!pixels.empty() && write_png(path, uint32_t(x1 - x0), uint32_t(y1 - y0), pixels))
-    {
-        viewer_log.info("Screenshot saved: {}", path.string());
-    }
-    else
-    {
-        viewer_log.error("Screenshot failed: {}", path.string());
-    }
 }
 
 namespace
@@ -879,8 +742,20 @@ void Application::draw_ui()
 
     // Reduced: only the 3D view (no menu, no panels); the view's button switches.
     const bool linked = active().view->camera_linked;
-    const MenuActions actions =
-        m_reduced_ui ? MenuActions{} : draw_main_menu(settings().explode.enabled, linked, m_show_log, m_dock.preset);
+    MenuActions actions =
+        m_reduced_ui ? MenuActions{}
+                     : draw_main_menu({.explode = settings().explode.enabled,
+                                       .cameras_linked = linked,
+                                       .log = m_show_log,
+                                       .parallax = m_parallax->enabled(),
+                                       .parallax_box = m_parallax->controller().settings.box,
+                                       .parallax_panel = m_parallax->panel_open,
+                                       .headset = m_headset->enabled(),
+                                       .headset_panel = m_headset->panel_open,
+                                       .monitor_view = m_headset->settings.monitor,
+                                       .fullscreen = m_window.fullscreen(),
+                                       .layout = m_dock.preset});
+    immersive_shortcuts(actions);
     handle_menu_actions(actions, linked);
 
     for (const auto& path : m_file_dialog.draw())
@@ -941,11 +816,9 @@ void Application::draw_ui()
     }
 
     std::vector<std::string> view_names;
-    std::vector<View*> views;
     for (const ViewSlot& slot : m_views)
     {
         view_names.push_back(view_window_name(slot.number, m_views.size()));
-        views.push_back(slot.view.get());
     }
     // Ctrl+H: only the 3D view <-> the full app (also the button in the view), from anywhere
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_H, ImGuiInputFlags_RouteGlobal))
@@ -959,7 +832,7 @@ void Application::draw_ui()
     if (!m_reduced_ui)
     {
         scene_actions =
-            draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, views, m_active);
+            draw_scene_panel(*m_scene, m_selection, settings().highlight.color, m_reveal_selection, view_pointers(), m_active);
         m_reveal_selection = false;
         // Settings before Properties: their tab order (and the front tab of a new layout)
         draw_settings_panel(settings(), *active().renderer, m_vulkan, &m_app);
@@ -969,42 +842,6 @@ void Application::draw_ui()
                                   m_views.size() > 1 ? active_label.c_str() : nullptr);
         m_log_panel.draw(*m_logging.ui, &m_show_log);
     }
-    // The coloring toolbar acts on the selected object (or the only one visible in that view).
-    SceneObject* selected_object = m_selection.primary() ? m_scene->find(m_selection.primary()->object) : nullptr;
-    auto colored_object_of = [&](const View& view) -> SceneObject* {
-        if (selected_object && view.shows(selected_object->id, selected_object->visible))
-        {
-            return selected_object;
-        }
-        SceneObject* sole = nullptr;
-        for (const auto& obj : m_scene->objects())
-        {
-            if (view.shows(obj->id, obj->visible))
-            {
-                if (sole)
-                {
-                    return selected_object; // multiple visible: fall back to selection (may be null)
-                }
-                sole = obj.get();
-            }
-        }
-        return sole ? sole : selected_object;
-    };
-    // The time bar of a view acts on a time series it shows: the colored object's, else the first.
-    auto time_object_of = [&](const View& view) -> SceneObject* {
-        if (SceneObject* c = colored_object_of(view); c && c->has_time_series() && view.shows(c->id, c->visible))
-        {
-            return c;
-        }
-        for (const auto& obj : m_scene->objects())
-        {
-            if (obj->has_time_series() && view.shows(obj->id, obj->visible))
-            {
-                return obj.get();
-            }
-        }
-        return nullptr;
-    };
     std::optional<ViewportClick> click;
     size_t click_view = 0;
     // "working ..." in the views only once the scene has been busy for a while: short jobs (a step
@@ -1027,8 +864,8 @@ void Application::draw_ui()
         ViewportPanelState state{busy,
                                  i == 0 ? jobs : std::vector<JobProgress::Snapshot>{}, // progress bars once
                                  m_scene.get(),
-                                 colored_object_of(*slot.view),
-                                 time_object_of(*slot.view),
+                                 m_scene->colored_object(*slot.view, m_selection),
+                                 m_scene->time_object(*slot.view, m_selection),
                                  &m_scene->timeline(),
                                  &slot.labels,
                                  &m_reduced_ui};
@@ -1036,11 +873,29 @@ void Application::draw_ui()
         state.open = m_views.size() > 1 ? &slot.open : nullptr; // the last view cannot be closed
         state.view = slot.view.get();
         state.frame_rate = !m_image_frame;
+        state.parallax = m_parallax->enabled();
+        state.headset = m_headset->enabled();
+        state.resting = m_headset->window_rests();
+        if (i == headset_view())
+        {
+            state.pictures = m_headset->pictures();
+            state.picture_aspect = m_headset->picture_aspect();
+            state.picture_part = ImVec2(m_headset->picture_part().x(), m_headset->picture_part().y());
+            state.caption = m_headset->caption();
+        }
         const ViewportPanelResult viewport =
             draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
         if (viewport.focused)
         {
             m_active = i;
+        }
+        if (viewport.toggle_parallax)
+        {
+            m_parallax->set_enabled(!m_parallax->enabled());
+        }
+        if (viewport.toggle_headset)
+        {
+            toggle_headset();
         }
         if (viewport.open_file)
         {
@@ -1063,13 +918,7 @@ void Application::draw_ui()
         }
         if (const auto& request = viewport.set_lock_range)
         {
-            std::vector<View*> view_ptrs;
-            view_ptrs.reserve(m_views.size());
-            for (const auto& slot : m_views)
-            {
-                view_ptrs.push_back(slot.view.get());
-            }
-            m_scene->set_lock_color_range(request->first, request->second, view_ptrs);
+            m_scene->set_lock_color_range(request->first, request->second, view_pointers());
         }
         if (viewport.key != widgets::PanelKey::None)
         {
@@ -1087,6 +936,8 @@ void Application::draw_ui()
         }
     }
     sync_linked_cameras();
+    m_parallax->draw_ui(!m_reduced_ui);
+    m_headset->draw_ui(!m_reduced_ui);
 
     focus_viewport_once(m_dock, view_names.front());
 
@@ -1141,6 +992,38 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     {
         m_show_log = !m_show_log;
     }
+    if (actions.toggle_parallax)
+    {
+        m_parallax->set_enabled(!m_parallax->enabled());
+    }
+    if (actions.toggle_parallax_box)
+    {
+        m_parallax->toggle_box();
+    }
+    if (actions.toggle_parallax_panel)
+    {
+        m_parallax->panel_open = !m_parallax->panel_open;
+    }
+    if (actions.toggle_headset)
+    {
+        toggle_headset();
+    }
+    if (actions.toggle_headset_panel)
+    {
+        m_headset->panel_open = !m_headset->panel_open;
+    }
+    if (actions.next_monitor_view)
+    {
+        m_headset->next_monitor_view();
+    }
+    if (actions.monitor_view)
+    {
+        m_headset->settings.monitor = *actions.monitor_view;
+    }
+    if (actions.toggle_fullscreen)
+    {
+        m_window.set_fullscreen(!m_window.fullscreen());
+    }
     if (actions.reset_layout)
     {
         m_dock.preset = *actions.reset_layout;
@@ -1166,6 +1049,18 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     {
         camera().set_view(*actions.view_preset);
     }
+}
+
+std::vector<ParallaxMode::View> Application::parallax_views()
+{
+    const ImVec2 window = ImGui::GetMainViewport()->Pos;
+    std::vector<ParallaxMode::View> views;
+    views.reserve(m_views.size());
+    for (ViewSlot& slot : m_views)
+    {
+        views.push_back({&slot.view->camera, slot.origin - Eigen::Vector2f(window.x, window.y), slot.size});
+    }
+    return views;
 }
 
 void Application::sync_linked_cameras()
@@ -1228,7 +1123,10 @@ void Application::update_id_labels(ViewSlot& slot, const ViewportPanelResult& vi
     const bool has_selected_cells =
         std::any_of(m_selection.items.begin(), m_selection.items.end(),
                     [](const SelectionItem& i) { return i.kind == SelectionItem::Kind::Cell; });
-    const bool nothing_to_show = !settings.labels.any() ||
+    // (with a headset on, the view may show its labels, or its pictures)
+    const bool others = m_headset->shows_labels(*slot.view) || m_headset->window_rests() ||
+                        (m_headset->shows_pictures() && slot.view == m_views[headset_view()].view);
+    const bool nothing_to_show = !settings.labels.any() || others ||
                                  (scope == IdLabelSettings::Scope::SelectionOnly && !has_selected_cells) ||
                                  (scope == IdLabelSettings::Scope::SelectionAndHover && !has_selected_cells && !mouse);
     if (nothing_to_show)
@@ -1237,7 +1135,8 @@ void Application::update_id_labels(ViewSlot& slot, const ViewportPanelResult& vi
         slot.label_cache = {};
         return;
     }
-    const std::vector<LabelSource> sources = m_scene->label_sources(*slot.view);
+    std::vector<LabelSource> sources = m_scene->label_sources(*slot.view);
+    m_headset->move_parts(sources);
     IdLabelRequest request;
     request.camera = &slot.view->camera;
     request.viewport = viewport.view_size;
@@ -1270,26 +1169,40 @@ void Application::update_scene_bounds()
     }
 }
 
+std::vector<View*> Application::view_pointers(size_t first) const
+{
+    std::vector<View*> views;
+    views.reserve(m_views.size());
+    for (const ViewSlot& slot : m_views)
+    {
+        views.push_back(slot.view.get());
+    }
+    std::rotate(views.begin(), views.begin() + ptrdiff_t(first), views.begin() + ptrdiff_t(first) + 1);
+    return views;
+}
+
 RenderSettings Application::merged_settings() const
 {
-    std::vector<const View*> views;
-    views.reserve(m_views.size());
-    views.push_back(m_views[m_active].view.get());
-    for (size_t i = 0; i < m_views.size(); ++i)
+    const std::vector<View*> views = view_pointers(m_active);
+    return merge_view_settings(std::vector<const View*>(views.begin(), views.end()));
+}
+
+std::unique_ptr<ViewportRenderer> Application::make_renderer() const
+{
+    auto renderer =
+        std::make_unique<ViewportRenderer>(m_vulkan, static_cast<VkSampleCountFlagBits>(m_app.msaa_samples));
+    if (m_swapchain) // (images for files are exact)
     {
-        if (i != m_active)
-        {
-            views.push_back(m_views[i].view.get());
-        }
+        renderer->set_max_sorting_ms(ViewportRenderer::window_sorting_ms);
     }
-    return merge_view_settings(views);
+    return renderer;
 }
 
 void Application::add_view(std::shared_ptr<View> view)
 {
     ViewSlot slot;
     slot.view = std::move(view);
-    slot.renderer = std::make_unique<ViewportRenderer>(m_vulkan, static_cast<VkSampleCountFlagBits>(m_app.msaa_samples));
+    slot.renderer = make_renderer();
     slot.number = m_next_view_number++;
     m_views.push_back(std::move(slot));
 }
@@ -1411,9 +1324,9 @@ void Application::add_uv_sphere()
     camera().fit(false);
 }
 
-void Application::import_file(const std::filesystem::path& path)
+void Application::import_file(const std::filesystem::path& path, bool replace)
 {
-    m_scene->import_file(path);
+    m_scene->import_file(path, replace);
     m_fit_pending = true;
 }
 
@@ -1428,7 +1341,10 @@ Picker& Application::active_picker()
 
 void Application::handle_click(ViewSlot& slot, const ViewportClick& click)
 {
-    const std::vector<DrawItem> items = m_scene->draw_items(*slot.view);
+    ViewDrawLists shown;
+    shown.items = m_scene->draw_items(*slot.view);
+    m_headset->move_parts(shown);
+    const std::vector<DrawItem>& items = shown.items;
     PickRequest request;
     request.pixel = click.pixel;
     request.viewport = click.viewport;

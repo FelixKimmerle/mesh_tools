@@ -18,11 +18,12 @@ namespace
 // Must match the push_constant block in glyph.vert / glyph.frag.
 struct GlyphPushConstants
 {
-    std::array<float, 16> mvp;
-    std::array<float, 4> light; // xyz: direction towards the light (model space), w: lighting on/off
+    std::array<float, 16> place; // ToPicture::rows
+    std::array<float, 4>
+        light; // xyz: direction towards the light (model space), w: 0 no lighting, 1 headlight, 2 light in the room
     std::array<float, 4> color; // solid color
     std::array<float, 4> size;  // x: length scale, y: uniform length, z: shaft radius, w: color map row (< 0 solid)
-    std::array<float, 4> range; // x: min, y: 1 / (max - min)
+    std::array<float, 4> range; // x: min, y: 1 / (max - min), z: ToPicture::depth_offset
 };
 static_assert(sizeof(GlyphPushConstants) <= 128);
 
@@ -104,8 +105,8 @@ GlyphRenderer::GlyphRenderer(const VulkanContext& ctx, VkRenderPass pass, VkSamp
     m_arrow_index_count = static_cast<uint32_t>(arrow_indices.size());
 }
 
-void GlyphRenderer::record(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj, const Eigen::Vector3f& light_world,
-                           bool lighting, VkDescriptorSet color_maps, std::span<const GlyphDrawItem> items) const
+void GlyphRenderer::record(VkCommandBuffer cb, const Frustum& eye, const Light& light, bool lighting,
+                           VkDescriptorSet color_maps, std::span<const GlyphDrawItem> items) const
 {
     if (items.empty())
     {
@@ -124,14 +125,15 @@ void GlyphRenderer::record(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj,
             continue;
         }
         GlyphPushConstants gp{};
-        const Eigen::Matrix4f mvp = view_proj * item.model;
-        std::copy_n(mvp.data(), 16, gp.mvp.begin());
-        const Eigen::Vector3f l = (item.model.topLeftCorner<3, 3>().inverse() * light_world).normalized();
-        gp.light = {l.x(), l.y(), l.z(), lighting ? 1.0f : 0.0f};
+        const ToPicture place = eye.to_picture(item.model);
+        gp.place = place.rows;
+        const Eigen::Vector3f l =
+            (item.model.topLeftCorner<3, 3>().cast<float>().inverse() * light.towards).normalized();
+        gp.light = {l.x(), l.y(), l.z(), !lighting ? 0.0f : light.in_room ? 2.0f : 1.0f};
         gp.color = item.color;
         gp.size = {item.length_scale, item.uniform_length ? 1.0f : 0.0f, item.shaft_radius, float(item.color_map)};
         const float span = item.range_max - item.range_min;
-        gp.range = {item.range_min, span > 0.0f ? 1.0f / span : 0.0f, 0.0f, 0.0f};
+        gp.range = {item.range_min, span > 0.0f ? 1.0f / span : 0.0f, place.depth_offset, 0.0f};
         m_pipeline.push_constants(cb, gp);
         item.glyphs->bind_instances(cb);
         vkCmdDrawIndexed(cb, m_arrow_index_count, item.glyphs->count(), 0, 0, 0);

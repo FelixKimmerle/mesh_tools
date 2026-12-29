@@ -10,9 +10,11 @@
 #include "vulkan/context.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace mesh_tools::viewer
 {
@@ -66,14 +68,36 @@ PreparedMesh read_and_prepare(const std::filesystem::path& path, JobProgress* pr
     return r;
 }
 
+// The message with only the name of the file it is about: there is not much room for it.
+std::string without_folder(std::string message, const std::filesystem::path& file)
+{
+    const std::string all = file.string(), name = file.filename().string();
+    const size_t folder = all.size() - std::min(name.size(), all.size());
+    if (const size_t at = message.find(all); folder > 0 && at != std::string::npos)
+    {
+        message.erase(at, folder);
+    }
+    return message;
+}
+
 } // namespace
 
-void Scene::import_file(const std::filesystem::path& path)
+void Scene::import_file(const std::filesystem::path& path, bool replace)
 {
     viewer_log.info("Loading {} ...", path.string());
     auto progress = std::make_shared<JobProgress>("Loading " + path.filename().string());
     auto job = [path, progress, bvh = m_interactive] { return read_and_prepare(path, progress.get(), bvh); };
-    m_imports.push_back({std::async(std::launch::async, std::move(job)), progress});
+    for (ImportJob& other : m_imports)
+    {
+        other.given_up = other.given_up || replace;
+    }
+    m_imports.push_back({path, std::async(std::launch::async, std::move(job)), progress, replace});
+    m_import_problem.clear();
+}
+
+size_t Scene::pending_imports() const
+{
+    return size_t(std::count_if(m_imports.begin(), m_imports.end(), [](const ImportJob& j) { return !j.given_up; }));
 }
 
 SceneObject& Scene::load_file(const std::filesystem::path& path)
@@ -241,11 +265,24 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
         }
         try
         {
-            added.push_back(add_prepared(it->result.get()).id);
+            PreparedMesh mesh = it->result.get();
+            if (!it->given_up)
+            {
+                if (it->replace)
+                {
+                    clear();
+                    added.clear();
+                }
+                added.push_back(add_prepared(std::move(mesh)).id);
+            }
         }
         catch (const std::exception& e)
         {
             viewer_log.error("Import failed: {}", e.what());
+            if (!it->given_up)
+            {
+                m_import_problem = without_folder(e.what(), it->path);
+            }
         }
         it = m_imports.erase(it);
     }
@@ -271,8 +308,6 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
 
     for (auto& obj : m_objects)
     {
-        upload_scalars(*obj, obj->color);
-
         // Per-cell geometry for the exploded view (normally already prefetched after the import).
         if (settings.explode.active())
         {
@@ -305,24 +340,35 @@ std::vector<ObjectId> Scene::update(const RenderSettings& settings)
 }
 
 // Scalars for color mapping, per geometry, cached by (association, field, component, complex_part)
-// so multiple viewports can color the same mesh by different fields in the same frame.
-void Scene::upload_scalars(SceneObject& obj, const ColorBy& color)
+// so multiple viewports can color the same mesh by different fields in the same frame. `gap`: some view
+// shows the surface with a gap between the cells, `cells`: the per-cell geometry.
+void Scene::upload_scalars(SceneObject& obj, const ColorBy& color, bool gap, bool cells)
 {
     if (!color.active())
     {
         return;
     }
+    const auto buffer = [this](const std::vector<float>& values) {
+        return Buffer::create_for_values(m_ctx, std::span<const float>(values), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    };
     if (obj.boundary && !obj.boundary.find_scalars(color))
     {
-        const std::vector<float> scalars = vertex_scalars(*obj.mesh, *obj.boundary.cpu, color);
-        if (!scalars.empty())
+        if (Buffer display = buffer(display_scalars(*obj.mesh, *obj.boundary.cpu, color)); display.valid())
         {
-            Buffer buf = Buffer::create_device_local(m_ctx, std::span<const float>(scalars),
-                                                     VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-            obj.boundary.scalar_cache.push_back({color, std::move(buf)});
+            obj.boundary.scalar_cache.push_back({color, std::move(display), {}});
         }
     }
-    if (obj.cells && obj.cells.find_scalars(color) == VK_NULL_HANDLE)
+    if (gap)
+    {
+        for (GeometrySet::CachedScalars& entry : obj.boundary.scalar_cache)
+        {
+            if (entry.key.same_values(color) && !entry.corners.valid())
+            {
+                entry.corners = buffer(vertex_scalars(*obj.mesh, *obj.boundary.cpu, color));
+            }
+        }
+    }
+    if (cells && obj.cells && obj.cells.find_scalars(color) == VK_NULL_HANDLE)
     {
         const auto mode = *color.association == FieldAssociation::Point ? GpuCells::ScalarMode::Point
                                                                         : GpuCells::ScalarMode::Cell;
@@ -331,17 +377,19 @@ void Scene::upload_scalars(SceneObject& obj, const ColorBy& color)
     }
 }
 
-// New field values under the same geometry (a time step, harmonic on / off): clear cached GPU
-// scalars and re-upload the object's base coloring (view overrides are uploaded by sync_views()).
+// New field values under the same geometry (a time step, harmonic on / off): the cached GPU scalars are
+// old. sync_views() uploads the ones that are shown.
 void Scene::replace_scalars(SceneObject& obj)
 {
-    if (!obj.boundary.scalar_cache.empty() || !obj.cells.scalar_cache.empty())
+    // (frames in flight may still use them)
+    if (!obj.boundary.scalar_cache.empty())
     {
-        m_ctx.wait_idle(); // old buffers / descriptor sets may still be used by frames in flight
-        obj.boundary.scalar_cache.clear();
-        obj.cells.scalar_cache.clear();
+        m_ctx.release_later(std::exchange(obj.boundary.scalar_cache, {}));
     }
-    upload_scalars(obj, obj.color);
+    if (!obj.cells.scalar_cache.empty())
+    {
+        m_ctx.release_later(std::exchange(obj.cells.scalar_cache, {}));
+    }
 }
 
 void Scene::sync_views(std::span<View* const> views)
@@ -411,14 +459,6 @@ void Scene::sync_view_colors(std::span<View* const> views)
 
 void Scene::sync_scalar_caches(std::span<View* const> views)
 {
-    bool waited = false;
-    auto wait_once = [&] {
-        if (!waited)
-        {
-            m_ctx.wait_idle();
-            waited = true;
-        }
-    };
     for (auto& obj : m_objects)
     {
         std::vector<const ColorBy*> needed;
@@ -445,22 +485,29 @@ void Scene::sync_scalar_caches(std::span<View* const> views)
         auto is_needed = [&](const ColorBy& key) {
             return std::any_of(needed.begin(), needed.end(), [&](const ColorBy* c) { return c->same_values(key); });
         };
-        if (std::any_of(obj->boundary.scalar_cache.begin(), obj->boundary.scalar_cache.end(),
-                        [&](const auto& e) { return !is_needed(e.key); }))
-        {
-            wait_once();
-            std::erase_if(obj->boundary.scalar_cache, [&](const auto& e) { return !is_needed(e.key); });
-        }
-        if (std::any_of(obj->cells.scalar_cache.begin(), obj->cells.scalar_cache.end(),
-                        [&](const auto& e) { return !is_needed(e.key); }))
-        {
-            wait_once();
-            std::erase_if(obj->cells.scalar_cache, [&](const auto& e) { return !is_needed(e.key); });
-        }
+        const auto drop_others = [&](auto& cache) {
+            for (auto it = cache.begin(); it != cache.end();)
+            {
+                if (is_needed(it->key))
+                {
+                    ++it;
+                    continue;
+                }
+                m_ctx.release_later(std::move(*it));
+                it = cache.erase(it);
+            }
+        };
+        drop_others(obj->boundary.scalar_cache);
+        drop_others(obj->cells.scalar_cache);
 
+        const auto any_view = [&](auto&& condition) {
+            return std::any_of(views.begin(), views.end(), [&](const View* view) { return condition(view->settings); });
+        };
+        const bool cells = any_view([&](const RenderSettings& s) { return obj->shows_cells(s); });
+        const bool gap = any_view([&](const RenderSettings& s) { return s.exploded() && !obj->shows_cells(s); });
         for (const ColorBy* c : needed)
         {
-            upload_scalars(*obj, *c);
+            upload_scalars(*obj, *c, gap, cells);
         }
     }
 }
@@ -506,6 +553,23 @@ void Scene::set_lock_color_range(ObjectId id, bool locked, std::span<View* const
     }
 }
 
+namespace
+{
+std::pair<TimeStep, FieldsInfo> read_time_step(const io::TimeSeriesReader& reader, size_t step)
+{
+    TimeStep loaded = reader.read_step(step);
+    loaded.merge_complex();
+    FieldsInfo fields = describe_fields(loaded);
+    return {std::move(loaded), std::move(fields)};
+}
+
+// Its next step is still being read (it plays a bit slower then).
+bool reading(const SceneObject& obj)
+{
+    return obj.time_series && obj.time_series->next.valid() && !is_ready(obj.time_series->next);
+}
+} // namespace
+
 bool Scene::show_step(SceneObject& object, size_t step)
 {
     SceneObject* obj = &object;
@@ -531,8 +595,9 @@ bool Scene::show_step(SceneObject& object, size_t step)
     {
         try
         {
-            TimeStep loaded = ts.reader->read_step(step);
-            loaded.merge_complex();
+            const bool read_ahead = ts.next.valid() && ts.next_index == step;
+            auto [loaded, fields] = read_ahead ? ts.next.get() : read_time_step(*ts.reader, step);
+            ts.cached_info.insert_or_assign(step, std::move(fields));
             constexpr size_t max_cached_steps = 64;
             if (ts.cache.size() >= max_cached_steps)
             {
@@ -556,12 +621,21 @@ bool Scene::show_step(SceneObject& object, size_t step)
         }
     }
 
-    // Create a fresh immutable Mesh64 copying only geometry/connectivity (skipping old
-    // field maps) so any running background jobs holding the previous shared_ptr stay race-free.
-    auto next_mesh = std::make_shared<proc::Mesh64>(obj->mesh->without_data());
-    apply_time_step(*next_mesh, *data);
-    obj->mesh = std::move(next_mesh);
-    update_mesh_fields_info(obj->info, *obj->mesh);
+    // Background jobs may hold the mesh and must not see it change: then they keep it, and the step goes
+    // into a copy of the geometry. (Nobody holds it if there are just these two: only this thread hands
+    // it out.) Copying a big mesh for every step would be felt.
+    if (!ts.own_mesh || ts.own_mesh != obj->mesh || ts.own_mesh.use_count() > 2)
+    {
+        ts.own_mesh = std::make_shared<proc::Mesh64>(obj->mesh->without_data());
+        obj->mesh = ts.own_mesh;
+    }
+    std::atomic_thread_fence(std::memory_order_acquire); // (what a job did with it before it let go)
+    apply_time_step(*ts.own_mesh, *data);
+    if (!ts.cached_info.contains(step))
+    {
+        ts.cached_info.emplace(step, describe_fields(*data));
+    }
+    update_mesh_fields_info(obj->info, ts.cached_info.at(step));
 
     if (obj->color.active() && !ts.lock_color_range)
     {
@@ -575,6 +649,20 @@ bool Scene::show_step(SceneObject& object, size_t step)
 
     ts.current_step = step;
     ++obj->version;
+    if (playing(*obj))
+    {
+        const size_t next = ts.next_step();
+        if (ts.next.valid() && ts.next_index != next && is_ready(ts.next))
+        {
+            ts.next = {}; // read for nothing: somebody has jumped to another step
+        }
+        if (!ts.next.valid() && !ts.cache.contains(next))
+        {
+            ts.next_index = next;
+            ts.next =
+                std::async(std::launch::async, [reader = ts.reader, next] { return read_time_step(*reader, next); });
+        }
+    }
     const double ms = ms_since(start);
     if (playing(*obj))
     {
@@ -647,7 +735,7 @@ void Scene::stop_harmonic(ObjectId id)
     auto reader = std::static_pointer_cast<HarmonicSeriesReader>(obj->time_series->reader);
     obj->mesh = reader->source();
     obj->time_series.reset();
-    update_mesh_fields_info(obj->info, *obj->mesh);
+    update_mesh_fields_info(obj->info, describe_fields(*obj->mesh));
     if (obj->color.active() && !find_fields(*obj->mesh, *obj->color.association, obj->color.field).empty())
     {
         obj->color.range = data_range(*obj->mesh, obj->color);
@@ -877,7 +965,7 @@ bool Scene::update_time_series(float dt)
         }
         any_playing = true;
         // Pause advancing while a downstream filter is still busy computing the current step.
-        if (m_timeline.sync || downstream_busy(obj.id))
+        if (m_timeline.sync || downstream_busy(obj.id) || reading(obj))
         {
             continue;
         }
@@ -889,7 +977,7 @@ bool Scene::update_time_series(float dt)
     if (m_timeline.sync && any_playing)
     {
         const bool busy = std::any_of(m_objects.begin(), m_objects.end(), [this](const auto& o) {
-            return o->has_time_series() && downstream_busy(o->id);
+            return o->has_time_series() && (downstream_busy(o->id) || reading(*o));
         });
         if (!busy)
         {
@@ -990,7 +1078,10 @@ std::vector<JobProgress::Snapshot> Scene::jobs() const
     };
     for (const auto& job : m_imports)
     {
-        add(*job.progress);
+        if (!job.given_up)
+        {
+            add(*job.progress);
+        }
     }
     for (const auto& obj : m_objects)
     {
@@ -1129,18 +1220,23 @@ std::vector<DrawItem> Scene::draw_items(const View& view) const
         {
             continue;
         }
-        item.model = obj->model;
+        item.model = obj->model.cast<double>();
         item.visible_blocks = obj->block_visible;
         item.object = obj->id;
         const ColorBy& c = view.color_of(obj->id, obj->color);
         item.color_map = c.block_colors ? DrawItem::block_colors : DrawItem::solid_color;
         if (c.active())
         {
-            const Buffer* boundary_buf = use_cells ? nullptr : obj->boundary.find_scalars(c);
+            const GeometrySet::CachedScalars* boundary = use_cells ? nullptr : obj->boundary.find_scalars(c);
             const VkDescriptorSet cell_set = use_cells ? obj->cells.find_scalars(c) : VK_NULL_HANDLE;
-            if ((use_cells && cell_set != VK_NULL_HANDLE) || (!use_cells && boundary_buf != nullptr))
+            if ((use_cells && cell_set != VK_NULL_HANDLE) || (!use_cells && boundary != nullptr))
             {
-                item.surface_scalars = boundary_buf;
+                if (boundary)
+                {
+                    item.display_scalars = &boundary->display;
+                    item.surface_scalars = boundary->corners.valid() ? &boundary->corners : nullptr;
+                }
+                item.one_value_per_face = *c.association == FieldAssociation::Cell;
                 item.cell_descriptor = cell_set;
                 item.color_map = static_cast<int>(c.color_map);
                 item.range_min = c.range.valid() ? float(c.range.min) : 0.0f;
@@ -1380,7 +1476,8 @@ std::vector<MarkItem> Scene::mark_items(const View& view) const
         item.edges = m->kind == MarkSet::Kind::Edges;
         item.color = m->color;
         item.size = m->size;
-        item.model = obj->model;
+        item.model = obj->model.cast<double>();
+        item.object = obj->id;
         items.push_back(item);
     }
     return items;
@@ -1425,14 +1522,19 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         auto add_range = [&](const GeometrySet& set, uint32_t first, uint32_t count) {
             if (set && count > 0)
             {
-                items.push_back({set.gpu.get(), obj.model, first, count});
+                items.push_back({.mesh = set.gpu.get(),
+                                 .model = obj.model.cast<double>(),
+                                 .first_index = first,
+                                 .index_count = count,
+                                 .object = obj.id});
             }
         };
         auto add_cells = [&](int block) {
             HighlightItem h;
-            h.model = obj.model;
+            h.model = obj.model.cast<double>();
             h.cells = obj.cells.gpu.get();
             h.block = block;
+            h.object = obj.id;
             h.visible_blocks = obj.block_visible;
             items.push_back(h);
         };
@@ -1491,9 +1593,10 @@ std::vector<HighlightItem> Scene::highlight_items(const Selection& selection, co
         }
         HighlightItem h;
         h.mesh = m->geometry.gpu.get();
-        h.model = obj->model;
+        h.model = obj->model.cast<double>();
         h.index_count = m->geometry.gpu->triangle_count() * 3;
         h.fill = m->color;
+        h.object = obj->id;
         items.push_back(h);
     }
     return items;
@@ -1583,6 +1686,44 @@ std::optional<std::pair<Eigen::Vector3f, float>> Scene::selection_bounds(const S
         return std::nullopt;
     }
     return std::pair{world.center().cast<float>(), float(world.radius())};
+}
+
+SceneObject* Scene::colored_object(const View& view, const Selection& selection)
+{
+    SceneObject* selected = selection.primary() ? find(selection.primary()->object) : nullptr;
+    if (selected && view.shows(selected->id, selected->visible))
+    {
+        return selected;
+    }
+    SceneObject* sole = nullptr;
+    for (const auto& obj : m_objects)
+    {
+        if (view.shows(obj->id, obj->visible))
+        {
+            if (sole)
+            {
+                return selected; // multiple visible: fall back to selection (may be null)
+            }
+            sole = obj.get();
+        }
+    }
+    return sole ? sole : selected;
+}
+
+SceneObject* Scene::time_object(const View& view, const Selection& selection)
+{
+    if (SceneObject* c = colored_object(view, selection); c && c->has_time_series() && view.shows(c->id, c->visible))
+    {
+        return c;
+    }
+    for (const auto& obj : m_objects)
+    {
+        if (obj->has_time_series() && view.shows(obj->id, obj->visible))
+        {
+            return obj.get();
+        }
+    }
+    return nullptr;
 }
 
 std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds(const View* view) const

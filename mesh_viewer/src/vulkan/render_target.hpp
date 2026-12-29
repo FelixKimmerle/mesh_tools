@@ -19,6 +19,10 @@ struct RenderTargetDesc
     VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
     // Requested MSAA sample count; clamped to what the device supports.
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_4_BIT;
+    // The displayed image can be sampled as light, not only as the values of a display (light_view()).
+    VkFormat light_format = VK_FORMAT_UNDEFINED; // the sRGB format of `color_format`
+    // The depth image can be sampled after end(), too: depth_view(), SHADER_READ_ONLY_OPTIMAL.
+    bool keep_depth = false;
 };
 
 // Offscreen color + depth target that is displayed as an ImGui image.
@@ -39,8 +43,9 @@ class RenderTarget
     // go idle before destroying the old ones. Returns true if recreated.
     bool resize(uint32_t width, uint32_t height);
 
-    // Begins the render pass and sets a full-target viewport and scissor.
-    void begin(VkCommandBuffer cb, const std::array<float, 4>& clear_color) const;
+    // Begins the render pass and sets viewport and scissor to `part`, the top left of the target. The rest keeps
+    // whatever is in it.
+    void begin(VkCommandBuffer cb, const std::array<float, 4>& clear_color, VkExtent2D part) const;
     void end(VkCommandBuffer cb) const;
 
     bool valid() const
@@ -68,6 +73,20 @@ class RenderTarget
     VkImage displayed_image() const
     {
         return m_resolve.valid() ? m_resolve.handle() : m_color.handle();
+    }
+    // Its values as they go to a display.
+    VkImageView displayed_view() const
+    {
+        return m_resolve.valid() ? m_resolve.view() : m_color.view();
+    }
+    // The same, for shaders that need linear colors (RenderTargetDesc::light_format).
+    VkImageView light_view() const
+    {
+        return m_resolve.valid() ? m_resolve.second_view() : m_color.second_view();
+    }
+    VkImageView depth_view() const // as many samples as samples()
+    {
+        return m_depth.view();
     }
     // Texture handle for ImGui::Image().
     ImTextureID texture_id() const

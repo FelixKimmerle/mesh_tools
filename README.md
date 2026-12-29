@@ -129,7 +129,9 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 | `Ctrl+A` / `Delete` | select all on the current level / remove the selected meshes |
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` / `Left` / `Right` (`[` / `]`) | play/pause / step through a loaded time series |
-| `F12` | save a cropped PNG screenshot of the 3D view |
+| `P` | parallax view: the camera follows your eyes, look around the objects by moving your head ([guide](docs/immersive.md#parallax-view)) |
+| `V` | VR: the scene stands in your room, walk around it and move it with your hands ([guide](docs/immersive.md#vr)) |
+| `F11` / `F12` | fullscreen / save a cropped PNG screenshot of the 3D view |
 | axis triad (top right), *View > Camera* | look along an axis or isometric view |
 | toolbar | explode, ID labels, hover mode (Face / Element), coloring of the selected object |
 
@@ -145,7 +147,14 @@ All controls, CLI options (`--screenshot`, `--filter`, `--color`, `--step`, `--s
 - **Vulkan SDK** (headers, loader, and `glslc`; only for `mesh_viewer`)
 - **OpenMP** (for `mesh_bem`; `--no-openmp` builds it serial), optionally ROCm (`hipcc`) or CUDA (`nvcc`) for its GPU offload (`--gpu=auto|hip|cuda|off`, see [`mesh_bem/README.md`](mesh_bem/README.md#building))
 
-All other dependencies (zlib, HDF5, netCDF-c, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built statically from source from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
+The Python modules are built for the `python3` on `PATH` (Windows: `python`); `--python=.venv/bin/python` takes another one, `--no-python-module` leaves them out. Building needs no Python packages. *Using* the modules needs NumPy (and SciPy for parts of `mesh_bem`) in the Python that imports them, best in a virtual environment rather than installed for the whole system:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install numpy scipy pytest
+PYTHONPATH=build/nob/release/python .venv/bin/python -c "import mesh_viewer"
+```
+
+All other dependencies (zlib, HDF5, netCDF-c, Sandia SEACAS Exodus II, nanobind, Eigen, SDL3, OpenXR, Dear ImGui docking, ImGuiFileDialog, ImPlot) are fetched and built statically from source from the pinned commits in [`nobcpp.lock`](nobcpp.lock).
 
 ### With `nobcpp`
 
@@ -180,7 +189,7 @@ c++ -std=c++20 -o nobcpp nobcpp.cpp
 ./nobcpp release run mesh_io_test
 ```
 
-`--no-exodus` (here or in the full build) skips Exodus II and with it HDF5, netCDF-c and SEACAS, the slowest part of a clean build.
+`--no-exodus` (here or in the full build) skips Exodus II and with it HDF5, netCDF-c and SEACAS, the slowest part of a clean build. `--no-vr` leaves out VR in `mesh_viewer` and with it OpenXR (a few seconds and 0.7 MB).
 
 ### Cross-compiling for Windows from Linux (`clang-cl` + `xwin` + `wine`)
 
@@ -200,7 +209,7 @@ wine build/nob/release-win/mesh_io_test.exe
 wine build/nob/release-win/mesh_viewer.exe res/heart_wave.exo --color wave --filter Glyphs
 ```
 
-(`zlib`, `HDF5`, `netCDF-c`, `SEACAS` (full Exodus II + NetCDF-4 compression), `SDL3`, `ImGui`, `ImPlot`, `nanobind`, `mesh_common`, `mesh_io`, `mesh_proc`, and `mesh_viewer` all cross-compile statically with `/MT`, leaving only `vulkan-1.dll` / `python3XX.dll` and built-in Windows OS DLLs as runtime imports.)
+(`zlib`, `HDF5`, `netCDF-c`, `SEACAS` (full Exodus II + NetCDF-4 compression), `SDL3`, `OpenXR`, `ImGui`, `ImPlot`, `nanobind`, `mesh_common`, `mesh_io`, `mesh_proc`, and `mesh_viewer` all cross-compile statically with `/MT`, leaving only `vulkan-1.dll` / `python3XX.dll` and built-in Windows OS DLLs as runtime imports.)
 
 ## Tests
 
@@ -230,5 +239,5 @@ Scratch test outputs are written to `tmp/` in the repository (gitignored).
 ## License
 
 MIT ([LICENSE](LICENSE)). Third-party code that is built in or shipped (pugixml, base64, zlib,
-HDF5, netCDF-c, SEACAS, Eigen, nanobind, SDL3, Dear ImGui, ImPlot, ImGuiFileDialog, the Ioskeley
-Mono font) keeps its own license: [licenses/](licenses/README.md).
+HDF5, netCDF-c, SEACAS, Eigen, nanobind, SDL3, OpenXR, Dear ImGui, ImPlot, ImGuiFileDialog, the
+Ioskeley Mono font) keeps its own license: [licenses/](licenses/README.md).

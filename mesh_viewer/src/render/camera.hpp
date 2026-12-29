@@ -3,7 +3,10 @@
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
 
+#include <array>
 #include <numbers>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -21,11 +24,78 @@ enum class ViewPreset
     Isometric,
 };
 
+// "iso", "+x", "x", "-x", ... "-z" (looking along that axis).
+std::optional<ViewPreset> parse_view_preset(std::string_view name);
+
+// How a vertex shader brings the positions of a model into the picture (shaders/to_picture.glsl). As exact as the
+// positions are, also for a small thing beside a viewer who stands in a huge scene.
+struct ToPicture
+{
+    // Of `near`-relative positions: the rows for x, y and w in clip space. Then `near` itself, a place at the eye, and
+    // the depth per w.
+    std::array<float, 16> rows{};
+    float depth_offset = 0.0f; // the depth at w = 0
+};
+
+// The pyramid a view shows, in the form everything that projects or casts rays needs it (renderer,
+// picking, labels): the eye, the view axes and the extent of the image at depth 1 in front of the
+// eye. `center` is not zero when the eye does not sit in front of the middle of the image.
+struct Frustum
+{
+    Eigen::Vector3d eye = Eigen::Vector3d::Zero();                   // (double: see to_picture())
+    Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity(); // view -> world (x right, y up, z back)
+    Eigen::Vector2f center = Eigen::Vector2f::Zero();                // middle of the image at depth 1 (x right, y up)
+    Eigen::Vector2f half = Eigen::Vector2f::Ones();                  // half width / height of the image at depth 1
+    float z_near = 0.1f;
+    float z_far = 1.0f;
+
+    Eigen::Vector3f forward() const // unit vector
+    {
+        return orientation * -Eigen::Vector3f::UnitZ();
+    }
+    Eigen::Matrix4f view_matrix() const;
+    // Vulkan conventions: depth 0..1, y down in clip space.
+    Eigen::Matrix4f projection_matrix() const;
+    // For things with this model matrix: what their vertex shader needs (shaders/to_picture.glsl).
+    ToPicture to_picture(const Eigen::Matrix4d& model) const;
+    // World direction through a point of the image (-1..1, y down as in clip space), scaled so that
+    // the ray parameter is the view depth.
+    Eigen::Vector3f ray_direction(const Eigen::Vector2f& ndc) const;
+};
+
+// The view as a window in space that a viewer looks through (parallax view): the image is a flat
+// rectangle facing the camera's axes, and the eye may be anywhere in front of it. All lengths are in
+// heights of the window.
+struct WindowView
+{
+    Eigen::Vector3f eye = {0.0f, 0.0f, 1.0f}; // relative to the middle of the window: x right, y up, z to the viewer
+    float depth = 0.0f;                       // how far the camera's target lies behind the window
+    float scale = 1.0f;                       // height of the window / Camera::view_height()
+
+    bool operator==(const WindowView&) const = default;
+};
+
+// Where somebody in the scene looks (a headset): the view shows what they see instead of the orbit
+// camera's picture.
+struct HeadView
+{
+    Eigen::Vector3d eye = Eigen::Vector3d::Zero();
+    Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity(); // view -> world (x right, y up, z back)
+    float fov_y = 70.0f * std::numbers::pi_v<float> / 180.0f;
+    float z_near = 0.1f;
+    float z_far = 1.0f;
+};
+
 // Orbit camera around `target` with free rotation (no pitch limit).
 //
 // The camera frame is stored as a quaternion (camera -> world); the camera sits
 // at `distance` along its local +Z axis and looks down its local -Z axis.
 // Projection follows Vulkan conventions (depth 0..1, Y down in clip space).
+//
+// With `window` set, target / orientation / distance place a window in the scene (zoom is the scale
+// of the scene behind it), and the eye is the viewer's instead of the orbit position.
+//
+// With `head` set, that is what is shown; the orbit camera keeps its place for when it is gone.
 class Camera
 {
   public:
@@ -42,18 +112,36 @@ class Camera
     Eigen::Vector3f scene_center = {0.0f, 0.0f, 0.0f};
     float scene_radius = 1.0f;
 
-    Eigen::Vector3f position() const;
-    Eigen::Vector3f forward() const; // unit vector towards the target
+    std::optional<WindowView> window;
+    std::optional<HeadView> head; // goes before `window`
+    // Something beside the scene that the near and far planes must not cut off (center, radius).
+    std::optional<std::pair<Eigen::Vector3f, float>> also_visible;
+
+    Eigen::Vector3f position() const; // of the orbit camera (see eye())
+    Eigen::Vector3f eye() const;      // where the scene is seen from: position(), or the viewer's eye
+    Eigen::Vector3f forward() const;  // unit vector into the screen (without `head`: towards the target)
     Eigen::Vector3f up() const;      // screen up in world space
     Eigen::Vector3f right() const;   // screen right in world space
 
-    Eigen::Matrix4f view_matrix() const;
-    // View space depths of the near / far clip planes (used by projection_matrix()).
-    std::pair<float, float> clip_planes() const;
-    Eigen::Matrix4f projection_matrix(float aspect) const;
-    Eigen::Matrix4f view_projection(float aspect) const
+    // Height of the scene the view shows at the target's depth (world units).
+    float view_height() const;
+    Eigen::Vector3f window_center() const; // middle of the window in the scene (the target without `window`)
+
+    Frustum frustum(float view_aspect) const;
+    Eigen::Matrix4f view_matrix() const
     {
-        return projection_matrix(aspect) * view_matrix();
+        return frustum(aspect).view_matrix();
+    }
+    // View space depths of the near / far clip planes (used by frustum()).
+    std::pair<float, float> clip_planes() const;
+    Eigen::Matrix4f projection_matrix(float view_aspect) const
+    {
+        return frustum(view_aspect).projection_matrix();
+    }
+    Eigen::Matrix4f view_projection(float view_aspect) const
+    {
+        const Frustum f = frustum(view_aspect);
+        return f.projection_matrix() * f.view_matrix();
     }
 
     // --- Interaction (deltas in pixels / wheel steps); cancel running animations ---
@@ -107,6 +195,10 @@ class Camera
     }
 
   private:
+    const Eigen::Quaternionf& shown_orientation() const
+    {
+        return head ? head->orientation : orientation;
+    }
     // Distance per radius that fits a sphere into the view in both directions (with a margin).
     float fit_factor() const;
     void animate_to(const Eigen::Vector3f& target, float distance, const Eigen::Quaternionf& orientation, bool animate);

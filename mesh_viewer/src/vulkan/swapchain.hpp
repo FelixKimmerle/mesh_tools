@@ -55,6 +55,12 @@ class Swapchain
     {
         return m_vsync;
     }
+    // Leave out a picture of the window rather than wait for the display, which may be asleep or have the
+    // window hidden, while something else (a VR headset) needs its pictures in time.
+    void set_waiting(bool wait)
+    {
+        m_acquire_timeout = wait ? UINT64_MAX : 2'000'000; // ns
+    }
 
     // Screenshots of the whole window (3D view plus UI): request_capture() makes the
     // next render() copy its image to the CPU; take_capture() returns it once that
@@ -102,6 +108,7 @@ class Swapchain
     VkPresentModeKHR m_present_mode = VK_PRESENT_MODE_FIFO_KHR;
     std::vector<VkPresentModeKHR> m_present_modes;
     bool m_vsync = true;
+    uint64_t m_acquire_timeout = UINT64_MAX; // ns
     uint32_t m_min_image_count = 2;
 
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;

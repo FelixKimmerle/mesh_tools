@@ -102,6 +102,16 @@ std::filesystem::path layout_file()
     return user_data_dir() / "mesh_viewer.ini";
 }
 
+std::filesystem::path parallax_file()
+{
+    return user_data_dir() / "parallax.ini";
+}
+
+std::filesystem::path headset_file()
+{
+    return user_data_dir() / "headset.ini";
+}
+
 std::filesystem::path screenshot_dir()
 {
     if (g_data_dir.empty() && writable_dir(executable_dir() / "screenshots"))
@@ -109,6 +119,24 @@ std::filesystem::path screenshot_dir()
         return executable_dir() / "screenshots";
     }
     return std::filesystem::current_path(); // where the user started it, like other command line tools
+}
+
+std::filesystem::path home_dir()
+{
+    const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME);
+    std::error_code ec;
+    return home ? from_utf8(home) : std::filesystem::current_path(ec);
+}
+
+std::string to_utf8(const std::filesystem::path& path)
+{
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+std::filesystem::path from_utf8(std::string_view text)
+{
+    return std::u8string(text.begin(), text.end());
 }
 
 } // namespace mesh_tools::viewer

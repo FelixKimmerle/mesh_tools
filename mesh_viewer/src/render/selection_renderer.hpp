@@ -26,7 +26,7 @@ struct DrawPushConstants;
 struct HighlightItem
 {
     const GpuMesh* mesh = nullptr;
-    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+    Eigen::Matrix4d model = Eigen::Matrix4d::Identity();
     uint32_t first_index = 0;
     uint32_t index_count = 0;
 
@@ -37,6 +37,7 @@ struct HighlightItem
     // A tint in this color (alpha: its strength) and no outline (marked cells); none: the
     // selection's fill and outline.
     std::optional<std::array<float, 4>> fill;
+    uint64_t object = 0; // the mesh it belongs to (ObjectId)
 };
 
 // Draws the selection in two layers:
@@ -65,12 +66,12 @@ class SelectionRenderer
     // Mask size must match the viewport target. Waits for the device when recreating.
     void resize(uint32_t width, uint32_t height);
 
-    // Outside any render pass, before the main viewport pass.
-    void record_mask(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj, std::span<const HighlightItem> items,
-                     float shrink) const;
+    // Outside any render pass, before the main viewport pass, which draws the top left `part` of the target.
+    void record_mask(VkCommandBuffer cb, const Frustum& eye, std::span<const HighlightItem> items, float shrink,
+                     VkExtent2D part) const;
     // Inside the main viewport pass, after the scene geometry.
-    void record_overlay(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj, std::span<const HighlightItem> items,
-                        float shrink, const HighlightStyle& style) const;
+    void record_overlay(VkCommandBuffer cb, const Frustum& eye, std::span<const HighlightItem> items, float shrink,
+                        const HighlightStyle& style) const;
 
   private:
     void create_mask_pass();

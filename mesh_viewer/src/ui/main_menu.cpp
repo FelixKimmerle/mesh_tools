@@ -1,5 +1,6 @@
 #include "main_menu.hpp"
 
+#include "headset_ui.hpp"
 #include "scene/mesh_loader.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
@@ -18,7 +19,16 @@ namespace
 constexpr const char* dialog_key = "ChooseMeshDlgKey";
 }
 
-MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_visible, LayoutPreset layout_preset)
+void immersive_shortcuts(MenuActions& actions)
+{
+    const auto pressed = [](ImGuiKeyChord keys) { return ImGui::Shortcut(keys, ImGuiInputFlags_RouteGlobal); };
+    actions.toggle_parallax |= pressed(ImGuiKey_P);
+    actions.toggle_parallax_box |= pressed(ImGuiMod_Shift | ImGuiKey_P);
+    actions.toggle_headset |= pressed(ImGuiKey_V);
+    actions.next_monitor_view |= pressed(ImGuiMod_Shift | ImGuiKey_V);
+}
+
+MenuActions draw_main_menu(const MenuState& state)
 {
     MenuActions actions;
 
@@ -116,13 +126,18 @@ MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_v
                 ImGui::EndMenu();
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Exploded view", "Shift+Space", explode_enabled))
+            if (ImGui::MenuItem("Exploded view", "Shift+Space", state.explode))
             {
                 actions.toggle_explode = true;
             }
-            if (ImGui::MenuItem("Log panel", "Ctrl+~", log_visible))
+            if (ImGui::MenuItem("Log panel", "Ctrl+~", state.log))
             {
                 actions.toggle_log = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Fullscreen", "F11", state.fullscreen))
+            {
+                actions.toggle_fullscreen = true;
             }
             ImGui::Separator();
             if (ImGui::MenuItem("New view"))
@@ -131,19 +146,19 @@ MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_v
             }
             widgets::item_tooltip("Another 3D view of the same scene, with its own camera, settings and "
                                   "visibility (eye buttons per view in the Scene panel)");
-            if (ImGui::MenuItem("Link cameras", nullptr, cameras_linked))
+            if (ImGui::MenuItem("Link cameras", nullptr, state.cameras_linked))
             {
                 actions.toggle_camera_link = true;
             }
             widgets::item_tooltip("All views follow the camera of the view you move");
             ImGui::Separator();
-            if (ImGui::MenuItem("Reset layout: Left sidebar", nullptr, layout_preset == LayoutPreset::Compact))
+            if (ImGui::MenuItem("Reset layout: Left sidebar", nullptr, state.layout == LayoutPreset::Compact))
             {
                 actions.reset_layout = LayoutPreset::Compact;
             }
             widgets::item_tooltip("Scene (top-left) and Settings / Properties (bottom-left) in one left sidebar; "
                                   "3D view and Log on the right");
-            if (ImGui::MenuItem("Reset layout: Balanced", nullptr, layout_preset == LayoutPreset::Classic))
+            if (ImGui::MenuItem("Reset layout: Balanced", nullptr, state.layout == LayoutPreset::Classic))
             {
                 actions.reset_layout = LayoutPreset::Classic;
             }
@@ -153,11 +168,58 @@ MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_v
         }
         ImGui::Separator();
 
+        if (ImGui::BeginMenu("3D / VR"))
+        {
+            if (ImGui::MenuItem("Parallax view", "P", state.parallax))
+            {
+                actions.toggle_parallax = true;
+            }
+            widgets::item_tooltip("The 3D view becomes a window: the camera above the display follows your eyes, "
+                                  "and you can look around the objects by moving your head");
+            if (ImGui::MenuItem("Parallax box", "Shift+P", state.parallax_box, state.parallax))
+            {
+                actions.toggle_parallax_box = true;
+            }
+            widgets::item_tooltip("A grid box behind the display: shows how the parallax view is mapped");
+            if (ImGui::MenuItem("Parallax panel", nullptr, state.parallax_panel))
+            {
+                actions.toggle_parallax_panel = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("VR headset", "V", state.headset))
+            {
+                actions.toggle_headset = true;
+            }
+            widgets::item_tooltip("The scene stands in your room: walk around it, look inside, and move it and its meshes "
+                                  "with your hands");
+            if (ImGui::BeginMenu("On the monitor", state.headset))
+            {
+                using headset::MonitorView;
+                for (const MonitorView view : {MonitorView::RightEye, MonitorView::LeftEye, MonitorView::BothEyes,
+                                               MonitorView::Scene, MonitorView::Off})
+                {
+                    if (ImGui::MenuItem(monitor_view_name(view), nullptr, state.monitor_view == view))
+                    {
+                        actions.monitor_view = view;
+                    }
+                }
+                ImGui::Separator();
+                ImGui::TextDisabled("Shift+V: the next one");
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("VR panel", nullptr, state.headset_panel))
+            {
+                actions.toggle_headset_panel = true;
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+
         // Right-aligned Log toggle button so the minimized Log panel always has a 1-click restore target.
         // Codicons chevron_down (U+EAB4) / chevron_up (U+EAB7) from IoskeleyMonoNerdFontMono.
         constexpr const char* log_open_lbl = "Log \xee\xaa\xb4##log_toggle";   // U+EAB4 cod-chevron_down
         constexpr const char* log_closed_lbl = "Log \xee\xaa\xb7##log_toggle"; // U+EAB7 cod-chevron_up
-        const char* log_lbl = log_visible ? log_open_lbl : log_closed_lbl;
+        const char* log_lbl = state.log ? log_open_lbl : log_closed_lbl;
         const ImGuiStyle& style = ImGui::GetStyle();
         const float log_w =
             std::max(ImGui::CalcTextSize("Log \xee\xaa\xb4").x, ImGui::CalcTextSize("Log \xee\xaa\xb7").x) +
@@ -167,7 +229,7 @@ MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_v
         {
             ImGui::SetCursorPosX(right_x);
         }
-        if (log_visible)
+        if (state.log)
         {
             ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
         }
@@ -175,11 +237,11 @@ MenuActions draw_main_menu(bool explode_enabled, bool cameras_linked, bool log_v
         {
             actions.toggle_log = true;
         }
-        if (log_visible)
+        if (state.log)
         {
             ImGui::PopStyleColor();
         }
-        widgets::item_tooltip(log_visible ? "Minimize Log panel (Ctrl+~)" : "Show Log panel (Ctrl+~)");
+        widgets::item_tooltip(state.log ? "Minimize Log panel (Ctrl+~)" : "Show Log panel (Ctrl+~)");
 
         ImGui::EndMainMenuBar();
     }

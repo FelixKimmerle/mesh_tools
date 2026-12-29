@@ -21,10 +21,10 @@ void main()
     Block b = blocks[block];
     CellVertex v = triangle_vertex(b, uint(gl_VertexIndex));
     v_position = shrink_to(v.position, v.center, pc.params.x);
-    gl_Position = pc.mvp * vec4(v_position, 1.0);
+    gl_Position = placed(v_position);
     // Opaque: faces of volume cells turned away are hidden by the cell's front faces (about half of all).
     // Transparent (light_dir.w < 1) shows them through the front.
-    if (pc.light_dir.w >= 1.0 && triangle_faces_away(b, v, pc.mvp, pc.params.x))
+    if (pc.light_dir.w >= 1.0 && triangle_faces_away(b, v, pc.to_picture, pc.params.x))
         gl_Position = cull_triangle;
     v_color = block_palette[block % 8u];
     v_scalar = cell_scalar(b, v.cell, v.node);

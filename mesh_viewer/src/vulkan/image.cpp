@@ -21,6 +21,16 @@ Image::Image(const VulkanContext& ctx, const ImageDesc& desc) : m_device(ctx.dev
     info.usage = desc.usage;
     info.samples = desc.samples;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    const VkFormat formats[] = {desc.format, desc.second_format};
+    VkImageFormatListCreateInfoKHR list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR};
+    if (desc.second_format != VK_FORMAT_UNDEFINED)
+    {
+        info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+        list.viewFormatCount = 2;
+        list.pViewFormats = formats;
+        // (with the list the driver can still compress it)
+        info.pNext = ctx.has_device_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME) ? &list : nullptr;
+    }
     VK_CHECK(vkCreateImage(m_device, &info, nullptr, &m_image));
 
     try
@@ -41,6 +51,11 @@ Image::Image(const VulkanContext& ctx, const ImageDesc& desc) : m_device(ctx.dev
         view.subresourceRange.levelCount = 1;
         view.subresourceRange.layerCount = 1;
         VK_CHECK(vkCreateImageView(m_device, &view, nullptr, &m_view));
+        if (desc.second_format != VK_FORMAT_UNDEFINED)
+        {
+            view.format = desc.second_format;
+            VK_CHECK(vkCreateImageView(m_device, &view, nullptr, &m_second_view));
+        }
     }
     catch (...)
     {
@@ -57,7 +72,7 @@ Image::~Image()
 Image::Image(Image&& other) noexcept
     : m_device(std::exchange(other.m_device, VK_NULL_HANDLE)), m_image(std::exchange(other.m_image, VK_NULL_HANDLE)),
       m_memory(std::exchange(other.m_memory, VK_NULL_HANDLE)), m_view(std::exchange(other.m_view, VK_NULL_HANDLE)),
-      m_desc(other.m_desc)
+      m_second_view(std::exchange(other.m_second_view, VK_NULL_HANDLE)), m_desc(other.m_desc)
 {
 }
 
@@ -70,6 +85,7 @@ Image& Image::operator=(Image&& other) noexcept
         m_image = std::exchange(other.m_image, VK_NULL_HANDLE);
         m_memory = std::exchange(other.m_memory, VK_NULL_HANDLE);
         m_view = std::exchange(other.m_view, VK_NULL_HANDLE);
+        m_second_view = std::exchange(other.m_second_view, VK_NULL_HANDLE);
         m_desc = other.m_desc;
     }
     return *this;
@@ -81,6 +97,10 @@ void Image::destroy()
     {
         vkDestroyImageView(m_device, m_view, nullptr);
     }
+    if (m_second_view)
+    {
+        vkDestroyImageView(m_device, m_second_view, nullptr);
+    }
     if (m_image)
     {
         vkDestroyImage(m_device, m_image, nullptr);
@@ -90,6 +110,7 @@ void Image::destroy()
         vkFreeMemory(m_device, m_memory, nullptr);
     }
     m_view = VK_NULL_HANDLE;
+    m_second_view = VK_NULL_HANDLE;
     m_image = VK_NULL_HANDLE;
     m_memory = VK_NULL_HANDLE;
 }

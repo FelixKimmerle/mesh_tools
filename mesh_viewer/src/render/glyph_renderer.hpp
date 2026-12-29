@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vertex_formats.hpp"
 #include "vulkan/buffer.hpp"
 #include "vulkan/pipeline.hpp"
 
@@ -20,7 +21,7 @@ class GpuGlyphs;
 struct GlyphDrawItem
 {
     const GpuGlyphs* glyphs = nullptr;
-    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+    Eigen::Matrix4d model = Eigen::Matrix4d::Identity();
     float length_scale = 1.0f; // world length per unit magnitude, or the length itself if uniform_length
     bool uniform_length = false;
     float shaft_radius = 0.01f; // world units
@@ -28,6 +29,7 @@ struct GlyphDrawItem
     float range_min = 0.0f;
     float range_max = 1.0f;
     std::array<float, 4> color = {1.0f, 1.0f, 1.0f, 1.0f};
+    uint64_t object = 0; // the mesh the glyphs were made from, if any (ObjectId)
 };
 
 // Draws glyph sets: one arrow mesh (built once, see build_arrow()) instanced
@@ -39,9 +41,9 @@ class GlyphRenderer
     GlyphRenderer(const VulkanContext& ctx, VkRenderPass pass, VkSampleCountFlagBits samples,
                   VkDescriptorSetLayout color_maps);
 
-    // `light_world`: direction towards the (head)light; `color_maps`: ColorMapTexture::set().
-    void record(VkCommandBuffer cb, const Eigen::Matrix4f& view_proj, const Eigen::Vector3f& light_world, bool lighting,
-                VkDescriptorSet color_maps, std::span<const GlyphDrawItem> items) const;
+    // `color_maps`: ColorMapTexture::set().
+    void record(VkCommandBuffer cb, const Frustum& eye, const Light& light, bool lighting, VkDescriptorSet color_maps,
+                std::span<const GlyphDrawItem> items) const;
 
   private:
     Pipeline m_pipeline;

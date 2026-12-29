@@ -7,9 +7,12 @@
 #include "scene/selection.hpp"
 
 #include <Eigen/Dense>
+#include <imgui.h>
 
+#include <array>
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,6 +40,13 @@ struct ViewportPanelState
     const char* window_name = nullptr;       // the panel (several 3D views); null: "3D Viewport"
     bool* open = nullptr;                    // non-null: the panel has a close button
     View* view = nullptr;                    // what this view shows (legends, per-view coloring); null: everything visible
+    bool parallax = false;                   // the parallax view is on (toolbar button)
+    bool headset = false;                    // VR is on (toolbar button)
+    std::array<ImTextureID, 2> pictures{};   // shown side by side instead of the view (0: the view)
+    float picture_aspect = 1.0f;             // of each of them
+    ImVec2 picture_part{1.0f, 1.0f};         // of the textures (from the top left)
+    bool resting = false;                    // the view is not drawn: nothing instead
+    std::string caption;                     // at the bottom of the view (empty: none)
     bool frame_rate = true;                  // the status line shows the frame rate (not offscreen: no real frames)
 };
 
@@ -64,6 +74,8 @@ struct ViewportPanelResult
     std::optional<std::pair<ObjectId, bool>> set_lock_range;
     widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete (hovered / focused)
     bool focused = false;         // the panel has the focus: menus and settings act on this view
+    bool toggle_parallax = false; // toolbar button
+    bool toggle_headset = false;  // toolbar button
     bool open_file = false;       // empty-scene HUD: "Open..." clicked
     bool open_launcher = false;   // empty-scene HUD: "Quick Launch" clicked
 };

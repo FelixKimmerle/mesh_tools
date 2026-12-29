@@ -18,5 +18,6 @@ void main()
 {
     // faces of volume cells: front = outward (from the cell center), as on the boundary surface
     // without the exploded view (the element types' face tables have no fixed orientation)
-    shade_surface(cross(dFdx(v_position), dFdy(v_position)), v_color, v_scalar, gl_FrontFacing != (v_inward != 0u));
+    // (y goes down in the picture: this normal points to the viewer)
+    shade_surface(cross(dFdy(v_position), dFdx(v_position)), v_color, v_scalar, gl_FrontFacing != (v_inward != 0u));
 }

@@ -4,7 +4,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mesh_tools::viewer
@@ -18,7 +22,9 @@ namespace mesh_tools::viewer
 class VulkanContext
 {
   public:
-    static constexpr uint32_t api_version = VK_API_VERSION_1_1;
+    // The newest version used, not a requirement: drivers with 1.1 work, too. 1.2 is for the runtimes of
+    // headsets, see create_device().
+    static constexpr uint32_t api_version = VK_API_VERSION_1_2;
 
     // `instance_extensions`: extensions the windowing system needs (e.g. from SDL); none for
     // offscreen rendering only.
@@ -73,6 +79,11 @@ class VulkanContext
         return m_enabled_features;
     }
 
+    // Enabled device extensions. Besides those needed here, all that the runtime of a headset may ask
+    // for to share images with it are enabled if the device has them, so that a headset can be
+    // connected at any time (the device cannot be changed later).
+    bool has_device_extension(std::string_view name) const;
+
     // True if the device can present to a window (VK_KHR_swapchain enabled).
     bool swapchain_support() const
     {
@@ -87,14 +98,22 @@ class VulkanContext
 
     // Records `record` into a temporary command buffer, submits it and waits
     // for completion. Meant for uploads and other rare setup work.
-    // Note: resource replacement (meshes, scalar caches, viewports) intentionally uses
-    // synchronous `wait_idle()` rather than per-frame deferred deletion queues to keep
-    // ownership simple; uploads happen on user actions or time steps, not per-frame.
+    // Note: resource replacement (meshes, viewports) intentionally uses synchronous `wait_idle()`
+    // to keep ownership simple: it happens on user actions. What changes while things play (values of
+    // time steps) must not hold up a headset: release_later() and Buffer::create_for_values().
     void immediate_submit(const std::function<void(VkCommandBuffer)>& record) const;
 
     void wait_idle() const;
 
+    // Destroys `resource` when the GPU is done with everything submitted so far. Only for resources that
+    // no command buffer uses that is still to be submitted. Main thread.
+    template <typename T> void release_later(T resource) const
+    {
+        keep_until_done(std::make_shared<T>(std::move(resource)));
+    }
+
   private:
+    void keep_until_done(std::shared_ptr<void> resource) const;
     void create_instance(std::span<const char* const> instance_extensions);
     void select_physical_device();
     void create_device();
@@ -105,12 +124,19 @@ class VulkanContext
     VkPhysicalDevice m_physical_device = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties m_properties{};
     VkPhysicalDeviceFeatures m_enabled_features{};
+    std::vector<std::string> m_device_extensions;
     VkDevice m_device = VK_NULL_HANDLE;
     uint32_t m_queue_family = UINT32_MAX;
     VkQueue m_queue = VK_NULL_HANDLE;
 
     VkCommandPool m_upload_pool = VK_NULL_HANDLE;
     VkFence m_upload_fence = VK_NULL_HANDLE;
+    struct Released
+    {
+        VkFence done = VK_NULL_HANDLE;
+        std::shared_ptr<void> resource;
+    };
+    mutable std::vector<Released> m_released; // release_later()
     bool m_swapchain_support = false;
 };
 

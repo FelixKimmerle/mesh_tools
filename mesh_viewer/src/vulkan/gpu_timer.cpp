@@ -78,7 +78,11 @@ void GpuTimer::collect(Slot& slot)
     }
     for (size_t i = 0; i < slot.names.size(); ++i)
     {
-        const uint64_t delta = ((ticks[i + 1] & m_valid_mask) - (ticks[i] & m_valid_mask)) & m_valid_mask;
+        uint64_t delta = ((ticks[i + 1] & m_valid_mask) - (ticks[i] & m_valid_mask)) & m_valid_mask;
+        if (delta > m_valid_mask / 2)
+        {
+            delta = 0; // a bit earlier than the last one, which happens after sections without work: not years later
+        }
         const double ms = double(delta) * m_ns_per_tick * 1e-6;
         Section& s = m_sections[i];
         s.last_ms = ms;
@@ -130,6 +134,16 @@ double GpuTimer::total_ms() const
     for (const Section& s : m_sections)
     {
         sum += s.ms;
+    }
+    return sum;
+}
+
+double GpuTimer::last_total_ms() const
+{
+    double sum = 0.0;
+    for (const Section& s : m_sections)
+    {
+        sum += s.last_ms;
     }
     return sum;
 }

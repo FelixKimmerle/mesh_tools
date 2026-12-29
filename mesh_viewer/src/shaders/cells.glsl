@@ -1,8 +1,12 @@
 // Vertex pulling for the exploded view (render/gpu_cells.hpp): every face triangle,
 // edge and node of every cell is derived from gl_VertexIndex and the mesh in storage
-// buffers. One draw per cell block, the block index is gl_InstanceIndex.
+// buffers. gl_VertexIndex counts from the first cell of its block, the block index is gl_InstanceIndex.
+// Cells are drawn in an order of their own (neighbors together, to leave out what does not show):
+// `cell` is the place in this order, cell_id() the cell of the mesh.
 //
 // Include after `#define CELL_SET <descriptor set index>`.
+
+#include "to_picture.glsl"
 
 // Must match GpuBlock in render/gpu_cells.cpp.
 struct Block
@@ -26,6 +30,7 @@ layout(std430, set = CELL_SET, binding = 2) readonly buffer Centers { float cent
 layout(std430, set = CELL_SET, binding = 3) readonly buffer Blocks { Block blocks[]; };
 layout(std430, set = CELL_SET, binding = 4) readonly buffer Tables { uint tables[]; };
 layout(std430, set = CELL_SET, binding = 5) readonly buffer Scalars { float scalars[]; };
+layout(std430, set = CELL_SET, binding = 6) readonly buffer CellIds { uint cell_ids[]; };
 
 vec3 node_position(uint node)
 {
@@ -48,19 +53,25 @@ uint cell_node(Block b, uint cell, uint local)
     return connectivity[b.first_connectivity + cell * b.nodes_per_cell + local];
 }
 
+// The cell's number within the block.
+uint cell_id(Block b, uint cell)
+{
+    return cell_ids[b.first_cell + cell];
+}
+
 // No value: NaN, mapped to the color map's NaN color like missing values of the boundary.
 float cell_scalar(Block b, uint cell, uint node)
 {
     if (b.scalar_mode == 1u)
         return scalars[node];
     if (b.scalar_mode == 2u)
-        return scalars[b.first_cell + cell];
+        return scalars[b.first_cell + cell_id(b, cell)];
     return uintBitsToFloat(0x7fc00000u);
 }
 
 struct CellVertex
 {
-    uint cell;       // within the block
+    uint cell;       // place in the order of the block
     uint node;       // mesh node id
     vec3 position;   // model space, not shrunk
     vec3 center;     // cell center
@@ -106,7 +117,7 @@ CellVertex triangle_vertex(Block b, uint vertex)
     v.position = node_position(v.node);
     v.center = cell_center(b.first_cell + cell);
     v.other = v.position;
-    v.face = b.first_face + cell * b.faces_per_cell + (entry >> 24);
+    v.face = b.first_face + cell_id(b, cell) * b.faces_per_cell + (entry >> 24);
     return v;
 }
 
@@ -117,7 +128,7 @@ CellVertex triangle_vertex(Block b, uint vertex)
 // vertices of a triangle (same inputs, same arithmetic). Not for triangles crossing the eye plane.
 // Surface cells are seen from both sides: never dropped. (Their shape does not tell: the center of a
 // quad whose corners do not lie in one plane, as in terrain, is off its triangles' planes too.)
-bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
+bool triangle_faces_away(Block b, CellVertex v, vec4 m[4], float shrink)
 {
     if (b.is_volume == 0u)
         return false;
@@ -133,11 +144,11 @@ bool triangle_faces_away(Block b, CellVertex v, mat4 mvp, float shrink)
     // The camera inside (or close to) the cell: its faces are seen from inside and must stay
     // (drawn as back faces). Eye depth of the center against the corners' distance from it.
     float radius = max(max(length(p0 - v.center), length(p1 - v.center)), length(p2 - v.center));
-    if ((mvp * vec4(v.center, 1.0)).w < 2.0 * radius)
+    if (dot(m[2], vec4(v.center - m[3].xyz, 1.0)) < 2.0 * radius)
         return false;
-    vec4 q0 = mvp * vec4(shrink_to(p0, v.center, shrink), 1.0);
-    vec4 q1 = mvp * vec4(shrink_to(p1, v.center, shrink), 1.0);
-    vec4 q2 = mvp * vec4(shrink_to(p2, v.center, shrink), 1.0);
+    vec4 q0 = to_picture(m, 0.0, shrink_to(p0, v.center, shrink));
+    vec4 q1 = to_picture(m, 0.0, shrink_to(p1, v.center, shrink));
+    vec4 q2 = to_picture(m, 0.0, shrink_to(p2, v.center, shrink));
     if (q0.w <= 0.0 || q1.w <= 0.0 || q2.w <= 0.0)
         return false;
     vec2 a0 = q0.xy / q0.w, a1 = q1.xy / q1.w, a2 = q2.xy / q2.w;
