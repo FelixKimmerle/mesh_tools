@@ -181,8 +181,10 @@ void rate_choice(HeadsetSettings& s, const HeadsetStatus& status)
     }
     widgets::item_tooltip(
         "What the headset offers, and half of it: then it shows each picture twice, but still turns it with the head, "
-        "so that looking around stays smooth. Fewer pictures leave more time for each of them: a larger mesh, or more "
-        "resolution. More: calmer to look at, if the computer is fast enough");
+        "so that looking around stays smooth. Nothing in between: its displays know only these. Fewer pictures leave "
+        "more time for each of them: a larger mesh, or more resolution. More: calmer to look at, if the computer is "
+        "fast enough.\n"
+        "60 is half of 120, and the headset's software has the work of 120 with it");
 }
 
 void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanelActions& actions)
@@ -206,8 +208,20 @@ void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPan
         "on a slow computer");
     widgets::checkbox("Automatic resolution", &s.auto_resolution);
     widgets::item_tooltip(
-        "Moves the slider: down to 60 % while pictures come too late, because that makes the room judder, and up "
-        "to 100 % as long as all of them are in time. Moving it yourself switches this off");
+        "Moves the slider between 60 % and 150 %, so that the graphics card uses its budget. Moving it yourself "
+        "switches this off");
+    ImGui::BeginDisabled(!s.auto_resolution);
+    float budget = 100.0f * s.gpu_budget;
+    if (ImGui::SliderFloat("GPU budget", &budget, 50.0f, 100.0f, "%.0f %%"))
+    {
+        s.gpu_budget = 0.01f * std::round(budget);
+    }
+    ImGui::EndDisabled();
+    widgets::item_tooltip(
+        "How much of the time for a picture the graphics card may draw, for the headset and the monitor together. "
+        "Higher: more resolution, but sooner a late picture, because the headset's software needs the same card. "
+        "Lower: "
+        "more reserve, and a cooler computer. If pictures are late anyway, less is used for a while");
     const int samples[] = {1, 2, 4, 8};
     const char* names[] = {"off", "2x", "4x", "8x"};
     int current = static_cast<int>(std::find(std::begin(samples), std::end(samples), s.msaa_samples) - samples);
@@ -234,15 +248,18 @@ void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPan
     }
     ImGui::EndDisabled();
     widgets::item_tooltip("Of calm lines. Lower: softer and calmer, higher: more contrast, but more flicker, too");
-    int outer = static_cast<int>(s.outer_view);
-    const char* outer_names[] = {"full", "lighter", "coarse"};
-    ImGui::Combo("Outer view", &outer, outer_names, IM_ARRAYSIZE(outer_names));
-    s.outer_view = static_cast<headset::OuterView>(outer);
+    float saving = 100.0f * s.outer_saving;
+    if (ImGui::SliderFloat("Save outside", &saving, 0.0f, 100.0f, saving > 0.0f ? "%.0f %%" : "off"))
+    {
+        s.outer_saving = 0.05f * std::round(saving / 5.0f);
+    }
     widgets::item_tooltip(
-        "What is around the middle of the picture. The lenses blur it, and WiVRn sends fewer pixels of it.\n"
-        "Full: drawn like the middle\n"
-        "Lighter: without anti-aliasing. With WiVRn there is hardly a difference, and it saves a lot of time\n"
-        "Coarse: with half the pixels, too, and closer to the middle. For slow computers");
+        "Around the middle of the picture, which the lenses blur, and of which WiVRn sends fewer pixels.\n"
+        "Off: all is drawn like the middle\n"
+        "Up to 50 %: without anti-aliasing, and the middle gets smaller. With WiVRn there is hardly a difference, and "
+        "it "
+        "saves a lot of time\n"
+        "Above: with fewer and fewer pixels, too. For slow computers");
     if (status.worn)
     {
         picture_times_text(status);
@@ -303,6 +320,11 @@ void picture_times_text(const HeadsetStatus& status)
     {
         text += std::format(" ({}: graphics card {:.1f} ms, encoder {:.1f} ms per picture)", status.info.runtime,
                             status.runtime.gpu_ms, status.runtime.encoder_ms);
+    }
+    if (status.gpu_share > 0.0 && !status.times->recent().empty())
+    {
+        text += std::format("\nAutomatic resolution: up to {:.1f} ms of the graphics card, {:.0f} % of the time",
+                            status.gpu_share * status.times->recent().back().period_ms, 100.0 * status.gpu_share);
     }
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
     widgets::wrapped_text(text);

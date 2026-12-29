@@ -23,8 +23,9 @@ struct HeadsetStatus
     headset::HeadsetInfo info;
     uint32_t picture_width = 0, picture_height = 0; // of each eye
     double pictures_per_second = 0.0;
-    double gpu_ms = 0.0;          // both eyes
-    headset::PictureRate rate;    // that is asked for
+    double gpu_ms = 0.0;                          // both eyes
+    double gpu_share = 0.0;                       // of the time, that the automatic resolution aims at now (0: off)
+    headset::PictureRate rate;                    // that is asked for
     const headset::PictureTimes* times = nullptr; // of the last ones
     headset::RuntimeWork runtime;
     double head_height = 0.0;     // m

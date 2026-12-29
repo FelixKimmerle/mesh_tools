@@ -21,13 +21,17 @@ struct Push // eye_picture.frag
 {
     Eigen::Vector4f middle;
     Eigen::Vector4f outer;
-    Eigen::Vector2f border = Eigen::Vector2f::Ones();
+    float border = 1.0f;
     float everywhere = 0.0f;
     float half_outer = 0.5f;
     float calm = 0.0f;
     float sharpness = 0.0f;
     float over_time = 0.0f;
+    float outlined = 0.0f;
+    float unused = 0.0f;
+    std::array<Eigen::Vector4f, 4> outline{};
 };
+static_assert(sizeof(Push) == 128); // (all that every device has)
 
 Vector2f to_vector(VkExtent2D size)
 {
@@ -92,7 +96,7 @@ VkRenderPass make_pass(const VulkanContext& ctx, VkFormat format)
 EyePicture::EyePicture(const VulkanContext& ctx, const EyeQuality& quality, VkFormat format)
     : m_ctx(ctx), m_quality(quality), m_format(format),
       m_middle(ctx, sample_bits(quality.samples), true, over_time(ctx, quality)), m_pass(make_pass(ctx, format)),
-      m_middle_image(ctx, VK_FILTER_LINEAR), m_outer_image(ctx, VK_FILTER_LINEAR), m_timer(ctx)
+      m_middle_image(ctx, VK_FILTER_LINEAR), m_outer_image(ctx, VK_FILTER_LINEAR), m_timer(ctx), m_copy_timer(ctx)
 {
     if (quality.middle < 1.0f)
     {
@@ -187,11 +191,6 @@ void EyePicture::set_calm(const std::optional<float>& sharpness)
     m_calm = sharpness;
 }
 
-Vector2f EyePicture::border() const
-{
-    return m_quality.border * to_vector(m_rect.extent);
-}
-
 void EyePicture::set_skip_hidden(bool on)
 {
     m_middle.set_skip_hidden(on);
@@ -213,6 +212,7 @@ void EyePicture::record(VkCommandBuffer cb, VkImageView target, const Frustum& e
     // Of transparent surfaces there is no depth that says where they were.
     const bool mix = m_history && !(settings.show_surface && settings.surface_opacity < 1.0f);
     m_middle.set_shift(mix ? m_history->shift() : Vector2f(Vector2f::Zero()));
+    m_middle.set_round(m_outer.has_value());
     m_middle.record(cb, part_of(eye, size(), from, to), items, glyphs, highlight, settings, marks, room);
     if (m_outer)
     {
@@ -220,9 +220,12 @@ void EyePicture::record(VkCommandBuffer cb, VkImageView target, const Frustum& e
         m_outer->draw_part(uint32_t(outer.x()), uint32_t(outer.y()));
         m_outer->set_pixel_scale(m_pixel_scale * m_quality.outer_scale);
         // Not needed where only the middle shows. (One pixel more: its neighbors are read, too.)
-        const Vector2f seen = border() + Vector2f::Constant(1.0f + 1.0f / m_quality.outer_scale);
-        const bool covers = (to - from - 2.0f * seen).minCoeff() > 0.0f;
-        m_outer->set_covered(covers ? std::optional(part_of(eye, size(), from + seen, to - seen)) : std::nullopt);
+        // The largest rectangle of this shape in the ellipse.
+        const Vector2f middle = 0.5f * (from + to);
+        const Vector2f half = 0.5f * std::sqrt(0.5f) * (1.0f - m_quality.border) * (to - from) -
+                              Vector2f::Constant(1.0f + 1.0f / m_quality.outer_scale);
+        const bool covers = half.minCoeff() > 0.0f;
+        m_outer->set_covered(covers ? std::optional(part_of(eye, size(), middle - half, middle + half)) : std::nullopt);
         m_outer->record(cb, eye, items, glyphs, highlight, settings, marks, room);
     }
     m_timer.begin(cb);
@@ -258,12 +261,20 @@ void EyePicture::put_together(VkCommandBuffer cb, VkFramebuffer target) const
     const Vector2f to = from + to_vector(m_rect.extent);
     Push push;
     push.middle << from, to;
-    push.border = border();
+    push.border = std::max(m_quality.border, 1e-3f);
     push.half_outer = m_outer && m_outer->samples() == VK_SAMPLE_COUNT_1_BIT ? 0.5f / m_quality.outer_scale : 0.0f;
     push.everywhere = m_outer ? 0.0f : 1.0f;
     push.calm = m_calm ? 1.0f : 0.0f;
     push.over_time = m_history && m_middle_shown == m_history->result() ? 1.0f : 0.0f;
     push.sharpness = std::clamp(m_calm.value_or(0.0f), 0.0f, 1.0f);
+    if (m_outline)
+    {
+        push.outlined = 1.0f;
+        for (size_t i = 0; i < push.outline.size(); ++i)
+        {
+            push.outline[i] << (*m_outline)[i], 0.0f;
+        }
+    }
     if (m_outer)
     {
         const Vector2f all = (m_quality.outer_scale * to_vector(m_size)).array().ceil(); // the image
@@ -311,7 +322,9 @@ void EyePicture::record_copy(VkCommandBuffer cb)
         m_copy_texture =
             ImTextureID(ImGui_ImplVulkan_AddTexture(m_copy.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
     }
+    m_copy_timer.begin(cb);
     put_together(cb, framebuffer(m_copy.second_view()));
+    m_copy_timer.mark(cb, "copy for the window");
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     b.image = m_copy.handle();
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -358,6 +371,11 @@ double EyePicture::last_gpu_ms() const
 {
     return m_middle.gpu_timer().last_total_ms() + (m_outer ? m_outer->gpu_timer().last_total_ms() : 0.0) +
            m_timer.last_total_ms();
+}
+
+double EyePicture::copy_ms() const
+{
+    return m_copy_timer.total_ms();
 }
 
 std::vector<std::pair<std::string, double>> EyePicture::gpu_sections() const

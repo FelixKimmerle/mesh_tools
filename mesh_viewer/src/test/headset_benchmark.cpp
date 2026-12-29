@@ -2,6 +2,7 @@
 
 #include "app/headset_mode.hpp"
 #include "fake_headset.hpp"
+#include "render/png.hpp"
 #include "render/viewport_renderer.hpp"
 #include "scene/scene.hpp"
 #include "ui/imgui_layer.hpp"
@@ -41,17 +42,20 @@ struct Options
     uint32_t width = 2200, height = 2420;
     int msaa = 1;
     int frames = 150;
-    OuterView outer_view = HeadsetSettings{}.outer_view;
+    float outer_saving = HeadsetSettings{}.outer_saving;
     CalmLines calm_lines = HeadsetSettings{}.calm_lines;
     bool close = false;           // the scene fills the view
     bool inside = false;          // "Go inside" (SceneHands::go_inside())
     float opacity = 1.0f;         // of the surfaces
     int hz = 0;                   // pictures per second, like a headset (0: as many as possible)
     bool auto_resolution = false; // lower if that is too many (HeadsetSettings)
+    float budget = HeadsetSettings{}.gpu_budget;
+    bool menu = false; // it is open
     // The 3D view in the window for those who watch, this large (0: no window), and what it shows.
     uint32_t window_width = 0, window_height = 0;
     MonitorView monitor = HeadsetSettings{}.monitor;
-    std::string only; // looks whose name contains this
+    std::string only;           // looks whose name contains this
+    std::filesystem::path save; // the last pictures: <name>_left_eye.png, ..., and the menu's
     std::vector<std::filesystem::path> files;
 };
 
@@ -205,7 +209,7 @@ void measure(const VulkanContext& ctx, const Options& options, const std::string
     Selection selection;
     HeadsetMode mode(ctx, scene, selection, 5ms);
     mode.settings.msaa_samples = options.msaa;
-    mode.settings.outer_view = options.outer_view;
+    mode.settings.outer_saving = options.outer_saving;
     mode.settings.calm_lines = options.calm_lines;
     mode.settings.monitor = options.monitor;
     std::unique_ptr<Window> window;
@@ -214,6 +218,7 @@ void measure(const VulkanContext& ctx, const Options& options, const std::string
         window = std::make_unique<Window>(ctx, options.window_width, options.window_height);
     }
     mode.settings.auto_resolution = options.auto_resolution;
+    mode.settings.gpu_budget = options.budget;
     mode.settings.hands.size = options.close ? 2.5f : mode.settings.hands.size;
     mode.set_enabled(true);
     for (int i = 0; i < 1000 && !mode.running(); ++i)
@@ -223,17 +228,22 @@ void measure(const VulkanContext& ctx, const Options& options, const std::string
     }
     auto next = Clock::now();
     std::vector<double> times; // of the frames
+    Clock::duration slept{};   // in this one
+    if (options.hz > 0)
+    {
+        fake.wait = [&] {
+            const auto from = Clock::now();
+            next = std::max(next + std::chrono::nanoseconds(1'000'000'000 / options.hz), from);
+            std::this_thread::sleep_until(next);
+            slept = Clock::now() - from;
+        };
+    }
     const auto draw = [&](int frames) {
         times.clear();
         for (int i = 0; i < frames; ++i)
         {
             const auto start = Clock::now();
-            if (options.hz > 0)
-            {
-                next = std::max(next + std::chrono::nanoseconds(1'000'000'000 / options.hz), Clock::now());
-                std::this_thread::sleep_until(next);
-            }
-            const auto awake = Clock::now();
+            slept = {};
             mode.update();
             scene.update_time_series(1.0f / 90.0f);
             scene.sync_views(views);
@@ -253,7 +263,7 @@ void measure(const VulkanContext& ctx, const Options& options, const std::string
                     Eigen::Quaterniond::FromTwoVectors(-Eigen::Vector3d::UnitZ(), there - fake.head.translation())
                         .toRotationMatrix();
             }
-            times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - std::max(start, awake)).count());
+            times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start - slept).count());
         }
     };
     const HeadsetInfo info = mode.status().info;
@@ -289,6 +299,12 @@ void measure(const VulkanContext& ctx, const Options& options, const std::string
             draw(5);
             mode.go_inside();
         }
+        if (options.menu && &look == &looks[0])
+        {
+            fake.hands[0].menu = true;
+            draw(2);
+            fake.hands[0].menu = false;
+        }
         draw(40); // (clocks go up, the timer has results)
         const size_t windows_before = window ? window->drawn : 0;
         const double cpu_before = cpu_ms();
@@ -312,6 +328,16 @@ void measure(const VulkanContext& ctx, const Options& options, const std::string
                                  100.0 * status.picture_width / options.width, parts)
                   << std::flush;
     }
+    if (!options.save.empty())
+    {
+        mode.save_pictures(options.save);
+        if (const RgbaImage menu = fake.picture(ctx, 0, /*over=*/true); !menu.rgba.empty())
+        {
+            std::filesystem::path path = options.save;
+            path.replace_filename(options.save.stem().string() + "_menu.png");
+            write_png(path, menu.width, menu.height, menu.rgba);
+        }
+    }
     if (!mode.status().problem.empty() || !fake.complaints.empty())
     {
         std::cout << "PROBLEM: " << mode.status().problem << "\n";
@@ -334,12 +360,13 @@ int run_headset_benchmark(int argc, char** argv)
         {
             options.msaa = std::atoi(argv[++i]);
         }
-        else if (arg == "--outer-view" && i + 1 < argc) // full, lighter, coarse
+        else if (arg == "--save-outside" && i + 1 < argc) // 0..1
         {
-            const std::string_view name = argv[++i];
-            options.outer_view = name == "full"     ? OuterView::Full
-                                 : name == "coarse" ? OuterView::Coarse
-                                                    : OuterView::Lighter;
+            options.outer_saving = float(std::atof(argv[++i]));
+        }
+        else if (arg == "--budget" && i + 1 < argc) // 0.5..1, for --auto
+        {
+            options.budget = float(std::atof(argv[++i]));
         }
         else if (arg == "--frames" && i + 1 < argc)
         {
@@ -380,6 +407,14 @@ int run_headset_benchmark(int argc, char** argv)
         else if (arg == "--opacity" && i + 1 < argc)
         {
             options.opacity = float(std::atof(argv[++i]));
+        }
+        else if (arg == "--save" && i + 1 < argc)
+        {
+            options.save = argv[++i];
+        }
+        else if (arg == "--menu")
+        {
+            options.menu = true;
         }
         else if (arg == "--inside")
         {

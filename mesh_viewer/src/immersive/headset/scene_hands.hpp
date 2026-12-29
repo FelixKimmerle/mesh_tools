@@ -103,6 +103,23 @@ class SceneHands
 
         bool operator==(const Settings&) const = default;
     };
+
+    // Something that a hand holds follows it from pose to pose, as the settings say. Smooths::EveryMovement: it has
+    // this speed then.
+    struct Motion
+    {
+        Eigen::Vector3d speed = Eigen::Vector3d::Zero(); // m/s
+        Eigen::Vector3d turn = Eigen::Vector3d::Zero();  // around these axes, rad/s
+    };
+    static Eigen::Isometry3d follow(double dt, const Settings& settings, const Eigen::Isometry3d& now,
+                                    const Eigen::Isometry3d& hand, Motion& motion);
+    // It goes on for a moment after it was let go, until it is where the hand was.
+    static bool glides(const Settings& settings)
+    {
+        return settings.smooths == Smooths::EveryMovement && settings.smoothing > 0.0f;
+    }
+    // m, rad: so close to the hand that it need not go on
+    static bool arrived(const Eigen::Isometry3d& now, const Eigen::Isometry3d& hand);
     Settings settings;
 
     // What a hand is doing, for its looks.
@@ -240,9 +257,8 @@ class SceneHands
         Eigen::Isometry3d seen_aim = Eigen::Isometry3d::Identity();
         Eigen::Isometry3d grip = Eigen::Isometry3d::Identity();
         Eigen::Isometry3d aim = Eigen::Isometry3d::Identity();
-        Eigen::Vector3d speed = Eigen::Vector3d::Zero();      // of `grip`: m/s, Smooths::EveryMovement
-        Eigen::Vector3d turn_speed = Eigen::Vector3d::Zero(); // around these axes, rad/s
-        std::optional<Far> far;                               // holding the scene
+        Motion motion;          // of `grip`
+        std::optional<Far> far; // holding the scene
         double twisted = 0.0;   // since then, around the ray
         // a trigger that may become a click
         std::optional<PartHit> pressed_on;
@@ -296,7 +312,7 @@ class SceneHands
     void let_part_go(ObjectId part, const SceneProbe& probe, float& pulse);
     // How long a hand is followed with a delay (time constant, s) that is `off` away from what it holds. `trembling`:
     // how far it does so without meaning it.
-    double delay(double off, double trembling) const;
+    static double delay(const Settings& settings, double off, double trembling);
     HandState smoothed(double dt, Hand& hand, const HandState& state) const;
     // `pulls`: how far each hand was pulled towards the viewer, m.
     void hold_scene(double dt, const std::array<HandState, 2>& hands, const std::array<double, 2>& pulls,

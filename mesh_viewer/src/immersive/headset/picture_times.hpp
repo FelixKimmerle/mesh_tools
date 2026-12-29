@@ -12,7 +12,15 @@ struct PictureTime
     double period_ms = 0.0;   // that it should have been
     double cpu_ms = 0.0;      // for this program, without waiting
     double gpu_ms = 0.0;      // the same (of a few pictures before: it is known later)
-    bool late = false;        // the headset had to show the one before longer
+    // On top of that, if the window on the monitor was drawn after it
+    double window_cpu_ms = 0.0;
+    double window_gpu_ms = 0.0;
+    bool late = false; // the headset had to show the one before longer
+
+    double window_ms() const
+    {
+        return window_cpu_ms + window_gpu_ms;
+    }
 };
 
 // Of the pictures in the last seconds, to see what makes them late.

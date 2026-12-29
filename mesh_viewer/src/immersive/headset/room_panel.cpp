@@ -46,6 +46,7 @@ void RoomPanel::show(const Eigen::Isometry3d& head)
     if (!m_open)
     {
         // What the hands were doing goes on where it began; a new press is needed here.
+        m_carried.reset();
         for (Hand& hand : m_hands)
         {
             hand = Hand{.squeezed = true, .pulled = true};
@@ -54,30 +55,49 @@ void RoomPanel::show(const Eigen::Isometry3d& head)
     m_open = true;
 }
 
-void RoomPanel::carry(Hand& hand, double dt, const HandState& state)
+void RoomPanel::carry(double dt, const Eigen::Isometry3d& head, const HandState& state,
+                      const SceneHands::Settings& settings)
 {
-    const Eigen::Isometry3d moved = state.grip * hand.grip.inverse() * m_pose;
+    if (!m_carried->let_go)
+    {
+        m_carried->to = state.grip;
+    }
+    const Eigen::Isometry3d grip = SceneHands::follow(dt, settings, m_carried->grip, m_carried->to, m_carried->motion);
+    const Eigen::Isometry3d moved = grip * m_carried->grip.inverse() * m_pose;
+    m_carried->grip = grip;
     m_pose.translation() = moved.translation();
     m_pose.linear() = upright_facing(moved.linear().col(2), m_pose.linear());
     const Eigen::Vector3d away = m_pose.translation() - state.aim.translation();
-    const double push = 0.8 * double(state.stick.y()) * dt;
+    const double push = m_carried->let_go ? 0.0 : 0.8 * double(state.stick.y()) * dt;
     if (std::abs(state.stick.y()) > 0.2f && away.norm() + push > 0.25 && away.norm() + push < 5.0)
     {
         m_pose.translation() += away.normalized() * push;
     }
+    m_place = heading(head).conjugate() * (m_pose.translation() - head.translation());
+    if (m_carried->let_go && (!SceneHands::glides(settings) || SceneHands::arrived(m_carried->grip, m_carried->to)))
+    {
+        m_carried.reset();
+    }
 }
 
 void RoomPanel::update(double dt, const Eigen::Isometry3d& head, const std::array<HandState, 2>& hands,
-                       const std::array<bool, 2>& occupied)
+                       const std::array<bool, 2>& occupied, const SceneHands::Settings& settings)
 {
     m_pointer.reset();
     if (!m_open)
     {
+        m_carried.reset();
         for (Hand& hand : m_hands)
         {
             hand = {};
         }
         return;
+    }
+    if (m_carried)
+    {
+        Carried& c = *m_carried;
+        c.let_go = c.let_go || !hands[c.hand].tracked || occupied[c.hand] || hands[c.hand].squeeze <= 0.35f;
+        carry(dt, head, hands[c.hand], settings);
     }
     for (size_t i = 0; i < 2; ++i)
     {
@@ -90,12 +110,6 @@ void RoomPanel::update(double dt, const Eigen::Isometry3d& head, const std::arra
         }
         const bool squeezed = state.squeeze > (hand.squeezed ? 0.35f : 0.6f);
         const bool pulled = double(state.trigger) > (hand.pulled ? 0.5 * press_at : press_at);
-        if (hand.carries)
-        {
-            carry(hand, dt, state);
-            m_place = heading(head).conjugate() * (m_pose.translation() - head.translation());
-        }
-
         // Where the ray meets it.
         const Eigen::Vector3d from = m_pose.inverse() * state.aim.translation();
         const Eigen::Vector3d ahead = m_pose.linear().transpose() * -state.aim.linear().col(2);
@@ -129,6 +143,7 @@ void RoomPanel::update(double dt, const Eigen::Isometry3d& head, const std::arra
             {
                 hand.carries = true;
                 hand.on = hand.pressed = false;
+                m_carried = Carried{.hand = i, .to = state.grip, .grip = state.grip};
             }
         }
         else
@@ -137,7 +152,7 @@ void RoomPanel::update(double dt, const Eigen::Isometry3d& head, const std::arra
             hand.frozen.reset();
             hand.pressed = false;
         }
-        hand.carries = hand.carries && squeezed;
+        hand.carries = hand.carries && squeezed && m_carried && m_carried->hand == i;
         hand.squeezed = squeezed;
         hand.pulled = pulled;
         hand.grip = state.grip;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "picture_pace.hpp"
 #include "scene_hands.hpp"
 
 #include <filesystem>
@@ -35,15 +36,6 @@ enum class Hints
     Never,
 };
 
-// What is around the middle of the pictures. The lenses blur it, and software that streams the pictures to the headset
-// (WiVRn) sends fewer pixels of it: several of them become one, which smooths it anyway.
-enum class OuterView
-{
-    Full,    // drawn like the middle
-    Lighter, // without anti-aliasing
-    Coarse,  // and with fewer pixels, and more of the view
-};
-
 // Lines about as thin as a pixel flicker while the head moves.
 enum class CalmLines
 {
@@ -57,14 +49,18 @@ struct HeadsetSettings
     SceneHands::Settings hands;
     Comfort comfort = Comfort::Light;
     Hints hints = Hints::WithMenu;
-    bool label_pointed = true; // ID labels also on what a hand points at, not only on the selection
-    float resolution = 1.0f;   // of the pictures, relative to what the runtime recommends
-    bool auto_resolution = true; // PicturePace sets it: lower while the GPU is too slow
-    float picture_rate = 0.0f;   // pictures per second, see nearest_rate(); 0: up to the headset
+    bool label_pointed = true;   // ID labels also on what a hand points at, not only on the selection
+    float resolution = 1.0f;     // of the pictures, relative to what the runtime recommends
+    bool auto_resolution = true; // PicturePace sets it, as high as the GPU can
+    float gpu_budget = float(PicturePace::default_budget); // for that: share of the time between two pictures
+    float picture_rate = 0.0f; // pictures per second, see nearest_rate(); 0: up to the headset
     int msaa_samples = 2;
     CalmLines calm_lines = CalmLines::OverTime;
     float sharpness = 0.5f; // of calm lines
-    OuterView outer_view = OuterView::Lighter;
+    // How much is saved around the middle of the pictures, 0 (drawn like the middle) to 1: the middle gets smaller, and
+    // from a half on what is around it gets fewer pixels, too. The lenses blur it, and software that streams the
+    // pictures to the headset (WiVRn) sends fewer pixels of it: several of them become one, which smooths it anyway.
+    float outer_saving = 0.5f;
     bool floor = true; // a grid on the floor of the room
     MonitorView monitor = MonitorView::RightEye;
     bool steady = true;          // RightEye, LeftEye: without the trembling of the head

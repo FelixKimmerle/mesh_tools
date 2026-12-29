@@ -2,6 +2,7 @@
 
 #include "check.hpp"
 #include "immersive/headset/headset_settings.hpp"
+#include "immersive/headset/panel_view.hpp"
 #include "immersive/headset/picture_pace.hpp"
 #include "immersive/headset/picture_rates.hpp"
 #include "immersive/headset/picture_times.hpp"
@@ -1395,10 +1396,11 @@ void test_panel()
     std::array<HandState, 2> hands;
     hands[1].tracked = true;
     std::array<bool, 2> occupied{};
+    SceneHands::Settings settings{.smoothing = 0.0f};
     const auto step = [&](int frames = 1) {
         for (int i = 0; i < frames; ++i)
         {
-            panel.update(dt, head, hands, occupied);
+            panel.update(dt, head, hands, occupied, settings);
         }
     };
     // a hand at the hip that aims at a place on the panel (from its top left)
@@ -1479,6 +1481,7 @@ void test_panel()
           "the grip carries it");
     hands[1].squeeze = 0.0f;
     step();
+    check((panel.pose().translation() - carried).norm() < 1e-9, "it stays where it was let go");
     const Vector3d beside = heading(head).conjugate() * (carried - head.translation());
     panel.close();
     step();
@@ -1486,6 +1489,61 @@ void test_panel()
     panel.show(head);
     check((heading(head).conjugate() * (panel.pose().translation() - head.translation()) - beside).norm() < 1e-6,
           "it comes back where it was put");
+
+    // Like the scene in the same hand
+    using Smooths = SceneHands::Smooths;
+    hands[1] = {};
+    hands[1].tracked = true;
+    for (const Smooths smooths : {Smooths::Trembling, Smooths::EveryMovement})
+    {
+        settings = {.smoothing = 1.5f, .smooths = smooths};
+        aim(0.5, 0.5);
+        step(30);
+        hands[1].squeeze = 1.0f;
+        step();
+        const Vector3d start = panel.pose().translation(), held = hands[1].grip.translation();
+        Isometry3d calm = hands[1].grip;
+        SceneHands::Motion motion;
+        double most = 0.0, wrong = 0.0;
+        for (int i = 0; i < 90; ++i) // it trembles
+        {
+            hands[1].grip.translation() = held + Vector3d(0.0, 0.002 * std::sin(1.1 * i), 0.0);
+            step();
+            calm = SceneHands::follow(dt, settings, calm, hands[1].grip, motion);
+            most = std::max(most, i < 10 ? 0.0 : (panel.pose().translation() - start).norm());
+            wrong = std::max(wrong, (panel.pose().translation() - start - calm.translation() + held).norm());
+        }
+        check(most < 0.001 && wrong < 1e-9, std::format("it keeps still in a trembling hand: {:.2f} mm", 1e3 * most));
+        for (int i = 0; i < 20; ++i)
+        {
+            hands[1].grip.translation() += Vector3d(0.01, 0.0, 0.0);
+            step();
+        }
+        const auto left = [&] {
+            return (hands[1].grip.translation() - held - (panel.pose().translation() - start)).norm();
+        };
+        const double behind = left();
+        hands[1].squeeze = 0.0f;
+        step();
+        const Vector3d let_go = panel.pose().translation();
+        step(120);
+        const double after = (panel.pose().translation() - let_go).norm();
+        check(smooths == Smooths::EveryMovement ? behind > 0.05 && left() < 1e-3 : behind < 0.03 && after < 1e-9,
+              std::format("{:.0f} mm behind the hand, {:.0f} mm after it was let go", 1e3 * behind, 1e3 * after));
+    }
+    aim(0.5, 0.5);
+    hands[1].squeeze = 1.0f;
+    step(2);
+    hands[1].grip.translation() += Vector3d(0.2, 0.0, 0.0);
+    step(2);
+    hands[1].squeeze = 0.0f;
+    step(2);
+    panel.close();
+    step();
+    panel.show(head);
+    const Vector3d opened = panel.pose().translation();
+    step(20);
+    check((panel.pose().translation() - opened).norm() < 1e-9, "closed on its way, it does not go on");
 }
 
 // What the hands find in real meshes: a ball at the origin and, twice as large, one at x = 5.
@@ -1771,13 +1829,19 @@ void test_pace()
     PicturePace pace;
     SlowGpu gpu;
     float resolution = 1.0f;
-    int changes = 0;
-    const auto draw = [&](int pictures) {
-        changes = 0;
+    int changes = 0, late = 0;
+    double budget = 0.0;
+    float most = 1.0f;
+    // `too_late`: this picture, by its number
+    const auto draw = [&](int pictures, const std::function<bool(int)>& too_late = {}, double window_ms = 0.0) {
+        changes = late = 0;
         for (int i = 0; i < pictures; ++i)
         {
             const float before = resolution;
-            pace.add(gpu.picture(before), period);
+            const bool is_late = too_late && too_late(i);
+            late += is_late;
+            pace.set_budget(budget, most);
+            pace.add(gpu.picture(before), period, is_late, window_ms);
             resolution = pace.next_resolution(before);
             changes += resolution != before ? 1 : 0;
         }
@@ -1786,64 +1850,87 @@ void test_pace()
         pace = {};
         gpu = with;
         resolution = at;
+        budget = 0.85;
+        most = 1.0f;
     };
+    const auto used = [&] { return gpu.smoothed / period; };
     start({.fixed = 1.0, .pixels = 4.0});
-    draw(500);
+    draw(500, {}, 1.0);
     check(resolution == 1.0f, "all pixels while there is time");
-    check(pace.window_interval(1, 1.0) == 1 && pace.window_interval(3, 1.0) == 3, "the window as often as wanted");
-    check(pace.window_interval(1, 5.0) == 4 && pace.window_interval(6, 5.0) == 6, "less often if there is no time");
+    check(pace.window_interval(1) == 1 && pace.window_interval(3) == 3, "the window as often as wanted");
+    draw(1, {}, 5.5);
+    check(pace.window_interval(1) == 4 && pace.window_interval(6) == 6, "less often if there is no time");
 
+    // It uses what it may, whatever that is.
     for (const double fixed : {0.5, 2.0, 4.0})
     {
-        for (const double pixels : {8.0, 9.0, 12.0})
+        for (const double pixels : {4.0, 9.0, 12.0})
         {
-            const std::string name = std::format("{} + {} ms", fixed, pixels);
-            start({.fixed = fixed, .pixels = pixels});
-            draw(200); // 2 s
-            check(resolution < 1.0f && (gpu.smoothed < 0.72 * period || resolution == PicturePace::least),
-                  std::format("{}: {:.1f} ms with a resolution of {:.2f}", name, gpu.smoothed, resolution));
-            draw(4000);
-            draw(2000);
-            check(changes == 0 && (gpu.smoothed > 0.75 * period || resolution == PicturePace::least) &&
-                      gpu.smoothed < 0.86 * period + (resolution == PicturePace::least ? 100.0 : 0.0),
-                  std::format("{}: nearly all of the time, then it stays the same ({:.1f} ms, {} changes)", name,
-                              gpu.smoothed, changes));
-            gpu = {.fixed = 1.0, .pixels = 3.0};
-            draw(1000);
-            check(resolution == 1.0f, name + ": and comes back");
-        }
-    }
-    {
-        // The headset's software needs some of the time as well: pictures are late if there is not enough for it.
-        for (const double other : {0.2, 0.3, 0.45})
-        {
-            start({.fixed = 1.0, .pixels = 10.0});
-            int late = 0, last = 0;
-            for (int i = 0; i < 9000; ++i)
+            for (const double share : {0.5, 0.75, 0.85, 1.0})
             {
-                const bool too_late = gpu.smoothed > (1.0 - other) * period && i % 5 == 0;
-                late += too_late;
-                last += too_late && i >= 5000;
-                pace.add(gpu.picture(resolution), period, too_late);
-                resolution = pace.next_resolution(resolution);
+                start({.fixed = fixed, .pixels = pixels});
+                budget = share;
+                most = 1.5f;
+                draw(600); // 7 s
+                const bool at_end = resolution == PicturePace::least || resolution == 1.5f;
+                const std::string name = std::format("{} + {} ms, {:.0f} %", fixed, pixels, 100.0 * share);
+                check(at_end || (used() < share && used() > 0.9 * share),
+                      std::format("{}: {:.0f} % with a resolution of {:.2f}", name, 100.0 * used(), resolution));
+                draw(1000);
+                check(changes == 0, std::format("{}: then it stays the same ({} changes)", name, changes));
+                gpu = {.fixed = 0.5, .pixels = 1.0};
+                draw(600);
+                check(resolution == 1.5f, std::format("{}: and up: {:.2f}", name, resolution));
             }
-            check(gpu.smoothed < (1.0 - other) * period && gpu.smoothed > (0.86 - other) * period,
-                  std::format("it finds out that {:.0f} % are taken: {:.0f} % are used", 100.0 * other,
-                              100.0 * gpu.smoothed / period));
-            check(late < 60 && last < 15, std::format("{} late pictures, {} of them later on", late, last));
         }
-        // Late for another reason: it does not give away everything.
-        start({.fixed = 0.5, .pixels = 9.0});
-        for (int i = 0; i < 2000; ++i)
-        {
-            pace.add(gpu.picture(resolution), period, i % 10 == 0);
-            resolution = pace.next_resolution(resolution);
-        }
-        check(gpu.smoothed > 0.42 * period, std::format("{:.0f} % are left", 100.0 * gpu.smoothed / period));
     }
+    start({.fixed = 1.0, .pixels = 9.0});
+    draw(600, {}, 2.0);
+    check(gpu.smoothed + 2.0 < 0.85 * period && gpu.smoothed + 2.0 > 0.75 * period && pace.window_interval(1) == 1,
+          std::format("the window is part of it: {:.1f} ms", gpu.smoothed));
+    budget = 0.6;
+    draw(200);
+    check(used() < 0.6, "another budget counts at once");
+    budget = 0.85;
+    draw(300);
+    check(used() > 0.76, std::format("and back: {:.0f} %", 100.0 * used()));
+
+    // The headset's software needs some of the time as well: pictures are late if there is not enough for it.
+    for (const double other : {0.2, 0.3, 0.45})
+    {
+        start({.fixed = 1.0, .pixels = 10.0});
+        const auto no_room = [&](int i) { return used() > 1.0 - other && i % 5 == 0; };
+        draw(2000, no_room);
+        const int first = late;
+        double sum = 0.0;
+        int all = 0;
+        for (int i = 0; i < 40; ++i)
+        {
+            draw(500, no_room);
+            sum += used() / 40.0;
+            all += late;
+        }
+        check(sum < 1.0 - other && sum > 0.88 - other,
+              std::format("it finds out that {:.0f} % are taken: {:.0f} % are used", 100.0 * other, 100.0 * sum));
+        check(first < 60 && all < 120, std::format("{} late pictures, {} of 20000 later on", first, all));
+    }
+    // Late for another reason: it does not give anything away for long.
+    start({.fixed = 0.5, .pixels = 9.0});
+    double sum = 0.0;
+    for (int i = 0; i < 40; ++i)
+    {
+        draw(500, [](int k) { return k % 10 == 0; });
+        sum += used() / 40.0;
+    }
+    check(sum > 0.74, std::format("the network is slow: {:.0f} % are used", 100.0 * sum));
+    // Late, although the GPU has little to do
+    start({.fixed = 0.5, .pixels = 3.0});
+    draw(2000, [](int k) { return k % 10 == 0; });
+    check(pace.share() == 0.85, "that is not the GPU's fault");
+
     start({.fixed = 80.0, .pixels = 5.0});
     draw(500);
-    check(resolution == PicturePace::least && pace.window_interval(1, 0.0) == 4, "hopeless: not below the least");
+    check(resolution == PicturePace::least && pace.window_interval(1) == 4, "hopeless: not below the least");
     start({.fixed = 80.0, .pixels = 5.0});
     draw(5);
     check(resolution == 1.0f, "a few slow pictures (the first ones) do not count");
@@ -1860,16 +1947,71 @@ void test_pace()
     check(resolution == 0.45f, "never up because the GPU is slow");
     start({.fixed = 1.0, .pixels = 1.0}, 1.3f);
     draw(1);
-    check(resolution == 1.0f, "not above 100 %");
+    check(resolution == 1.0f, "not above the most");
     draw(500);
     resolution = 0.7f;
-    draw(80);
+    draw(45);
     check(resolution == 0.7f, "a new value gets some time first");
 
-    check(PicturePace().window_interval(2, 5.0) == 2, "nothing is known yet");
+    check(PicturePace().window_interval(2) == 2, "nothing is known yet");
     pace = {};
     pace.add(0.0, period);
     check(pace.next_resolution(0.8f) == 0.8f, "no clock: it stays");
+}
+
+// The part of both eyes' pictures with the menu.
+void test_panel_view()
+{
+    std::cout << "headset: the pictures of the menu\n";
+    std::array<EyeView, 2> eyes;
+    eyes[0].pose = pose({-0.03, 1.6, 0.0});
+    eyes[1].pose = pose({0.03, 1.6, 0.0});
+    eyes[0].center = {-0.1f, 0.05f};
+    eyes[1].center = {0.1f, 0.05f};
+    eyes[0].half = eyes[1].half = {1.0f, 1.2f};
+    const Eigen::Vector2i pixels(1000, 1200);
+    const std::array<Vector3d, 4> corners{Vector3d(-0.3, 1.9, -1.0), Vector3d(0.3, 1.9, -1.2), Vector3d(0.3, 1.3, -1.2),
+                                          Vector3d(-0.3, 1.3, -1.0)};
+    const auto seen = panel_view(corners, eyes, pixels);
+    check(seen.has_value(), "it is in front");
+    for (size_t e = 0; seen && e < 2; ++e)
+    {
+        const EyeView& part = seen->eyes[e];
+        const Eigen::Vector2d per_pixel = 2.0 * part.half.cast<double>().cwiseQuotient(seen->pixels[e].cast<double>());
+        check(std::abs(per_pixel.x() - 0.002) < 1e-8 && std::abs(per_pixel.y() - 0.002) < 1e-8, "with all pixels");
+        double nearest = 1e9, inside = 1e9;
+        for (const Vector3d& corner : corners)
+        {
+            const Vector3d p = part.pose.inverse() * corner;
+            const Eigen::Vector2d at = (Eigen::Vector2d(p.x(), p.y()) / -p.z() - part.center.cast<double>())
+                                           .cwiseQuotient(part.half.cast<double>()); // -1..1, y up
+            nearest = std::min(nearest, 1.0 - at.cwiseAbs().maxCoeff());
+            const Eigen::Vector2d px =
+                Eigen::Vector2d(at.x() + 1.0, 1.0 - at.y()).cwiseProduct(0.5 * seen->pixels[e].cast<double>());
+            for (const Eigen::Vector3f& line : seen->outlines[e])
+            {
+                inside = std::min(inside, line.cast<double>().dot(Vector3d(px.x(), px.y(), 1.0)));
+            }
+        }
+        check(nearest > 0.0 && nearest < 0.02, std::format("all of it, and not much more: {}", nearest));
+        check(std::abs(inside) < 1e-2, std::format("the corners are on the outline: {}", inside));
+        const Eigen::Vector2d middle = 0.5 * seen->pixels[e].cast<double>();
+        for (const Eigen::Vector3f& line : seen->outlines[e])
+        {
+            check(line.cast<double>().dot(Vector3d(middle.x(), middle.y(), 1.0)) > 100.0, "the middle is inside");
+        }
+    }
+    auto moved = corners;
+    const auto move = [&](double x, double z) {
+        for (size_t i = 0; i < 4; ++i)
+        {
+            moved[i] = corners[i] + Vector3d(x, 0.0, z);
+        }
+        return panel_view(moved, eyes, pixels);
+    };
+    const auto half = move(1.0, 0.0);
+    check(half && half->eyes[0].center.x() + half->eyes[0].half.x() < 0.9f + 1e-5f, "partly beside the picture");
+    check(!move(4.0, 0.0) && !move(0.0, 2.0) && !move(0.0, 1.0), "beside it, behind, or too close");
 }
 
 void test_picture_rates()
@@ -1885,7 +2027,9 @@ void test_picture_rates()
     };
     check(texts({72.0f, 80.0f, 90.0f, 120.0f}) == "40* 45* 60* 72 80 90 120 ",
           "a Quest 2: " + texts({72, 80, 90, 120}));
-    check(texts({60.0f, 72.0f, 80.0f, 120.0f}) == "40* 60 72 80 120 ", "no trick if it is not needed");
+    check(texts({60.0f, 72.0f, 80.0f, 120.0f}) == "40* 60* 72 80 120 " &&
+              texts({60.0f, 72.0f, 90.0f}) == "45* 72 90 " && texts({60.0f}) == "60 ",
+          "never displays with 60 per second, which flicker, if there is anything else");
     check(texts({72.0f}) == "72 " && texts({}).empty() && texts({144.0f, 90.0f}) == "45* 72* 90 144 ", "others");
     const float quest[] = {72.0f, 80.0f, 90.0f, 120.0f};
     check(nearest_rate(quest, 0.0f) == PictureRate{} && nearest_rate({}, 72.0f) == PictureRate{}, "as it likes");
@@ -1970,7 +2114,8 @@ void test_settings()
     s.calm_lines = CalmLines::Filter;
     s.picture_rate = 45.0f;
     s.sharpness = 0.25f;
-    s.outer_view = OuterView::Coarse;
+    s.outer_saving = 0.85f;
+    s.gpu_budget = 0.65f;
     s.floor = false;
     s.monitor = MonitorView::Off;
     s.steady = false;
@@ -2004,6 +2149,7 @@ void test_headset()
     test_probe();
     test_labels();
     test_pace();
+    test_panel_view();
     test_picture_rates();
     test_gpu_load();
     test_settings();

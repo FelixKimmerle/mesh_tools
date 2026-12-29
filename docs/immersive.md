@@ -273,7 +273,8 @@ of you; undo is also in the menu.
 Nothing you move in VR changes the data or the other views.
 
 What you hold follows your hand without its trembling. *Smoothing* in the menu (page *Moving*) sets how much: higher is
-calmer, lower follows more directly, 0 is off. Above 3, it takes larger and slower movements for trembling, too.
+calmer, lower follows more directly, 0 is off. Above 3, it takes larger and slower movements for trembling, too. The same
+goes for the menu when you carry it.
 
 With the button *every movement* beside it, all of them are smoothed: what you hold starts and stops softly like
 something heavy, always a bit behind your hand, and glides on for a moment when you let go. At 1 it is a tenth of a
@@ -298,8 +299,9 @@ your head they land on the pixels differently. *Calm lines* (page *Picture*) is 
 
 - *over time* (normally): each picture is mixed into the ones before it, which follow the movement of your head. The
   calmest and sharpest of the three. It needs a bit of time, which you can save again with *Anti-aliasing*: 2x is enough
-  with it, and off is fine as well on a slow computer. (Not with *Outer view: full* there: that makes it slow.) A mesh that you move with your hand is only calm again when it stands still, and with
-  transparent surfaces the filter is used instead.
+  with it, and off is fine as well on a slow computer. (Not with *Save outside: off* there: that makes it slow.) A mesh
+  that you move with your hand is only calm again when it stands still, and with transparent surfaces the filter is used
+  instead.
 - *filter*: spreads each line a little. Hardly costs any time, but fine details get softer.
 - *off*
 
@@ -317,7 +319,7 @@ upright. You then drag it by the ground you point at, and twisting the wrist tur
 ### The menu
 
 The menu hangs in the room to your left. Point at it: the trigger clicks, the stick scrolls, the grip carries it
-elsewhere.
+elsewhere. It is always drawn with all pixels, however low the resolution of the rest is.
 
 - **Scene:** in front of you, *Go inside*, undo, life size (choose what one unit of the mesh is: mm, cm, m or km),
   *Keep level*, faces, edges, nodes, exploded view, opacity, coloring, time steps, ID labels.
@@ -326,8 +328,8 @@ elsewhere.
   the last time. Several meshes at once: open them on the monitor.
 - **Moving:** smoothing, comfort, speed, which stick flies, start size, *push close walls away*, the grid on the floor,
   hints.
-- **Picture:** how long the last pictures took, pictures per second, resolution, anti-aliasing, *Calm lines* and
-  *Sharpness*, outer view, and what the monitor shows. More is in the *VR* panel on the monitor.
+- **Picture:** how long the last pictures took, pictures per second, resolution, *GPU budget*, anti-aliasing, *Calm
+  lines* and *Sharpness*, *Save outside*, and what the monitor shows. More is in the *VR* panel on the monitor.
 - **Controls:** the table above.
 
 **Feeling dizzy?** While a stick or button moves you, the edge of the view fades to the floor of your real room.
@@ -352,17 +354,23 @@ them, or every fourth when the graphics card is busy.
 ### On a slow computer
 
 The viewer keeps the pictures on time by itself: with *Auto* beside *Resolution* (menu, page *Picture*; *Automatic
-resolution* in the *VR* panel), it moves this slider down to 60 % while the graphics card is too slow, and up to 100 %
-again when there is time. It tries how much is possible: a bit more every few seconds, until pictures come too late, then
-it stays below that for a minute. Move the slider yourself, and your value stays until you switch *Auto* on again.
+resolution* in the *VR* panel), it moves this slider between 60 and 150 %, so that the graphics card has as much to do as
+*GPU budget* says. Move the slider yourself, and your value stays until you switch *Auto* on again.
+
+**_GPU budget_** is how much of the time for a picture the viewer may use, 85 % normally. The headset's software needs the
+rest on the same graphics card. Higher is sharper, but with less left for what comes unexpectedly: try it, and go back if
+there is red in the plot. If pictures are late because of that, the viewer takes less by itself for about a minute; how
+much it uses now is written below the settings.
 
 **What is too slow?** The plot on the page *Picture* (also in the *VR* panel) shows the last 10 seconds: how long the
-processor (blue) and the graphics card (orange) worked for each picture, and the line is the time there was. Red marks
-the pictures that came too late. Below the settings is what that means:
+processor (blue) and the graphics card (orange) worked for each picture of the headset, and in violet on top of both
+what the view on the monitor took. The line is the time there was. Red marks the pictures that came too late. Below the
+settings is what that means:
 
 | The plot | The reason |
 |---|---|
 | red, and the colors reach the line | drawing takes too long: see the list below |
+| the same, but only with the violet on top | the view on the monitor: number 6 below |
 | red, but the colors stay well below the line | something else on this computer: mostly the headset's software, which corrects the lenses and encodes the video on the same graphics card. With WiVRn and an AMD or Intel chip, its share is written below |
 | no red, but the view stutters, freezes or gets blocky | the pictures leave the viewer in time, so it is the encoding, the network or the headset. WiVRn shows these times itself, in the headset: press both sticks at once for its own menu, page *Statistics* |
 
@@ -371,15 +379,17 @@ If the picture gets too blurred, or there are still many late ones and the view 
 1. Fewer *Pictures/s* (menu, page *Picture*), for example 72 instead of 90: every picture then has a quarter more time.
    *Auto* leaves the choice to the headset. 40, 45 and 60 are half of what the headset shows: it then shows each picture
    twice, but still turns it with your head, so looking around stays smooth. Only what moves in the picture, and near
-   things when you walk, move in larger steps. Which rates there are depends on the headset; if its software does not
-   let the viewer choose, only its own rate and half of it are offered.
-2. *Outer view: coarse* (menu, page *Picture*). Around the middle, the lenses blur the picture and WiVRn sends fewer pixels of
-   it. With *lighter*, which is the default, that part has no anti-aliasing, and in the headset you should hardly see a
-   difference: it can halve the work. *Coarse* also draws it with half the pixels, and more of the view, which can be
-   seen at the sides when you turn only your eyes. *Full* draws everything like the middle, for a fast computer.
+   things when you walk, move in larger steps. There is nothing in between, because the displays only know a few rates:
+   for fine steps, use *GPU budget*. 60 needs a headset with 120 Hz, like a Quest 2, because at 60 Hz its displays
+   flicker; its software then has to send 120 pictures, so on a laptop 72 or 45 may be the better choice.
+   If the headset's software does not let the viewer choose, only its own rate and half of it are offered.
+2. *Save outside* higher (menu, page *Picture*). Around the middle, the lenses blur the picture and WiVRn sends fewer
+   pixels of it. Up to 50 %, the default, that part only has no anti-aliasing, and in the headset you should hardly see a
+   difference: it halves the work. Above, it also gets fewer pixels and more of the view belongs to it, which can be seen
+   at the sides when you turn only your eyes. *Off* draws everything like the middle, for a fast computer.
 3. *Anti-aliasing* off instead of 2x (menu, page *Picture*). With *Calm lines: over time* there is hardly a difference,
-   except for the hands and for what you hold. Or a *Resolution* below 60 %: 100 % is what the headset's software asks for, which is more than its displays
-   have, because the lenses stretch the middle of the picture.
+   except for the hands and for what you hold. Or a *Resolution* below 60 %: 100 % is what the headset's software asks
+   for, which is more than its displays have, because the lenses stretch the middle of the picture.
 4. No exploded view of large volume meshes: it draws all faces of every cell, and fewer pixels do not help. With
    millions of cells it is too much for a laptop without a graphics card.
 5. *Opacity* at 1 for large meshes. Of transparent surfaces every layer is drawn, not only the nearest one. Small

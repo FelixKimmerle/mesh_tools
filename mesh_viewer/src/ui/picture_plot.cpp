@@ -21,6 +21,7 @@ namespace
 
 constexpr ImU32 cpu_color = IM_COL32(86, 156, 235, 255);
 constexpr ImU32 gpu_color = IM_COL32(238, 168, 60, 255);
+constexpr ImU32 window_color = IM_COL32(172, 118, 222, 255);
 constexpr ImU32 late_color = IM_COL32(232, 74, 66, 255);
 constexpr ImU32 limit_color = IM_COL32(235, 238, 240, 150);
 
@@ -60,12 +61,13 @@ void picture_plot(const PictureTimes& times, float height)
     const float wide = std::max(1.0f, std::round(0.08f * ImGui::GetFontSize()));
     struct Column
     {
-        double cpu = 0.0, gpu = 0.0;
+        double cpu = 0.0, gpu = 0.0, window = 0.0;
         bool late = false;
     };
     std::vector<Column> columns(size_t(std::max(1.0f, size.x / wide)));
     const double ms_per_column = 1e3 * PictureTimes::seconds / double(columns.size());
-    double ago = 0.0, cpu = 0.0, gpu = 0.0;
+    double ago = 0.0, cpu = 0.0, gpu = 0.0, window = 0.0;
+    int windows = 0;
     for (auto t = times.recent().rbegin(); t != times.recent().rend(); ++t)
     {
         // (a picture lasts until the next one: no gaps)
@@ -73,16 +75,19 @@ void picture_plot(const PictureTimes& times, float height)
         for (size_t i = first; i <= last && i < columns.size(); ++i)
         {
             Column& c = columns[columns.size() - 1 - i];
-            if (t->cpu_ms + t->gpu_ms > c.cpu + c.gpu)
+            if (t->cpu_ms + t->gpu_ms + t->window_ms() > c.cpu + c.gpu + c.window)
             {
                 c.cpu = t->cpu_ms;
                 c.gpu = t->gpu_ms;
+                c.window = t->window_ms();
             }
             c.late |= t->late && i == first;
         }
         ago += t->interval_ms;
         cpu += t->cpu_ms;
         gpu += t->gpu_ms;
+        window += t->window_ms();
+        windows += t->window_ms() > 0.0 ? 1 : 0;
     }
     const size_t count = times.recent().size();
     const double period = count ? times.recent().back().period_ms : 0.0;
@@ -93,15 +98,17 @@ void picture_plot(const PictureTimes& times, float height)
         for (size_t i = 0; i < columns.size(); ++i)
         {
             const Column& c = columns[i];
-            const float x = from.x + float(i) * wide, middle = y_of(c.cpu), end = y_of(c.cpu + c.gpu);
+            const float x = from.x + float(i) * wide, middle = y_of(c.cpu), eyes = y_of(c.cpu + c.gpu),
+                        end = y_of(c.cpu + c.gpu + c.window);
             if (c.late)
             {
                 list->AddRectFilled(ImVec2(x, from.y), ImVec2(x + std::max(wide, 2.0f), end), late_color);
             }
-            if (c.cpu + c.gpu > 0.0)
+            if (c.cpu + c.gpu + c.window > 0.0)
             {
                 list->AddRectFilled(ImVec2(x, middle), ImVec2(x + wide, to.y), cpu_color);
-                list->AddRectFilled(ImVec2(x, end), ImVec2(x + wide, middle), gpu_color);
+                list->AddRectFilled(ImVec2(x, eyes), ImVec2(x + wide, middle), gpu_color);
+                list->AddRectFilled(ImVec2(x, end), ImVec2(x + wide, eyes), window_color);
             }
         }
         const float limit = y_of(period);
@@ -114,6 +121,10 @@ void picture_plot(const PictureTimes& times, float height)
     const double n = std::max<double>(1.0, double(count));
     legend(cpu_color, std::format("processor {:.1f} ms", cpu / n), true);
     legend(gpu_color, std::format("graphics card {:.1f} ms", gpu / n));
+    if (windows > 0)
+    {
+        legend(window_color, std::format("monitor {:.1f} ms", window / windows));
+    }
     legend(late_color, std::format("{} late in {:.0f} s", times.late(), PictureTimes::seconds));
 }
 

@@ -1,6 +1,7 @@
 #version 450
 
-// Puts the picture for an eye together (EyePicture): the middle over the whole view, with a wide soft border.
+// Puts the picture for an eye together (EyePicture): the middle, an ellipse, over the whole view, with a wide soft
+// border.
 layout(set = 0, binding = 0) uniform sampler2D middle_image; // values of a display
 layout(set = 1, binding = 0) uniform sampler2D outer_image;  // light: the whole view, maybe with fewer pixels
 
@@ -8,16 +9,19 @@ layout(push_constant) uniform Push
 {
     vec4 middle;      // left, top, right, bottom: where it is, px
     vec4 outer;       // xy: px -> texture coordinates of the outer image, zw: the largest that were drawn
-    vec2 border;      // width of the border, inside the middle, px
+    float border;     // of the middle, share of its radius
     float everywhere; // 1: there is only the middle
     float half_outer; // half a pixel of the outer image, px; 0: it is smooth already
     float calm;       // 1: the middle is filtered (calm_middle())
     float sharpness;  // of this filter, 0..1
     float over_time;  // 1: the scene in the middle (alpha 1) is calm already (PictureHistory)
+    float outlined;   // 1: only what is inside of the outline, the rest is transparent
+    float unused;
+    vec4 outline[4];  // xyz: dot(xyz, (px, 1)) is the distance inside of a line, px
 }
 pc;
 
-layout(location = 0) out vec4 out_color; // linear: the image is sRGB
+layout(location = 0) out vec4 out_color; // linear: the image is sRGB. Premultiplied
 
 vec3 to_light(vec3 v)
 {
@@ -72,9 +76,20 @@ vec3 outer_at(vec2 p)
 void main()
 {
     const vec2 p = gl_FragCoord.xy;
-    const vec2 inside = clamp(min(p - pc.middle.xy, pc.middle.zw - p) / pc.border, 0.0, 1.0);
-    const vec2 soft = inside * inside * (3.0 - 2.0 * inside);
-    const float share = max(pc.everywhere, soft.x * soft.y);
+    if (pc.outlined > 0.0)
+    {
+        float inside = 1.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            inside = min(inside, dot(pc.outline[i].xyz, vec3(p, 1.0)) + 0.5);
+        }
+        const vec4 here = texelFetch(middle_image, ivec2(p), 0);
+        const float alpha = here.a * clamp(inside, 0.0, 1.0);
+        out_color = alpha > 0.0 ? vec4(alpha * to_light(min(here.rgb / here.a, 1.0)), alpha) : vec4(0.0);
+        return;
+    }
+    const float radius = length((2.0 * p - pc.middle.xy - pc.middle.zw) / (pc.middle.zw - pc.middle.xy));
+    const float share = max(pc.everywhere, smoothstep(0.0, 1.0, (1.0 - radius) / pc.border));
     vec3 color = vec3(0.0);
     if (share > 0.0)
     {

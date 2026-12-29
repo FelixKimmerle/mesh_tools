@@ -334,8 +334,11 @@ void test_picture_page(const VulkanContext& ctx)
                    .period_ms = 13.9,
                    .cpu_ms = 1.5 + 0.3 * std::sin(0.1 * i),
                    .gpu_ms = 7.0 + 1.5 * std::sin(0.02 * i) + (late ? 9.0 : 0.0),
+                   .window_cpu_ms = i % 2 ? 0.6 : 0.0,
+                   .window_gpu_ms = i % 2 ? 1.6 : 0.0,
                    .late = late});
     }
+    menu.status.gpu_share = 0.81;
     menu.status.info = {.runtime = "WiVRn 26.11.0", .recommended_width = 2200, .recommended_height = 2420};
     menu.status.info.rates = {72.0f, 80.0f, 90.0f, 120.0f};
     menu.status.picture_width = 2112;

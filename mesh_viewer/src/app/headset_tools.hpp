@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +56,9 @@ class HeadsetTools
     void add(const headset::Placement& place, const Eigen::Isometry3d& head,
              const std::array<headset::HandState, 2>& hands, bool labels, RoomItems& room,
              std::vector<MarkItem>& marks) const;
+
+    // The menu alone, as add() has added it to `room`, and its corners (room). None: it is closed.
+    std::optional<std::pair<RoomItems, std::array<Eigen::Vector3d, 4>>> menu_alone(const RoomItems& room) const;
 
   private:
     struct Tag // a text on the sheet

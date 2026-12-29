@@ -441,6 +441,46 @@ void ViewportRenderer::record_marks(VkCommandBuffer cb, const FrameContext& fram
     }
 }
 
+// Nothing is nearer than what this draws: the rest costs no pixels there.
+void ViewportRenderer::cover(VkCommandBuffer cb, std::span<const VkRect2D> parts) const
+{
+    m_cover_pipeline.bind(cb);
+    for (const VkRect2D& part : parts)
+    {
+        vkCmdSetScissor(cb, 0, 1, &part);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+    }
+    const VkRect2D all{{0, 0}, m_part};
+    vkCmdSetScissor(cb, 0, 1, &all);
+}
+
+void ViewportRenderer::cover_corners(VkCommandBuffer cb) const
+{
+    constexpr int steps = 12;      // from the top to the middle
+    constexpr float margin = 4.0f; // px: filters read the neighbors of what is seen
+    const Eigen::Vector2f half = 0.5f * size();
+    std::vector<VkRect2D> parts;
+    for (int i = 0; i < steps; ++i)
+    {
+        // A row beside the ellipse, as far as it goes where the ellipse is widest: at the row's inner end.
+        const auto y_of = [&](int k) { return int32_t(half.y() * (1.0f - std::cos(1.5707963f * float(k) / steps))); };
+        const int32_t top = y_of(i), bottom = y_of(i + 1);
+        const float y = std::max(0.0f, half.y() - float(bottom)) / (half.y() + margin);
+        const auto width = int32_t(half.x() - (half.x() + margin) * std::sqrt(std::max(0.0f, 1.0f - y * y)));
+        if (width <= 0 || bottom <= top)
+        {
+            continue;
+        }
+        const VkExtent2D extent{uint32_t(width), uint32_t(bottom - top)};
+        const int32_t right = int32_t(m_part.width) - width, below = int32_t(m_part.height) - bottom;
+        for (const VkOffset2D at : {VkOffset2D{0, top}, {right, top}, {0, below}, {right, below}})
+        {
+            parts.push_back({at, extent});
+        }
+    }
+    cover(cb, parts);
+}
+
 void ViewportRenderer::record_smooth_lines(VkCommandBuffer cb, const FrameContext& frame,
                                            std::span<const MarkItem> marks, const RenderSettings& settings,
                                            bool over) const
@@ -512,7 +552,6 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Frustum& eye, std::span<
     m_target.begin(cb, {bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], m_for_history ? 1.0f : bg[3]}, m_part);
     if (m_covered)
     {
-        // Nothing is nearer than this: what lies partly in the covered part costs no pixels there.
         const Eigen::Vector2f lo = (m_covered->center - m_covered->half - eye.center).cwiseQuotient(eye.half);
         const Eigen::Vector2f hi = (m_covered->center + m_covered->half - eye.center).cwiseQuotient(eye.half);
         const auto pixel = [](float ndc, float n) { return std::clamp(0.5f * (ndc + 1.0f) * n, 0.0f, n); };
@@ -522,12 +561,13 @@ void ViewportRenderer::record(VkCommandBuffer cb, const Frustum& eye, std::span<
         const int32_t bottom = int32_t(std::floor(pixel(-lo.y(), size().y())));
         if (left < right && top < bottom)
         {
-            const VkRect2D part{{left, top}, {uint32_t(right - left), uint32_t(bottom - top)}}, all{{0, 0}, m_part};
-            m_cover_pipeline.bind(cb);
-            vkCmdSetScissor(cb, 0, 1, &part);
-            vkCmdDraw(cb, 3, 1, 0, 0);
-            vkCmdSetScissor(cb, 0, 1, &all);
+            const VkRect2D part{{left, top}, {uint32_t(right - left), uint32_t(bottom - top)}};
+            cover(cb, {&part, 1});
         }
+    }
+    if (m_round)
+    {
+        cover_corners(cb);
     }
     m_timer.mark(cb, "clear");
 

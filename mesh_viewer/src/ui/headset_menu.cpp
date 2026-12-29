@@ -511,7 +511,7 @@ void picture_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     const float auto_width = 4.0f * unit();
     if (slider("Resolution", percent, 40.0f, 150.0f, "%.0f %%", 0, auto_width))
     {
-        s.resolution = std::round(percent / 5.0f) * 0.05f;
+        s.resolution = 0.01f * std::round(percent);
         s.auto_resolution = false;
     }
     actions.resolution = ImGui::IsItemDeactivatedAfterEdit();
@@ -520,6 +520,13 @@ void picture_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     {
         s.auto_resolution = !s.auto_resolution;
     }
+    ImGui::BeginDisabled(!s.auto_resolution);
+    float budget = 100.0f * s.gpu_budget;
+    if (slider("GPU budget", budget, 50.0f, 100.0f, "%.0f %% of the time"))
+    {
+        s.gpu_budget = 0.01f * std::round(budget);
+    }
+    ImGui::EndDisabled();
     int samples = s.msaa_samples >= 8 ? 3 : s.msaa_samples >= 4 ? 2 : s.msaa_samples >= 2 ? 1 : 0;
     if (choice("Anti-aliasing", {"off", "2x", "4x", "8x"}, samples))
     {
@@ -533,7 +540,11 @@ void picture_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
         s.sharpness = 0.01f * sharpness;
     }
     ImGui::EndDisabled();
-    choice_of("Outer view", {"full", "lighter", "coarse"}, s.outer_view);
+    float saving = 100.0f * s.outer_saving;
+    if (slider("Save outside", saving, 0.0f, 100.0f, saving > 0.0f ? "%.0f %%" : "off"))
+    {
+        s.outer_saving = 0.05f * std::round(saving / 5.0f);
+    }
     choice_of("Monitor", {"right eye", "left eye", "both", "spectator", "off"}, s.monitor);
 
     // (below everything that can be clicked: its length changes)

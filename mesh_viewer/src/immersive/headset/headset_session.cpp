@@ -102,7 +102,10 @@ struct HeadsetSession::Impl
     void create_session();
     void create_space();
     void create_actions();
+    struct Eye;
     void create_images(float resolution);
+    void create_images(Eye& eye, uint32_t width, uint32_t height);
+    VkImageView next_image(Eye& eye);
     void destroy_images();
     void create_commands();
     void read_hands(XrTime time, HeadsetFrame& frame);
@@ -130,12 +133,15 @@ struct HeadsetSession::Impl
         XrView view{XR_TYPE_VIEW};
     };
     std::array<Eye, 2> eyes;
+    std::array<Eye, 2> inset; // (its images: from the first time on that one is shown)
     XrTime display_time = 0, last_time = 0;
     double waited = 0.0; // in end_frame()
 
     // The picture that the headset shows now, once there is one.
     std::array<XrCompositionLayerProjectionView, 2> shown{};
     bool has_shown = false;
+    std::array<XrCompositionLayerProjectionView, 2> shown_inset{}; // over it
+    bool has_inset = false;
 
     PFN_xrEnumerateDisplayRefreshRatesFB enumerate_rates = nullptr;
     PFN_xrRequestDisplayRefreshRateFB request_rate = nullptr;
@@ -182,18 +188,21 @@ HeadsetSession::Impl::~Impl()
 
 void HeadsetSession::Impl::destroy_images()
 {
-    has_shown = false;
-    for (Eye& eye : eyes)
+    has_shown = has_inset = false;
+    for (std::array<Eye, 2>* both : {&eyes, &inset})
     {
-        for (const VkImageView view : std::exchange(eye.images, {}))
+        for (Eye& eye : *both)
         {
-            vkDestroyImageView(ctx.device(), view, ctx.allocator());
+            for (const VkImageView view : std::exchange(eye.images, {}))
+            {
+                vkDestroyImageView(ctx.device(), view, ctx.allocator());
+            }
+            if (eye.swapchain)
+            {
+                xrDestroySwapchain(eye.swapchain);
+            }
+            eye.swapchain = XR_NULL_HANDLE;
         }
-        if (eye.swapchain)
-        {
-            xrDestroySwapchain(eye.swapchain);
-        }
-        eye.swapchain = XR_NULL_HANDLE;
     }
 }
 
@@ -550,11 +559,14 @@ void HeadsetSession::Impl::create_images(float resolution)
     {
         throw HeadsetUnavailable(HeadsetUnavailable::Reason::Unsuitable, "The headset has no stereo picture.");
     }
+    info.recommended_width = views[0].recommendedImageRectWidth;
+    info.recommended_height = views[0].recommendedImageRectHeight;
+    // (if one side cannot get that large, the other does not, either: the pixels stay as they are)
+    resolution = std::min({resolution, float(views[0].maxImageRectWidth) / float(std::max(info.recommended_width, 1u)),
+                           float(views[0].maxImageRectHeight) / float(std::max(info.recommended_height, 1u))});
     const auto scaled = [&](uint32_t recommended, uint32_t largest) {
         return std::clamp(uint32_t(std::lround(float(recommended) * resolution / 4.0f)) * 4u, 64u, largest);
     };
-    info.recommended_width = views[0].recommendedImageRectWidth;
-    info.recommended_height = views[0].recommendedImageRectHeight;
     info.eye_width = scaled(info.recommended_width, views[0].maxImageRectWidth);
     info.eye_height = scaled(info.recommended_height, views[0].maxImageRectHeight);
 
@@ -567,31 +579,48 @@ void HeadsetSession::Impl::create_images(float resolution)
     }
     for (Eye& eye : eyes)
     {
-        XrSwapchainCreateInfo create{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        create.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-        create.format = format;
-        create.sampleCount = 1;
-        create.width = info.eye_width;
-        create.height = info.eye_height;
-        create.faceCount = 1;
-        create.arraySize = 1;
-        create.mipCount = 1;
-        check(xrCreateSwapchain(session, &create, &eye.swapchain), "xrCreateSwapchain");
-        check(xrEnumerateSwapchainImages(eye.swapchain, 0, &count, nullptr), "xrEnumerateSwapchainImages");
-        std::vector<XrSwapchainImageVulkanKHR> images(count, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
-        check(xrEnumerateSwapchainImages(eye.swapchain, count, &count,
-                                         reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())),
-              "xrEnumerateSwapchainImages");
-        for (const XrSwapchainImageVulkanKHR& image : images)
-        {
-            VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            view.image = image.image;
-            view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            view.format = format;
-            view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            VK_CHECK(vkCreateImageView(ctx.device(), &view, ctx.allocator(), &eye.images.emplace_back()));
-        }
+        create_images(eye, info.eye_width, info.eye_height);
     }
+}
+
+void HeadsetSession::Impl::create_images(Eye& eye, uint32_t width, uint32_t height)
+{
+    uint32_t count = 0;
+    XrSwapchainCreateInfo create{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    create.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    create.format = format;
+    create.sampleCount = 1;
+    create.width = width;
+    create.height = height;
+    create.faceCount = 1;
+    create.arraySize = 1;
+    create.mipCount = 1;
+    check(xrCreateSwapchain(session, &create, &eye.swapchain), "xrCreateSwapchain");
+    check(xrEnumerateSwapchainImages(eye.swapchain, 0, &count, nullptr), "xrEnumerateSwapchainImages");
+    std::vector<XrSwapchainImageVulkanKHR> images(count, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
+    check(xrEnumerateSwapchainImages(eye.swapchain, count, &count,
+                                     reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())),
+          "xrEnumerateSwapchainImages");
+    for (const XrSwapchainImageVulkanKHR& image : images)
+    {
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        view.image = image.image;
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.format = format;
+        view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VK_CHECK(vkCreateImageView(ctx.device(), &view, ctx.allocator(), &eye.images.emplace_back()));
+    }
+}
+
+// Waits until the headset's software does not need it any more.
+VkImageView HeadsetSession::Impl::next_image(Eye& eye)
+{
+    uint32_t index = 0;
+    check(xrAcquireSwapchainImage(eye.swapchain, nullptr, &index), "xrAcquireSwapchainImage");
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout = XR_INFINITE_DURATION;
+    check(xrWaitSwapchainImage(eye.swapchain, &wait), "xrWaitSwapchainImage");
+    return eye.images[index];
 }
 
 void HeadsetSession::Impl::create_commands()
@@ -794,12 +823,16 @@ void HeadsetSession::Impl::end(XrTime time, bool show)
     layer.space = room;
     layer.viewCount = uint32_t(shown.size());
     layer.views = shown.data();
-    const auto* layers = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+    XrCompositionLayerProjection over = layer;
+    over.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    over.views = shown_inset.data();
+    const std::array layers{reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer),
+                            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&over)};
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = time;
     end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    end.layerCount = show ? 1 : 0;
-    end.layers = show ? &layers : nullptr;
+    end.layerCount = !show ? 0 : has_inset ? 2 : 1;
+    end.layers = show ? layers.data() : nullptr;
     check(xrEndFrame(session, &end), "xrEndFrame");
 }
 
@@ -858,24 +891,28 @@ std::optional<HeadsetFrame> HeadsetSession::begin_frame()
     return frame;
 }
 
-void HeadsetSession::end_frame(const HeadsetFrame& frame, VkExtent2D size,
-                               const std::function<void(VkCommandBuffer, const Targets&)>& record)
+void HeadsetSession::end_frame(const HeadsetFrame& frame, VkExtent2D size, const Record& record, const Inset* inset)
 {
     size = {std::min(size.width, m->info.eye_width), std::min(size.height, m->info.eye_height)};
     m->waited = 0.0;
     m->has_shown = frame.draw && frame.valid;
+    m->has_inset = m->has_shown && inset;
     if (m->has_shown)
     {
         const auto start = std::chrono::steady_clock::now();
-        Targets targets{};
+        Targets targets{}, inset_targets{};
         for (size_t i = 0; i < 2; ++i)
         {
-            uint32_t index = 0;
-            m->check(xrAcquireSwapchainImage(m->eyes[i].swapchain, nullptr, &index), "xrAcquireSwapchainImage");
-            XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            wait.timeout = XR_INFINITE_DURATION;
-            m->check(xrWaitSwapchainImage(m->eyes[i].swapchain, &wait), "xrWaitSwapchainImage");
-            targets[i] = m->eyes[i].images[index];
+            targets[i] = m->next_image(m->eyes[i]);
+            if (m->has_inset)
+            {
+                Impl::Eye& eye = m->inset[i];
+                if (!eye.swapchain)
+                {
+                    m->create_images(eye, m->info.recommended_width, m->info.recommended_height);
+                }
+                inset_targets[i] = m->next_image(eye);
+            }
         }
 
         Impl::Frame& f = m->frames[m->frame_index];
@@ -887,6 +924,10 @@ void HeadsetSession::end_frame(const HeadsetFrame& frame, VkExtent2D size,
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(f.cb, &begin));
         record(f.cb, targets);
+        if (m->has_inset)
+        {
+            inset->record(f.cb, inset_targets);
+        }
         VK_CHECK(vkEndCommandBuffer(f.cb));
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount = 1;
@@ -902,6 +943,18 @@ void HeadsetSession::end_frame(const HeadsetFrame& frame, VkExtent2D size,
             view.fov = m->eyes[i].view.fov;
             view.subImage.swapchain = m->eyes[i].swapchain;
             view.subImage.imageRect = {{0, 0}, {int32_t(size.width), int32_t(size.height)}};
+            if (m->has_inset)
+            {
+                m->check(xrReleaseSwapchainImage(m->inset[i].swapchain, nullptr), "xrReleaseSwapchainImage");
+                const EyeView& part = inset->view.eyes[i];
+                const Eigen::Vector2i pixels = inset->view.pixels[i];
+                XrCompositionLayerProjectionView& over = m->shown_inset[i];
+                over = view;
+                over.fov = {std::atan(part.center.x() - part.half.x()), std::atan(part.center.x() + part.half.x()),
+                            std::atan(part.center.y() + part.half.y()), std::atan(part.center.y() - part.half.y())};
+                over.subImage.swapchain = m->inset[i].swapchain;
+                over.subImage.imageRect = {{0, 0}, {pixels.x(), pixels.y()}};
+            }
         }
     }
     m->end(m->display_time, m->has_shown);

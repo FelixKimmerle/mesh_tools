@@ -1,5 +1,6 @@
 #pragma once
 
+#include "panel_view.hpp"
 #include "picture_rates.hpp"
 #include "placement.hpp"
 #include "scene_hands.hpp"
@@ -137,8 +138,15 @@ class HeadsetSession
     // set_resolution().
     static constexpr VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
     using Targets = std::array<VkImageView, 2>;
-    void end_frame(const HeadsetFrame& frame, VkExtent2D size,
-                   const std::function<void(VkCommandBuffer, const Targets&)>& record);
+    using Record = std::function<void(VkCommandBuffer, const Targets&)>;
+    // Pictures of a part of the view, over the others and with an image of their own, at most as large as
+    // info().recommended_width x recommended_height. With premultiplied alpha.
+    struct Inset
+    {
+        PanelView view;
+        Record record;
+    };
+    void end_frame(const HeadsetFrame& frame, VkExtent2D size, const Record& record, const Inset* inset = nullptr);
 
     // Of the last end_frame(): waiting for the GPU and for the headset's software, seconds.
     double waited() const;

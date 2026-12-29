@@ -748,7 +748,7 @@ void test_menu_in_huge_scene(const VulkanContext& ctx)
         {
             fake.head = looking(start + Vector3d(0.0011, 0.0007, -0.0013) * i, panel.pose().translation());
             draw(2);
-            out.push_back(fake.picture(ctx, 0));
+            out.push_back(fake.picture(ctx, 0, /*over=*/true));
         }
         return out;
     };
@@ -768,6 +768,7 @@ void test_menu_in_huge_scene(const VulkanContext& ctx)
     for (size_t k = 0; k < before.size(); ++k)
     {
         const uint32_t w = before[k].width, h = before[k].height;
+        check(w > 100 && after[k].width == w && after[k].height == h, "the menu is there");
         for (uint32_t y = 2 * h / 5; y < 3 * h / 5; ++y)
         {
             for (uint32_t x = 2 * w / 5; x < 3 * w / 5; ++x)
@@ -798,6 +799,7 @@ void test_mode(const VulkanContext& ctx)
     View* views[] = {&view};
     {
         HeadsetMode mode(ctx, scene, selection, 5ms);
+        mode.settings.auto_resolution = false; // (not up to how fast this GPU is)
         mode.settings.msaa_samples = 1;
         mode.settings.calm_lines = CalmLines::Filter; // (every picture for itself)
         mode.settings.hints = Hints::Never;
@@ -945,6 +947,37 @@ void test_mode(const VulkanContext& ctx)
         fake.hands[0].menu = false;
         draw(2);
         check(mode.add_room(view, marks).pictures.size() == 1, "the menu button opens the menu");
+        {
+            // It has pictures of its own, with all pixels whatever the resolution of the others.
+            fake.head.linear() = Eigen::Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), Vector3d(-0.5, -0.2, -0.8))
+                                     .toRotationMatrix(); // (to the left, where it is)
+            const auto menu = [&](float resolution) {
+                mode.settings.resolution = resolution;
+                draw(3);
+                return fake.picture(ctx, 0, /*over=*/true);
+            };
+            const RgbaImage sharp = menu(1.0f), same = menu(0.5f);
+            check(sharp.width > 60 && sharp.rgba == same.rgba && fake.picture(ctx, 0).width == 128,
+                  std::format("the menu keeps its pixels: {} x {}", sharp.width, sharp.height));
+            const auto& there = fake.inset_views[0];
+            const double wide = (std::tan(there[1]) - std::tan(there[0])) / (std::tan(0.7) - std::tan(-0.9)) * 256.0;
+            check(std::abs(wide - sharp.width) < 0.01, std::format("as large as in the picture: {:.2f}", wide));
+            size_t opaque = 0, none = 0;
+            for (size_t p = 3; p < sharp.rgba.size(); p += 4)
+            {
+                opaque += sharp.rgba[p] > 200;
+                none += sharp.rgba[p] == 0;
+            }
+            check(opaque > sharp.rgba.size() / 4 / 2 && none > 0,
+                  std::format("{} of {} pixels are the menu, {} nothing", opaque, sharp.rgba.size() / 4, none));
+            fake.head.linear() = Eigen::AngleAxisd(2.5, Vector3d::UnitY()).toRotationMatrix();
+            draw(2);
+            check(fake.picture(ctx, 0, true).rgba.empty(), "nothing if one looks elsewhere");
+            fake.head.linear().setIdentity();
+            mode.settings.resolution = 1.0f;
+            draw(2);
+            check(problem().empty(), "no problem: " + problem());
+        }
 
         // the window
         const Eigen::Vector3f target = view.camera.target;
@@ -975,15 +1008,15 @@ void test_mode(const VulkanContext& ctx)
         check(problem().empty() && drawn(fake.picture(ctx, 0)) > 0.05, "with smooth edges: " + problem());
 
         // less work around the middle of the pictures
-        const auto with = [&](OuterView outer) {
-            mode.settings.outer_view = outer;
-            draw(6); // (the GPU's times come a bit later)
+        const auto with = [&](float saving) {
+            mode.settings.outer_saving = saving;
+            draw(16); // (it waits until the slider rests, and the GPU's times come a bit later)
             const auto parts = mode.gpu_sections();
             const bool two = std::any_of(parts.begin(), parts.end(),
                                          [](const auto& part) { return part.first.starts_with("outer "); });
-            return std::pair{fake.picture(ctx, 0), parts.empty() || two == (outer != OuterView::Full)};
+            return std::pair{fake.picture(ctx, 0), parts.empty() || two == (saving > 0.0f)};
         };
-        const auto [full, one_part] = with(OuterView::Full);
+        const auto [full, one_part] = with(0.0f);
         check(one_part, "one part");
         for (const auto& [calm, sharpness] : {std::pair{CalmLines::Off, 0.5f}, std::pair{CalmLines::Filter, 0.0f},
                                               std::pair{CalmLines::OverTime, 0.0f}})
@@ -995,16 +1028,16 @@ void test_mode(const VulkanContext& ctx)
         }
         mode.settings.calm_lines = CalmLines::Filter;
         mode.settings.sharpness = HeadsetSettings{}.sharpness;
-        for (const OuterView outer : {OuterView::Lighter, OuterView::Coarse})
+        for (const float saving : {0.2f, 0.5f, 0.8f, 1.0f})
         {
-            const auto [picture, two_parts] = with(outer);
+            const auto [picture, two_parts] = with(saving);
             // The middle, where the eye rests, is as before.
             const float left = std::tan(-0.9f), right = std::tan(0.7f), up = std::tan(0.75f), down = std::tan(-0.8f);
             const EyeView eye{.pose = fake.head * FakeHeadset::at(-0.032, 0.0, 0.0), // (xrLocateViews() of the fake)
                               .center = {0.5f * (left + right), 0.5f * (up + down)},
                               .half = {0.5f * (right - left), 0.5f * (up - down)}};
             const VkRect2D middle = EyePicture::middle_of(eye_frustum(eye, {}, {}), {picture.width, picture.height},
-                                                          0.3f, resting_gaze(eye, fake.head));
+                                                          0.34f, resting_gaze(eye, fake.head));
             size_t different = 0, inside = 0;
             for (size_t p = 0; p < std::min(full.rgba.size(), picture.rgba.size()) / 4; ++p)
             {
@@ -1012,33 +1045,46 @@ void test_mode(const VulkanContext& ctx)
                 different += d > 25;
                 const int x = int(p % picture.width) - middle.offset.x, y = int(p / picture.width) - middle.offset.y;
                 const int w = int(middle.extent.width), h = int(middle.extent.height);
-                inside += d > 3 && x > w / 4 && x < w - w / 4 && y > h / 4 && y < h - h / 4;
+                inside += d > 3 && std::hypot(2.0 * x / w - 1.0, 2.0 * y / h - 1.0) < 0.36;
             }
-            check(inside == 0, std::format("{} pixels of the middle differ", inside));
+            // (lavapipe, the CPU as a GPU, leaves out a line now and then, another one in each picture)
+            const bool gpu = ctx.properties().deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
+            check(inside < (gpu ? 1 : 300), std::format("{}: {} pixels of the middle differ", saving, inside));
             check(two_parts, "two parts");
             check(picture.rgba.size() == full.rgba.size() && different > 0 && different < full.rgba.size() / 4 / 20,
-                  std::format("the same scene, not in every pixel: {}", different));
+                  std::format("{}: the same scene, not in every pixel: {}", saving, different));
         }
-        mode.settings.outer_view = OuterView::Lighter;
-        draw(2);
+        const int made = fake.drawings;
+        for (int i = 0; i < 20; ++i) // a slider that is dragged
+        {
+            mode.settings.outer_saving = 0.04f * float(i);
+            draw(1);
+            check(mode.gpu_sections().size() > 0 || i < 5, "it does not make new images all the time");
+        }
+        check(fake.drawings >= made + 40, "and goes on drawing");
+        mode.settings.outer_saving = 0.5f;
+        draw(16);
 
         // fewer pictures
         mode.settings.picture_rate = 40.0f; // (this headset has nothing to offer: its 72, and half of that is too few)
         const int shown = fake.pictures, drawn_before = fake.drawings;
         draw(4);
-        check(fake.pictures == shown + 4 && fake.drawings == drawn_before + 8, "still each of them");
+        const int each = (fake.drawings - drawn_before) / 4; // (two for the eyes, and two for the menu if it is seen)
+        check(fake.pictures == shown + 4 && each >= 2, "still each of them");
         fake.rate = 90.0;
         mode.settings.picture_rate = 45.0f;
         draw(1); // (it finds out)
         const int shown_then = fake.pictures, drawn_then = fake.drawings;
         draw(4);
-        check(fake.pictures == shown_then + 8 && fake.drawings == drawn_then + 8, "every second one is the last again");
+        check(fake.pictures == shown_then + 8 && fake.drawings == drawn_then + 4 * each,
+              "every second one is the last again");
         check(mode.status().times->late() == 0, "which is not late");
         fake.rate = 72.0;
         mode.settings.picture_rate = 0.0f;
         draw(2);
 
         // on time
+        mode.settings.auto_resolution = true;
         check(mode.status().picture_width == 256 && mode.picture_part() == Eigen::Vector2f::Ones(), "all pixels");
         check(contains(headset_figures(mode.status()), "256 x 272 per eye (100 %)"), headset_figures(mode.status()));
         fake.rate = 1e6; // no GPU is that fast
@@ -1071,6 +1117,9 @@ void test_mode(const VulkanContext& ctx)
             mode.settings.auto_resolution = true;
         }
         fake.rate = 72.0;
+
+        mode.settings.auto_resolution = false;
+        mode.settings.resolution = 1.0f;
 
         // what goes wrong
         const int pictures = fake.pictures;
@@ -1167,9 +1216,18 @@ void test_mode(const VulkanContext& ctx)
               std::format("the slider in the menu: {:.0f} %, {} pixels wide", 100.0f * mode.settings.resolution,
                           sharper.width));
         check(mode.status().info.eye_width == sharper.width && problem().empty(), "in images of this size");
+        mode.settings.resolution = 1.02f;
         mode.settings.auto_resolution = true;
         draw(2);
-        check(mode.settings.resolution == 1.0f && fake.picture(ctx, 0).width == 256, "the automatic: at most 100 %");
+        check(mode.status().info.eye_width >= 264 && fake.picture(ctx, 0).width == 264 && problem().empty(),
+              std::format("the automatic goes above 100 %, too: {} of {} pixels", fake.picture(ctx, 0).width,
+                          mode.status().info.eye_width));
+        mode.settings.resolution = 1.5f;
+        draw(3);
+        check(fake.picture(ctx, 0).width == 384 && mode.settings.resolution == 1.5f, "up to 150 %");
+        mode.settings.auto_resolution = false;
+        mode.settings.resolution = 1.0f;
+        draw(2);
         std::filesystem::remove_all(dir);
 
         mode.set_enabled(false);

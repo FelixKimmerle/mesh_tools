@@ -71,8 +71,7 @@ std::optional<HeadsetFrame> HeadsetSession::begin_frame()
     return std::nullopt;
 }
 
-void HeadsetSession::end_frame(const HeadsetFrame&, VkExtent2D,
-                               const std::function<void(VkCommandBuffer, const Targets&)>&)
+void HeadsetSession::end_frame(const HeadsetFrame&, VkExtent2D, const Record&, const Inset*)
 {
 }
 

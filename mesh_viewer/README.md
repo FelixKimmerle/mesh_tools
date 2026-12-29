@@ -58,7 +58,7 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `DisplaySurface` (compact copy of the surface for drawing), `ChunkCuller` (what does not show is not drawn) and `SurfaceOrder` (transparent surfaces from far to near), `ViewportRenderer` with `SelectionRenderer` (highlight), `GlyphRenderer` and `RoomRenderer` (pictures in the scene and the narrowed view, VR), `EyePicture` (a picture for the headset, with less work around the middle) with `PictureHistory` (anti-aliasing over several pictures), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
 | `tracking/` | Where the viewers' eyes are, from camera images (library `mesh_viewer_tracking`, no Vulkan or UI, always optimized): `CameraSource` (V4L2, SDL on Windows, recordings), `Network` (runs the two small face networks, AVX2 / SSE2), `FaceModels` (face detector and landmarks: `models/face_models.bin`, built into the executable), head pose, `HeadTracker` (several people, ids), `TrackingService` (its thread) |
 | `immersive/parallax/` | The geometry of the parallax view: `room` (displays, camera and eyes in one frame; eye -> `WindowView` of a camera), `EyeFilter` (Kalman filter, prediction), `ParallaxController` (whose eyes each display follows), settings and their file, the grid box |
-| `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `HeadsetConnection` (looks for it, notices when it is gone and why, tries again), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, flying, scaling, clicks, undo; plain math on poses, no OpenXR), `RoomPanel` (a menu in the room as a mouse surface for the hands), `make_probe()` (what a hand touches or points at), `PicturePace` (the automatic resolution), `PictureTimes` (how long the last pictures took), settings and their file |
+| `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `HeadsetConnection` (looks for it, notices when it is gone and why, tries again), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, flying, scaling, clicks, undo; plain math on poses, no OpenXR), `RoomPanel` (a menu in the room as a mouse surface for the hands), `panel_view()` (the part of the view with the menu, for a sharp picture of its own), `make_probe()` (what a hand touches or points at), `PicturePace` (the automatic resolution), `PictureTimes` (how long the last pictures took), settings and their file |
 | `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), `MeshFolder` (the list to open meshes from in VR), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap. `compute_spatial_labels()`: labels with a place in space, for VR |
@@ -136,15 +136,20 @@ out (`V` then says so). The viewer looks for the headset every two seconds and s
 also when the connection is lost in between. After three errors in a row it switches VR off and says why. The window
 is drawn with every second picture of the headset, which always goes first.
 
-`PicturePace` moves the resolution (the setting itself, unless the user has set it) so that the GPU needs only a share of
-the time between two pictures. The runtime needs the rest, on the same GPU, and does not say how much. So the share is
-found out: it begins with 70 %, gets 3 % more after every 150 pictures of which none was late (at most 85 %), and as soon
-as three are late it goes below what was just used, and stays there for about a minute. Below a resolution of 100 %, only
-a part of the images is drawn and given to the headset, so it can change at any time without allocating anything.
+`PicturePace` moves the resolution (the setting itself, unless the user has set it), up to 150 %, so that the GPU needs
+the share of the time between two pictures that *GPU budget* says (85 % normally), for the headset and the window
+together. The runtime needs the rest, on the same GPU, and does not say how much. If pictures are late while the GPU is
+about as busy as it may be, the share goes down, by 4 % first and by more if that was not enough. It comes back 3 % after
+every 150 pictures of which none was late, to just below what failed, for about a minute. What is late while the GPU has
+less to do was something else, and changes nothing; and if even 50 % does not help, it was not the drawing either, and
+the budget is used again. Up to a resolution of 100 %, only a part of the images is drawn and given to the headset, so it
+can change at any time without allocating anything. The first time that more is possible, larger images are made, once.
 
-`HeadsetSession::set_rate()` asks for a picture rate with `XR_FB_display_refresh_rate` (WiVRn, not all others). For
-rates that no headset offers, 40 to 60, every second picture is not drawn: the runtime gets the last one again, with the
-pose it was drawn for, and still fits it to the head (`picture_rates.hpp`).
+`HeadsetSession::set_rate()` asks for a picture rate with `XR_FB_display_refresh_rate` (WiVRn, not all others). Displays
+only know a few rates, and pictures come evenly only if each one is shown equally often. So there are the rates of the
+displays and halves of them, for which every second picture is not drawn: the runtime gets the last one again, with the
+pose it was drawn for, and still fits it to the head (`picture_rates.hpp`). Displays slower than 70 Hz flicker, so those
+rates are not used, although a Quest 2 has 60 Hz: 60 pictures are every second one of 120.
 
 `PictureTimes` keeps the last ten seconds for the plot in the menu and counts the late ones. A picture is late if its
 display time (`predictedDisplayTime`) is more than one and a half periods after that of the one before. What happens
@@ -585,36 +590,39 @@ by the memory.
 with half as many pixels in each direction: all of them in the middle, further out every pixel of the video is the
 average of 2 x 2 to 7 x 7 of the picture. That smooths it anyway. So 4x anti-aliasing is done only in the middle 40 %,
 which is drawn into an image of its own; the whole view is drawn without it, leaving out what the middle covers; and one
-pass puts both together, directly in the headset's image. *Outer view* (`--outer-view`) chooses: *full* (all like the
-middle), *lighter* (default), *coarse* (middle 33 %, 70 % of the pixels in each direction outside).
+pass puts both together, directly in the headset's image. *Save outside* (`--save-outside 0..1`) chooses how much: off
+(all like the middle), up to 50 % (default) the middle shrinks from 75 to 45 % of the view and the rest has no
+anti-aliasing, and from there to 100 % the middle shrinks to 34 % and the rest gets fewer pixels, half as many in each
+direction at the end.
 
 So that nobody sees where one ends and the other begins:
 
 * The middle is where WiVRn has its own (`resting_gaze()`): around a point a meter away and 10 degrees below straight
   ahead. For near things that is the same place in both pictures.
-* It fades into the rest over a fifth of its size on each side. Inside of that border is what WiVRn sends with all pixels.
+* It is an ellipse, and fades into the rest over the outer 60 % of its radius. There are no edges and corners to see. The
+  corners of its image are not drawn at all.
 * Without anti-aliasing, a thin sloping line is a row of dashes that crawl along it when the head moves. Two reads
   between the pixels of the outer image average each one with its neighbors (`eye_picture.frag`), at no measurable cost.
 
 Whole pictures with edges in ms, 2x anti-aliasing and *Calm lines: over time*, from outside and after *Go inside* (`--inside`), in brackets with
 opacity 0.5 (`--opacity 0.5`):
 
-| Scene | full: outside | inside | lighter: outside | inside | coarse: outside | inside |
+| Scene | off: outside | inside | 50 %: outside | inside | 80 %: outside | inside |
 |-------|--:|--:|--:|--:|--:|--:|
-| `res/grid.vtu` (108 triangles) | 12.9 (6.5) | 14.6 (7.0) | 4.7 (3.5) | 5.6 (4.3) | 3.5 (2.7) | 3.9 (3.0) |
-| `res/heart_coarse.vtu` (12 k) | 13.1 (7.9) | 19.1 (14.1) | 5.3 (5.0) | 9.2 (9.3) | 3.9 (4.1) | 6.0 (5.9) |
-| `res/stuttgart.vtu` (59 k) | 15.6 (8.0) | 17.9 (13.8) | 6.3 (5.2) | 7.8 (8.6) | 5.1 (4.5) | 5.8 (6.0) |
-| `res/everest.vtu` (320 k) | 16.1 (9.2) | 17.6 (11.6) | 6.5 (6.3) | 6.0 (6.7) | 5.6 (5.5) | 4.2 (4.8) |
-| `res/heart.vtu` (344 k) | 17.2 (12.1) | 24.1 (33.9) | 8.6 (9.9) | 11.1 (18.1) | 7.5 (9.1) | 7.6 (12.9) |
+| `res/grid.vtu` (108 triangles) | 11.3 (6.0) | 13.6 (6.8) | 4.9 (3.6) | 5.7 (4.3) | 3.7 (2.7) | 4.0 (3.0) |
+| `res/heart_coarse.vtu` (12 k) | 12.0 (7.5) | 16.7 (16.8) | 5.2 (5.1) | 8.7 (10.5) | 4.1 (4.1) | 5.7 (6.8) |
+| `res/stuttgart.vtu` (59 k) | 12.6 (7.1) | 15.1 (14.3) | 6.1 (5.0) | 7.6 (9.1) | 4.9 (4.2) | 5.4 (6.4) |
+| `res/everest.vtu` (320 k) | 12.8 (8.2) | 14.2 (10.4) | 6.6 (6.1) | 5.6 (6.0) | 5.5 (5.3) | 4.1 (4.4) |
+| `res/heart.vtu` (344 k) | 14.4 (11.2) | 22.7 (37.9) | 9.2 (10.6) | 11.9 (24.3) | 8.1 (9.5) | 8.3 (16.6) |
 
-Compared with a reference of 16 samples per pixel, after WiVRn's averaging, the errors of *lighter* are the same as those
-of *full* up to 18 degrees from the middle, where WiVRn is sharp, and larger from there on, but no larger than those in
-the middle, where nothing is averaged. With *coarse* they are up to 1.5 times as large as in the middle, 18 to 26 degrees
-from it. For a headset whose software does not reduce the pixels, or if WiVRn is set to send more of them, *full* is
-better.
+Compared with a reference of 16 samples per pixel, after WiVRn's averaging, the errors with a middle of 40 % (about what
+50 % does) are the same as those of *off* up to 18 degrees from the middle, where WiVRn is sharp, and larger from there
+on, but no larger than those in the middle, where nothing is averaged. With a middle of 33 % and 70 % of the pixels in
+each direction outside (about 80 %) they are up to 1.5 times as large as in the middle, 18 to 26 degrees from it. For a
+headset whose software does not reduce the pixels, or if WiVRn is set to send more of them, *off* is better.
 
-With 4x and the filter, an RX 9070 XT needs 0.3 to 0.7 ms for the same scenes with *lighter*, and at most 1.4 with *full* (inside of
-`res/heart.vtu`). There, *full*, 8x and a resolution of 150 % (3300 x 3630 per eye) take 2.7 to 6.2 ms.
+With 4x and the filter, an RX 9070 XT needs 0.3 to 0.7 ms for the same scenes with 50 %, and at most 1.4 with *off*
+(inside of `res/heart.vtu`). There, *off*, 8x and a resolution of 150 % (3300 x 3630 per eye) take 2.7 to 6.2 ms.
 
 **Calm lines.** A line of a mesh is about as thin as a pixel. When the head moves by a fraction of one, it is on one row
 of pixels in this picture and between two in the next. That flickers, and more samples hardly help: measured over 24
@@ -623,7 +631,7 @@ and 9.5 with 16x (`heart_coarse.vtu`). So the pass that puts the picture togethe
 (`calm_middle()`): an average that spreads a line over a bit more than a pixel, so that it looks the same wherever it
 lands, minus a part of a wider one, which brings the contrast of fine details back. This is what the negative lobes of a
 Lanczos filter do, here with eight reads. With a sharpness of 0.5 a third of the flicker is gone after the lenses and
-the displays (modelled). It takes 0.1 ms with *lighter* and 0.6 to 0.9 with *full*.
+the displays (modelled). It takes 0.1 ms with 50 % and 0.6 to 0.9 with *off*.
 
 **Calm lines over time** (`PictureHistory`, the default; `--calm-lines off`, `filter`, `time`). A filter can only choose
 between flicker and blur. The pictures before have the missing samples: each one is drawn shifted by another part of a
@@ -648,10 +656,10 @@ contrast of the finest structures:
 | 4x, filter | 10.1 | 0.53 | 6.8 | 0.51 |
 | 2x, over time | 10.0 | 0.74 | 5.6 | 0.71 |
 
-It takes about 1 ms of the laptop's graphics chip with *lighter*: whole pictures with 2x take 0.6 to 0.8 ms longer than
-those with 4x and the filter. With one sample they are as fast, and flicker about a tenth more. With *full* it works on
-the whole view, which takes this chip 6 ms. If the scene itself spins fast, a turn in six seconds, it is sharper than the
-filter, but not calmer.
+It takes about 1 ms of the laptop's graphics chip with *Save outside* at 50 %: whole pictures with 2x take 0.6 to 0.8 ms
+longer than those with 4x and the filter. With one sample they are as fast, and flicker about a tenth more. With *off*
+it works on the whole view, which takes this chip 6 ms. If the scene itself spins fast, a turn in six seconds, it is
+sharper than the filter, but not calmer.
 
 **Small meshes are not free either.** The two pictures have 10.6 million pixels, more than a 4K display, and most of the
 work is done per pixel. Of the 3.5 ms that the graphics chip needs for `res/grid.vtu`, the headset's images alone take
@@ -663,8 +671,15 @@ the headset: 1.0 to 1.3 ms of the graphics chip in 1920 x 1080 for `everest.vtu`
 `heart_coarse.vtu`, whether it shows what an eye sees (without the trembling of the head, so not the headset's picture)
 or the person in the scene. With *Off* this time is free.
 
-*Automatic resolution* helps where that is not enough (`--auto --hz 72`). What could still be gained: the corners of the
-pictures, which nobody can see through the lenses (OpenXR has a mask for them), and simplified meshes.
+**The menu is always sharp** (`panel_view()`, `--menu`). Small text is what suffers most from a low resolution. So the
+menu is not in the pictures of the eyes, but in a second, transparent layer over them: only the part of the view where it
+hangs, in the resolution that the headset's software asks for, whatever *Resolution* and *Save outside* say. It takes
+1 ms of the laptop's graphics chip while the menu is open. The headset's software has to put two layers
+together then; what that takes is not measured.
+
+*Automatic resolution* helps where that is not enough (`--auto --hz 72 --budget 0.85`). What could still be gained: the
+corners of the headset's pictures, which nobody can see through the lenses (OpenXR has a mask for them), and simplified
+meshes.
 
 ## Pipeline (filters)
 

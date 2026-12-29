@@ -473,7 +473,7 @@ void test_smooth_lines(const VulkanContext& ctx)
                                                                         : axes * Vector3f(along, across, 0.0f));
                     return std::array<float, 3>{p.x(), p.y(), p.z()};
                 };
-                const auto a = end(-100.0f), b = end(100.0f);
+                const auto a = end(-28.0f), b = end(28.0f); // (all of it: lavapipe loses parts of longer ones)
                 const WireVertex line[] = {{a, a, b}, {b, b, a}};
                 vertices.write(line, sizeof(line));
                 MarkItem mark;
@@ -486,10 +486,12 @@ void test_smooth_lines(const VulkanContext& ctx)
                 imgui.begin_offscreen_frame(float(size), float(size));
                 ImDrawData* overlays = imgui.end_frame();
                 const FrameUnderlay view{renderer.image(), {size, size}, {0, 0}};
-                const RgbaImage image = frame.render(
-                    size, size, overlays,
-                    [&](VkCommandBuffer cb) { renderer.record(cb, camera.frustum(renderer.aspect()), {}, {}, {}, settings, {&mark, 1}); },
-                    settings.background, {&view, 1});
+                const RgbaImage image = frame.render(size, size, overlays,
+                                                     [&](VkCommandBuffer cb) {
+                                                         renderer.record(cb, camera.frustum(renderer.aspect()), {}, {},
+                                                                         {}, settings, {&mark, 1});
+                                                     },
+                                                     settings.background, {&view, 1});
                 float light = 0.0f;
                 for (uint32_t y = 0; y < size; ++y)
                 {

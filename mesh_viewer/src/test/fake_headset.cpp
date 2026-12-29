@@ -60,6 +60,8 @@ struct Runtime
     int64_t time = 1'000'000'000;
     std::array<uint64_t, 2> shown{}; // swapchains of the last picture
     std::array<XrExtent2Di, 2> shown_size{};
+    std::array<uint64_t, 2> inset{}; // the same of what was laid over it
+    std::array<XrExtent2Di, 2> inset_size{};
 };
 
 FakeHeadset g_headset;
@@ -344,15 +346,16 @@ void FakeHeadset::fail(const std::string& function, XrResult result, int times)
     g_errors[function] = {result, times};
 }
 
-mesh_tools::viewer::RgbaImage FakeHeadset::picture(const mesh_tools::viewer::VulkanContext& ctx, int eye) const
+mesh_tools::viewer::RgbaImage FakeHeadset::picture(const mesh_tools::viewer::VulkanContext& ctx, int eye,
+                                                   bool over) const
 {
-    const auto it = g_runtime.swapchains.find(g_runtime.shown[size_t(eye)]);
+    const auto it = g_runtime.swapchains.find((over ? g_runtime.inset : g_runtime.shown)[size_t(eye)]);
     if (it == g_runtime.swapchains.end() || !it->second.released)
     {
         return {};
     }
     const Swapchain& chain = it->second;
-    const XrExtent2Di size = g_runtime.shown_size[size_t(eye)];
+    const XrExtent2Di size = (over ? g_runtime.inset_size : g_runtime.shown_size)[size_t(eye)];
     return read_image(ctx, chain.images[*chain.released], uint32_t(size.width), uint32_t(size.height),
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
@@ -375,6 +378,7 @@ void FakeHeadset::reset()
     width = 256;
     height = 272;
     rate = 72.0;
+    wait = nullptr;
     rates.clear();
     requested_rates.clear();
     srgb = knows_floor = worn = sees_room = true;
@@ -554,7 +558,7 @@ extern "C"
         *out = make_handle<XrSession>();
         g_runtime.session = number(*out);
         g_runtime.running = g_runtime.waited = g_runtime.begun = g_runtime.attached = g_runtime.losing_instance = false;
-        g_runtime.shown = {};
+        g_runtime.shown = g_runtime.inset = {};
         g_runtime.changes = {XR_SESSION_STATE_IDLE};
         if (g_headset.worn)
         {
@@ -706,7 +710,8 @@ extern "C"
         return give(capacity, count, out, 2, [](XrViewConfigurationView& view, uint32_t) {
             view.recommendedImageRectWidth = g_headset.width;
             view.recommendedImageRectHeight = g_headset.height;
-            view.maxImageRectWidth = view.maxImageRectHeight = std::max({1024u, g_headset.width, g_headset.height});
+            view.maxImageRectWidth = view.maxImageRectHeight =
+                std::max({1024u, 2 * g_headset.width, 2 * g_headset.height}); // (like most of them)
             view.recommendedSwapchainSampleCount = 1;
             view.maxSwapchainSampleCount = 4;
         });
@@ -874,6 +879,10 @@ extern "C"
             return wrong("xrWaitFrame twice", XR_ERROR_CALL_ORDER_INVALID); // (a real one would wait forever)
         }
         g_runtime.waited = true;
+        if (g_headset.wait)
+        {
+            g_headset.wait();
+        }
         const auto period = XrDuration(std::llround(1e9 / g_headset.rate));
         g_runtime.time += period;
         out->predictedDisplayTime = g_runtime.time;
@@ -1058,10 +1067,17 @@ extern "C"
             return wrong("xrEndFrame: for another time", XR_ERROR_TIME_INVALID);
         }
         ++g_headset.frames;
+        g_runtime.inset = {};
+        g_headset.inset_views = {};
+        g_headset.pictures += info->layerCount > 0 ? 1 : 0;
         for (uint32_t i = 0; i < info->layerCount; ++i)
         {
             const auto* layer = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]);
             EXPECT_TYPE(layer, XR_TYPE_COMPOSITION_LAYER_PROJECTION)
+            if (i > 1 || (i == 1) != (layer->layerFlags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT))
+            {
+                return wrong("xrEndFrame: this layer hides the ones below", XR_ERROR_LAYER_INVALID);
+            }
             for (uint32_t eye = 0; eye < layer->viewCount; ++eye)
             {
                 const XrCompositionLayerProjectionView& view = layer->views[eye];
@@ -1083,10 +1099,14 @@ extern "C"
                 {
                     return wrong("xrEndFrame: not a pose or a field of view", XR_ERROR_POSE_INVALID);
                 }
-                g_runtime.shown.at(eye) = it->first;
-                g_runtime.shown_size.at(eye) = part.extent;
+                (i == 0 ? g_runtime.shown : g_runtime.inset).at(eye) = it->first;
+                (i == 0 ? g_runtime.shown_size : g_runtime.inset_size).at(eye) = part.extent;
+                if (i == 1)
+                {
+                    g_headset.inset_views.at(eye) = {view.fov.angleLeft, view.fov.angleRight, view.fov.angleUp,
+                                                     view.fov.angleDown};
+                }
             }
-            ++g_headset.pictures;
         }
         return XR_SUCCESS;
     }

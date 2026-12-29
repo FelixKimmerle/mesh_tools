@@ -21,6 +21,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,7 +42,8 @@ struct FakeHeadset
     bool srgb = true;                   // takes such images
     bool knows_floor = true;            // STAGE space
     bool worn = true;                   // put on as soon as there is a session
-    double rate = 72.0;                 // pictures per second it pretends to show (it never waits)
+    double rate = 72.0;                 // pictures per second it pretends to show
+    std::function<void()> wait;         // until the next one is due (empty: it never waits)
     std::vector<float> rates;           // that can be asked for; empty: it does not know that extension
 
     // --- The person, in the room
@@ -62,10 +64,13 @@ struct FakeHeadset
     int pictures = 0; // of these frames with something to see
     int drawings = 0; // images that were drawn into (two for a picture)
     std::vector<float> requested_rates;
+    // What was laid over the last picture: left, right, up, down (radians); all 0: nothing.
+    std::array<std::array<float, 4>, 2> inset_views{};
     std::array<float, 2> vibration{};
     // The last picture given to the headset (the part of the image it was told to show). Waits for the GPU.
-    mesh_tools::viewer::RgbaImage picture(const mesh_tools::viewer::VulkanContext& ctx, int eye) const;
-    size_t open_objects() const; // that nobody has destroyed yet
+    mesh_tools::viewer::RgbaImage picture(const mesh_tools::viewer::VulkanContext& ctx, int eye,
+                                          bool over = false) const; // over: what was laid over it (or nothing)
+    size_t open_objects() const;                                    // that nobody has destroyed yet
 
     // Everything as in the beginning.
     void reset();

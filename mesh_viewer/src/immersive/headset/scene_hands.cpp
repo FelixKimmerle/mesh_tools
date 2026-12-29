@@ -490,7 +490,7 @@ void SceneHands::arrive()
 // Holding
 // =============================================================================
 
-double SceneHands::delay(double off, double trembling) const
+double SceneHands::delay(const Settings& settings, double off, double trembling)
 {
     const double s = settings.smoothing;
     if (settings.smooths == Smooths::EveryMovement)
@@ -502,30 +502,46 @@ double SceneHands::delay(double off, double trembling) const
     return steady_seconds * std::min(s, calm_hand) / (1.0 + (off / wide) * (off / wide));
 }
 
-// Where the hand holds what it holds: not quite where it is.
-HandState SceneHands::smoothed(double dt, Hand& hand, const HandState& state) const
+Eigen::Isometry3d SceneHands::follow(double dt, const Settings& settings, const Eigen::Isometry3d& now,
+                                     const Eigen::Isometry3d& hand, Motion& motion)
 {
-    HandState out = state;
-    const Eigen::Vector3d way = state.grip.translation() - hand.grip.translation();
-    const Eigen::Quaterniond from(hand.grip.linear()), to(state.grip.linear());
-    if (settings.smooths == Smooths::EveryMovement && settings.smoothing > 0.0f)
+    Eigen::Isometry3d out = hand;
+    const Eigen::Vector3d way = hand.translation() - now.translation();
+    const Eigen::Quaterniond from(now.linear()), to(hand.linear());
+    if (glides(settings))
     {
-        const double seconds = delay(0.0, tremble);
+        const double seconds = delay(settings, 0.0, tremble);
         Eigen::Vector3d behind = -way;
-        spring(dt, seconds, behind, hand.speed);
-        out.grip.translation() = state.grip.translation() + behind;
+        spring(dt, seconds, behind, motion.speed);
+        out.translation() = hand.translation() + behind;
         const Eigen::AngleAxisd turn(from * to.conjugate()); // (0 .. 180 degrees)
         Eigen::Vector3d turned = turn.angle() * turn.axis();
-        spring(dt, seconds, turned, hand.turn_speed);
-        out.grip.linear() =
+        spring(dt, seconds, turned, motion.turn);
+        out.linear() =
             (Eigen::AngleAxisd(turned.norm(), turned.stableNormalized()) * to).normalized().toRotationMatrix();
     }
     else
     {
-        out.grip.translation() = hand.grip.translation() + share(dt, delay(way.norm(), tremble)) * way;
-        out.grip.linear() =
-            from.slerp(share(dt, delay(from.angularDistance(to), tremble_turn)), to).normalized().toRotationMatrix();
+        out.translation() = now.translation() + share(dt, delay(settings, way.norm(), tremble)) * way;
+        out.linear() = from.slerp(share(dt, delay(settings, from.angularDistance(to), tremble_turn)), to)
+                           .normalized()
+                           .toRotationMatrix();
     }
+    return out;
+}
+
+bool SceneHands::arrived(const Eigen::Isometry3d& now, const Eigen::Isometry3d& hand)
+{
+    return (hand.translation() - now.translation()).norm() +
+               Eigen::Quaterniond(hand.linear()).angularDistance(Eigen::Quaterniond(now.linear())) <
+           2e-4;
+}
+
+// Where the hand holds what it holds: not quite where it is.
+HandState SceneHands::smoothed(double dt, Hand& hand, const HandState& state) const
+{
+    HandState out = state;
+    out.grip = follow(dt, settings, hand.grip, state.grip, hand.motion);
     out.aim = out.grip * (state.grip.inverse() * state.aim);
     return out;
 }
@@ -625,7 +641,7 @@ void SceneHands::release(int i, const HandState& state, const HandState& calm, c
     const bool held = hand.phase == Phase::Holding;
     const bool click = hand.may_click && hand.part;
     hand.phase = Phase::Free;
-    const bool glides = held && !click && settings.smooths == Smooths::EveryMovement && settings.smoothing > 0.0f;
+    const bool glides = held && !click && SceneHands::glides(settings);
     if (glides && (hand.part || !holds_scene(size_t(1 - i))))
     {
         m_gliding = Gliding{hand, state};
@@ -696,10 +712,7 @@ void SceneHands::glide(double dt, const Placement& before, const SceneProbe& pro
     }
     hand.grip = calm.grip;
     hand.aim = calm.aim;
-    const Eigen::Isometry3d& to = m_gliding->state.grip;
-    const double left = (to.translation() - hand.grip.translation()).norm() +
-                        Eigen::Quaterniond(to.linear()).angularDistance(Eigen::Quaterniond(hand.grip.linear()));
-    if (left + (hand.far ? std::abs(hand.far->pull) : 0.0) < 2e-4) // m, rad
+    if (arrived(hand.grip, m_gliding->state.grip) && (!hand.far || std::abs(hand.far->pull) < 2e-4))
     {
         const ObjectId part = hand.part;
         m_gliding.reset();
@@ -825,7 +838,7 @@ void SceneHands::drag_from_afar(Hand& hand, double dt, const HandState& state, d
     }
     // Pulling: closer by more than the hand moves, but not so much that its trembling shows.
     far.pull += pull;
-    const double now = share(dt, std::max(0.06, delay(far.pull, tremble))) * far.pull;
+    const double now = share(dt, std::max(0.06, delay(settings, far.pull, tremble))) * far.pull;
     far.pull -= now;
     Eigen::Vector3d away = at - state.aim.translation();
     if (std::abs(away.y()) < 0.9 * away.norm())
@@ -1159,8 +1172,7 @@ SceneHands::Feedback SceneHands::update(double dt, const Eigen::Isometry3d& head
         }
         else
         {
-            m_hands[i].speed.setZero();
-            m_hands[i].turn_speed.setZero();
+            m_hands[i].motion = {};
         }
         // (relative to the head: who walks while holding on does not pull)
         pulls[i] = (step_of_head + m_hands[i].seen_grip.translation() - seen[i].grip.translation())

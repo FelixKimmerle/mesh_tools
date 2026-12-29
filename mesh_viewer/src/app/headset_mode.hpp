@@ -69,8 +69,8 @@ class HeadsetMode
     bool running() const; // the headset wants pictures
     struct Done
     {
-        bool draw_window = true; // after it
-        bool selected = false;   // the selection has changed
+        bool draw_window = true;                   // after it
+        bool selected = false;                     // the selection has changed
         std::optional<std::filesystem::path> open; // they want to see this mesh, instead of the scene
     };
     // Waits until the headset needs its next picture and draws `view` there (after Scene::sync_views()).
@@ -133,6 +133,10 @@ class HeadsetMode
     float image_resolution() const; // that the images must have for settings.resolution
     void resize_images();           // to it
     void choose_size();             // of the next pictures, in the images
+    bool outer_saving_moves();      // somebody drags its slider right now
+    float most_resolution() const;  // that the automatic may choose
+    std::optional<headset::HeadsetSession::Inset> menu_pictures(const headset::HeadsetFrame& frame, const View& view,
+                                                                const RoomItems& room);
     Done draw_next(View& view, double window_gpu_ms);
     void see(const headset::HeadsetFrame& frame, const View& view);
     void place_scene(const View& view, const headset::SceneProbe& probe);
@@ -144,9 +148,9 @@ class HeadsetMode
     Tunnel tunnel(const View& view, size_t eye) const;
     Eigen::Vector3f light() const; // the direction to it, in the scene as it stands
     headset::SceneProbe probe(const View& view, const ViewDrawLists& lists) const;
-    double gpu_ms() const; // for the pictures of both eyes
+    double gpu_ms() const; // for the pictures of both eyes, and the menu's
     void finish_work();    // m_work
-    bool worn() const; // somebody looks into the headset, and it knows where they are
+    bool worn() const;     // somebody looks into the headset, and it knows where they are
 
     const VulkanContext& m_ctx;
     Scene& m_scene;
@@ -156,19 +160,24 @@ class HeadsetMode
     bool m_focus_panel = false;
 
     headset::HeadsetConnection m_connection;
-    bool m_resize = false;                             // the images, if they do not fit
-    float m_image_resolution = 1.0f;                   // of m_eyes
-    EyeQuality m_quality;                              // of m_eyes
-    std::array<std::unique_ptr<EyePicture>, 2> m_eyes; // left, right
-    std::unique_ptr<SurfaceOrder> m_order;             // of transparent surfaces, for both
-    bool m_drawn = false;                              // they hold a picture
+    bool m_resize = false;                                  // the images, if they do not fit
+    float m_image_resolution = 1.0f;                        // of m_eyes
+    EyeQuality m_quality;                                   // of m_eyes
+    std::array<std::unique_ptr<EyePicture>, 2> m_eyes;      // left, right
+    std::array<std::unique_ptr<EyePicture>, 2> m_menu_eyes; // the menu alone, from the first time on that it is open
+    bool m_menu_drawn = false;                              // in the last picture
+    std::pair<float, int> m_outer_saving{-1.0f, 0};         // the setting, and for how many pictures it was the same
+    std::unique_ptr<SurfaceOrder> m_order;                  // of transparent surfaces, for both
+    bool m_drawn = false;                                   // they hold a picture
     headset::PicturePace m_pace;
     headset::PictureTimes m_times;
     struct Work // on the last picture, and on the window after it
     {
         headset::PictureTime time;
         std::chrono::steady_clock::time_point start;
-        double waited = 0.0; // s
+        double waited = 0.0;                          // s
+        std::chrono::steady_clock::time_point window; // from here on it was for the window, if that was drawn
+        bool with_window = false;
     };
     std::optional<Work> m_work;
     std::unique_ptr<GpuLoadOfOthers> m_runtime_load; // the headset's software, while there is a session

@@ -135,14 +135,18 @@ class ViewportRenderer
     {
         m_covered = part;
     }
+    // Only the ellipse that fits into the picture will be seen: the corners need not be drawn.
+    void set_round(bool on)
+    {
+        m_round = on;
+    }
 
     // Records the viewport render pass, as seen from `eye` (Camera::frustum() for aspect(), or a
     // headset's eye). Call before the swapchain / ImGui pass.
     // `highlight`: selected triangles (see Scene::highlight_items), may be empty.
     void record(VkCommandBuffer cb, const Frustum& eye, std::span<const DrawItem> items,
                 std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
-                const RenderSettings& settings, std::span<const MarkItem> marks = {},
-                const RoomItems& room = {}) const;
+                const RenderSettings& settings, std::span<const MarkItem> marks = {}, const RoomItems& room = {}) const;
 
     // Chunks of a mesh that do not show in the picture are not drawn (draw_chunks.hpp). It must not make a
     // difference: off to check that.
@@ -240,6 +244,8 @@ class ViewportRenderer
                       const RenderSettings& settings) const;
     void record_marks(VkCommandBuffer cb, const FrameContext& frame, std::span<const MarkItem> marks) const;
     // `over`: nothing hides them.
+    void cover(VkCommandBuffer cb, std::span<const VkRect2D> parts) const;
+    void cover_corners(VkCommandBuffer cb) const;
     void record_smooth_lines(VkCommandBuffer cb, const FrameContext& frame, std::span<const MarkItem> marks,
                              const RenderSettings& settings, bool over = false) const;
 
@@ -259,6 +265,7 @@ class ViewportRenderer
     Eigen::Vector2f m_shift = Eigen::Vector2f::Zero();
     float m_pixel_scale = 1.0f;
     std::optional<Frustum> m_covered;
+    bool m_round = false;
     ColorMapTexture m_color_maps;
     // GpuMesh: without and with a gap between the cells, and transparent (opacity < 1).
     Pipeline m_display_pipeline;

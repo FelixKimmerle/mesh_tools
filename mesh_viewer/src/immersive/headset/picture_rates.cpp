@@ -9,10 +9,15 @@ namespace mesh_tools::viewer::headset
 std::vector<PictureRate> picture_rates(std::span<const float> offered)
 {
     std::vector<PictureRate> out;
+    const bool calm = std::any_of(offered.begin(), offered.end(), [](float r) { return r >= least_display_rate; });
     for (const int every : {1, 2}) // (first those without a trick)
     {
         for (const float rate : offered)
         {
+            if (calm && rate < least_display_rate)
+            {
+                continue;
+            }
             const PictureRate r{rate, every};
             const bool there = std::any_of(out.begin(), out.end(), [&](const PictureRate& other) {
                 return std::abs(other.drawn() - r.drawn()) < 1.0f;

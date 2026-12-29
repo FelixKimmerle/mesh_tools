@@ -24,11 +24,12 @@ template <typename Io> void visit(Io& io, HeadsetSettings& s)
     io("label_pointed", s.label_pointed);
     io("resolution", s.resolution, 0.4f, 1.5f);
     io("auto_resolution", s.auto_resolution);
+    io("gpu_budget", s.gpu_budget, 0.5f, 1.0f);
     io("picture_rate", s.picture_rate, 0.0f, 120.0f);
     io("msaa_samples", s.msaa_samples, 1, 8);
     io("calm_lines", s.calm_lines, CalmLines::OverTime);
     io("sharpness", s.sharpness, 0.0f, 1.0f);
-    io("outer_view", s.outer_view, OuterView::Coarse);
+    io("outer_saving", s.outer_saving, 0.0f, 1.0f);
     io("floor", s.floor);
     io("monitor", s.monitor, MonitorView::Off);
     io("steady", s.steady);

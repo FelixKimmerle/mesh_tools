@@ -12,7 +12,8 @@ namespace mesh_tools::viewer::headset
 {
 
 // A flat panel (a menu) that stands in the room, and what the hands do with it: the ray of a hand is a
-// mouse on it, the trigger its button, the stick its wheel; the grip carries it elsewhere.
+// mouse on it, the trigger its button, the stick its wheel; the grip carries it elsewhere, as smoothly as the scene
+// (SceneHands::follow()).
 class RoomPanel
 {
   public:
@@ -40,9 +41,9 @@ class RoomPanel
         bool pressed = false;
         double scroll = 0.0; // lines per second, > 0: towards the top
     };
-    // Once per frame. `occupied`: hands that hold something in the scene.
+    // Once per frame. `occupied`: hands that hold something in the scene, `settings`: how what they hold follows them.
     void update(double dt, const Eigen::Isometry3d& head, const std::array<HandState, 2>& hands,
-                const std::array<bool, 2>& occupied);
+                const std::array<bool, 2>& occupied, const SceneHands::Settings& settings);
 
     const std::optional<Pointer>& pointer() const
     {
@@ -82,13 +83,22 @@ class RoomPanel
         std::optional<Eigen::Vector2d> frozen; // while the trigger is being pressed, which moves the hand
         Eigen::Isometry3d grip = Eigen::Isometry3d::Identity();
     };
-    void carry(Hand& hand, double dt, const HandState& state);
+    struct Carried // by a hand, or let go but still on its way to where the hand was
+    {
+        size_t hand = 0;
+        bool let_go = false;
+        Eigen::Isometry3d to = Eigen::Isometry3d::Identity();   // the hand
+        Eigen::Isometry3d grip = Eigen::Isometry3d::Identity(); // where the panel follows it
+        SceneHands::Motion motion;
+    };
+    void carry(double dt, const Eigen::Isometry3d& head, const HandState& state, const SceneHands::Settings& settings);
 
     double m_height;
     bool m_open = false;
     Eigen::Isometry3d m_pose = Eigen::Isometry3d::Identity();
     Eigen::Vector3d m_place; // seen from the viewer, whichever way they look
     std::array<Hand, 2> m_hands;
+    std::optional<Carried> m_carried;
     size_t m_last = 1; // the hand that used it last
     std::optional<Pointer> m_pointer;
 };

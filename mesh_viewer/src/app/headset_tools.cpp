@@ -110,7 +110,7 @@ void HeadsetTools::use_panel(double dt, const Isometry3d& head, const std::array
         }
     }
     m_menu_button = button;
-    panel.update(dt, head, hands, {scene.occupied(0), scene.occupied(1)});
+    panel.update(dt, head, hands, {scene.occupied(0), scene.occupied(1)}, scene.settings);
 }
 
 HeadsetMenuActions HeadsetTools::draw_menu(double dt, const HeadsetMenuState& state, std::array<float, 2>& pulse)
@@ -368,6 +368,23 @@ void HeadsetTools::add(const Placement& place, const Isometry3d& head, const std
         const Tag all{{0.0f, 0.0f, 1.0f, 1.0f}, {m_menu.width(), m_menu.height()}};
         put(m_menu, all, panel.pose().translation(), panel.pose().linear(), RoomPanel::width / double(m_menu.width()));
     }
+}
+
+std::optional<std::pair<RoomItems, std::array<Vector3d, 4>>> HeadsetTools::menu_alone(const RoomItems& room) const
+{
+    if (!panel.open() || room.pictures.empty())
+    {
+        return std::nullopt;
+    }
+    RoomItems alone = room;
+    alone.tunnel = {};
+    alone.overlays.clear();
+    alone.pictures = {room.pictures.back()};
+    const Eigen::Vector2d half = 0.5 * panel.size();
+    const auto corner = [&](double x, double y) -> Vector3d {
+        return panel.pose() * Vector3d(x * half.x(), y * half.y(), 0.0);
+    };
+    return std::pair{std::move(alone), std::array{corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)}};
 }
 
 } // namespace mesh_tools::viewer
