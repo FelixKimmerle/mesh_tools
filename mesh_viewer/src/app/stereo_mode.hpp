@@ -30,7 +30,8 @@ struct StereoView
     {
     }
     StereoPicture picture;
-    stereo::EyePair eyes{.distance = 0.0f, .screen = 0.0f}; // on their way to where they should be
+    stereo::SteadyDepths depths;
+    stereo::EyePair eyes{.distance = 0.0f, .screen = 0.0f};
     StereoFigures figures;
 };
 

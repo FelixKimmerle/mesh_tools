@@ -14,7 +14,6 @@ namespace mesh_tools::viewer
 {
 
 using Eigen::Vector3f;
-using stereo::EyePair;
 
 namespace
 {
@@ -177,12 +176,8 @@ void StereoMode::record(VkCommandBuffer cb, StereoView& view, const ViewportRend
         screen = (camera.window_center() - camera.eye()).dot(camera.forward());
     }
     const DepthRange visible = depths(middle, camera, shown);
-    const EyePair wanted = stereo::choose_eyes(middle, place.height, visible, settings.depth, screen);
-    if (screen)
-    {
-        view.eyes.screen = wanted.screen;
-    }
-    m_moving = !stereo::glide(view.eyes, wanted, m_dt) || m_moving;
+    m_moving = !view.depths.update(middle, visible, m_dt) || m_moving;
+    view.eyes = stereo::choose_eyes(middle, place.height, view.depths.range(), settings.depth, screen);
     const std::array eyes{stereo::eye_of(middle, view.eyes, -1.0f, across),
                           stereo::eye_of(middle, view.eyes, 1.0f, across)};
     const ViewDrawLists& lists = shown.lists;
@@ -206,8 +201,8 @@ void StereoMode::record_pair(VkCommandBuffer cb, StereoView& view, const Viewpor
         stereo::common_picture(pair.eyes, view.eyes.screen > 0.0f ? view.eyes.screen : usual, left.aspect()).middle;
     const float shrink = 1.0f - shown.settings.explode_value();
     const DepthRange visible = visible_depths(middle, shown.lists.items, shrink).value_or(DepthRange{usual, usual});
-    const EyePair wanted{.distance = apart, .screen = stereo::choose_screen(visible, settings.depth.in_front)};
-    m_moving = !stereo::glide(view.eyes, wanted, m_dt) || m_moving;
+    m_moving = !view.depths.update(middle, visible, m_dt) || m_moving;
+    view.eyes = {.distance = apart, .screen = stereo::choose_screen(view.depths.range(), settings.depth.in_front)};
     view.picture.record_pair(cb, pair, stereo::common_picture(pair.eyes, view.eyes.screen, left.aspect()).places,
                              settings.mix(place.display));
     view.figures = {.eye_distance = view.eyes.distance / (2.0f * middle.half.y() * view.eyes.screen) * place.height,

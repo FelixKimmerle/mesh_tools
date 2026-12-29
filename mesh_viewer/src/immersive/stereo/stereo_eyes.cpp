@@ -37,21 +37,36 @@ EyePair choose_eyes(const Frustum& middle, float picture_height, const DepthRang
     return pair;
 }
 
-bool glide(EyePair& now, const EyePair& wanted, float dt)
+bool SteadyDepths::update(const Frustum& view, const DepthRange& visible, float dt)
 {
-    constexpr float seconds = 0.15f, another_view = 3.0f, close = 0.002f;
-    const auto apart = [](float a, float b) {
-        return a > 0.0f && b > 0.0f ? std::abs(std::log(b / a)) : (a == b ? 0.0f : 1e9f);
+    constexpr float seconds = 0.15f, another_scene = 3.0f, close = 0.002f;
+    const Vector3f forward = view.forward();
+    // Where something in the middle of the last picture is now.
+    const auto carried = [&](float depth) {
+        return float((m_eye + (depth * m_forward).cast<double>() - view.eye).dot(forward.cast<double>()));
     };
-    const float distance = apart(now.distance, wanted.distance), screen = apart(now.screen, wanted.screen);
-    if (std::max(distance, screen) < close || std::max(distance, screen) > std::log(another_view))
+    const float near = carried(m_range.near), far = carried(m_range.far);
+    m_eye = view.eye;
+    m_forward = forward;
+    const auto elsewhere = [](float was, float is) { return was * another_scene < is || was > is * another_scene; };
+    if (!m_known || (elsewhere(near, visible.near) && elsewhere(far, visible.far)))
     {
-        now = wanted;
+        m_known = true;
+        m_range = visible;
+        return true;
+    }
+    // (what was near may be behind the eyes now)
+    m_range.near = std::max(near, 0.05f * visible.near);
+    m_range.far = std::max({far, 0.05f * visible.far, m_range.near});
+    const float to_near = std::log(visible.near / m_range.near), to_far = std::log(visible.far / m_range.far);
+    if (std::max(std::abs(to_near), std::abs(to_far)) < close)
+    {
+        m_range = visible;
         return true;
     }
     const float t = 1.0f - std::exp(-std::max(dt, 0.0f) / seconds);
-    now.distance *= std::pow(wanted.distance / now.distance, t);
-    now.screen *= std::pow(wanted.screen / now.screen, t);
+    m_range.near *= std::exp(t * to_near);
+    m_range.far *= std::exp(t * to_far);
     return false;
 }
 

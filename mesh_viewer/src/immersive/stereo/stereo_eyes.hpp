@@ -45,8 +45,26 @@ float choose_screen(const DepthRange& visible, float in_front);
 // `picture_height`: on the display, mm. `screen`: where it has to be, if that is not up to the settings.
 EyePair choose_eyes(const Frustum& middle, float picture_height, const DepthRange& visible,
                     const DepthSettings& settings, const std::optional<float>& screen = {});
-// On the way from `now` to `wanted`: not jumping whenever something small comes into view. True: it has arrived.
-bool glide(EyePair& now, const EyePair& wanted, float dt);
+
+// How near and far the visible things are, for the eyes. When a part comes into view or leaves it, this changes in a
+// short glide, so that those who watch can follow the depth. The view's own way through the scene counts at once: when
+// it zooms, the screen stays where it is in the scene, and the two pictures do not slide against each other.
+class SteadyDepths
+{
+  public:
+    // Once per picture. True: it has arrived at `visible`.
+    bool update(const Frustum& view, const DepthRange& visible, float dt);
+    const DepthRange& range() const
+    {
+        return m_range;
+    }
+
+  private:
+    bool m_known = false;
+    DepthRange m_range;
+    Eigen::Vector3d m_eye = Eigen::Vector3d::Zero(); // of the last picture
+    Eigen::Vector3f m_forward = -Eigen::Vector3f::UnitZ();
+};
 
 // What an eye sees. `side`: -1 left, 1 right. `across`: from the left eye to the right one, a unit vector in the axes
 // of the view (not straight to the right if somebody tilts their head).

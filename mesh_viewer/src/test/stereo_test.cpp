@@ -269,20 +269,44 @@ void test_eyes()
     check(window.screen == 1.5f && window.parallax(deep.far, view) < usual.most_depth + 1e-4f,
           "a window stays where it is");
 
-    EyePair now;
-    now.distance = 0.0f;
-    check(glide(now, pair, 0.016f) && now.distance == pair.distance, "at first they are there at once");
-    const EyePair next{.distance = 1.3f * pair.distance, .screen = 0.8f * pair.screen};
+    // While the view moves.
+    const float picture = 300.0f, frame = 0.016f;
+    SteadyDepths depths;
+    check(depths.update(view, deep, frame) && depths.range().near == deep.near, "at first the depth is there at once");
+    const EyePair before = choose_eyes(view, picture, depths.range(), usual);
+    const Vector3f on_screen = view.eye.cast<float>() + before.screen * view.ray_direction({0.0f, 0.0f});
+    const float step = 0.1f * before.screen;
+    view.eye += (step * view.forward()).cast<double>();
+    const bool there = depths.update(view, {deep.near - step, deep.far - step}, frame);
+    const EyePair zoomed = choose_eyes(view, picture, depths.range(), usual);
+    const float spot = (on_screen - view.eye.cast<float>()).dot(view.forward());
+    check(there && std::abs(zoomed.parallax(spot, view)) < 1.5e-3f,
+          std::format("zooming: no glide, and what was on the screen stays there: {}", zoomed.parallax(spot, view)));
+
+    const DepthRange nearer{.near = 0.4f * depths.range().near, .far = depths.range().far};
     int steps = 0;
-    float last = now.screen;
+    float last = depths.range().near;
     bool steady = true;
-    while (!glide(now, next, 0.016f) && steps < 1000)
+    while (!depths.update(view, nearer, frame) && steps < 1000)
     {
-        steady = steady && now.screen < last && now.screen > next.screen;
-        last = now.screen;
+        steady = steady && depths.range().near < last && depths.range().near > nearer.near;
+        last = depths.range().near;
         ++steps;
     }
-    check(steady && steps > 10 && steps < 100 && now.screen == next.screen, std::format("then they glide: {}", steps));
+    check(steady && steps > 10 && steps < 100 && depths.range().near == nearer.near,
+          std::format("something comes into view: the depth glides: {}", steps));
+
+    view.eye += (2.0f * nearer.near * view.forward()).cast<double>(); // past the nearest thing
+    const DepthRange rest{.near = 0.5f * nearer.far, .far = nearer.far - 2.0f * nearer.near};
+    steps = 0;
+    steady = true;
+    while (!depths.update(view, rest, frame) && steps < 1000)
+    {
+        steady = steady && depths.range().near > 0.0f && depths.range().near <= depths.range().far;
+        ++steps;
+    }
+    check(steady && steps < 100, std::format("past the nearest thing: {}", steps));
+    check(depths.update(view, {50.0f, 60.0f}, frame) && depths.range().far == 60.0f, "another scene: at once");
 }
 
 void test_settings()
