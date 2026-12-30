@@ -69,6 +69,7 @@ class StereoMode
     {
         return m_on;
     }
+    std::optional<float> field_of_view() const; // for the cameras of the views (radians), while it is on
     // Gives a view its picture for both eyes, or takes it away. Between two frames.
     void prepare(std::unique_ptr<StereoView>& view, VkSampleCountFlagBits samples) const;
 
@@ -102,8 +103,8 @@ class StereoMode
         return m_moving;
     }
 
-    // `figures`: of the active view. `parallax`, `headset`: they are on, too.
-    void draw_ui(bool panels, const StereoFigures& figures, bool parallax, bool headset);
+    // `about`: what is not known here (all but `enabled` and `display`); the figures are those of the active view.
+    void draw_ui(bool panels, StereoPanelInfo about);
     // The view shows a picture for the calibration, and this is what to look for in it.
     bool testing() const
     {

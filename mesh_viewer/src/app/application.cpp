@@ -559,6 +559,7 @@ void Application::frame()
     m_stereo->update(dt);
     for (ViewSlot& slot : m_views)
     {
+        slot.view->camera.set_field_of_view(m_stereo->field_of_view().value_or(Camera::usual_fov_y));
         m_stereo->prepare(slot.stereo, static_cast<VkSampleCountFlagBits>(m_applied_msaa));
     }
     m_headset->update_cameras(dt, view_pointers(headset_view()));
@@ -1007,8 +1008,10 @@ void Application::draw_ui()
     }
     sync_linked_cameras();
     m_parallax->draw_ui(!m_reduced_ui);
-    m_stereo->draw_ui(!m_reduced_ui, active().stereo ? active().stereo->figures : StereoFigures{},
-                      m_parallax->enabled(), m_headset->enabled());
+    m_stereo->draw_ui(!m_reduced_ui, {.parallax = m_parallax->enabled(),
+                                      .headset = m_headset->enabled(),
+                                      .viewer_distance = m_parallax->controller().settings.rest_distance,
+                                      .figures = active().stereo ? active().stereo->figures : StereoFigures{}});
     m_headset->draw_ui(!m_reduced_ui);
 
     focus_viewport_once(m_dock, view_names.front());
@@ -1160,9 +1163,7 @@ void Application::sync_linked_cameras()
         Camera& c = slot.view->camera;
         if (&c != &lead && slot.view->camera_linked)
         {
-            c.target = lead.target;
-            c.distance = lead.distance;
-            c.orientation = lead.orientation;
+            c.go_to(lead);
         }
     }
 }

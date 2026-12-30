@@ -22,9 +22,11 @@ struct DepthSettings
     // A computer's picture fills a small part of the view, but shows a scene as if one stood right before it: with the
     // real distance between the eyes, near and far things would be so far apart on the screen that nobody can see them
     // as one. So the eyes get closer together, until nothing is further apart than `most_depth`.
-    bool automatic = true;
+    bool limited = true;
     float most_depth = 0.025f; // from the nearest to the farthest thing, as a share of the picture's width
-    float in_front = 0.3f;     // how much of that is in front of the screen, 0..1
+    float in_front = 0.3f;     // how much of that is in front of the screen, 0..1, when the scene is framed
+    // Zooming moves the scene towards those who watch, and out through the screen. False: `in_front` always holds.
+    bool comes_closer = true;
 
     bool operator==(const DepthSettings&) const = default;
 };
@@ -40,8 +42,9 @@ struct EyePair
     float parallax(float depth, const Frustum& middle) const;
 };
 
-// The depth of the screen that puts `in_front` of the visible depth in front of it.
-float choose_screen(const DepthRange& visible, float in_front);
+// The depth of the screen that puts `in_front` of the visible depth in front of it. `closer`: the scene has come this
+// much closer since then, and the screen is still at the same distance; but something always reaches it.
+float choose_screen(const DepthRange& visible, float in_front, float closer = 0.0f);
 // `picture_height`: on the display, mm. `screen`: where it has to be, if that is not up to the settings.
 EyePair choose_eyes(const Frustum& middle, float picture_height, const DepthRange& visible,
                     const DepthSettings& settings, const std::optional<float>& screen = {});
@@ -80,5 +83,11 @@ struct CommonPicture
     std::array<PicturePlace, 2> places; // of it in the two
 };
 CommonPicture common_picture(const std::array<Frustum, 2>& eyes, float screen, float aspect);
+
+// How far behind the display (mm; < 0: before it) somebody sees something, whose pictures for the two eyes are `apart`
+// on it (mm, as EyePair::parallax()). None: too far apart, no eyes could look at it.
+std::optional<float> seen_behind(float apart, float eye_distance, float viewer_distance);
+// The angle that a picture of this height fills for somebody at this distance (both in mm), radians.
+float seen_angle(float height, float viewer_distance);
 
 } // namespace mesh_tools::viewer::stereo

@@ -8,6 +8,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <numbers>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -36,6 +37,16 @@ DepthRange depths(const Frustum& view, const Camera& camera, const StereoMode::S
         range = range ? DepthRange{std::min(range->near, person.near), std::max(range->far, person.far)} : person;
     }
     return range.value_or(sphere(camera.scene_center, camera.scene_radius));
+}
+
+StereoFigures figures(const stereo::EyePair& eyes, const Frustum& middle, const DepthRange& visible,
+                      const StereoMode::Place& place)
+{
+    const float width = place.height * middle.half.x() / middle.half.y();
+    return {.height = place.height,
+            .eye_distance = eyes.distance / (2.0f * middle.half.y() * eyes.screen) * place.height,
+            .nearest = width * eyes.parallax(visible.near, middle),
+            .farthest = width * eyes.parallax(visible.far, middle)};
 }
 
 } // namespace
@@ -102,6 +113,11 @@ void StereoMode::update(float dt)
     const auto it =
         std::find_if(m_displays.begin(), m_displays.end(), [here](const DisplayInfo& d) { return d.id == here; });
     m_display = it != m_displays.end() ? &*it : nullptr;
+}
+
+std::optional<float> StereoMode::field_of_view() const
+{
+    return m_on ? std::optional(settings.field_of_view * std::numbers::pi_v<float> / 180.0f) : std::nullopt;
 }
 
 void StereoMode::prepare(std::unique_ptr<StereoView>& view, VkSampleCountFlagBits samples) const
@@ -177,15 +193,17 @@ void StereoMode::record(VkCommandBuffer cb, StereoView& view, const ViewportRend
     }
     const DepthRange visible = depths(middle, camera, shown);
     m_moving = !view.depths.update(middle, visible, m_dt) || m_moving;
+    if (settings.depth.comes_closer && !camera.window && !camera.head)
+    {
+        screen = stereo::choose_screen(view.depths.range(), settings.depth.in_front, camera.closer());
+    }
     view.eyes = stereo::choose_eyes(middle, place.height, view.depths.range(), settings.depth, screen);
     const std::array eyes{stereo::eye_of(middle, view.eyes, -1.0f, across),
                           stereo::eye_of(middle, view.eyes, 1.0f, across)};
     const ViewDrawLists& lists = shown.lists;
     view.picture.record(cb, left, middle, eyes, lists.items, lists.glyphs, lists.highlight, shown.settings, shown.marks,
                         shown.room, settings.mix(place.display));
-    view.figures = {.eye_distance = view.eyes.distance / (2.0f * middle.half.y() * view.eyes.screen) * place.height,
-                    .nearest = view.eyes.parallax(visible.near, middle),
-                    .farthest = view.eyes.parallax(visible.far, middle)};
+    view.figures = figures(view.eyes, middle, visible, place);
 }
 
 void StereoMode::record_pair(VkCommandBuffer cb, StereoView& view, const ViewportRenderer& left,
@@ -205,12 +223,10 @@ void StereoMode::record_pair(VkCommandBuffer cb, StereoView& view, const Viewpor
     view.eyes = {.distance = apart, .screen = stereo::choose_screen(view.depths.range(), settings.depth.in_front)};
     view.picture.record_pair(cb, pair, stereo::common_picture(pair.eyes, view.eyes.screen, left.aspect()).places,
                              settings.mix(place.display));
-    view.figures = {.eye_distance = view.eyes.distance / (2.0f * middle.half.y() * view.eyes.screen) * place.height,
-                    .nearest = view.eyes.parallax(visible.near, middle),
-                    .farthest = view.eyes.parallax(visible.far, middle)};
+    view.figures = figures(view.eyes, middle, visible, place);
 }
 
-void StereoMode::draw_ui(bool panels, const StereoFigures& figures, bool parallax, bool headset)
+void StereoMode::draw_ui(bool panels, StereoPanelInfo about)
 {
     if (!panels || !panel_open)
     {
@@ -222,9 +238,9 @@ void StereoMode::draw_ui(bool panels, const StereoFigures& figures, bool paralla
         m_focus_panel = false;
         ImGui::SetNextWindowFocus();
     }
-    const StereoPanelInfo info{
-        .enabled = enabled(), .display = m_display, .parallax = parallax, .headset = headset, .figures = figures};
-    if (draw_stereo_panel(settings, info, m_test, &panel_open))
+    about.enabled = enabled();
+    about.display = m_display;
+    if (draw_stereo_panel(settings, about, m_test, &panel_open))
     {
         set_enabled(!enabled());
     }

@@ -27,10 +27,12 @@ template <typename Io> void visit(Io& io, StereoSettings& s)
     io("swap_eyes", s.swap_eyes);
     io("method", s.method, ColorMethod::Gray);
     io("saturation", s.saturation, 0.0f, 2.0f);
+    io("field_of_view", s.field_of_view, least_field_of_view, most_field_of_view);
     io("eye_distance", s.depth.eye_distance, 0.0f, 200.0f);
-    io("automatic_depth", s.depth.automatic);
+    io("automatic_depth", s.depth.limited);
     io("most_depth", s.depth.most_depth, 0.0f, 0.2f);
     io("in_front", s.depth.in_front, 0.0f, 1.0f);
+    io("comes_closer", s.depth.comes_closer);
     int displays = int(s.displays.size());
     io("displays", displays, 0, 32);
     s.displays.resize(size_t(displays));

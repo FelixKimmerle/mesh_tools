@@ -167,12 +167,21 @@ For guests: `F11` fills the display, `Ctrl+H` hides the panels.
 | *Lenses* | *Red / cyan*, *Green / magenta*, or *Other colors* of your own |
 | *Method* | *Best match*: colors as close as possible. *Plain*: the strongest colors, but red or blue things can flicker. *Half color*: calmer. *Gray*: no colors, best for depth |
 | *Color strength* | lower if colors flicker |
-| *Depth* | how far the two pictures may be apart, 2.5 % of the view's width normally. Higher is deeper, lower easier to look at |
-| *In front* | how much of the depth comes out of the display, 30 % normally. If the view's edge cuts off something that stands before the display, that disturbs: use 0 % then |
+| *In front* | how much of the depth comes out of the display while the mesh just fills the view (`F`, `Shift+F`), 30 % normally |
+| *Zooming brings it closer* | zoom in, and the mesh comes out of the display towards you; zoom out, and it goes behind it. Off: it only gets larger |
+| *Limit the depth* | keeps the depth easy to look at, however close you zoom. Off: as deep as a real thing of this size, which is soon too much |
+| *Most depth* | the limit: how far the two pictures may be apart, 2.5 % of the view's width normally. Higher is deeper and comes further out, lower is easier to look at |
 | *Eye distance* | of those who watch: 63 mm is usual, 50 to 60 for children |
+| *Field of view* | the perspective. Large: near things look much larger than far ones, as from very close. Small: calmer, as from further away. The mesh stays as large as it is. *As seen from my place* takes the angle that the view fills for you |
 
-With *Automatic* on, the eyes move closer together in the scene when it would be too deep to look at. You can zoom in
-and out freely then. The line below the sliders tells what is used now.
+The lines below tell where the nearest and the farthest thing are now, in cm from the display.
+
+**To get something close to you:** zoom in until it stands in front of the display, then raise *Most depth* as far as it
+is comfortable. If the left or right edge of the view cuts off something that stands in front of the display, that
+disturbs: zoom out a bit, or switch *Zooming brings it closer* off.
+
+**As real as possible:** click *As seen from my place* and switch *Limit the depth* off. The mesh is then as deep as a
+real thing of its size before you. If you zoom in, switch the limit on again.
 
 **What looks best:** light or gray surfaces, or a color map that also changes its brightness. An eye that sees only red
 or only cyan cannot see all colors as they are. The color bar is shown in the colors that the mesh has through the
@@ -191,7 +200,7 @@ scene back.
 3. **Ghosts for the left eye:** close the right one, and move *Remove, left* until the squares are gone.
 4. **Ghosts for the right eye:** the same the other way round.
 5. **Brightness for each eye:** with both eyes open, *Balance* until both squares are equally bright.
-6. **How much depth is comfortable:** *Depth*, until no ring is double.
+6. **How much depth is comfortable:** *Most depth*, until no ring is double.
 
 Then look at a real scene. If there are still ghosts on a dark background, raise *Brighter black*, or choose a gray
 *Background* in the *Settings* panel: nothing can be taken away from black.
@@ -218,11 +227,12 @@ on your face helps. All displays of the parallax view are in stereo then.
 | Problem | What to do |
 |---|---|
 | near and far are swapped | `Shift+S` |
-| things are double | lower *Depth*; sit further away |
-| faint doubles beside bright things | [calibrate it](#calibrate-it), steps 2 to 4; lower *Depth*; gray background |
+| things are double | *Limit the depth* on, lower *Most depth*; sit further away |
+| faint doubles beside bright things | [calibrate it](#calibrate-it), steps 2 to 4; lower *Most depth*; gray background |
 | colors flicker or seem to shine | lower *Color strength*, or another *Method* |
 | no depth at all | are the right *Lenses* chosen? Some people cannot see depth from two pictures |
-| it is hard to look at | *In front* 0 %, lower *Depth* |
+| it is hard to look at | *In front* 0 %, *Zooming brings it closer* off, lower *Most depth* |
+| things do not come closer | *Zooming brings it closer* on, higher *Most depth* |
 
 Labels, the axes and the buttons lie flat on the display, not in the scene.
 

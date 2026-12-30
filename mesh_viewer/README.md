@@ -133,11 +133,13 @@ green / magenta, or others): everybody who wears them sees it in depth. Off by d
 **The eyes** (`immersive/stereo/stereo_eyes`) look in parallel, with their pictures shifted so that they agree at the
 depth of the screen; eyes turned towards each other would see the corners at different heights. How near and far the
 visible things are comes from a few rays into the scene (`visible_depths()`), a bit of it trimmed at both ends. The
-screen goes where 30 % of the depth is in front of it. The eyes are 63 mm apart in the scale of the picture, or closer,
-so that the pictures of the nearest and the farthest thing differ by at most 2.5 % of the width. When a part comes into
-view or leaves it, this glides (`SteadyDepths`); a zoom counts at once, so the screen stays where it is in the scene. In
-the parallax view, the screen is the real display and the eyes are where the camera sees them, along the tilt of the
-head.
+screen goes where 30 % of the depth is in front of it when the scene is framed. A zoom keeps the screen at this distance
+from the eyes (`Camera::closer()`), so the scene comes out through it, until all of it is in front. The eyes are 63 mm
+apart in the scale of the picture, or closer, so that the pictures of the nearest and the farthest thing differ by at
+most 2.5 % of the width. When a part comes into view or leaves it, this glides (`SteadyDepths`); a zoom counts at once.
+The field of view is a setting of its own: the camera moves with it, so that the middle of the picture keeps its size
+(`Camera::set_field_of_view()`). In the parallax view, the screen is the real display and the eyes are where the camera
+sees them, along the tilt of the head.
 
 **The colors** (`render/anaglyph`): each eye should see its own picture as closely as three colored lights behind a lens
 allow (least squares, after [E. Dubois](https://www.site.uottawa.ca/~edubois/anaglyph)). His matrices for red / cyan

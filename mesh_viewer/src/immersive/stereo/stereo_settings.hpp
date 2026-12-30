@@ -27,6 +27,8 @@ struct DisplayCalibration
     bool operator==(const DisplayCalibration&) const = default;
 };
 
+constexpr float least_field_of_view = 10.0f, most_field_of_view = 90.0f; // degrees
+
 struct StereoSettings
 {
     Glasses glasses = Glasses::RedCyan;
@@ -34,6 +36,7 @@ struct StereoSettings
     bool swap_eyes = false;
     ColorMethod method = ColorMethod::Best;
     float saturation = 1.0f;
+    float field_of_view = 45.0f; // degrees, from the top to the bottom of a view
     DepthSettings depth;
     std::vector<DisplayCalibration> displays; // that differ from the usual
 

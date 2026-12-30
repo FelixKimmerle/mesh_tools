@@ -7,8 +7,11 @@
 #include <imgui.h>
 #include <imgui_internal.h> // FindWindowByName
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
+#include <numbers>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -81,33 +84,78 @@ void colors_section(StereoSettings& s)
     widgets::item_tooltip("Less makes strong colors flicker less, and the depth easier to see");
 }
 
+// Where the scene is now, for those who watch.
+std::string depth_text(const StereoPanelInfo& info)
+{
+    const auto place = [&](float apart) -> std::string {
+        const std::optional<float> behind = stereo::seen_behind(apart, 63.0f, info.viewer_distance);
+        if (!behind)
+        {
+            return "too far behind";
+        }
+        const float cm = 0.1f * std::abs(*behind);
+        return cm < 0.5f ? "on the display" : std::format("{:.0f} cm {}", cm, *behind < 0.0f ? "in front" : "behind");
+    };
+    return std::format("Now, seen from {:.0f} cm:\nnearest {}\nfarthest {}", 0.1f * info.viewer_distance,
+                       place(info.figures.nearest), place(info.figures.farthest));
+}
+
 void depth_section(StereoSettings& s, const StereoPanelInfo& info)
 {
     ImGui::SeparatorText("Depth");
     stereo::DepthSettings& d = s.depth;
-    widgets::checkbox("Automatic", &d.automatic);
-    widgets::item_tooltip("The eyes move closer together in the scene when the nearest and the farthest thing would be "
-                          "too far apart on the display to be seen as one. Off: always the distance below");
-    ImGui::BeginDisabled(!d.automatic);
-    percent_slider("Depth", d.most_depth, 8.0f, "%.1f %%");
-    ImGui::EndDisabled();
-    widgets::item_tooltip("How far the pictures for the two eyes may be apart, of the width of the view. More: deeper. "
-                          "Less: easier to look at, with weaker ghosts");
+    const bool camera = !info.parallax && !info.headset; // the view is that of the camera
     ImGui::BeginDisabled(info.parallax);
     percent_slider("In front", d.in_front, 100.0f);
     ImGui::EndDisabled();
-    widgets::item_tooltip("How much of the depth comes out of the display; the rest lies behind it. (In the parallax "
-                          "view, \"Behind the glass\" decides it.)");
+    widgets::item_tooltip(
+        "How much of the depth comes out of the display when the mesh just fills the view "
+        "(F or Shift+F); the rest lies behind it. (In the parallax view, \"Behind the glass\" decides it.)");
+    ImGui::BeginDisabled(!camera);
+    widgets::checkbox("Zooming brings it closer", &d.comes_closer);
+    ImGui::EndDisabled();
+    widgets::item_tooltip(
+        "Zoom in, and the mesh comes out of the display towards you; zoom out, and it goes behind it. "
+        "Off: it only gets larger, and as much of it is in front as set above");
+    widgets::checkbox("Limit the depth", &d.limited);
+    widgets::item_tooltip("The eyes move closer together in the scene when the nearest and the farthest thing would be "
+                          "too far apart on the display to be seen as one. Off: as deep as a real thing of this size, "
+                          "which is soon too much to look at when you zoom in");
+    ImGui::BeginDisabled(!d.limited);
+    percent_slider("Most depth", d.most_depth, 8.0f, "%.1f %%");
+    ImGui::EndDisabled();
+    widgets::item_tooltip("How far the pictures for the two eyes may be apart, of the width of the view. More: deeper, "
+                          "and things come further out of the display. Less: easier to look at, with weaker ghosts");
     ImGui::SliderFloat("Eye distance", &d.eye_distance, 0.0f, 100.0f, "%.0f mm");
     widgets::item_tooltip("Of those who watch: 63 mm on average, children 50 to 60. The scene never gets deeper than "
                           "real things of its size would be. More exaggerates");
-    if (info.enabled)
+    ImGui::BeginDisabled(!camera);
+    ImGui::SliderFloat("Field of view", &s.field_of_view, stereo::least_field_of_view, stereo::most_field_of_view,
+                       "%.0f°");
+    ImGui::EndDisabled();
+    widgets::item_tooltip("From the top to the bottom of the view. Large: near things look much larger than far ones, "
+                          "as from very close. Small: calmer, as from further away. The mesh stays as large as it is. "
+                          "(The parallax view uses the place of your eyes.)");
+    const float seen =
+        stereo::seen_angle(info.figures.height, info.viewer_distance) * 180.0f / std::numbers::pi_v<float>;
+    ImGui::BeginDisabled(!camera || !info.enabled || info.figures.height <= 0.0f);
+    if (ImGui::Button("As seen from my place"))
     {
-        const StereoFigures& f = info.figures;
-        dim_text(std::format("Now: eyes {:.0f} mm apart, the nearest things {:+.1f} %, the farthest {:+.1f} %",
-                             f.eye_distance, 100.0f * f.nearest, 100.0f * f.farthest));
-        widgets::item_tooltip("How far the right eye's picture is to the right of the left eye's, of the width of the "
-                              "view. Less than 0: in front of the display");
+        s.field_of_view = std::clamp(seen, stereo::least_field_of_view, stereo::most_field_of_view);
+    }
+    ImGui::EndDisabled();
+    widgets::item_tooltip(
+        std::format("{:.0f}° from {:.0f} cm (the resting position of the parallax view): the mesh has "
+                    "the shape of a real thing that stands there",
+                    seen, 0.1f * info.viewer_distance));
+    if (info.enabled && info.figures.height > 0.0f)
+    {
+        dim_text(depth_text(info));
+        widgets::item_tooltip(
+            std::format("The pictures for the eyes are {:+.1f} mm apart on the display for the nearest "
+                        "thing and {:+.1f} mm for the farthest one (less than 0: in front), as for eyes "
+                        "that are {:.0f} mm apart",
+                        info.figures.nearest, info.figures.farthest, info.figures.eye_distance));
     }
 }
 
@@ -224,7 +272,7 @@ std::string stereo_test_text(Test test)
                "brighter one.";
     case Test::Depth:
         return "The rings stand behind each other, the left one is the nearest.\nIs one of them double, or tiring to "
-               "look at? Less \"Depth\".";
+               "look at? Less \"Most depth\".";
     }
     return {};
 }

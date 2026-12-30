@@ -6,6 +6,7 @@
 #include "immersive/stereo/stereo_settings.hpp"
 #include "picking/visible_depths.hpp"
 #include "render/anaglyph.hpp"
+#include "render/camera.hpp"
 #include "render/png.hpp"
 #include "render/stereo_picture.hpp"
 #include "scene/scene.hpp"
@@ -19,6 +20,7 @@
 #include <format>
 #include <functional>
 #include <iostream>
+#include <numbers>
 #include <random>
 #include <sstream>
 #include <string>
@@ -261,7 +263,7 @@ void test_eyes()
     const float scene_height = 2.0f * view.half.y() * natural.screen;
     check(std::abs(natural.distance / scene_height - 63.0f / 300.0f) < 1e-3f, "never further apart than real eyes");
     DepthSettings by_hand = usual;
-    by_hand.automatic = false;
+    by_hand.limited = false;
     by_hand.eye_distance = 20.0f;
     const EyePair set = choose_eyes(view, 300.0f, deep, by_hand);
     check(std::abs(set.distance / (2.0f * view.half.y() * set.screen) - 20.0f / 300.0f) < 1e-4f, "or as set by hand");
@@ -309,6 +311,103 @@ void test_eyes()
     check(depths.update(view, {50.0f, 60.0f}, frame) && depths.range().far == 60.0f, "another scene: at once");
 }
 
+// Zooming brings things out through the display.
+void test_closer()
+{
+    std::cout << "stereo: coming closer\n";
+    const DepthSettings usual;
+    Camera camera;
+    camera.set_scene_bounds(Vector3f(1.0f, 2.0f, 3.0f), 2.0f);
+    camera.set_aspect(1.6f);
+    camera.fit(false);
+    const auto visible = [&] { // all of a ball
+        const float middle = (camera.scene_center - camera.eye()).dot(camera.forward());
+        return DepthRange{std::max(middle - 2.0f, 0.1f), middle + 2.0f};
+    };
+    const auto eyes = [&](float closer) {
+        const DepthRange range = visible();
+        return choose_eyes(camera.frustum(1.6f), 300.0f, range, usual, choose_screen(range, usual.in_front, closer));
+    };
+    const auto nearest = [&] { return eyes(camera.closer()).parallax(visible().near, camera.frustum(1.6f)); };
+    const auto farthest = [&] { return eyes(camera.closer()).parallax(visible().far, camera.frustum(1.6f)); };
+    check(camera.closer() == 0.0f && std::abs(nearest() + usual.in_front * usual.most_depth) < 1e-4f,
+          std::format("framed: as set, {}", nearest()));
+    const float display = eyes(0.0f).screen;
+    float last = nearest();
+    bool nearer = true, limited = true, stays = true;
+    for (int i = 0; i < 12; ++i)
+    {
+        camera.zoom(0.5f);
+        nearer = nearer && nearest() < last;
+        limited = limited && nearest() > -usual.most_depth - 1e-4f && farthest() < usual.most_depth + 1e-4f;
+        stays = stays && std::abs(eyes(camera.closer()).screen - display) < 1e-3f * display;
+        last = nearest();
+    }
+    check(nearer && limited && last < -0.8f * usual.most_depth, std::format("closer with every step: {}", last));
+    check(stays, "the display stays at the same distance");
+    const float in_front = eyes(0.0f).parallax(visible().near, camera.frustum(1.6f));
+    check(std::abs(in_front + usual.in_front * usual.most_depth) < 1e-4f, "or not, if that is switched off");
+    camera.zoom(60.0f);
+    check(std::abs(farthest()) < 1e-4f && nearest() > -usual.most_depth - 1e-4f, "very close: all of it is in front");
+    camera.zoom(-80.0f);
+    check(std::abs(nearest()) < 1e-4f && farthest() > 0.0f, "far away: all of it is behind");
+    camera.fit(false);
+    check(camera.closer() == 0.0f, "framed again");
+
+    // What that is for the people.
+    check(std::abs(*seen_behind(-63.0f, 63.0f, 650.0f) + 325.0f) < 0.01f && *seen_behind(0.0f, 63.0f, 650.0f) == 0.0f,
+          "eyes that cross halfway to the display");
+    check(std::abs(*seen_behind(31.5f, 63.0f, 650.0f) - 650.0f) < 0.01f && !seen_behind(63.0f, 63.0f, 650.0f),
+          "as far behind the display, and endlessly far");
+}
+
+void test_field_of_view()
+{
+    std::cout << "stereo: field of view\n";
+    constexpr float degree = std::numbers::pi_v<float> / 180.0f;
+    check(std::abs(seen_angle(336.0f, 650.0f) / degree - 29.0f) < 0.1f, "a usual display from a usual place");
+    Camera camera;
+    camera.set_scene_bounds(Vector3f(1.0f, 2.0f, 3.0f), 2.0f);
+    camera.set_aspect(1.6f);
+    camera.fit(false);
+    for (const float angle : {10.0f, 29.0f, 90.0f})
+    {
+        Camera other = camera;
+        other.set_field_of_view(angle * degree);
+        Camera fitted = other;
+        fitted.fit(false);
+        check(std::abs(other.distance / fitted.distance - 1.0f) < 1e-4f && std::abs(other.closer()) < 1e-3f,
+              std::format("{} degrees: still framed", angle));
+        other.set_field_of_view(camera.fov_y);
+        check(std::abs(other.distance / camera.distance - 1.0f) < 1e-4f, "and back");
+
+        Camera zoomed = camera;
+        zoomed.zoom(5.0f);
+        const float height = zoomed.view_height(), share = zoomed.closer() / zoomed.distance;
+        zoomed.set_field_of_view(angle * degree);
+        check(std::abs(zoomed.view_height() / height - 1.0f) < 1e-4f && zoomed.fov_y == angle * degree,
+              std::format("{} degrees: the middle is as large as before", angle));
+        check(std::abs(zoomed.closer() / zoomed.distance - share) < 1e-3f, "and as much closer");
+        Camera follows = camera;
+        follows.go_to(zoomed);
+        check(std::abs(follows.view_height() / height - 1.0f) < 1e-4f && follows.fov_y == camera.fov_y &&
+                  std::abs(follows.closer() / follows.distance - share) < 1e-3f,
+              "a camera with another field of view goes there");
+    }
+    // In the middle of a flight.
+    camera.zoom(8.0f);
+    camera.fit(/*animate=*/true);
+    camera.update(0.1f);
+    const float height = camera.view_height();
+    camera.set_field_of_view(20.0f * degree);
+    camera.update(0.0f);
+    check(camera.animating() && std::abs(camera.view_height() / height - 1.0f) < 0.12f, "nothing jumps in a flight");
+    camera.update(10.0f);
+    Camera fitted = camera;
+    fitted.fit(false);
+    check(std::abs(camera.distance / fitted.distance - 1.0f) < 1e-3f, "and it arrives");
+}
+
 void test_settings()
 {
     std::cout << "stereo: settings\n";
@@ -318,7 +417,8 @@ void test_settings()
     s.swap_eyes = true;
     s.method = ColorMethod::HalfColor;
     s.saturation = 0.7f;
-    s.depth = {.eye_distance = 58.0f, .automatic = false, .most_depth = 0.04f, .in_front = 0.6f};
+    s.field_of_view = 28.5f;
+    s.depth = {.eye_distance = 58.0f, .limited = false, .most_depth = 0.04f, .in_front = 0.6f, .comes_closer = false};
     DisplayCalibration c = s.calibration("TV = \"big\"");
     c.gamma = 2.45f;
     c.width = 1430.0f;
@@ -331,6 +431,7 @@ void test_settings()
           "every display has its own calibration");
     check(stereo_settings_from_text("glasses=99\nmost_depth=-3\nin_front=nan\n").depth.most_depth == 0.0f,
           "bad values are limited");
+    check(stereo_settings_from_text("field_of_view=500\n").field_of_view == most_field_of_view, "also the angle");
     c = {.display = c.display};
     s.set_calibration(c);
     check(s.displays.empty(), "back to the usual one");
@@ -343,6 +444,8 @@ void test_stereo()
     test_colors();
     test_ghosts();
     test_eyes();
+    test_closer();
+    test_field_of_view();
     test_settings();
 }
 

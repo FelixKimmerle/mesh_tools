@@ -14,10 +14,13 @@ float EyePair::parallax(float depth, const Frustum& middle) const
     return distance * (1.0f / screen - 1.0f / depth) / (2.0f * middle.half.x());
 }
 
-float choose_screen(const DepthRange& visible, float in_front)
+float choose_screen(const DepthRange& visible, float in_front, float closer)
 {
+    const float near = std::max(visible.near + closer, 0.05f * visible.near); // where it was
+    const float far = std::max(visible.far + closer, near);
     // Halfway between two depths on the screen is halfway between 1 / depth.
-    return 1.0f / std::lerp(1.0f / visible.near, 1.0f / visible.far, std::clamp(in_front, 0.0f, 1.0f));
+    const float screen = 1.0f / std::lerp(1.0f / near, 1.0f / far, std::clamp(in_front, 0.0f, 1.0f));
+    return std::clamp(screen, visible.near, std::max(visible.near, visible.far));
 }
 
 EyePair choose_eyes(const Frustum& middle, float picture_height, const DepthRange& visible,
@@ -28,7 +31,7 @@ EyePair choose_eyes(const Frustum& middle, float picture_height, const DepthRang
     // As large as the scene is on the screen, the eyes are apart in it.
     const float height = 2.0f * middle.half.y() * pair.screen;
     pair.distance = settings.eye_distance * height / std::max(picture_height, 1.0f);
-    if (settings.automatic)
+    if (settings.limited)
     {
         const float near = std::min(visible.near, pair.screen), far = std::max(visible.far, pair.screen);
         const float most = settings.most_depth * 2.0f * middle.half.x();
@@ -129,6 +132,20 @@ CommonPicture common_picture(const std::array<Frustum, 2>& eyes, float screen, f
         out.places[i].offset = slope.cwiseProduct(middle.center) + at_zero;
     }
     return out;
+}
+
+std::optional<float> seen_behind(float apart, float eye_distance, float viewer_distance)
+{
+    if (apart > 0.95f * eye_distance)
+    {
+        return std::nullopt;
+    }
+    return viewer_distance * apart / (eye_distance - apart);
+}
+
+float seen_angle(float height, float viewer_distance)
+{
+    return 2.0f * std::atan(0.5f * height / viewer_distance);
 }
 
 } // namespace mesh_tools::viewer::stereo

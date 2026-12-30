@@ -10,11 +10,12 @@
 namespace mesh_tools::viewer
 {
 
-// About the last picture.
+// About the last picture: on the display, mm.
 struct StereoFigures
 {
-    float eye_distance = 0.0f; // on the display, mm
-    // How far the pictures for the eyes are apart there, as a share of the picture's width (stereo::EyePair).
+    float height = 0.0f; // of the picture; 0: there was none
+    float eye_distance = 0.0f;
+    // How far the pictures for the eyes are apart there (stereo::EyePair).
     float nearest = 0.0f;
     float farthest = 0.0f;
 };
@@ -26,6 +27,7 @@ struct StereoPanelInfo
     const DisplayInfo* display = nullptr; // that shows the window; null: unknown
     bool parallax = false;                // the parallax view is on, too
     bool headset = false;                 // VR is on, too
+    float viewer_distance = 650.0f;       // of those who watch, from the display (mm)
     StereoFigures figures;
 };
 

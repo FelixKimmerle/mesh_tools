@@ -235,11 +235,36 @@ void Camera::set_aspect(float new_aspect)
     aspect = new_aspect;
     if (m_framed)
     {
-        const float scale = fit_factor() / before;
-        distance *= scale;
-        m_to_distance *= scale;
-        m_from_distance *= scale;
+        scale_distance(fit_factor() / before);
     }
+}
+
+void Camera::set_field_of_view(float new_fov_y)
+{
+    if (!(new_fov_y > 0.0f) || new_fov_y == fov_y)
+    {
+        return;
+    }
+    const float fit_before = fit_factor(), height_before = std::tan(fov_y / 2.0f);
+    fov_y = new_fov_y;
+    scale_distance(m_framed ? fit_factor() / fit_before : height_before / std::tan(fov_y / 2.0f));
+}
+
+void Camera::scale_distance(float factor)
+{
+    distance *= factor;
+    m_framed_distance *= factor;
+    m_to_distance *= factor;
+    m_from_distance *= factor;
+}
+
+void Camera::go_to(Camera other)
+{
+    other.set_field_of_view(fov_y);
+    target = other.target;
+    distance = other.distance;
+    orientation = other.orientation;
+    m_framed_distance = other.m_framed_distance;
 }
 
 void Camera::fit(bool animate)
@@ -249,8 +274,8 @@ void Camera::fit(bool animate)
 
 void Camera::frame(const Eigen::Vector3f& center, float radius, bool animate)
 {
-    const float fit_distance = std::max(radius, 1e-6f) * fit_factor();
-    animate_to(center, fit_distance, orientation, animate);
+    m_framed_distance = std::max(radius, 1e-6f) * fit_factor();
+    animate_to(center, m_framed_distance, orientation, animate);
     m_framed = true;
 }
 
@@ -271,7 +296,8 @@ Camera::FrustumFitter Camera::make_frustum_fitter(const Eigen::Vector3f& center,
 
 void Camera::frame_distance(const Eigen::Vector3f& center, float dist, bool animate)
 {
-    animate_to(center, std::max(dist, 1e-6f), orientation, animate);
+    m_framed_distance = std::max(dist, 1e-6f);
+    animate_to(center, m_framed_distance, orientation, animate);
     m_framed = true;
 }
 
@@ -335,8 +361,8 @@ void Camera::set_view(ViewPreset preset, bool animate)
         break;
     }
     // Presets also re-center on the scene, like ParaView.
-    const float fit_distance = scene_radius * fit_factor();
-    animate_to(scene_center, fit_distance, q, animate);
+    m_framed_distance = scene_radius * fit_factor();
+    animate_to(scene_center, m_framed_distance, q, animate);
     m_framed = true;
 }
 
