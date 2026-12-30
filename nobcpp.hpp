@@ -2376,6 +2376,9 @@ struct CacheEntry
     std::string source; // compile jobs: the source file (its object goes when it is deleted)
     std::vector<std::string> deps;
     std::string diagnostics; // compiler output of the last successful run (warnings)
+    // The last build of all targets had no such job: its target is gone, or its source
+    // belongs to another target now. Kept in case it comes back.
+    bool unused = false;
 
     // Runs again in the next build. Only its duration and memory are still useful.
     void mark_outdated()
@@ -2497,6 +2500,10 @@ class Cache
             {
                 current->diagnostics = unescape_line(value);
             }
+            else if (current && kind == 'U')
+            {
+                current->unused = true;
+            }
         }
     }
 
@@ -2535,6 +2542,10 @@ class Cache
             if (!e.diagnostics.empty())
             {
                 out << "O\t" << escape_line(e.diagnostics) << "\n";
+            }
+            if (e.unused)
+            {
+                out << "U\tunused\n";
             }
         }
         write_file_atomic(path, out.str());
@@ -5435,6 +5446,10 @@ inline void record_build(Cache& cache, const JobGraph& graph, const Executor::Re
             it = cache.entries.erase(it);
         }
     }
+    for (auto& [output, entry] : cache.entries)
+    {
+        entry.unused = !graph.by_output.contains(output) && (full_build || entry.unused);
+    }
     for (const auto& j : graph.jobs)
     {
         if (j.state == JobState::Done)
@@ -8295,6 +8310,12 @@ class Build
         auto dir_name = [&](const std::string& profile) {
             return profile_dir_name({profile}, compiler_for_dir(), cli_.dir_tags());
         };
+        // Sources deleted since the last build of a profile don't count, generated ones come back.
+        const std::string generated_root = dir_prefix(build_root);
+        auto still_needed = [&](const CacheEntry& e) {
+            return !e.unused && (e.source.empty() || fs::exists(e.source) ||
+                                 str_lower_if_windows(absolute_path(e.source)).starts_with(generated_root));
+        };
 
         std::vector<std::string> names;
         std::transform(profiles_.names().begin(), profiles_.names().end(), std::back_inserter(names), dir_name);
@@ -8319,6 +8340,7 @@ class Build
             p.name = name;
             p.is_default = name == dir_name(default_profile);
             p.full_build = cache.last_full_build ? cache.last_full_build->wall : 0;
+            std::erase_if(cache.entries, [&](const auto& entry) { return !still_needed(entry.second); });
             p.jobs = name == selected ? graph.jobs.size() : cache.entries.size();
             size_t current = 0;
             for (const auto& [output, entry] : cache.entries)
