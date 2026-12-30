@@ -152,10 +152,12 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
     widgets::checkbox("Fly with the right stick", &s.hands.swap_sticks);
     widgets::item_tooltip("And turn and zoom with the left one");
     int hints = static_cast<int>(s.hints);
-    const char* hint_names[] = {"with the menu", "always", "never"};
+    const char* hint_names[] = {"at first", "always", "never"};
     ImGui::Combo("Hints", &hints, hint_names, IM_ARRAYSIZE(hint_names));
     s.hints = static_cast<headset::Hints>(hints);
-    widgets::item_tooltip("What the buttons do, on a card beside each controller");
+    widgets::item_tooltip(
+        "What the buttons do, on a card beside each controller. At first: for 25 seconds. The stick that "
+        "flies, pressed in, switches them on and off as well");
     widgets::checkbox("Grid on the floor", &s.floor);
     widgets::item_tooltip("Around you, at the height of the real floor, lines every 50 cm");
 }
@@ -340,6 +342,7 @@ std::vector<ControlHint> headset_controls(const HeadsetSettings& settings)
             {"Both grips", "pull apart: larger, together: smaller; turn"},
             {fly, "up, down: fly where this hand points; the further away, the faster; left, right: turn the scene, or "
                   "step aside when you stand in it"},
+            {"  pressed in", "hints beside the controllers on, off (not on every controller)"},
             {right ? "B, A" : "Y, X", "up, down"},
             {turn, "left, right: turn the scene, or yourself when you stand in it; up, down: larger, smaller "
                    "around what you point at"},

@@ -150,6 +150,7 @@ class HeadsetMode
     void place_scene(const View& view, const headset::SceneProbe& probe);
     Wishes use_hands(View& view, const headset::SceneProbe& probe);
     void write_texts(const View& view, const headset::SceneProbe& probe);
+    bool shows_hints() const;                             // the cards beside the hands
     bool fulfill(const Wishes& wishes, const View& view); // true: the selection has changed
     // What the menu's time buttons move: the scene's shared timeline, or the view's time series.
     Transport* transport(const View& view);
@@ -198,11 +199,14 @@ class HeadsetMode
     std::unique_ptr<HeadsetTools> m_tools; // while there is a session
     MeshFolder m_folder;                   // that the menu shows
     HeadsetSpectator m_spectator;
-    bool m_labels_waiting = false; // for the numbering of edges and faces
-    double m_tunnel = 0.0;         // how far the view has narrowed, 0..1
-    double m_seconds = 0.0;        // since the headset was put on
-    headset::HeadsetFrame m_frame; // the last one with a valid head
-    bool m_seen = false;           // there was one
+    bool m_labels_waiting = false;                            // for the numbering of edges and faces
+    double m_tunnel = 0.0;                                    // how far the view has narrowed, 0..1
+    double m_seconds = 0.0;                                   // since the headset was put on
+    std::optional<bool> m_hints;                              // switched on or off with a stick since then ...
+    headset::Hints m_hints_setting = headset::Hints::AtFirst; // ... and since this was chosen
+    double m_card_size = 1.0;                                 // see write_texts()
+    headset::HeadsetFrame m_frame;                            // the last one with a valid head
+    bool m_seen = false;                                      // there was one
     bool m_placed = false;
     bool m_go_inside = false; // asked for
     Eigen::Quaterniond m_facing = Eigen::Quaterniond::Identity();

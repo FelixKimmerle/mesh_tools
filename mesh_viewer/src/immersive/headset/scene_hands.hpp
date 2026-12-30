@@ -84,7 +84,9 @@ struct SceneProbe
 //             other: left / right turns what it points at around itself (see turned_by()), or the viewer (in
 //             steps) when they stand in the scene; up / down enlarges around the place pointed at.
 //             While that other one is pressed in, the first one turns the object every way: left / right as above,
-//             up / down around a horizontal axis across the view. Only pressed in: Feedback::stick_click.
+//             up / down around a horizontal axis across the view.
+//             Only pressed in, each of them: Feedback::stick_click, flying_stick_click. Not both at once: that is
+//             for the headset's software (WiVRn opens its own menu).
 //   A         puts the scene in front of the viewer again; B the parts that were taken out into it. The same two
 //             buttons of the hand that flies: down and up (HandState::up_down).
 //
@@ -164,6 +166,7 @@ class SceneHands
         std::array<float, 2> pulse{}; // vibration, 0: none
         std::optional<Click> click;
         bool stick_click = false; // the stick that turns was pressed in, and no stick turned the object meanwhile
+        bool flying_stick_click = false; // the other one was, and did not fly
     };
     // Once per frame. `dt`: seconds since the last one.
     Feedback update(double dt, const Eigen::Isometry3d& head, const std::array<HandState, 2>& hands,
@@ -309,7 +312,7 @@ class SceneHands
             EveryWay,
         } axis = Axis::None;          // until it is back in the middle
         double on_axis = 0.0;         // for so long, s
-        bool stick_in = false;        // pressed in: the stick of the other hand turns every way
+        bool stick_in = false;        // pressed in: if it turns, the stick of the other hand turns every way
         bool may_stick_click = false; // but it did not since then
         bool stick_rests = false;     // pressed in: does nothing else until it is back in the middle
         Eigen::Vector3d across = Eigen::Vector3d::Zero(); // EveryWay: up / down is around this axis, room

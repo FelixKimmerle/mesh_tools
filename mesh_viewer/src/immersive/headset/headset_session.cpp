@@ -469,7 +469,7 @@ void HeadsetSession::Impl::create_actions()
     action(primary, XR_ACTION_TYPE_BOOLEAN_INPUT, "bring_back", "Scene in front of me / down");
     action(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "meshes_back", "Meshes back / up");
     action(menu, XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu");
-    action(stick_in, XR_ACTION_TYPE_BOOLEAN_INPUT, "stick_in", "Exploded view / turn every way");
+    action(stick_in, XR_ACTION_TYPE_BOOLEAN_INPUT, "stick_in", "Exploded view, turn every way / hints");
     action(vibration, XR_ACTION_TYPE_VIBRATION_OUTPUT, "vibration", "Vibration");
 
     struct Binding

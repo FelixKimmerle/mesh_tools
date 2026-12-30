@@ -343,7 +343,8 @@ missing.
 
 ### Controllers
 
-Cards beside the controllers explain the buttons in the first seconds and while the menu is open.
+Cards beside the controllers explain the buttons for the first 25 seconds. Press the left stick in to switch them off, and
+on again whenever you need them. If the resolution is low, they get larger, so that you can still read them.
 
 | Button | What it does |
 |---|---|
@@ -351,6 +352,7 @@ Cards beside the controllers explain the buttons in the first seconds and while 
 | Both grips | pull apart: larger, together: smaller; turn |
 | Grip + a stick | up / down: larger / smaller around the hand; left / right: turn |
 | Left stick | up / down: fly where this hand points, the further away that is, the faster; left / right: turn an object, or step aside when you stand in the scene |
+| Left stick, pressed in | shortly: the hints beside the controllers, on or off |
 | `Y` / `X` | up / down |
 | Right stick | left / right: turn an object around itself, or yourself when you stand in the scene; up / down: larger / smaller around what you point at |
 | Right stick, pressed in | shortly: the exploded view, and back |
@@ -369,7 +371,8 @@ together turn as one. If the scene has several things that are far apart, the on
 one you look at. Only if you stand *in* the scene, on a landscape or inside of something, you turn yourself, in steps.
 To turn an object in every direction, hold the right stick pressed in and push the left one: left / right turns it as
 always, up tips the top away from you, down towards you. That is around a horizontal axis across your view. You can let
-go of the right stick while you go on pushing the left one. With *Keep level* on, up / down does nothing, and in a scene
+go of the right stick while you go on pushing the left one. Do not press the left one in as well: with WiVRn, both sticks
+pressed in open its own menu. With *Keep level* on, up / down does nothing, and in a scene
 you stand in, the left stick flies as always. `A` makes everything upright again.
 
 **The grid on the floor** is at the height of your real floor. It is always around you, but its lines do not walk with
@@ -379,12 +382,12 @@ The ring around a hand shows what it can do: blue, something is in reach; orange
 holds something.
 
 If the right stick flies (*Fly with* in the menu), the sticks and buttons change sides: `B` / `A` are up / down, `X`
-brings the scene in front of you, `Y` puts the meshes back, and it is the left stick that you press in.
+brings the scene in front of you, `Y` puts the meshes back, and what the sticks do when you press them in is swapped, too.
 
 Other controllers: on an Index, press the stick for the menu, and `B` / `A` on the left are up / down. Vive and Windows
 Mixed Reality controllers have too few buttons for up / down. There, pressing the touchpad brings the scene in front
-of you; *Meshes back* is also in the menu. On all three, pressing the stick already does something else: the exploded view is in
-the menu, and you tilt an object by twisting it with the grip.
+of you; *Meshes back* is also in the menu. On all three, pressing the stick already does something else: the exploded view
+and the hints are in the menu, and you tilt an object by twisting it with the grip.
 
 Nothing you move in VR changes the data or the other views.
 
@@ -445,7 +448,7 @@ elsewhere. It is always drawn with all pixels, however low the resolution of the
   read; if it cannot be read, everything stays. *Add* shows it together with the others, *Remove* takes it away again.
   The list begins beside the mesh that is open, or in the folder you used the last time.
 - **Moving:** smoothing, comfort, speed, which stick flies, start size, *push close walls away*, the grid on the floor,
-  hints.
+  hints (what they do before you press the stick: *at first*, *always*, *never*).
 - **Picture:** how long the last pictures took, pictures per second, resolution, *GPU budget*, anti-aliasing, *Calm
   lines* and *Sharpness*, *Save outside*, and what the monitor shows. More is in the *VR* panel on the monitor.
 - **Controls:** the table above.

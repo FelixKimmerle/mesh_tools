@@ -997,6 +997,59 @@ void test_pressed_stick()
         check(swapped.hands.turning() && !press(swapped, 0, false), "the other way round if the right one flies");
     }
     {
+        // The stick that flies has a click of its own.
+        const auto press_flying = [](Rig& r, bool on) {
+            r.state[0].stick_in = on;
+            bool clicked = false;
+            for (int i = 0; i < 5; ++i)
+            {
+                r.step();
+                clicked = clicked || r.feedback.flying_stick_click;
+            }
+            return clicked;
+        };
+        Rig r;
+        const Placement before = r.hands.placement();
+        check(!press_flying(r, true) && press_flying(r, false), "of the other stick");
+        press_flying(r, true);
+        push(r, 0, 0.3f, -0.3f, 10);
+        push(r, 0, 0.0f, 0.0f, 1);
+        check(press_flying(r, false) && r.difference(before) == 0.0, "nothing flies with it");
+        press_flying(r, true);
+        push(r, 0, 0.0f, 1.0f, 20);
+        check(r.difference(before) > 0.05 && !press_flying(r, false), "pressed in and pushed, it flies: no click");
+        push(r, 0, 0.0f, 0.0f, 2);
+        Rig inside;
+        inside.hands.true_size(2.0, inside.head, inside.probe());
+        inside.step(40);
+        push(inside, 0, 0.0f, 1.0f, 20);
+        const Placement on_the_way = inside.hands.placement();
+        check(!press_flying(inside, true) && inside.difference(on_the_way) > 0.05 && !press_flying(inside, false),
+              "pressed in on the way through the scene: it goes on");
+
+        // Both pressed in, in whatever order: that is for the headset's software.
+        for (const int first : {0, 1})
+        {
+            for (const int last : {0, 1})
+            {
+                Rig both;
+                bool clicked = false;
+                for (const auto& [hand, on] :
+                     {std::pair{first, true}, {1 - first, true}, {1 - last, false}, {last, false}})
+                {
+                    both.state[size_t(hand)].stick_in = on;
+                    for (int i = 0; i < 5; ++i)
+                    {
+                        both.step();
+                        clicked = clicked || both.feedback.stick_click || both.feedback.flying_stick_click;
+                    }
+                }
+                check(!clicked, "both sticks: no click");
+                check(!press(both, 1, true) && press(both, 1, false), "the next one is one again");
+            }
+        }
+    }
+    {
         // Straight below the viewer there is no direction to it: across their view then.
         Rig r;
         r.head = pose(r.in_room(r.center) + Vector3d(0.0, 1.0, 0.0));

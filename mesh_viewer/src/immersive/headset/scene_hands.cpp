@@ -1388,22 +1388,24 @@ SceneHands::Feedback SceneHands::update(double dt, const Eigen::Isometry3d& head
             feedback.pulse[size_t(i)] = m_parts.empty() ? 0.1f : 0.5f;
             return_parts();
         }
-        // A click of the stick ends when it is let go: until then the other stick can still turn something. (A hand
-        // that only holds it pressed in may get out of sight.)
-        const bool stick_in = state.stick_in && !flies(size_t(i));
-        const double pushed = state.stick.cast<double>().norm();
-        if (stick_in && !hand.stick_in)
+        // A click of a stick ends when it is let go: until then the other stick can still turn something, or is
+        // pressed in as well. (A hand that only holds it pressed in may get out of sight.)
+        const bool still = state.stick.cast<double>().norm() <= stick_in_rest;
+        const bool flying = flies(size_t(i)) && !still;
+        if (state.stick_in && !hand.stick_in)
         {
             hand.stick_rests = hand.may_stick_click = state.tracked && !state.busy && hand.axis == Hand::Axis::None;
         }
-        hand.stick_rests = hand.stick_rests && (stick_in || pushed > stick_rest);
-        hand.may_stick_click = hand.may_stick_click && state.tracked && !state.busy && pushed <= stick_in_rest;
-        if (hand.stick_in && !stick_in && std::exchange(hand.may_stick_click, false))
+        hand.stick_rests =
+            hand.stick_rests && !flying && (state.stick_in || state.stick.cast<double>().norm() > stick_rest);
+        hand.may_stick_click =
+            hand.may_stick_click && state.tracked && !state.busy && still && !(hands[0].stick_in && hands[1].stick_in);
+        if (hand.stick_in && !state.stick_in && std::exchange(hand.may_stick_click, false))
         {
-            feedback.stick_click = true;
+            (flies(size_t(i)) ? feedback.flying_stick_click : feedback.stick_click) = true;
             feedback.pulse[size_t(i)] = 0.4f;
         }
-        hand.stick_in = stick_in;
+        hand.stick_in = state.stick_in;
         hand.primary = state.primary;
         hand.secondary = state.secondary;
         hand.tracked = state.tracked;

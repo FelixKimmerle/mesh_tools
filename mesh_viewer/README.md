@@ -731,7 +731,8 @@ menu is not in the pictures of the eyes, but in layers over them: rectangles tha
 one for each eye, because what is in front of the menu, like a hand, is drawn into them, too. They have the pixels that
 the headset can show there, whatever *Resolution* and *Save outside* say. The headset's software has to put the layers
 together then; what that takes is not measured. (A second projection layer with only this part of the view works with
-WiVRn, but Meta Horizon Link shows it distorted.)
+WiVRn, but Meta Horizon Link shows it distorted.) The hints beside the controllers are therefore in the pictures of the
+eyes, and get larger instead when the resolution is low: 1.5 times at 60 %.
 
 *Automatic resolution* helps where that is not enough (`--auto --hz 72 --budget 0.85`). What could still be gained: the
 corners of the headset's pictures, which nobody can see through the lenses (OpenXR has a mask for them), and simplified

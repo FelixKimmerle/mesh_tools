@@ -145,6 +145,7 @@ bool HeadsetMode::update()
         {
             m_placed = false; // put on (again), maybe somewhere else
             m_seconds = 0.0;
+            m_hints.reset();
         }
         break;
     case HeadsetConnection::Change::Problem:
@@ -170,6 +171,7 @@ void HeadsetMode::prepare()
     m_runtime_load =
         std::make_unique<GpuLoadOfOthers>(std::vector<std::string>{"wivrn-server", "monado-service", "vrcompositor"});
     m_seconds_per_frame = m_seconds = m_tunnel = 0.0;
+    m_hints.reset();
 }
 
 void HeadsetMode::release()
@@ -464,6 +466,10 @@ HeadsetMode::Wishes HeadsetMode::use_hands(View& view, const headset::SceneProbe
     {
         view.settings.explode.toggle();
     }
+    if (feedback.flying_stick_click)
+    {
+        m_hints = !shows_hints();
+    }
     const HeadsetStatus now = status();
     SceneObject* const mesh = m_scene.colored_object(view, m_selection);
     const ObjectId mesh_id = mesh ? mesh->id : 0;
@@ -603,9 +609,19 @@ void HeadsetMode::write_texts(const View& view, const headset::SceneProbe& probe
     }
     m_labels_waiting = texts.labels.waiting_for_topology;
 
-    const bool hints =
-        settings.hints == headset::Hints::Always ||
-        (settings.hints == headset::Hints::WithMenu && (m_tools->panel.open() || m_seconds < hint_seconds));
+    if (std::exchange(m_hints_setting, settings.hints) != settings.hints)
+    {
+        m_hints.reset();
+    }
+    // They are in the pictures of the eyes, so with a low resolution they get larger, or nobody could read them. In
+    // steps: the automatic resolution always moves a bit.
+    const double size = std::clamp(0.9 / double(settings.resolution), 1.0, 2.0);
+    if (size == 1.0 || std::abs(std::log(size / m_card_size)) > 0.12)
+    {
+        m_card_size = size;
+    }
+    texts.card_size = m_card_size;
+    const bool hints = shows_hints();
     const bool holds = std::any_of(m_hands.looks().begin(), m_hands.looks().end(),
                                    [](const SceneHands::Look& look) { return look.scene; });
     for (size_t i = 0; i < 2; ++i)
@@ -624,6 +640,12 @@ void HeadsetMode::write_texts(const View& view, const headset::SceneProbe& probe
         }
     }
     m_tools->draw_texts(m_frame.dt, std::move(texts));
+}
+
+bool HeadsetMode::shows_hints() const
+{
+    return m_hints.value_or(settings.hints == headset::Hints::Always ||
+                            (settings.hints == headset::Hints::AtFirst && m_seconds < hint_seconds));
 }
 
 Eigen::Vector3f HeadsetMode::light() const

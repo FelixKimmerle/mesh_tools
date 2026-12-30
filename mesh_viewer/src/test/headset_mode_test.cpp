@@ -1011,6 +1011,49 @@ void test_mode(const VulkanContext& ctx)
             check(view.settings.explode.enabled == on, on ? "the exploded view" : "and back");
         }
 
+        // the other one: the cards beside the hands
+        const auto cards = [&] {
+            std::vector<MarkItem> marks;
+            return mode.add_room(view, marks).pictures;
+        };
+        const auto press = [&](std::initializer_list<size_t> sticks) {
+            for (const bool on : {true, false})
+            {
+                for (const size_t hand : sticks)
+                {
+                    fake.hands[hand].stick_in = on;
+                }
+                draw(2);
+            }
+        };
+        check(cards().empty(), "no hints");
+        press({0});
+        check(cards().size() == 2 && !view.settings.explode.enabled, "a click shows them");
+        press({0, 1});
+        check(cards().size() == 2 && !view.settings.explode.enabled, "both sticks do nothing");
+        const double width = cards()[0].model.col(0).norm();
+        for (const auto& [resolution, larger] :
+             {std::pair{0.6f, 1.5}, {0.62f, 1.5}, {0.95f, 1.0}, {0.4f, 2.0}, {1.0f, 1.0}})
+        {
+            mode.settings.resolution = resolution;
+            draw(2);
+            check(std::abs(cards()[0].model.col(0).norm() / width - larger) < 1e-3,
+                  std::format("with a resolution of {} they are {} times as large", resolution, larger));
+        }
+        press({0});
+        check(cards().empty(), "and hides them");
+        mode.settings.hints = Hints::AtFirst;
+        draw(2);
+        check(cards().size() == 2, "at first they are there");
+        press({0});
+        check(cards().empty(), "until they are switched off");
+        mode.settings.hints = Hints::Always;
+        draw(2);
+        check(cards().size() == 2, "what is chosen later counts");
+        mode.settings.hints = Hints::Never;
+        draw(2);
+        check(cards().empty(), "never");
+
         // looking through it
         const RgbaImage opaque = fake.picture(ctx, 0);
         view.settings.surface_opacity = 0.4f;

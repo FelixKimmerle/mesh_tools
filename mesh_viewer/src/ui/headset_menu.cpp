@@ -679,7 +679,7 @@ void moving_page(HeadsetSettings& s)
     }
     slider("Start size", s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
     switches("Room", {{"push close walls away", &s.hands.grow_inside}, {"grid on the floor", &s.floor}});
-    choice_of("Hints", {"with the menu", "always", "never"}, s.hints);
+    choice_of("Hints", {"at first", "always", "never"}, s.hints);
 }
 
 void rate_choice(HeadsetSettings& s, const HeadsetStatus& status)
@@ -866,11 +866,13 @@ std::vector<ControlHint> control_hints(size_t hand, const HeadsetSettings& setti
     out.push_back({"Stick", flies        ? now.object ? "fly, turn it" : "fly where you point"
                             : now.object ? "turn it, zoom"
                                          : "look around, zoom"});
-    if (!flies && now.stick_presses)
+    if (now.stick_presses)
     {
-        out.push_back({"Stick in", !now.object ? "explode"
-                                   : left      ? "explode; hold: right stick turns it"
-                                               : "explode; hold: left stick turns it"});
+        out.push_back({"Stick in", flies ? "hints on, off" : "explode"});
+        if (!flies && now.object)
+        {
+            out.push_back({"  held", left ? "right stick turns it" : "left stick turns it"});
+        }
     }
     out.push_back({"Trigger", "select; hold: take it"});
     out.push_back({"Grip", "hold the scene"});

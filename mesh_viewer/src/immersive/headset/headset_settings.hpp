@@ -28,10 +28,11 @@ enum class Comfort
     Strong,
 };
 
-// What the buttons do, on a card beside each controller.
+// What the buttons do, on a card beside each controller. Until somebody switches them with a stick
+// (SceneHands::Feedback::flying_stick_click).
 enum class Hints
 {
-    WithMenu, // and in the first seconds
+    AtFirst, // for a while after the headset was put on
     Always,
     Never,
 };
@@ -48,7 +49,7 @@ struct HeadsetSettings
 {
     SceneHands::Settings hands;
     Comfort comfort = Comfort::Light;
-    Hints hints = Hints::WithMenu;
+    Hints hints = Hints::AtFirst;
     bool label_pointed = true;   // ID labels also on what a hand points at, not only on the selection
     float resolution = 1.0f;     // of the pictures, relative to what the runtime recommends
     bool auto_resolution = true; // PicturePace sets it, as high as the GPU can
