@@ -272,6 +272,12 @@ void HeadsetTools::draw_texts(double dt, Texts texts)
     fill_lines();
     m_row_x = m_row_y = m_row_height = 0.0f;
     m_label_tags.clear();
+    m_card_tags = m_caption_tags = {};
+    if (m_texts.labels.labels.empty() && m_texts.cards[0].empty() && m_texts.cards[1].empty() &&
+        m_texts.captions[0].empty() && m_texts.captions[1].empty())
+    {
+        return;
+    }
     m_sheet.draw(dt, [this] {
         ImDrawList& list = *ImGui::GetBackgroundDrawList();
         for (size_t i = 0; i < 2; ++i)
@@ -348,6 +354,7 @@ void HeadsetTools::add(const Placement& place, const Isometry3d& head, const std
             put(m_sheet, m_label_tags[i], at, facing(at, head), label.height * place.scale / label_font);
         }
     }
+    const double meters_per_pixel = m_texts.card_size * card_meters_per_pixel;
     for (size_t i = 0; i < 2; ++i)
     {
         if (!hands[i].tracked)
@@ -358,10 +365,10 @@ void HeadsetTools::add(const Placement& place, const Isometry3d& head, const std
         const Eigen::Matrix3d axes = facing(hand, head);
         const double outwards = i == 0 ? -1.0 : 1.0;
         const Vector3d beside =
-            hand + axes.col(0) * outwards * (0.055 + 0.5 * m_card_tags[i].size.x() * card_meters_per_pixel);
-        put(m_sheet, m_card_tags[i], beside, facing(beside, head), card_meters_per_pixel);
+            hand + axes.col(0) * outwards * (0.055 + 0.5 * m_card_tags[i].size.x() * meters_per_pixel);
+        put(m_sheet, m_card_tags[i], beside, facing(beside, head), meters_per_pixel);
         const Vector3d above = headset::SceneHands::palm(hands[i]) + axes.col(1) * 0.085;
-        put(m_sheet, m_caption_tags[i], above, facing(above, head), 1.3 * card_meters_per_pixel);
+        put(m_sheet, m_caption_tags[i], above, facing(above, head), 1.3 * meters_per_pixel);
     }
     if (panel.open())
     {

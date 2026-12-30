@@ -13,6 +13,7 @@
 #include <volk.h>
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -53,10 +54,14 @@ class EyePicture
 
     // The headset's images, in pixels.
     void resize(uint32_t width, uint32_t height);
+    // Pictures of up to `most` pixels, for smaller images of the headset. Those with more pixels than them fill them,
+    // made smaller in the last step, which makes them smoother.
+    void resize(VkExtent2D most, VkExtent2D images);
     // Only the top left part of them is used from now on (until resize()); costs nothing. `pixel_scale`: how many
     // pixels it has in each direction per pixel of a picture in which the sizes in RenderSettings are right.
     void draw_part(uint32_t width, uint32_t height, float pixel_scale);
-    Eigen::Vector2f size() const; // of that part
+    Eigen::Vector2f size() const;   // of that part
+    VkExtent2D handed_over() const; // what of the headset's image it fills: as many pixels, or all there are
     // The middle is around this point of the view from now on (at depth 1, x right, y up). Straight ahead at first:
     // with the views of a headset that is not the middle of the picture.
     void look_at(const Eigen::Vector2f& point);
@@ -80,11 +85,21 @@ class EyePicture
                 std::span<const GlyphDrawItem> glyphs, std::span<const HighlightItem> highlight,
                 const RenderSettings& settings, std::span<const MarkItem> marks, const RoomItems& room);
 
-    // The last picture once more, for the window: into an image of its own, as large as the headset's. Null before.
+    // The last picture once more, as it was handed over, for the window: into an image of its own, as large as the
+    // headset's. Null before.
     void record_copy(VkCommandBuffer cb);
     ImTextureID copy() const
     {
         return m_copy_texture;
+    }
+    // The same, for shaders (values of a display). `copy_number()`: another one for every new image.
+    VkImageView copy_view() const
+    {
+        return m_copy.view();
+    }
+    uint64_t copy_number() const
+    {
+        return m_copy_number;
     }
     RgbaImage read(); // the last picture; waits for the GPU
 
@@ -112,7 +127,8 @@ class EyePicture
     VkFormat m_format;
     ViewportRenderer m_middle;
     std::optional<ViewportRenderer> m_outer; // the whole view, if the middle is only a part of it
-    VkExtent2D m_size{};
+    VkExtent2D m_size{};                     // the most that can be drawn
+    VkExtent2D m_images{};                   // the headset's
     VkExtent2D m_part{};
     float m_pixel_scale = 1.0f;
     Eigen::Vector2f m_look_at = Eigen::Vector2f::Zero();
@@ -131,6 +147,7 @@ class EyePicture
 
     Image m_copy;
     ImTextureID m_copy_texture = 0;
+    uint64_t m_copy_number = 0;
 };
 
 } // namespace mesh_tools::viewer

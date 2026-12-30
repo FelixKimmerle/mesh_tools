@@ -81,7 +81,7 @@ void HeadsetConnection::failed(const std::exception& error)
 
 void HeadsetConnection::connect()
 {
-    m_session = std::make_unique<HeadsetSession>(m_ctx, m_search.get(), m_resolution);
+    m_session = std::make_unique<HeadsetSession>(m_ctx, m_search.get());
     m_state = HeadsetSession::State::Idle;
     m_connected_at = Clock::now();
     m_problem.clear();
@@ -98,9 +98,8 @@ void HeadsetConnection::look_for_headset()
     std::thread(std::move(task)).detach();
 }
 
-HeadsetConnection::Change HeadsetConnection::update(float resolution)
+HeadsetConnection::Change HeadsetConnection::update()
 {
-    m_resolution = resolution;
     const bool found = m_search.valid() && m_search.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     if (!m_wanted)
     {
@@ -136,7 +135,7 @@ HeadsetConnection::Change HeadsetConnection::update(float resolution)
         if (m_state == HeadsetSession::State::Ended) // closed in the headset
         {
             m_wanted = false;
-            return update(resolution);
+            return update();
         }
         return m_state == before ? Change::None : Change::State;
     }

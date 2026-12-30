@@ -7,6 +7,7 @@
 // pixels across the line this is its width, wherever it lies between them. MSAA knows only a few
 // steps in between, so thin lines that move slowly shimmer.
 layout(location = 0) noperspective in float in_offset;
+layout(location = 1) in vec3 in_position;
 layout(location = 0) out vec4 out_color;
 
 float tent_integral(float x)
@@ -19,7 +20,10 @@ void main()
 {
     const float half_width = 0.5 * pc.params.z;
     const float d = abs(in_offset);
-    const float light = pc.color.a * (tent_integral(half_width - d) - tent_integral(-half_width - d));
+    const vec3 around = vec3(pc.params.xy, pc.params.w); // MarkItem::fade
+    const float begin = pc.light_dir.w, end = pc.depth.y;
+    const float fade = end > 0.0 ? 1.0 - smoothstep(begin, end, distance(in_position, around)) : 1.0;
+    const float light = fade * pc.color.a * (tent_integral(half_width - d) - tent_integral(-half_width - d));
 
     // The image holds display values, and blending those does not blend the light: half the value is
     // only a fifth of the light, so a line between two pixels would be darker than one on a pixel. The
@@ -31,5 +35,7 @@ void main()
     const vec3 size = abs(span);
     const int c = size.r > size.g ? (size.r > size.b ? 0 : 2) : (size.g > size.b ? 1 : 2);
     const float alpha = size[c] > 0.02 ? (wanted[c] - background[c]) / span[c] : light;
+    if (alpha < 1.0 / 255.0)
+        discard; // (PipelineBuilder::Alpha::Clear)
     out_color = vec4(pc.color.rgb, clamp(alpha, 0.0, 1.0));
 }

@@ -68,6 +68,12 @@ struct MarkItem
     // Edges: soft lines whose brightness does not depend on where they lie between the pixels, so they do not
     // shimmer while they move (thin lines on the background: grids). The opacity is that of the light.
     bool smooth = false;
+    // Smooth edges end softly around a point (of the model): they are gone at the distance `end`. 0: they do not.
+    struct Fade
+    {
+        Eigen::Vector3f around = Eigen::Vector3f::Zero();
+        float begin = 0.0f, end = 0.0f;
+    } fade;
     Eigen::Matrix4d model = Eigen::Matrix4d::Identity();
     ObjectId object = 0; // the mesh they belong to, if any
 };

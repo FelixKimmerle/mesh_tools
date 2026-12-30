@@ -43,8 +43,7 @@ class HeadsetConnection
         State,        // the headset was put on, taken off, ...
         Problem,      // no session, and a new reason why
     };
-    // Once per loop. `resolution`: for a new session.
-    Change update(float resolution);
+    Change update(); // once per loop
 
     HeadsetSession* session() const
     {
@@ -76,7 +75,6 @@ class HeadsetConnection
     std::future<std::unique_ptr<HeadsetRuntime>> m_search;
     Clock::time_point m_next_search{};
     std::unique_ptr<HeadsetSession> m_session;
-    float m_resolution = 1.0f;
     HeadsetSession::State m_state = HeadsetSession::State::Idle;
     Clock::time_point m_connected_at{};
     int m_errors = 0; // one soon after the other

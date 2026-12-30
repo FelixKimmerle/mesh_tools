@@ -1,0 +1,274 @@
+#include "stereo_ui.hpp"
+
+#include "panel_names.hpp"
+#include "theme.hpp"
+#include "widgets.hpp"
+
+#include <imgui.h>
+#include <imgui_internal.h> // FindWindowByName
+
+#include <array>
+#include <format>
+#include <utility>
+
+namespace mesh_tools::viewer
+{
+
+namespace
+{
+
+using stereo::ColorMethod;
+using stereo::DisplayCalibration;
+using stereo::Glasses;
+using stereo::LensCalibration;
+using stereo::StereoSettings;
+using Test = StereoPicture::Test;
+
+void dim_text(const std::string& text)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+    widgets::wrapped_text(text);
+    ImGui::PopStyleColor();
+}
+
+// As a percentage.
+bool percent_slider(const char* label, float& share, float most, const char* format = "%.0f %%")
+{
+    float percent = 100.0f * share;
+    const bool changed = ImGui::SliderFloat(label, &percent, 0.0f, most, format);
+    if (changed)
+    {
+        share = 0.01f * percent;
+    }
+    return changed;
+}
+
+void glasses_section(StereoSettings& s)
+{
+    ImGui::SeparatorText("Glasses");
+    int glasses = int(s.glasses);
+    const char* names[] = {"Red / cyan", "Green / magenta", "Other colors"};
+    ImGui::Combo("Lenses", &glasses, names, IM_ARRAYSIZE(names));
+    s.glasses = Glasses(glasses);
+    widgets::item_tooltip("Left / right, as you wear them");
+    if (s.glasses == Glasses::Own)
+    {
+        constexpr ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoAlpha;
+        ImGui::ColorEdit3("Left lens", s.own_lenses.left.data(), flags);
+        widgets::item_tooltip("How much of the display's red, green and blue light gets through, 0 to 1. Try it out: "
+                              "hold the lens before something red, green and blue on the display");
+        ImGui::ColorEdit3("Right lens", s.own_lenses.right.data(), flags);
+    }
+    widgets::checkbox("Swap left and right (Shift+S)", &s.swap_eyes);
+    widgets::item_tooltip("If near things seem far away: these glasses are the other way round");
+}
+
+void colors_section(StereoSettings& s)
+{
+    ImGui::SeparatorText("Colors");
+    int method = int(s.method);
+    const char* names[] = {"Best match", "Plain", "Half color", "Gray"};
+    ImGui::Combo("Method", &method, names, IM_ARRAYSIZE(names));
+    s.method = ColorMethod(method);
+    widgets::item_tooltip(
+        "An eye sees only what its lens lets through, so no colors are quite right.\n"
+        "Best match: as similar as possible, brightness first (least squares, by E. Dubois)\n"
+        "Plain: each lens gets its colors of the picture. The strongest colors, but red or blue things flicker, "
+        "because they are bright for one eye and dark for the other\n"
+        "Half color: like Plain, with shades of gray for the left eye: calmer\n"
+        "Gray: no colors, the calmest and best for depth");
+    percent_slider("Color strength", s.saturation, 150.0f);
+    widgets::item_tooltip("Less makes strong colors flicker less, and the depth easier to see");
+}
+
+void depth_section(StereoSettings& s, const StereoPanelInfo& info)
+{
+    ImGui::SeparatorText("Depth");
+    stereo::DepthSettings& d = s.depth;
+    widgets::checkbox("Automatic", &d.automatic);
+    widgets::item_tooltip("The eyes move closer together in the scene when the nearest and the farthest thing would be "
+                          "too far apart on the display to be seen as one. Off: always the distance below");
+    ImGui::BeginDisabled(!d.automatic);
+    percent_slider("Depth", d.most_depth, 8.0f, "%.1f %%");
+    ImGui::EndDisabled();
+    widgets::item_tooltip("How far the pictures for the two eyes may be apart, of the width of the view. More: deeper. "
+                          "Less: easier to look at, with weaker ghosts");
+    ImGui::BeginDisabled(info.parallax);
+    percent_slider("In front", d.in_front, 100.0f);
+    ImGui::EndDisabled();
+    widgets::item_tooltip("How much of the depth comes out of the display; the rest lies behind it. (In the parallax "
+                          "view, \"Behind the glass\" decides it.)");
+    ImGui::SliderFloat("Eye distance", &d.eye_distance, 0.0f, 100.0f, "%.0f mm");
+    widgets::item_tooltip("Of those who watch: 63 mm on average, children 50 to 60. The scene never gets deeper than "
+                          "real things of its size would be. More exaggerates");
+    if (info.enabled)
+    {
+        const StereoFigures& f = info.figures;
+        dim_text(std::format("Now: eyes {:.0f} mm apart, the nearest things {:+.1f} %, the farthest {:+.1f} %",
+                             f.eye_distance, 100.0f * f.nearest, 100.0f * f.farthest));
+        widgets::item_tooltip("How far the right eye's picture is to the right of the left eye's, of the width of the "
+                              "view. Less than 0: in front of the display");
+    }
+}
+
+// A button for a picture to look at, which stays down.
+void test_button(const char* label, Test shows, std::optional<Test>& test)
+{
+    const bool on = test == shows;
+    if (on)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, toggle_on_color());
+    }
+    if (ImGui::Button(label, ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
+    {
+        test = on ? std::nullopt : std::optional(shows);
+    }
+    if (on)
+    {
+        ImGui::PopStyleColor();
+        widgets::wrapped_text(stereo_test_text(shows));
+    }
+}
+
+void calibration_section(StereoSettings& s, const StereoPanelInfo& info, std::optional<Test>& test)
+{
+    ImGui::SeparatorText("Calibration");
+    const std::string display = info.display ? info.display->name : std::string();
+    DisplayCalibration c = s.calibration(display);
+    LensCalibration& lens = c.with(s.glasses);
+    dim_text(std::format("For the display {} and these glasses. Each step shows a picture to look at; click again to "
+                         "see the scene.",
+                         display.empty() ? "in use" : display));
+    ImGui::BeginDisabled(!info.enabled);
+    test_button("1  Which eye is which", Test::WhichEye, test);
+    test_button("2  Shades of gray (without glasses)", Test::Curve, test);
+    ImGui::EndDisabled();
+    ImGui::SliderFloat("Gamma", &c.gamma, 1.4f, 3.0f, "%.2f");
+    widgets::item_tooltip("Of the display: 2.2 is usual, 2.4 for many TVs");
+    ImGui::BeginDisabled(!info.enabled);
+    test_button("3  Ghosts for the left eye", Test::GhostsLeft, test);
+    ImGui::EndDisabled();
+    percent_slider("Remove, left", lens.left_leak, 50.0f, "%.1f %%");
+    widgets::item_tooltip("How bright the right eye's picture shines through the left lens");
+    ImGui::BeginDisabled(!info.enabled);
+    test_button("4  Ghosts for the right eye", Test::GhostsRight, test);
+    ImGui::EndDisabled();
+    percent_slider("Remove, right", lens.right_leak, 50.0f, "%.1f %%");
+    widgets::item_tooltip("How bright the left eye's picture shines through the right lens");
+    ImGui::BeginDisabled(!info.enabled);
+    test_button("5  Brightness for each eye", Test::Balance, test);
+    ImGui::EndDisabled();
+    float balance = 100.0f * lens.balance;
+    if (ImGui::SliderFloat("Balance", &balance, -80.0f, 80.0f,
+                           balance < -0.5f  ? "left %.0f %%"
+                           : balance > 0.5f ? "right -%.0f %%"
+                                            : "even"))
+    {
+        lens.balance = 0.01f * balance;
+    }
+    widgets::item_tooltip("Makes the brighter side darker");
+    ImGui::BeginDisabled(!info.enabled);
+    test_button("6  How much depth is comfortable", Test::Depth, test);
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+    percent_slider("Brighter black", lens.lift_black, 100.0f);
+    widgets::item_tooltip("Ghosts can only be taken away from something that is not black. 100 %: no ghosts in dark "
+                          "places, but less contrast. Judge it with the scene; a gray background (Settings) does the "
+                          "same");
+    const std::optional<Eigen::Vector2f> known = info.display ? info.display->size_mm : std::nullopt;
+    bool automatic = c.width <= 0.0f;
+    if (widgets::checkbox("Size as the display says", &automatic))
+    {
+        c.width = automatic ? 0.0f : known ? known->x() : 600.0f;
+    }
+    if (automatic)
+    {
+        dim_text(known ? std::format("{:.0f} mm wide", known->x()) : "It does not say; assuming 600 mm");
+    }
+    else
+    {
+        ImGui::DragFloat("Picture width", &c.width, 1.0f, 50.0f, 20000.0f, "%.0f mm", ImGuiSliderFlags_AlwaysClamp);
+    }
+    widgets::item_tooltip(
+        "The size of the picture decides how far the eyes are apart in it. Measure it for a projector");
+    if (ImGui::Button("Reset the calibration"))
+    {
+        c = {.display = display};
+    }
+    if (c != s.calibration(display))
+    {
+        s.set_calibration(c);
+    }
+}
+
+} // namespace
+
+std::string stereo_test_text(Test test)
+{
+    switch (test)
+    {
+    case Test::WhichEye:
+        return "The left eye sees the circle, the right eye the square.\nThe other way round? \"Swap left and "
+               "right\". (A faint shadow of the other one is a ghost.)";
+    case Test::Curve:
+        return "Without the glasses, from a step back: the circles should be as bright as the lines.\nToo dark: "
+               "more gamma. Too bright: less.";
+    case Test::GhostsLeft:
+        return "Close the right eye: the left one should see no squares, only an even area.\nBright squares: remove "
+               "more. Dark squares: less.";
+    case Test::GhostsRight:
+        return "Close the left eye: the right one should see no squares, only an even area.\nBright squares: remove "
+               "more. Dark squares: less.";
+    case Test::Balance:
+        return "With both eyes: the two squares should be equally bright.\nMove \"Balance\" to the side of the "
+               "brighter one.";
+    case Test::Depth:
+        return "The rings stand behind each other, the left one is the nearest.\nIs one of them double, or tiring to "
+               "look at? Less \"Depth\".";
+    }
+    return {};
+}
+
+bool draw_stereo_panel(StereoSettings& settings, const StereoPanelInfo& info, std::optional<Test>& test, bool* open)
+{
+    bool toggle = false;
+    // (not in the default layout of older layout files: a tab beside Settings then)
+    if (const ImGuiWindow* beside = ImGui::FindWindowByName(panel_names::settings); beside && beside->DockId)
+    {
+        ImGui::SetNextWindowDockID(beside->DockId, ImGuiCond_FirstUseEver);
+    }
+    ImGui::SetNextWindowSize(ImVec2(24.0f * ImGui::GetFontSize(), 40.0f * ImGui::GetFontSize()),
+                             ImGuiCond_FirstUseEver);
+    if (ImGui::Begin(panel_names::stereo, open))
+    {
+        bool on = info.enabled;
+        toggle = widgets::checkbox("Stereo (S)", &on);
+        widgets::item_tooltip("A picture for each eye, for glasses with colored lenses: everybody who wears them sees "
+                              "the scene in depth");
+        if (info.parallax)
+        {
+            dim_text("With the parallax view: the picture is made for the eyes of one person. For everybody else it "
+                     "moves and is distorted: switch it off (P) for a group.");
+        }
+        if (info.headset)
+        {
+            dim_text("With VR: those without a headset see what \"On the monitor\" in the VR panel says, in depth.");
+        }
+        ImGui::PushItemWidth(widgets::item_width_for_labels({"Color strength"}));
+        glasses_section(settings);
+        colors_section(settings);
+        depth_section(settings, info);
+        calibration_section(settings, info, test);
+        ImGui::PopItemWidth();
+        ImGui::Spacing();
+        if (ImGui::Button("Reset all but the calibration"))
+        {
+            settings = {.displays = std::move(settings.displays)};
+        }
+        widgets::item_tooltip("The settings are saved when the viewer closes and restored on the next start.");
+    }
+    ImGui::End();
+    return toggle;
+}
+
+} // namespace mesh_tools::viewer

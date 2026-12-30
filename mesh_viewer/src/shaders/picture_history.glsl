@@ -53,19 +53,23 @@ void main()
         return;
     }
     // This picture at the middle of the pixel, and which colors there are around it. The nearest depth: the edge of
-    // something moves with it, not with what is behind.
+    // something moves with it, not with what is behind. Only of the scene, not of a hand or a line beside this pixel.
     vec3 sum = vec3(0.0), mean = vec3(0.0), squares = vec3(0.0);
-    float weights = 0.0, depth = 1.0;
+    float weights = 0.0, count = 0.0, depth = 1.0;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
         {
             const ivec2 at = clamp(p + ivec2(x, y), ivec2(0), last);
-            const vec3 c = texelFetch(picture, at, 0).rgb;
+            const vec4 there = texelFetch(picture, at, 0);
+            if (there.a < 0.5)
+                continue;
+            const vec3 c = there.rgb;
             const vec2 away = vec2(x, y) + pc.shift;
             const float w = exp(-3.5 * dot(away, away));
             sum += w * c;
             weights += w;
+            count += 1.0;
             mean += c;
             squares += c * c;
             if (((x ^ y) & 1) == 0)
@@ -75,8 +79,8 @@ void main()
         }
     }
     const vec3 now = sum / weights;
-    mean /= 9.0;
-    const vec3 around = pc.spread * sqrt(max(squares / 9.0 - mean * mean, vec3(0.0)));
+    mean /= count;
+    const vec3 around = pc.spread * sqrt(max(squares / count - mean * mean, vec3(0.0)));
 
     const float near = pc.from_depth.x * depth + pc.from_depth.y;
     const vec4 at = vec4(p + 0.5, 1.0, near);

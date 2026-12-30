@@ -28,8 +28,10 @@ class HeadsetProps
   public:
     explicit HeadsetProps(const VulkanContext& ctx);
 
-    // `look`: of the view it is drawn in.
-    void add_floor(const headset::Placement& place, const RenderSettings& look, std::vector<MarkItem>& marks) const;
+    // Around the person, wherever they are in their room. Its lines stay on the floor when they walk. `look`: of the
+    // view it is drawn in.
+    void add_floor(const headset::Placement& place, const Eigen::Isometry3d& head, const RenderSettings& look,
+                   std::vector<MarkItem>& marks) const;
     // With rays to what they point at, in the scene or on the menu.
     void add_hands(const headset::SceneHands& scene, const headset::HeadsetFrame& frame, const headset::RoomPanel& menu,
                    const RenderSettings& look, RoomItems& room) const;

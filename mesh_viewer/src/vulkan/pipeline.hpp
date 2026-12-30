@@ -93,6 +93,7 @@ class PipelineBuilder
         Cover, // what is drawn covers it (premultiplied alpha)
         Keep,  // nothing
         Fade,  // it is less by what covers it
+        Clear, // it is 0 wherever something is drawn, however little of that is to be seen
     };
     PipelineBuilder& blended_alpha(Alpha rule);
     PipelineBuilder& depth_only(); // no colors are written

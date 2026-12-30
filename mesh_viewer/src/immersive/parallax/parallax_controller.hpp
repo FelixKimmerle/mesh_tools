@@ -23,6 +23,7 @@ struct Viewer
     float lost_seconds = 0.0f; // not seen for that long
     Eigen::Vector3f eyes;      // room, mm, now (filtered and predicted)
     Eigen::Vector3f facing;    // room, unit vector
+    Eigen::Vector3f across;    // room, unit vector from the left eye to the right one
 };
 
 // The parallax view: turns what the camera sees into the eye position each display draws for.
@@ -65,6 +66,8 @@ class ParallaxController
     {
         return m_displays[display].eye;
     }
+    // From their left eye to the right one, in the frame of the display (unit vector; to the right for nobody).
+    Eigen::Vector3f across(size_t display) const;
     int viewer_of(size_t display) const
     {
         return display < m_displays.size() ? m_displays[display].viewer : 0;
@@ -106,6 +109,7 @@ class ParallaxController
         int pinned = 0;
         Eigen::Vector3f eye = Eigen::Vector3f::Zero();    // drawn
         Eigen::Vector3f offset = Eigen::Vector3f::Zero(); // drawn - wanted, fades out
+        Eigen::Vector3f across = Eigen::Vector3f::UnitX(); // room
         float fade_seconds = 0.025f;
         bool valid = false;
         double seen = -1e9; // last time there was somebody

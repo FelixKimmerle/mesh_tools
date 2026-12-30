@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/stereo_mode.hpp"
 #include "platform/window.hpp"
 #include "render/viewport_renderer.hpp"
 #include "ui/imgui_layer.hpp"
@@ -43,10 +44,10 @@ class OutputWindow
     }
 
     // Draws one frame: `record` renders the 3D view into the renderer it gets (before the window's
-    // own pass). `hint`: shown at the bottom for the first seconds. Mouse input turns, pans and
-    // zooms `camera`. Leaves this window's ImGui context current.
-    void draw(Camera& camera, const std::string& hint,
-              const std::function<void(VkCommandBuffer, const ViewportRenderer&)>& record);
+    // own pass), or with the StereoView if there is one. `hint`: shown at the bottom for the first
+    // seconds. Mouse input turns, pans and zooms `camera`. Leaves this window's ImGui context current.
+    void draw(Camera& camera, const std::string& hint, const StereoMode& stereo,
+              const std::function<void(VkCommandBuffer, const ViewportRenderer&, StereoView*)>& record);
     // After every window has been drawn.
     void present();
     // The image of the next frame (Swapchain::request_capture()).
@@ -67,6 +68,7 @@ class OutputWindow
     Swapchain m_swapchain;
     ImGuiLayer m_imgui;
     std::unique_ptr<ViewportRenderer> m_renderer;
+    std::unique_ptr<StereoView> m_stereo; // while stereo is on
     bool m_should_close = false;
     bool m_drawn = false;
     float m_age = 0.0f; // seconds

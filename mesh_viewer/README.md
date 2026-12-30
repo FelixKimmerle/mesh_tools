@@ -32,6 +32,7 @@ Controls (3D viewport):
 | `Space` | play / pause a loaded time series |
 | `Left` / `Right` or `[` / `]` | previous / next time step |
 | `P` / `Shift+P` | the parallax view: look around the objects by moving your head / its grid box (see Parallax view) |
+| `S` / `Shift+S` | stereo: a picture for each eye, for glasses with colored lenses / swap left and right (see Stereo) |
 | `V` / `Shift+V` | the VR headset / what the monitor shows meanwhile: right eye, left eye, both, spectator, off (see VR) |
 | `F11` | fullscreen |
 | `F12` | save a cropped PNG screenshot to `screenshots/` |
@@ -52,22 +53,23 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 
 | Folder      | Contents |
 |-------------|----------|
-| `app/`      | `Application` (owns all subsystems, main loop), `ParallaxMode` (parallax view: connects tracking, displays, UI and rendering) with `OutputWindow` (window on another display), `HeadsetMode` (VR: connects the headset, the hands, UI and rendering) with `HeadsetTools` (menu, labels and hints in the room), `HeadsetProps` (floor, hands, the person) and `HeadsetSpectator` (the window's cameras meanwhile), logging setup, log channels, `Benchmark` (`--benchmark`) |
+| `app/`      | `Application` (owns all subsystems, main loop), `ParallaxMode` (parallax view: connects tracking, displays, UI and rendering) with `OutputWindow` (window on another display), `StereoMode` (stereo: settings, the eyes' place, what each view records), `HeadsetMode` (VR: connects the headset, the hands, UI and rendering) with `HeadsetTools` (menu, labels and hints in the room), `HeadsetProps` (floor, hands, the person) and `HeadsetSpectator` (the window's cameras meanwhile), logging setup, log channels, `Benchmark` (`--benchmark`) |
 | `platform/` | `Window` (SDL init, window, event pump), connected displays and their size in mm (EDID), executable / resource paths, `GpuLoadOfOthers` (GPU time of other programs) |
 | `vulkan/`   | `VulkanContext` (instance, device, queue, uploads, `release_later()` for what the GPU may still use), `Swapchain`, `Buffer`, `Image`, `ShaderModule`, `Pipeline` + `PipelineBuilder`, `RenderTarget` (offscreen MSAA target shown as an ImGui image), `SampledImageSet` (one sampled image as a descriptor set), `GpuTimer` (GPU time per pass, timestamp queries) |
-| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `DisplaySurface` (compact copy of the surface for drawing), `ChunkCuller` (what does not show is not drawn) and `SurfaceOrder` (transparent surfaces from far to near), `ViewportRenderer` with `SelectionRenderer` (highlight), `GlyphRenderer` and `RoomRenderer` (pictures in the scene and the narrowed view, VR), `EyePicture` (a picture for the headset, with less work around the middle) with `PictureHistory` (anti-aliasing over several pictures), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
+| `render/`   | `Camera`, Vulkan vertex layouts + push constants, `FaceGeometry` (CPU view of the drawn faces: picking, labels) with `MeshGeometry` (explicit triangles) and `PerCellGeometry` (exploded view, nothing stored per face), `GpuMesh` / `GpuCells` (vertex pulling) / `GpuGlyphs`, `DisplaySurface` (compact copy of the surface for drawing), `ChunkCuller` (what does not show is not drawn) and `SurfaceOrder` (transparent surfaces from far to near), `ViewportRenderer` with `SelectionRenderer` (highlight), `GlyphRenderer` and `RoomRenderer` (pictures in the scene and the narrowed view, VR), `EyePicture` (a picture for the headset, with less work around the middle) with `PictureHistory` (anti-aliasing over several pictures), `StereoPicture` (two pictures in one for colored glasses) with `stereo::Mix` (`anaglyph`: which light of the two goes where), `ColorMap` presets + `ColorMapTexture` (GPU lookup table), `RenderSettings`, PNG writer (screenshots) |
 | `tracking/` | Where the viewers' eyes are, from camera images (library `mesh_viewer_tracking`, no Vulkan or UI, always optimized): `CameraSource` (V4L2, SDL on Windows, recordings), `Network` (runs the two small face networks, AVX2 / SSE2), `FaceModels` (face detector and landmarks: `models/face_models.bin`, built into the executable), head pose, `HeadTracker` (several people, ids), `TrackingService` (its thread) |
 | `immersive/parallax/` | The geometry of the parallax view: `room` (displays, camera and eyes in one frame; eye -> `WindowView` of a camera), `EyeFilter` (Kalman filter, prediction), `ParallaxController` (whose eyes each display follows), settings and their file, the grid box |
+| `immersive/stereo/` | Stereo: `choose_eyes()` (how far apart the eyes are in the scene, and where the screen is in it), `eye_of()`, `common_picture()` (a headset's two pictures as one on the monitor), settings, the calibration of each display, and their file |
 | `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `HeadsetConnection` (looks for it, notices when it is gone and why, tries again), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, flying, scaling, clicks, undo; plain math on poses, no OpenXR), `RoomPanel` (a menu in the room as a mouse surface for the hands), `panel_view()` (the part of the view with the menu, for a sharp picture of its own), `make_probe()` (what a hand touches or points at), `PicturePace` (the automatic resolution), `PictureTimes` (how long the last pictures took), settings and their file |
-| `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), `MeshFolder` (the list to open meshes from in VR), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
+| `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), `MeshFolder` (the list to open meshes from in VR), `MeshArrows` (arrows on a mesh without knowing about filters, for VR), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
 | `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap. `compute_spatial_labels()`: labels with a place in space, for VR |
-| `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer) |
+| `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer), `visible_depths()` (how near and far what a view shows is) |
 | `offscreen/`| `OffscreenRenderer`: a scene and a `View` (camera + settings) rendered into an image without a window, overlays (legends) included, through the app's ImGui path (`ImageFrame`: offscreen color image + readback); `settle()` |
 | `python/`   | the Python package `mesh_viewer` (`_core` nanobind module + `mesh_viewer/__init__.py`), its tests in `python/tests` |
 | `test/`     | `mesh_viewer_test`: offscreen rendering without a display; VR with a headset that is only pretended (`FakeHeadset`: a strict OpenXR runtime inside the test program, which never touches a real one); how long its pictures take: `mesh_viewer_test --vr-benchmark` |
-| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), parallax panel + camera picture, VR panel, the menu inside VR (`headset_menu`) and `Canvas` (an image drawn with ImGui, for things in the scene), coloring controls + color legends, shared widgets |
-| `shaders/`  | GLSL (`display_surface`, `surface` (with a gap), `edge`, `line` (thin lines that do not shimmer while they move), `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`, `picture`, `tunnel`, `eye_picture`, `picture_history`; `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `to_picture.glsl` model to clip space, `cells.glsl` vertex pulling, `edge_fade.glsl`, `lighting.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (every shader depends on all `.glsl` includes) |
+| `ui/`       | `ImGuiLayer` (context + backends, fonts, DPI), theme, main menu + file dialog, dock layout, scene / properties / settings / log panels, pipeline pages of the properties panel, field data plot (ImPlot), viewport panel (overlays, axis triad), parallax panel + camera picture, stereo panel (with the calibration), VR panel, the menu inside VR (`headset_menu`) and `Canvas` (an image drawn with ImGui, for things in the scene), coloring controls + color legends, shared widgets |
+| `shaders/`  | GLSL (`display_surface`, `surface` (with a gap), `edge`, `line` (thin lines that do not shimmer while they move), `node`, `glyph`, `pick`, `highlight`, `mask`, `outline`, `fullscreen`, `picture`, `tunnel`, `eye_picture`, `picture_history`, `anaglyph`, `anaglyph_test` (pictures for the calibration); `cell_*`: the same by vertex pulling), shared parts as includes (`draw_push.glsl` push constants, `to_picture.glsl` model to clip space, `cells.glsl` vertex pulling, `edge_fade.glsl`, `lighting.glsl`, `node_sprite.glsl`, `block_palette.glsl`), compiled to SPIR-V next to the executable (every shader depends on all `.glsl` includes) |
 
 Destruction order matters for Vulkan; it is encoded in the member order of `Application`
 (scene → renderer → ImGui → swapchain → context → window).
@@ -119,8 +121,35 @@ no picture is saved or leaves the program.
 Two small networks (a face detector and one for face landmarks, 1.3 MB, built into the viewer) find the faces, the
 known shape of a face gives the head's position in mm, and a filter smooths it and predicts it over the delay of
 camera and display. This takes a few milliseconds of one CPU core per image, no GPU. The camera's lens distortion is
-ignored. Glasses-free 3D would need one picture per eye, which a normal display cannot show, so the depth comes from
-motion only.
+ignored. Without glasses, a normal display shows both eyes the same picture, so the depth comes from motion only.
+
+## Stereo
+
+`S` draws the scene for each eye and puts both pictures into one, in the two colors of cheap 3D glasses (red / cyan,
+green / magenta, or others): everybody who wears them sees it in depth. Off by default.
+
+**[How to use it](../docs/immersive.md#stereo)**: settings, calibration, together with VR and the parallax view.
+
+**The eyes** (`immersive/stereo/stereo_eyes`) look in parallel, with their pictures shifted so that they agree at the
+depth of the screen; eyes turned towards each other would see the corners at different heights. How near and far the
+visible things are comes from a few rays into the scene (`visible_depths()`), a bit of it trimmed at both ends. The
+screen goes where 30 % of the depth is in front of it. The eyes are 63 mm apart in the scale of the picture, or closer,
+so that the pictures of the nearest and the farthest thing differ by at most 2.5 % of the width. When a part comes into
+view or leaves it, this glides (`SteadyDepths`); a zoom counts at once, so the screen stays where it is in the scene. In
+the parallax view, the screen is the real display and the eyes are where the camera sees them, along the tilt of the
+head.
+
+**The colors** (`render/anaglyph`): each eye should see its own picture as closely as three colored lights behind a lens
+allow (least squares, after [E. Dubois](https://www.site.uottawa.ca/~edubois/anaglyph)). His matrices for red / cyan
+and green / magenta are split here into the eye's own picture and what leaks through the lens from the other one, so that
+the leak can be set for the glasses and the display at hand. This part is taken away again by inverting the leak, in
+linear light. Everything ends as two 3 x 3 matrices, an offset and an exponent (`stereo::Mix`), the same on the CPU (color
+legends, tests) and in the shader. Neutral gray stays neutral.
+
+**With VR**, *Both eyes* takes the two pictures of the headset (`common_picture()`: the part that both show, shifted to
+agree at the scene's depth), without drawing anything again; the other views of the monitor get a second eye.
+
+It costs a second picture of the scene on the GPU.
 
 ## VR
 
@@ -137,9 +166,21 @@ also when the connection is lost in between. After three errors in a row it swit
 is drawn with every second picture of the headset, which always goes first.
 
 `PicturePace` moves the resolution (the setting itself, unless the user has set it), up to 150 %, so that the GPU needs
-the share of the time that *GPU budget* says (85 % normally), for the headset and the window together. Up to a resolution
-of 100 %, only a part of the images is drawn and given to the headset, so it can change at any time without allocating
-anything. The first time that more is possible, larger images are made, once.
+the share of the time that *GPU budget* says (85 % normally), for the headset and the window together. Only a part of the
+images is drawn, so it can change at any time without allocating anything. The first time that more than 100 % is
+possible, larger images are made, once.
+
+**The headset gets at most 100 %**, the size its software recommends. Above it, `EyePicture` averages the pixels in its
+last step (0.17 to 0.28 ms per eye on an RX 9070 XT instead of 0.07). At first it got all of them, and on a Quest 2 with
+WiVRn small colored blocks popped up at 150 % and 120 pictures per second, but only while the menu was closed. With the
+menu there are several layers, which WiVRn puts together in an image of 100 % first. Without it, WiVRn takes the picture
+as it is. Its video has the same size either way (1152 x 1216 per eye), but its app in the headset unpacks it to the
+size of the picture: 2.4 billion pixels per second instead of 1.1. The video itself is not worse with larger pictures
+(measured with the same encoder and bit rate).
+
+With *Calm lines: over time*, 150 % looks the same as 100 % then: flicker 3.0 and 3.0, contrast of details 37 and 39
+(torus and sphere with lines, a head that turns slowly). With the filter alone, the flicker goes from 5.1 to 4.4 and the
+contrast from 29 to 34, and with transparent surfaces about as much.
 
 The runtime warps and encodes on the same GPU. With WiVRn, a laptop's graphics chip is busy with that for 40 % of the
 time. Once both do not fit one after the other, they run at the same time and slow each other down: with a few more
@@ -244,7 +285,7 @@ mesh_viewer [--screenshot out.png] [--size WxH] [--zoom steps] [--explode] [--no
             [--select-cell id] [--mouse fx,fy] [--color field] [--step k] [--lock-range]
             [--harmonic n] [--back-faces] [--filter Type ...] [--benchmark frames]
             [--view +x|-x|+y|-y|+z|-z|iso] [--no-edges] [--fullscreen]
-            [--parallax] [--camera source] [--eye x,y,z] [--vr]
+            [--parallax] [--camera source] [--eye x,y,z] [--stereo red-cyan|green-magenta] [--vr]
             [--vr-monitor right|left|both|scene|off] [--screenshot-delay s] [mesh files...]
 ```
 
@@ -261,7 +302,8 @@ complex fields of the first mesh as n time steps per period (with `--step k` / `
 paused at step k), `--back-faces` tints faces seen from behind (see below). `--filter Gradient --filter Glyphs`
 chains filters on the first mesh (each on the first output of the previous one). `--view` looks along an
 axis, `--no-edges` leaves out the mesh's lines, `--fullscreen` fills the display. `--parallax` starts with the
-parallax view, `--camera` with this camera or recording, `--eye` for a fixed eye position. `--vr`
+parallax view, `--camera` with this camera or recording, `--eye` for a fixed eye position. `--stereo`
+starts in stereo for these glasses. `--vr`
 starts with VR, `--vr-monitor` with this view on the monitor; a screenshot then also saves the pictures of both
 eyes (`out_left_eye.png`, `out_right_eye.png`), `--screenshot-delay` waits a while first. Interactively,
 `F12` saves the 3D view to `screenshots/` next to the executable.
@@ -689,7 +731,8 @@ menu is not in the pictures of the eyes, but in layers over them: rectangles tha
 one for each eye, because what is in front of the menu, like a hand, is drawn into them, too. They have the pixels that
 the headset can show there, whatever *Resolution* and *Save outside* say. The headset's software has to put the layers
 together then; what that takes is not measured. (A second projection layer with only this part of the view works with
-WiVRn, but Meta Horizon Link shows it distorted.)
+WiVRn, but Meta Horizon Link shows it distorted.) The hints beside the controllers are therefore in the pictures of the
+eyes, and get larger instead when the resolution is low: 1.5 times at 60 %.
 
 *Automatic resolution* helps where that is not enough (`--auto --hz 72 --budget 0.85`). What could still be gained: the
 corners of the headset's pictures, which nobody can see through the lenses (OpenXR has a mask for them), and simplified

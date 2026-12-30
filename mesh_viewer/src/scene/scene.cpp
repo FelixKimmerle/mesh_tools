@@ -1729,25 +1729,30 @@ SceneObject* Scene::time_object(const View& view, const Selection& selection)
 std::optional<std::pair<Eigen::Vector3f, float>> Scene::bounds(const View* view) const
 {
     std::vector<std::pair<Eigen::Vector3f, float>> spheres;
-    Eigen::Vector3f lo = Eigen::Vector3f::Constant(std::numeric_limits<float>::infinity());
-    Eigen::Vector3f hi = -lo;
     for (const auto& obj : m_objects)
     {
-        if (!(view ? view->shows(obj->id, obj->visible) : obj->visible) || !obj->info.bounds.valid())
+        if ((view ? view->shows(obj->id, obj->visible) : obj->visible) && obj->info.bounds.valid())
         {
-            continue;
+            spheres.emplace_back(obj->world_center(), obj->world_radius());
         }
-        const Eigen::Vector3f c = obj->world_center();
-        const float r = obj->world_radius();
-        lo = lo.cwiseMin(c - Eigen::Vector3f::Constant(r));
-        hi = hi.cwiseMax(c + Eigen::Vector3f::Constant(r));
-        spheres.emplace_back(c, r);
     }
+    return around(spheres);
+}
+
+std::optional<std::pair<Eigen::Vector3f, float>> Scene::around(
+    std::span<const std::pair<Eigen::Vector3f, float>> spheres)
+{
     if (spheres.empty())
     {
         return std::nullopt;
     }
-
+    Eigen::Vector3f lo = Eigen::Vector3f::Constant(std::numeric_limits<float>::infinity());
+    Eigen::Vector3f hi = -lo;
+    for (const auto& [c, r] : spheres)
+    {
+        lo = lo.cwiseMin(c - Eigen::Vector3f::Constant(r));
+        hi = hi.cwiseMax(c + Eigen::Vector3f::Constant(r));
+    }
     const Eigen::Vector3f center = 0.5f * (lo + hi);
     float radius = 0.0f;
     for (const auto& [c, r] : spheres)

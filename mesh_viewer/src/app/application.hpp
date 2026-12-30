@@ -4,6 +4,7 @@
 #include "headset_mode.hpp"
 #include "log/sinks.hpp"
 #include "parallax_mode.hpp"
+#include "stereo_mode.hpp"
 #include "picking/gpu_picker.hpp"
 #include "picking/ray_picker.hpp"
 #include "platform/window.hpp"
@@ -81,6 +82,8 @@ struct ApplicationConfig
     std::string camera;                       // tracking::CameraConfig::source, instead of the saved one
     std::optional<Eigen::Vector3f> fixed_eye; // instead of a camera: the eye in mm from the middle of the display
     bool fullscreen = false;
+    // Stereo, on from the start, for these glasses (instead of the saved ones)
+    std::optional<stereo::Glasses> stereo;
     // VR, on from the start; what the monitor shows then (instead of the saved setting)
     bool headset = false;
     std::optional<headset::MonitorView> monitor_view;
@@ -129,7 +132,7 @@ class Application
 
   private:
     Application(const ApplicationConfig& config, const ExternalSession* session);
-    void set_up_immersive(const ApplicationConfig& config); // the parallax view and VR
+    void set_up_immersive(const ApplicationConfig& config); // the parallax view, stereo and VR
     void frame();
     // Draws the headset's next picture, once it wants one. False: the window can wait.
     bool headset_frame();
@@ -159,6 +162,7 @@ class Application
     {
         std::shared_ptr<View> view;
         std::unique_ptr<ViewportRenderer> renderer;
+        std::unique_ptr<StereoView> stereo; // while stereo is on
         int number = 1; // "3D View <number>": the panel's stable name
         IdLabelResult labels;
         IdLabelCache label_cache;
@@ -219,6 +223,7 @@ class Application
     RayPicker m_ray_picker;
     std::unique_ptr<GpuPicker> m_gpu_picker;
     std::unique_ptr<ParallaxMode> m_parallax;
+    std::unique_ptr<StereoMode> m_stereo;
     std::unique_ptr<HeadsetMode> m_headset;
     std::weak_ptr<View> m_headset_view;
 

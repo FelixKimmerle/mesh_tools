@@ -109,6 +109,7 @@ void ParallaxController::follow(DisplayState& state, ViewerChoice choice, const 
     const Eigen::Vector3f rest(settings.rest.x(), settings.rest.y(), settings.rest_distance);
     const int viewer = fixed_eye ? 0 : choose(state, choice, display);
     std::optional<Eigen::Vector3f> wanted = fixed_eye;
+    Eigen::Vector3f across = Eigen::Vector3f::UnitX();
     if (viewer != 0 && choice == ViewerChoice::Middle)
     {
         Eigen::Vector3f sum = Eigen::Vector3f::Zero();
@@ -120,8 +121,10 @@ void ParallaxController::follow(DisplayState& state, ViewerChoice choice, const 
     }
     else if (viewer != 0)
     {
-        wanted =
-            std::find_if(m_viewers.begin(), m_viewers.end(), [&](const Viewer& v) { return v.id == viewer; })->eyes;
+        const Viewer& v =
+            *std::find_if(m_viewers.begin(), m_viewers.end(), [&](const Viewer& v) { return v.id == viewer; });
+        wanted = v.eyes;
+        across = v.across;
     }
 
     const bool resting = !wanted && now - state.seen > settings.hold_seconds;
@@ -159,6 +162,9 @@ void ParallaxController::follow(DisplayState& state, ViewerChoice choice, const 
         m_moving = m_moving || (eye - state.eye).norm() > still_mm;
         state.eye = eye;
     }
+    // (it only matters in stereo, where it does not have to be as quick)
+    constexpr float tilt_seconds = 0.1f;
+    state.across += (1.0f - std::exp(-dt / tilt_seconds)) * (across - state.across);
     state.viewer = viewer;
     state.resting = resting;
 }
@@ -211,13 +217,15 @@ void ParallaxController::update(double now, float dt)
                 continue;
             }
             // Lost: stay where they were last (no prediction into nowhere).
+            const Eigen::Vector3f across = to_room * p.pose.rotation.col(0);
             const Eigen::Vector3f seen =
                 p.visible ? filter->second.predict(now + 1e-3 * settings.latency_ms) : filter->second.position();
             m_viewers.push_back({.id = p.id,
                                  .visible = p.visible,
                                  .lost_seconds = p.visible ? 0.0f : static_cast<float>(now - p.last_seen),
                                  .eyes = settings.mount.to_room(seen, main_display),
-                                 .facing = to_room * p.pose.facing()});
+                                 .facing = to_room * p.pose.facing(),
+                                 .across = across.x() < 0.0f ? Eigen::Vector3f(-across) : across});
         }
     }
 
@@ -274,6 +282,13 @@ Camera ParallaxController::output_camera(size_t index, const Camera& main, const
     Camera c = main;
     c.window = main_window_view(virtual_eye(pose.to_display(eye), rect, e), rect, e);
     return c;
+}
+
+Eigen::Vector3f ParallaxController::across(size_t display) const
+{
+    const Eigen::Vector3f& room = m_displays[display].across;
+    return ((display == 0 ? main_display : settings.outputs[display - 1].pose).rotation().transpose() * room)
+        .normalized();
 }
 
 void ParallaxController::pin(size_t display, int viewer)

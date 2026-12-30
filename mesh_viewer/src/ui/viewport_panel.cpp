@@ -6,6 +6,7 @@
 #include "panel_names.hpp"
 #include "render/camera.hpp"
 #include "render/render_settings.hpp"
+#include "render/stereo_picture.hpp"
 #include "render/view.hpp"
 #include "render/viewport_renderer.hpp"
 #include "scene/scene.hpp"
@@ -361,6 +362,24 @@ void draw_inspect_card(const InspectInfo& info, ImVec2 view_min, ImVec2 view_max
     }
 }
 
+// Colors drawn since `first` as they are in a picture for both eyes that see the same (gray stays gray).
+void mix_colors(ImDrawList& drawn, int first, const stereo::Mix& mix)
+{
+    ImU32 before = 0, after = 0; // (neighbors mostly have the same color)
+    for (int i = first; i < drawn.VtxBuffer.Size; ++i)
+    {
+        ImU32& color = drawn.VtxBuffer[i].col;
+        if (i == first || color != before)
+        {
+            before = color;
+            const ImVec4 c = ImGui::ColorConvertU32ToFloat4(color);
+            const Eigen::Vector3f mixed = mix({c.x, c.y, c.z}, {c.x, c.y, c.z});
+            after = ImGui::ColorConvertFloat4ToU32({mixed.x(), mixed.y(), mixed.z(), c.w});
+        }
+        color = after;
+    }
+}
+
 // A toggle button of the toolbar (highlighted while on).
 void toggle_button(const char* label, bool& value, const char* tooltip)
 {
@@ -409,6 +428,10 @@ float draw_toolbar(RenderSettings& settings, const ViewportPanelState& state, Im
     bool parallax = state.parallax;
     toggle_button("Parallax", parallax, "Look around the objects by moving your head: the camera follows your eyes (P)");
     result.toggle_parallax = result.toggle_parallax || parallax != state.parallax;
+    row.next(button_width("Stereo"));
+    bool stereo = state.stereo;
+    toggle_button("Stereo", stereo, "In depth, for everybody with glasses with colored lenses (S)");
+    result.toggle_stereo = result.toggle_stereo || stereo != state.stereo;
     row.next(button_width("VR"));
     bool headset = state.headset;
     toggle_button("VR", headset, "Walk around the scene and move it with your hands, with a VR headset (V)");
@@ -703,7 +726,7 @@ void draw_pictures(const std::array<ImTextureID, 2>& pictures, float aspect, ImV
 
 bool shows_view(const ViewportPanelState& state) // and not something else in its place
 {
-    return !state.pictures[0] && !state.resting;
+    return !state.pictures[0] && !state.resting && !state.other_picture;
 }
 
 struct ViewportInputState
@@ -824,6 +847,7 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
         }
     }
     const TriadBox triad = triad_box(view_min, view_max);
+    const int first = ImGui::GetWindowDrawList()->VtxBuffer.Size;
     if (state.scene && is_overlay_legend(settings.legend))
     {
         // stacked up from the bottom right, at most up to the triad
@@ -833,6 +857,10 @@ bool draw_viewport_overlays(Camera& camera, RenderSettings& settings, const View
     {
         draw_color_legends(*state.scene, shown, ImVec2(view_max.x, view_min.y),
                            ImVec2(view_max.x + strip, view_max.y), /*overlay=*/false);
+    }
+    if (state.glasses)
+    {
+        mix_colors(*ImGui::GetWindowDrawList(), first, *state.glasses);
     }
     const float max_x = triad.left() - ImGui::GetStyle().ItemSpacing.x;
     const float toolbar_bottom = draw_toolbar(settings, state, view_min, max_x, result);
@@ -905,6 +933,10 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         // Render at full pixel resolution on HiDPI displays.
         const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
         renderer.resize(static_cast<uint32_t>(size.x * fb_scale.x), static_cast<uint32_t>(size.y * fb_scale.y));
+        if (state.stereo_picture)
+        {
+            state.stereo_picture->resize(renderer);
+        }
 
         const ImVec2 view_min = ImGui::GetCursorScreenPos();
         const ImVec2 view_max(view_min.x + size.x, view_min.y + size.y);
@@ -918,7 +950,9 @@ ViewportPanelResult draw_viewport_panel(ViewportRenderer& renderer, Camera& came
         }
         else if (renderer.ready())
         {
-            ImGui::GetWindowDrawList()->AddImage(renderer.texture_id(), view_min, view_max);
+            const bool stereo = state.stereo_picture && state.stereo_picture->ready();
+            ImGui::GetWindowDrawList()->AddImage(stereo ? state.stereo_picture->texture_id() : renderer.texture_id(),
+                                                 view_min, view_max);
         }
 
         const ViewportInputState input = handle_viewport_input(camera, settings, state, size, result);

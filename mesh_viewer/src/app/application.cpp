@@ -246,6 +246,13 @@ void Application::set_up_immersive(const ApplicationConfig& config)
     m_parallax->controller().fixed_eye = config.fixed_eye;
     m_parallax->set_enabled(config.parallax || config.fixed_eye);
     m_window.set_fullscreen(config.fullscreen);
+    m_stereo = std::make_unique<StereoMode>(m_vulkan, m_window);
+    if (!batch || config.stereo)
+    {
+        m_stereo->load_settings(stereo_file(), /*save=*/!batch);
+    }
+    m_stereo->settings.glasses = config.stereo.value_or(m_stereo->settings.glasses);
+    m_stereo->set_enabled(config.stereo.has_value());
     m_headset = std::make_unique<HeadsetMode>(m_vulkan, *m_scene, m_selection);
     if (!batch)
     {
@@ -372,6 +379,7 @@ void Application::apply_app_settings()
         for (ViewSlot& slot : m_views)
         {
             slot.renderer = make_renderer();
+            slot.stereo.reset(); // (frame() makes a new one)
         }
         m_applied_msaa = m_app.msaa_samples;
         viewer_log.info("Anti-aliasing: {}", m_app.msaa_samples > 1 ? std::format("{}x MSAA", static_cast<int>(m_views.front().renderer->samples())) : std::string("off"));
@@ -409,6 +417,7 @@ int Application::run()
     }
     save_layout();
     m_parallax->save_settings();
+    m_stereo->save_settings();
     m_headset->save_settings();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     viewer_log.info("Drew {} frames in {:.1f} s{}", frames, seconds, m_app.render_on_demand ? " (render on demand)" : "");
@@ -418,8 +427,13 @@ int Application::run()
 
 void Application::handle_event(const SDL_Event& event)
 {
+    m_stereo->handle_event(event);
     if (m_parallax->handle_event(event)) // on another display
     {
+        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && !event.key.repeat)
+        {
+            event.key.mod & SDL_KMOD_SHIFT ? m_stereo->swap_eyes() : m_stereo->set_enabled(!m_stereo->enabled());
+        }
         return;
     }
     if (event.type == SDL_EVENT_DROP_FILE && event.drop.data && event.drop.data[0] != '\0')
@@ -542,6 +556,11 @@ void Application::frame()
         animating = slot.view->settings.explode.update(dt) || animating;
     }
     const bool looking_around = m_parallax->update(dt, parallax_views(), m_active);
+    m_stereo->update(dt);
+    for (ViewSlot& slot : m_views)
+    {
+        m_stereo->prepare(slot.stereo, static_cast<VkSampleCountFlagBits>(m_applied_msaa));
+    }
     m_headset->update_cameras(dt, view_pointers(headset_view()));
     end_phase(Benchmark::SceneJobs);
     if (minimized)
@@ -599,7 +618,9 @@ void Application::frame()
         ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() || m_screenshot_requested ||
         !m_filter_chain.empty() || m_pending_step.has_value() || !m_pending_color.empty() || m_pending_focus ||
         m_pending_zoom != 0.0f ||
-        std::any_of(m_views.begin(), m_views.end(), [](const ViewSlot& v) { return v.renderer->sorting(); });
+        m_stereo->moving() || std::any_of(m_views.begin(), m_views.end(), [](const ViewSlot& v) {
+            return v.renderer->sorting() || (v.stereo && v.stereo->picture.sorting());
+        });
     if (active)
     {
         m_last_active = clock::now();
@@ -613,13 +634,22 @@ bool Application::headset_frame()
     for (size_t i = 0; i < m_views.size(); ++i)
     {
         const bool drawn = !m_headset->window_rests() && (!m_headset->shows_pictures() || i != headset_view());
-        window_gpu_ms += drawn ? m_views[i].renderer->gpu_timer().total_ms() : 0.0;
+        const ViewSlot& slot = m_views[i];
+        if (drawn)
+        {
+            window_gpu_ms += slot.renderer->gpu_timer().total_ms() + (slot.stereo ? slot.stereo->picture.gpu_ms() : 0.0);
+        }
     }
+    m_headset->window_in_stereo = m_stereo->enabled();
     const HeadsetMode::Done done = m_headset->frame(*m_views[headset_view()].view, window_gpu_ms);
+    if (m_headset->window_in_stereo != m_stereo->enabled())
+    {
+        m_stereo->set_enabled(m_headset->window_in_stereo);
+    }
     m_reveal_selection = m_reveal_selection || done.selected;
     if (done.open)
     {
-        import_file(*done.open, /*replace=*/true);
+        import_file(*done.open, /*replace=*/!done.add);
     }
     return done.draw_window;
 }
@@ -678,11 +708,28 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
         for (size_t i = 0; i < m_views.size(); ++i)
         {
             const ViewSlot& slot = m_views[i];
-            if (m_headset->window_rests() || (m_headset->shows_pictures() && i == headset_view()))
+            const bool pictures = m_headset->shows_pictures() && i == headset_view();
+            if (m_headset->window_rests() || (pictures && !slot.stereo))
             {
                 continue; // nothing is shown there, or the headset's pictures
             }
             const Camera& eye = slot.view->camera;
+            if (slot.stereo)
+            {
+                const std::vector<MarkItem> all_marks = marks(lists[i], eye, *slot.renderer);
+                const StereoMode::Shown shown{lists[i], all_marks, slot.view->settings, rooms[i]};
+                const StereoMode::Place place = m_stereo->in_window(slot.size.y());
+                if (const auto pair = pictures ? m_headset->stereo_pair() : std::nullopt)
+                {
+                    m_stereo->record_pair(cb, *slot.stereo, *slot.renderer, *pair, shown, place);
+                }
+                else
+                {
+                    m_stereo->record(cb, *slot.stereo, *slot.renderer, eye, shown, place,
+                                     m_parallax->controller().across(0));
+                }
+                continue;
+            }
             slot.renderer->record(cb, eye.frustum(slot.renderer->aspect()), lists[i].items, lists[i].glyphs,
                                   lists[i].highlight, slot.view->settings, marks(lists[i], eye, *slot.renderer),
                                   rooms[i]);
@@ -693,12 +740,20 @@ void Application::render_views(ImDrawData* draw_data, double& record_ms, double&
     {
         m_swapchain->render(draw_data, record_views);
         // the same scene on the other displays of the parallax view
-        m_parallax->draw_outputs(camera(), static_cast<VkSampleCountFlagBits>(m_app.msaa_samples),
-                                 [&](VkCommandBuffer cb, const ViewportRenderer& renderer, const Camera& eye) {
-                                     const ViewDrawLists& l = lists[m_active];
-                                     renderer.record(cb, eye.frustum(renderer.aspect()), l.items, l.glyphs,
-                                                     l.highlight, settings(), marks(l, eye, renderer), rooms[m_active]);
-                                 });
+        m_parallax->draw_outputs(
+            camera(), static_cast<VkSampleCountFlagBits>(m_app.msaa_samples), *m_stereo,
+            [&](VkCommandBuffer cb, const ParallaxMode::Output& output) {
+                const ViewDrawLists& l = lists[m_active];
+                const std::vector<MarkItem> all_marks = marks(l, output.camera, output.renderer);
+                if (output.stereo)
+                {
+                    m_stereo->record(cb, *output.stereo, output.renderer, output.camera,
+                                     {l, all_marks, settings(), rooms[m_active]}, output.place, output.across);
+                    return;
+                }
+                output.renderer.record(cb, output.camera.frustum(output.renderer.aspect()), l.items, l.glyphs,
+                                       l.highlight, settings(), all_marks, rooms[m_active]);
+            });
     }
     else
     {
@@ -750,6 +805,8 @@ void Application::draw_ui()
                                        .parallax = m_parallax->enabled(),
                                        .parallax_box = m_parallax->controller().settings.box,
                                        .parallax_panel = m_parallax->panel_open,
+                                       .stereo = m_stereo->enabled(),
+                                       .stereo_panel = m_stereo->panel_open,
                                        .headset = m_headset->enabled(),
                                        .headset_panel = m_headset->panel_open,
                                        .monitor_view = m_headset->settings.monitor,
@@ -874,14 +931,23 @@ void Application::draw_ui()
         state.view = slot.view.get();
         state.frame_rate = !m_image_frame;
         state.parallax = m_parallax->enabled();
+        state.stereo = m_stereo->enabled();
+        state.stereo_picture = slot.stereo ? &slot.stereo->picture : nullptr;
+        state.glasses = slot.stereo ? std::optional(m_stereo->window_mix()) : std::nullopt;
         state.headset = m_headset->enabled();
         state.resting = m_headset->window_rests();
         if (i == headset_view())
         {
-            state.pictures = m_headset->pictures();
+            state.pictures = slot.stereo ? std::array<ImTextureID, 2>{} : m_headset->pictures(); // (or as one)
+            state.other_picture = m_headset->shows_pictures();
             state.picture_aspect = m_headset->picture_aspect();
             state.picture_part = ImVec2(m_headset->picture_part().x(), m_headset->picture_part().y());
             state.caption = m_headset->caption();
+        }
+        if (slot.stereo && m_stereo->testing())
+        {
+            state.other_picture = true;
+            state.caption = m_stereo->caption();
         }
         const ViewportPanelResult viewport =
             draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
@@ -892,6 +958,10 @@ void Application::draw_ui()
         if (viewport.toggle_parallax)
         {
             m_parallax->set_enabled(!m_parallax->enabled());
+        }
+        if (viewport.toggle_stereo)
+        {
+            m_stereo->set_enabled(!m_stereo->enabled());
         }
         if (viewport.toggle_headset)
         {
@@ -937,6 +1007,8 @@ void Application::draw_ui()
     }
     sync_linked_cameras();
     m_parallax->draw_ui(!m_reduced_ui);
+    m_stereo->draw_ui(!m_reduced_ui, active().stereo ? active().stereo->figures : StereoFigures{},
+                      m_parallax->enabled(), m_headset->enabled());
     m_headset->draw_ui(!m_reduced_ui);
 
     focus_viewport_once(m_dock, view_names.front());
@@ -1003,6 +1075,18 @@ void Application::handle_menu_actions(const MenuActions& actions, bool linked)
     if (actions.toggle_parallax_panel)
     {
         m_parallax->panel_open = !m_parallax->panel_open;
+    }
+    if (actions.toggle_stereo)
+    {
+        m_stereo->set_enabled(!m_stereo->enabled());
+    }
+    if (actions.swap_eyes)
+    {
+        m_stereo->swap_eyes();
+    }
+    if (actions.toggle_stereo_panel)
+    {
+        m_stereo->panel_open = !m_stereo->panel_open;
     }
     if (actions.toggle_headset)
     {

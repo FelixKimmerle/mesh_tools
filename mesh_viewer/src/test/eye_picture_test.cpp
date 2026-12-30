@@ -19,6 +19,7 @@
 #include <format>
 #include <functional>
 #include <iostream>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -100,9 +101,9 @@ void test_parts()
 class Headset // its image
 {
   public:
-    explicit Headset(const VulkanContext& ctx)
-        : m_ctx(ctx), m_image(ctx, {.width = width,
-                                    .height = height,
+    explicit Headset(const VulkanContext& ctx, VkExtent2D size = {width, height})
+        : m_ctx(ctx), m_image(ctx, {.width = size.width,
+                                    .height = size.height,
                                     .format = format,
                                     .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT})
     {
@@ -114,7 +115,8 @@ class Headset // its image
             eye.record(cb, m_image.view(), frustum, lists.items, lists.glyphs, lists.highlight, settings, lists.marks,
                        room);
         });
-        return read_image(m_ctx, m_image.handle(), uint32_t(eye.size().x()), uint32_t(eye.size().y()),
+        const VkExtent2D filled = eye.handed_over();
+        return read_image(m_ctx, m_image.handle(), filled.width, filled.height,
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     }
 
@@ -525,6 +527,123 @@ void test_calm(const VulkanContext& ctx)
     ctx.wait_idle();
 }
 
+// More pixels than the headset's images have.
+void test_made_smaller(const VulkanContext& ctx)
+{
+    constexpr VkExtent2D images{width, height}, more{width * 3 / 2, height * 3 / 2};
+    Scene scene(ctx);
+    scene.add_mesh("torus", proc::gen::torus(1.0, 0.4, 60, 30), Vector3d(0.0, 0.0, 0.0));
+    View view;
+    View* views[] = {&view};
+    scene.sync_views(views);
+    const ViewDrawLists lists = scene.draw_lists(view, {});
+    const Frustum eye = looking({0.3f, 1.2f, 1.6f}, Vector3f::Zero());
+    Headset headset(ctx), large_headset(ctx, more);
+    EyePicture whole(ctx, {.samples = 4}, format), smaller(ctx, {.samples = 4}, format);
+    whole.resize(more.width, more.height);
+    whole.draw_part(more.width, more.height, 1.5f);
+    smaller.resize(more, images);
+    smaller.draw_part(more.width, more.height, 1.5f);
+    const RgbaImage drawn = large_headset.draw(whole, eye, lists, view.settings, {});
+    const RgbaImage got = headset.draw(smaller, eye, lists, view.settings, {});
+    check(smaller.size() == Vector2f(float(more.width), float(more.height)) && got.width == width &&
+              got.height == height,
+          std::format("{} x {} pixels in an image with {} x {}", more.width, more.height, got.width, got.height));
+    check(smaller.read().rgba == got.rgba, "the window gets what the headset gets");
+
+    // Each pixel is what the shader says of the picture that was drawn, also at the borders.
+    const auto value = [](const RgbaImage& image, int x, int y) {
+        const int cx = std::clamp(x, 0, int(image.width) - 1), cy = std::clamp(y, 0, int(image.height) - 1);
+        return double(image.rgba[4 * (size_t(cy) * image.width + size_t(cx))]);
+    };
+    const auto between = [&](double x, double y) { // (the middle of the first pixel: 0.5)
+        x = std::clamp(x, 0.5, more.width - 0.5) - 0.5, y = std::clamp(y, 0.5, more.height - 0.5) - 0.5;
+        const int cx = int(x), cy = int(y);
+        const double fx = x - cx, fy = y - cy;
+        return (1.0 - fy) * ((1.0 - fx) * value(drawn, cx, cy) + fx * value(drawn, cx + 1, cy)) +
+               fy * ((1.0 - fx) * value(drawn, cx, cy + 1) + fx * value(drawn, cx + 1, cy + 1));
+    };
+    const auto wrong_pixels = [&](const RgbaImage& image, const std::function<double(double, double)>& expected) {
+        size_t wrong = 0;
+        for (int y = 0; y < int(height); ++y)
+        {
+            for (int x = 0; x < int(width); ++x)
+            {
+                wrong += std::abs(expected(1.5 * (x + 0.5), 1.5 * (y + 0.5)) - value(image, x, y)) > 3.0;
+            }
+        }
+        return wrong;
+    };
+    const auto average = [&](double x, double y) {
+        constexpr double d = 0.375;
+        return 0.25 * (between(x - d, y - d) + between(x + d, y - d) + between(x - d, y + d) + between(x + d, y + d));
+    };
+    check(wrong_pixels(got, average) < 20, std::format("{} pixels are no average", wrong_pixels(got, average)));
+    smaller.set_calm(0.5f);
+    const auto around = [&](double x, double y, double d) {
+        double sum = 0.0;
+        for (const int i : {-1, 0, 1})
+        {
+            for (const int j : {-1, 0, 1})
+            {
+                sum += between(x + 1.225 * 1.5 * d * i, y + 1.225 * 1.5 * d * j);
+            }
+        }
+        return sum / 9.0;
+    };
+    const size_t wrong_calm =
+        wrong_pixels(headset.draw(smaller, eye, lists, view.settings, {}), [&](double x, double y) {
+            return std::clamp(1.5 * around(x, y, 0.65) - 0.5 * around(x, y, 1.5), 0.0, 255.0);
+        });
+    check(wrong_calm < 20, std::format("{} pixels are wrong with the filter", wrong_calm));
+
+    // The same with every quality: as bright as with the pixels of the headset, and nothing moves.
+    for (const EyeQuality& quality : {EyeQuality{.samples = 4}, EyeQuality{.samples = 4, .middle = 0.5f},
+                                      EyeQuality{.samples = 1, .over_time = true}})
+    {
+        // (its place is easier to see beside a smooth picture, whatever the quality)
+        EyePicture plain(ctx, quality, format), smooth(ctx, {.samples = 4}, format), better(ctx, quality, format);
+        plain.resize(width, height);
+        smooth.resize(width, height);
+        better.resize(more, images);
+        better.draw_part(more.width, more.height, 1.5f);
+        const RgbaImage a = headset.draw(smooth, eye, lists, view.settings, {});
+        RgbaImage same, b;
+        for (int i = 0; i < (quality.over_time ? 16 : 1); ++i)
+        {
+            same = headset.draw(plain, eye, lists, view.settings, {});
+            b = headset.draw(better, eye, lists, view.settings, {});
+        }
+        const auto apart = [&](int dx, int dy) {
+            double sum = 0.0;
+            for (int y = 2; y < int(height) - 2; ++y)
+            {
+                for (int x = 2; x < int(width) - 2; ++x)
+                {
+                    sum += std::pow(value(a, x, y) - value(b, x + dx, y + dy), 2.0);
+                }
+            }
+            return std::sqrt(sum / double((width - 4) * (height - 4)));
+        };
+        const double here = apart(0, 0);
+        const double beside = std::min({apart(1, 0), apart(-1, 0), apart(0, 1), apart(0, -1)});
+        const auto [mean, worst] = brightness(same, b);
+        check(std::abs(mean) < 3.0 && worst < 8.0 && here < 0.6 * beside,
+              std::format("middle {}, over time {}: brightness {:.2f}, at most {:.2f}; {:.2f} apart, {:.2f} beside it",
+                          quality.middle, quality.over_time, mean, worst, here, beside));
+    }
+
+    // Up to the size of the headset's images every pixel arrives as it is.
+    smaller.set_calm({});
+    whole.draw_part(376, 344, 0.78f);
+    smaller.draw_part(376, 344, 0.78f);
+    const RgbaImage few = headset.draw(smaller, eye, lists, view.settings, {});
+    check(few.width == 376 && few.height == 344 &&
+              share_of(large_headset.draw(whole, eye, lists, view.settings, {}), few, 0) == 0.0,
+          "fewer pixels: nothing is made smaller");
+    ctx.wait_idle();
+}
+
 // Where a place was in the picture before.
 void test_way_back()
 {
@@ -657,6 +776,56 @@ void test_over_time(const VulkanContext& ctx)
     // Transparent surfaces: no depth, so it does without.
     view.settings.surface_opacity = 0.5f;
     check(draw(mixed, 2).rgba == draw(mixed, 1).rgba, "each picture for itself");
+    ctx.wait_idle();
+}
+
+// Lines of the room (the grid on the floor) keep still while the scene turns, however faint they are.
+void test_room_lines(const VulkanContext& ctx)
+{
+    std::vector<WireVertex> vertices;
+    for (int i = -4; i <= 4; ++i)
+    {
+        const float at = 0.5f * float(i);
+        add_line(vertices, {at, 0.0f, -2.0f}, {at, 0.0f, 2.0f});
+        add_line(vertices, {-2.0f, 0.0f, at}, {2.0f, 0.0f, at});
+    }
+    const Buffer lines =
+        Buffer::create_device_local(ctx, std::span<const WireVertex>(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    const Frustum in_room = looking({0.1f, 1.6f, 1.5f}, {0.0f, 0.2f, 0.0f});
+    const RenderSettings settings;
+    Headset headset(ctx);
+    EyePicture alone(ctx, {.samples = 1}, format), mixed(ctx, {.samples = 1, .over_time = true}, format);
+    alone.resize(width, height);
+    mixed.resize(width, height);
+    int most = 0;
+    size_t drawn = 0;
+    for (int i = 0; i < 24; ++i)
+    {
+        // The scene turns around a point below the middle of the picture: seen from the scene, everything else does.
+        const Eigen::Vector3d axis(0.0, 0.0, 0.3);
+        const Eigen::Affine3d to_scene = Eigen::Translation3d(axis) *
+                                         Eigen::AngleAxisd(-0.02 * i, Eigen::Vector3d::UnitY()) *
+                                         Eigen::Translation3d(-axis);
+        Frustum eye = in_room;
+        eye.eye = to_scene * in_room.eye;
+        eye.orientation = Eigen::Quaternionf(to_scene.linear().cast<float>()) * in_room.orientation;
+        ViewDrawLists lists;
+        MarkItem grid;
+        grid.vertices = &lines;
+        grid.count = uint32_t(vertices.size());
+        grid.edges = grid.smooth = true;
+        grid.color = {0.62f, 0.70f, 0.76f, 0.22f};
+        grid.model = to_scene.matrix();
+        lists.marks.push_back(grid);
+        const RgbaImage a = headset.draw(alone, eye, lists, settings, {});
+        const RgbaImage b = headset.draw(mixed, eye, lists, settings, {});
+        for (size_t p = 0; p < a.rgba.size() / 4; ++p)
+        {
+            most = std::max(most, difference(a, b, p));
+            drawn += difference(a, a, p) + std::abs(int(a.rgba[4 * p]) - int(a.rgba[0])) > 10;
+        }
+    }
+    check(drawn > 24 * 2000 && most <= 3, std::format("lines of the room, {} px: at most {} off", drawn / 24, most));
     ctx.wait_idle();
 }
 
@@ -816,7 +985,9 @@ void test_eye_picture(const VulkanContext& ctx)
     test_outline(ctx);
     test_lines(ctx);
     test_calm(ctx);
+    test_made_smaller(ctx);
     test_way_back();
     test_over_time(ctx);
+    test_room_lines(ctx);
     test_pictures(ctx);
 }

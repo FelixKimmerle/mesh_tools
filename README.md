@@ -130,6 +130,7 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 | `N` / `E` / `G` / `C` | toggle node / edge / face / cell ID labels |
 | `Space` / `Left` / `Right` (`[` / `]`) | play/pause / step through a loaded time series |
 | `P` | parallax view: the camera follows your eyes, look around the objects by moving your head ([guide](docs/immersive.md#parallax-view)) |
+| `S` | stereo: the scene in depth for everybody with red / cyan or green / magenta glasses ([guide](docs/immersive.md#stereo)) |
 | `V` | VR: the scene stands in your room, walk around it and move it with your hands ([guide](docs/immersive.md#vr)) |
 | `F11` / `F12` | fullscreen / save a cropped PNG screenshot of the 3D view |
 | axis triad (top right), *View > Camera* | look along an axis or isometric view |

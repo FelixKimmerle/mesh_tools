@@ -3,6 +3,7 @@
 #include "widgets.hpp"
 
 #include "labels/id_labels.hpp"
+#include "render/anaglyph.hpp"
 #include "scene/job_progress.hpp"
 #include "scene/selection.hpp"
 
@@ -23,6 +24,7 @@ class ViewportRenderer;
 class Camera;
 class Scene;
 struct RenderSettings;
+class StereoPicture;
 struct SceneObject;
 struct Timeline;
 struct View;
@@ -41,7 +43,11 @@ struct ViewportPanelState
     bool* open = nullptr;                    // non-null: the panel has a close button
     View* view = nullptr;                    // what this view shows (legends, per-view coloring); null: everything visible
     bool parallax = false;                   // the parallax view is on (toolbar button)
+    bool stereo = false;                     // stereo is on (toolbar button)
     bool headset = false;                    // VR is on (toolbar button)
+    StereoPicture* stereo_picture = nullptr; // for both eyes, shown instead of the renderer's
+    std::optional<stereo::Mix> glasses;      // the glasses it is mixed for: the color legends then match it
+    bool other_picture = false;              // it shows something else than the camera sees: no labels, no clicks
     std::array<ImTextureID, 2> pictures{};   // shown side by side instead of the view (0: the view)
     float picture_aspect = 1.0f;             // of each of them
     ImVec2 picture_part{1.0f, 1.0f};         // of the textures (from the top left)
@@ -75,6 +81,7 @@ struct ViewportPanelResult
     widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete (hovered / focused)
     bool focused = false;         // the panel has the focus: menus and settings act on this view
     bool toggle_parallax = false; // toolbar button
+    bool toggle_stereo = false;   // toolbar button
     bool toggle_headset = false;  // toolbar button
     bool open_file = false;       // empty-scene HUD: "Open..." clicked
     bool open_launcher = false;   // empty-scene HUD: "Quick Launch" clicked

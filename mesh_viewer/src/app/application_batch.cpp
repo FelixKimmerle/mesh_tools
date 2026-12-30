@@ -123,8 +123,8 @@ void Application::apply_pending_cli_actions(const std::vector<ObjectId>& added)
 
 bool Application::is_settled(bool animating) const
 {
-    return !animating && m_parallax->settled() && m_headset->settled() && !m_scene->busy() && !m_fit_pending &&
-           m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus && !m_pending_step.has_value() &&
+    return !animating && m_parallax->settled() && !m_stereo->moving() && m_headset->settled() && !m_scene->busy() &&
+           !m_fit_pending && m_filter_chain.empty() && m_pending_zoom == 0.0f && !m_pending_focus && !m_pending_step.has_value() &&
            m_pending_color.empty();
 }
 

@@ -115,7 +115,7 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
         actions.return_parts = true;
     }
     ImGui::EndDisabled();
-    widgets::item_tooltip("All meshes back to their places in the scene");
+    widgets::item_tooltip("All meshes back to their places in the scene, like B on a controller");
     ImGui::SliderFloat("Size", &s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Of the scene when it is put in front of the viewer");
     widgets::checkbox("Push close walls away", &s.hands.grow_inside);
@@ -152,12 +152,14 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
     widgets::checkbox("Fly with the right stick", &s.hands.swap_sticks);
     widgets::item_tooltip("And turn and zoom with the left one");
     int hints = static_cast<int>(s.hints);
-    const char* hint_names[] = {"with the menu", "always", "never"};
+    const char* hint_names[] = {"at first", "always", "never"};
     ImGui::Combo("Hints", &hints, hint_names, IM_ARRAYSIZE(hint_names));
     s.hints = static_cast<headset::Hints>(hints);
-    widgets::item_tooltip("What the buttons do, on a card beside each controller");
+    widgets::item_tooltip(
+        "What the buttons do, on a card beside each controller. At first: for 25 seconds. The stick that "
+        "flies, pressed in, switches them on and off as well");
     widgets::checkbox("Grid on the floor", &s.floor);
-    widgets::item_tooltip("At the height of the real floor, lines every 50 cm");
+    widgets::item_tooltip("Around you, at the height of the real floor, lines every 50 cm");
 }
 
 void rate_choice(HeadsetSettings& s, const HeadsetStatus& status)
@@ -184,7 +186,8 @@ void rate_choice(HeadsetSettings& s, const HeadsetStatus& status)
         "so that looking around stays smooth. Nothing in between: its displays know only these. Fewer pictures leave "
         "more time for each of them: a larger mesh, or more resolution. More: calmer to look at, if the computer is "
         "fast enough.\n"
-        "60 is half of 120, and the headset's software has the work of 120 with it");
+        "60 is half of 120, and the headset's software has the work of 120 with it. WiVRn does that better by itself: "
+        "in its app in the headset, 'Refresh rate' 120 and 'Application SpaceWarp'");
 }
 
 void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanelActions& actions)
@@ -205,7 +208,7 @@ void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPan
     widgets::item_tooltip(
         "100 %: what the headset's software asks for. That is more than its displays have, because the "
         "lenses distort the picture: it is stretched in the middle, where it has to be sharp. Lower it "
-        "on a slow computer");
+        "on a slow computer. The headset never gets more: above 100 %, the picture only becomes smoother");
     widgets::checkbox("Automatic resolution", &s.auto_resolution);
     widgets::item_tooltip(
         "Moves the slider between 60 % and 150 %, so that the graphics card uses its budget. Moving it yourself "
@@ -339,13 +342,17 @@ std::vector<ControlHint> headset_controls(const HeadsetSettings& settings)
             {"Both grips", "pull apart: larger, together: smaller; turn"},
             {fly, "up, down: fly where this hand points; the further away, the faster; left, right: turn the scene, or "
                   "step aside when you stand in it"},
+            {"  pressed in", "hints beside the controllers on, off (not on every controller)"},
             {right ? "B, A" : "Y, X", "up, down"},
             {turn, "left, right: turn the scene, or yourself when you stand in it; up, down: larger, smaller "
                    "around what you point at"},
+            {"  pressed in", std::format("shortly: the exploded view, and back; held: the {} stick turns the scene in "
+                                         "every direction (not on every controller)",
+                                         right ? "right" : "left")},
             {"Trigger, short", "select a mesh, again: its element; with ID labels the element at once"},
             {"Trigger, held", "take the mesh out; far away: flick the wrist up or pull, and it comes"},
             {right ? "X" : "A", "the scene in front of you again"},
-            {right ? "Y" : "B", "undo the last movement"},
+            {right ? "Y" : "B", "all meshes that were taken out back to their places"},
             {"Menu (left)", "this menu; the grip carries it elsewhere"}};
 }
 
@@ -370,9 +377,9 @@ const char* monitor_view_name(MonitorView view)
 std::string picture_size_text(const HeadsetStatus& s)
 {
     std::string out = std::format("{} x {} per eye", s.picture_width, s.picture_height);
-    if (s.info.recommended_width > 0)
+    if (s.info.eye_width > 0)
     {
-        out += std::format(" ({:.0f} %)", 100.0 * s.picture_width / s.info.recommended_width);
+        out += std::format(" ({:.0f} %)", 100.0 * s.picture_width / s.info.eye_width);
     }
     return out;
 }

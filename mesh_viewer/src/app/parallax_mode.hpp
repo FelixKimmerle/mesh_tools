@@ -86,9 +86,17 @@ class ParallaxMode
             m_picture->record(cb);
         }
     }
-    // Draws the windows on the other displays, `record` with the camera of each.
-    void draw_outputs(Camera& main, VkSampleCountFlagBits samples,
-                      const std::function<void(VkCommandBuffer, const ViewportRenderer&, const Camera&)>& record);
+    // Draws the windows on the other displays, `record` with what each needs.
+    struct Output
+    {
+        const ViewportRenderer& renderer;
+        const Camera& camera;
+        StereoView* stereo = nullptr; // while stereo is on
+        StereoMode::Place place;
+        Eigen::Vector3f across; // stereo::eye_of()
+    };
+    void draw_outputs(Camera& main, VkSampleCountFlagBits samples, const StereoMode& stereo,
+                      const std::function<void(VkCommandBuffer, const Output&)>& record);
     void present_outputs();
     // Screenshots of the other displays, next to the one of the 3D view: "<name>_display2.png", ...
     void request_captures();

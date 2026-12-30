@@ -48,6 +48,7 @@ class HeadsetTools
         SpatialLabels labels;
         std::array<std::vector<ControlHint>, 2> cards; // beside the hands; empty: none
         std::array<std::string, 2> captions;           // above them
+        double card_size = 1.0;                        // of cards and captions
     };
     void draw_texts(double dt, Texts texts);
 

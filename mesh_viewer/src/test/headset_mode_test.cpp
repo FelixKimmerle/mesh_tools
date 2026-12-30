@@ -2,11 +2,13 @@
 
 #include "app/application.hpp"
 #include "app/headset_mode.hpp"
+#include "app/headset_props.hpp"
 #include "check.hpp"
 #include "fake_headset.hpp"
 #include "immersive/headset/headset_connection.hpp"
 #include "offscreen/offscreen_renderer.hpp"
 #include "render/gpu_glyphs.hpp"
+#include "tracking/image.hpp"
 #include "ui/imgui_layer.hpp"
 #include "vulkan/context.hpp"
 #include "vulkan/image.hpp"
@@ -23,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
@@ -73,6 +76,37 @@ void check_clean(const std::string& when)
         check(false, std::format("{}: {}", when, complaint));
     }
     fake.reset();
+}
+
+// Pixels of a picture for colored glasses that only one eye sees: beside the things that the two eyes see at different
+// places. Red without green or the other way round, which both kinds of glasses tell apart. (Not much of it: a slow
+// computer draws with fewer pixels, which makes them pale.)
+struct ColorFringes
+{
+    size_t red = 0;
+    size_t green = 0;
+};
+
+ColorFringes color_fringes(const std::filesystem::path& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    const std::string data{std::istreambuf_iterator<char>(in), {}};
+    tracking::Image image;
+    ColorFringes found;
+    if (!tracking::decode_image({reinterpret_cast<const uint8_t*>(data.data()), data.size()}, image))
+    {
+        return found;
+    }
+    for (int y = 0; y < image.height; ++y)
+    {
+        for (int x = 0; x < image.width; ++x)
+        {
+            const uint8_t* rgb = image.pixel(x, y);
+            found.red += rgb[0] > rgb[1] + 20;
+            found.green += rgb[1] > rgb[0] + 20;
+        }
+    }
+    return found;
 }
 
 Isometry3d looking(const Vector3d& from, const Vector3d& to)
@@ -235,7 +269,7 @@ void test_session(const VulkanContext& ctx)
     FakeHeadset& fake = fake_headset();
     fake.reset();
     {
-        HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+        HeadsetSession session(ctx, HeadsetRuntime::find());
         check(session.info().headset == "Test headset" && session.info().runtime == "Pretended 1.2.3",
               "names of headset and runtime: " + session.info().headset + ", " + session.info().runtime);
         check(session.info().eye_width == 256 && session.info().eye_height == 272, "the size that is recommended");
@@ -250,6 +284,7 @@ void test_session(const VulkanContext& ctx)
                          .trigger = 0.5f,
                          .stick = {0.1f, -0.2f},
                          .primary = true,
+                         .stick_in = true,
                          .menu = true};
         fake.hands[1] = {.tracked = true,
                          .grip = FakeHeadset::at(0.3, 1.2, -0.3),
@@ -278,6 +313,7 @@ void test_session(const VulkanContext& ctx)
             check(got.stick == set.stick, hand + "stick");
             check(got.primary == set.primary && got.secondary == set.secondary && got.menu == set.menu,
                   hand + "buttons");
+            check(got.stick_in == set.stick_in && got.stick_presses, hand + "the stick is pressed in");
             check(got.up_down, hand + "a controller with two buttons above each other");
         }
 
@@ -294,15 +330,13 @@ void test_session(const VulkanContext& ctx)
         session.vibrate(1, 0.6f, 0.03f);
         check(fake.vibration[0] == 0.0f && fake.vibration[1] == 0.6f, "vibration of the right hand");
 
-        const size_t objects = fake.open_objects();
-        session.set_resolution(0.5f);
-        check(session.info().eye_width == 128 && session.info().eye_height == 136 && fake.open_objects() == objects,
-              "smaller pictures in place of the others");
-        ColoredEyes small(ctx, session.info());
+        HeadsetInfo half = session.info();
+        half.eye_width /= 2, half.eye_height /= 2;
+        ColoredEyes small(ctx, half);
         frame = session.begin_frame();
         session.end_frame(*frame, {128, 136},
                           [&](VkCommandBuffer cb, const auto& images) { small.record(cb, images); });
-        check(is_color(fake.picture(ctx, 1), 128, 136, {0, 255, 124}), "a smaller picture");
+        check(is_color(fake.picture(ctx, 1), 128, 136, {0, 255, 124}), "a smaller picture, in the same images");
 
         fake.change_state(XR_SESSION_STATE_VISIBLE);
         check(session.poll() == State::Visible, "the headset's own menu is open");
@@ -332,7 +366,7 @@ void test_session(const VulkanContext& ctx)
     // How many pictures per second
     fake.rates = {72.0f, 80.0f, 90.0f, 120.0f};
     {
-        HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+        HeadsetSession session(ctx, HeadsetRuntime::find());
         check(session.info().rates == fake.rates, "what the headset offers");
         session.poll();
         ColoredEyes eyes(ctx, session.info());
@@ -364,10 +398,14 @@ void test_session(const VulkanContext& ctx)
         fake.change_state(XR_SESSION_STATE_READY);
         draw(2);
         check(fake.requested_rates == std::vector{120.0f, 90.0f, 90.0f}, "asked for again after a break");
-        session.set_resolution(1.0f);
+        fake.halves = true;
+        draw(2);
         const int then = fake.pictures;
-        draw(1);
-        check(fake.pictures == then + 1, "nothing to show again after a change of the size");
+        check(is(draw(3), 45.0) && fake.pictures == then + 3,
+              "45 if the headset leaves out every second one by itself");
+        fake.halves = false;
+        draw(2);
+        check(is(draw(3), 45.0), "and if it no longer does");
         session.set_rate(0.0f);
         check(is(draw(3), 72.0) && fake.requested_rates.back() == 0.0f, "as it likes");
         fake.sees_room = false;
@@ -384,7 +422,7 @@ void test_session(const VulkanContext& ctx)
 
     fake.knows_floor = false;
     {
-        HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+        HeadsetSession session(ctx, HeadsetRuntime::find());
         session.poll();
         const std::optional<HeadsetFrame> frame = session.begin_frame();
         check(frame && std::abs(frame->head.translation().y() - 1.3) < 1e-5,
@@ -401,7 +439,7 @@ void test_unavailable(const VulkanContext& ctx)
     const auto expect = [&](Reason reason, const std::string& text) {
         try
         {
-            HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+            HeadsetSession session(ctx, HeadsetRuntime::find());
             check(false, "no headset expected: " + text);
         }
         catch (const HeadsetUnavailable& e)
@@ -454,8 +492,8 @@ void test_connection(const VulkanContext& ctx)
     using Change = HeadsetConnection::Change;
     {
         HeadsetConnection c(ctx, 5ms);
-        const auto wait_until = [&](Change wanted) { return wait_for([&] { return c.update(1.0f) == wanted; }); };
-        check(c.update(1.0f) == Change::None && !c.session() && fake.sessions == 0, "off: it looks for nothing");
+        const auto wait_until = [&](Change wanted) { return wait_for([&] { return c.update() == wanted; }); };
+        check(c.update() == Change::None && !c.session() && fake.sessions == 0, "off: it looks for nothing");
 
         fake.installed = false;
         c.set_wanted(true);
@@ -467,27 +505,27 @@ void test_connection(const VulkanContext& ctx)
               "a runtime without a headset: " + c.problem());
         fake.connected = true;
         check(wait_until(Change::Connected) && c.session() && c.problem().empty(), "it is there");
-        check(c.update(1.0f) == Change::State && c.state() == State::Active && c.update(1.0f) == Change::None, "worn");
+        check(c.update() == Change::State && c.state() == State::Active && c.update() == Change::None, "worn");
 
         fake.lose_instance();
-        check(c.update(1.0f) == Change::Disconnected && !c.session() && c.wanted() &&
+        check(c.update() == Change::Disconnected && !c.session() && c.wanted() &&
                   c.problem() == "The connection to the headset was lost.",
               "gone: " + c.problem());
         check(wait_until(Change::Connected) && fake.sessions == 2, "and back again");
         fake.fail("xrPollEvent", XR_ERROR_SESSION_LOST);
-        check(c.update(1.0f) == Change::Disconnected && c.wanted() &&
+        check(c.update() == Change::Disconnected && c.wanted() &&
                   contains(c.problem(), "was lost (xrPollEvent: XR_ERROR_SESSION_LOST)"),
               "gone in the middle of it: " + c.problem());
         fake.fail("xrCreateSession", XR_ERROR_RUNTIME_FAILURE);
         check(wait_until(Change::Problem) && c.wanted() &&
                   c.problem() == "VR could not start: xrCreateSession: XR_ERROR_RUNTIME_FAILURE",
               "does not start: " + c.problem());
-        check(wait_until(Change::Connected) && c.update(1.0f) == Change::State, "starts the next time");
+        check(wait_until(Change::Connected) && c.update() == Change::State, "starts the next time");
 
         fake.change_state(XR_SESSION_STATE_STOPPING);
         fake.change_state(XR_SESSION_STATE_IDLE);
         fake.change_state(XR_SESSION_STATE_EXITING);
-        check(c.update(1.0f) == Change::Disconnected && !c.wanted() && !c.session() && c.problem().empty(),
+        check(c.update() == Change::Disconnected && !c.wanted() && !c.session() && c.problem().empty(),
               "closed in the headset: off");
 
         // An error that comes back every time must not go on forever.
@@ -503,7 +541,7 @@ void test_connection(const VulkanContext& ctx)
         c.set_wanted(true);
         check(c.problem().empty() && wait_until(Change::Connected), "switched on again");
         c.set_wanted(false);
-        check(c.update(1.0f) == Change::Disconnected && !c.session(), "switched off");
+        check(c.update() == Change::Disconnected && !c.session(), "switched off");
 
         fake.vulkan = false;
         c.set_wanted(true);
@@ -743,6 +781,62 @@ void test_beside_viewer(const VulkanContext& ctx)
     ctx.wait_idle();
 }
 
+// The lines on the floor are around the person, wherever they are, but do not walk with them.
+void test_floor(const VulkanContext& ctx)
+{
+    std::cout << "headset: the floor\n";
+    ImageFrame window(ctx);
+    const ImGuiLayer ui(ctx, window.render_pass());
+    ViewportRenderer renderer(ctx, VK_SAMPLE_COUNT_1_BIT);
+    constexpr int size = 400;
+    renderer.resize(size, size);
+    const HeadsetProps props(ctx);
+    Placement place; // (the scene does not matter)
+    place.scale = 37.0;
+    place.rotation = Eigen::AngleAxisd(1.1, Vector3d(1.0, 2.0, -0.5).normalized());
+    place.position = {3.0, -20.0, 11.0};
+    const RenderSettings settings;
+    const Vector3d person(7.1, 1.7, -4.3);
+    // From 4 m above: 2 cm per pixel. Looking down, up in the picture is away (-z).
+    EyeView eye;
+    eye.pose = Eigen::Translation3d(person.x(), 4.0, person.z()) *
+               Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vector3d::UnitX());
+    const auto picture_with = [&](const Vector3d& head) {
+        Isometry3d pose = Isometry3d::Identity();
+        pose.translation() = head;
+        std::vector<MarkItem> marks;
+        props.add_floor(place, pose, settings, marks);
+        const Frustum frustum = eye_frustum(eye, place, ClipRange{});
+        ctx.immediate_submit(
+            [&](VkCommandBuffer cb) { renderer.record(cb, frustum, {}, {}, {}, settings, marks, RoomItems{}); });
+        return read_image(ctx, renderer.image(), size, size, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    };
+    const RgbaImage here = picture_with(person), walked = picture_with(person + Vector3d(0.31, 0.1, -0.22));
+    double nearby = 0.0, outside = 0.0, off_the_lines = 0.0, changed = 0.0;
+    const auto background = here.rgba[0];
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            const size_t at = 4 * (size_t(y) * size + size_t(x));
+            const Eigen::Vector2d floor(person.x() + 8.0 * ((x + 0.5) / size - 0.5),
+                                        person.z() + 8.0 * ((y + 0.5) / size - 0.5));
+            const double distance = (floor - Eigen::Vector2d(person.x(), person.z())).norm();
+            const double light = std::abs(int(here.rgba[at]) - int(background));
+            const Eigen::Array2d to_line = (2.0 * floor.array() - (2.0 * floor.array()).round()).abs() / 2.0;
+            nearby = distance < 1.0 ? std::max(nearby, light) : nearby;
+            outside = distance > 3.55 ? std::max(outside, light) : outside;
+            off_the_lines = to_line.minCoeff() > 0.05 ? std::max(off_the_lines, light) : off_the_lines;
+            changed =
+                distance < 0.6 ? std::max(changed, std::abs(double(here.rgba[at]) - double(walked.rgba[at]))) : changed;
+        }
+    }
+    check(nearby > 20.0 && outside == 0.0, std::format("lines around the person: {}, far away: {}", nearby, outside));
+    check(off_the_lines == 0.0, std::format("every 50 cm in the room, whoever stands where: {}", off_the_lines));
+    check(changed <= 1.0, std::format("they stay when the person walks: {}", changed));
+    ctx.wait_idle();
+}
+
 // The same with everything that a head sees: the menu stays as it is while the scene around it is as large as it gets.
 void test_menu_in_huge_scene(const VulkanContext& ctx)
 {
@@ -906,6 +1000,60 @@ void test_mode(const VulkanContext& ctx)
         const bool selected = draw(3).selected;
         check(selected && selection.items == std::vector{SelectionItem::make_object(sphere)}, "a click selects it");
 
+        // the stick pressed in: the exploded view, and back
+        for (const bool on : {true, false})
+        {
+            fake.hands[1].stick_in = true;
+            draw(3);
+            check(view.settings.explode.enabled != on, "nothing yet");
+            fake.hands[1].stick_in = false;
+            draw(2);
+            check(view.settings.explode.enabled == on, on ? "the exploded view" : "and back");
+        }
+
+        // the other one: the cards beside the hands
+        const auto cards = [&] {
+            std::vector<MarkItem> marks;
+            return mode.add_room(view, marks).pictures;
+        };
+        const auto press = [&](std::initializer_list<size_t> sticks) {
+            for (const bool on : {true, false})
+            {
+                for (const size_t hand : sticks)
+                {
+                    fake.hands[hand].stick_in = on;
+                }
+                draw(2);
+            }
+        };
+        check(cards().empty(), "no hints");
+        press({0});
+        check(cards().size() == 2 && !view.settings.explode.enabled, "a click shows them");
+        press({0, 1});
+        check(cards().size() == 2 && !view.settings.explode.enabled, "both sticks do nothing");
+        const double width = cards()[0].model.col(0).norm();
+        for (const auto& [resolution, larger] :
+             {std::pair{0.6f, 1.5}, {0.62f, 1.5}, {0.95f, 1.0}, {0.4f, 2.0}, {1.0f, 1.0}})
+        {
+            mode.settings.resolution = resolution;
+            draw(2);
+            check(std::abs(cards()[0].model.col(0).norm() / width - larger) < 1e-3,
+                  std::format("with a resolution of {} they are {} times as large", resolution, larger));
+        }
+        press({0});
+        check(cards().empty(), "and hides them");
+        mode.settings.hints = Hints::AtFirst;
+        draw(2);
+        check(cards().size() == 2, "at first they are there");
+        press({0});
+        check(cards().empty(), "until they are switched off");
+        mode.settings.hints = Hints::Always;
+        draw(2);
+        check(cards().size() == 2, "what is chosen later counts");
+        mode.settings.hints = Hints::Never;
+        draw(2);
+        check(cards().empty(), "never");
+
         // looking through it
         const RgbaImage opaque = fake.picture(ctx, 0);
         view.settings.surface_opacity = 0.4f;
@@ -1039,8 +1187,8 @@ void test_mode(const VulkanContext& ctx)
                 check(without > 15.0 && with < 0.25 * without,
                       std::format("eye {}: it is where it belongs: {:.1f}, without it {:.1f}", eye, with, without));
                 // (what is left are the texts, which are blurred there: anywhere else it fits worse)
-                double next = std::min(compare(Isometry3d::Identity(), 1.03).first,
-                                       compare(Isometry3d::Identity(), 0.97).first);
+                double next =
+                    std::min(compare(Isometry3d::Identity(), 1.03).first, compare(Isometry3d::Identity(), 0.97).first);
                 for (const double by : {-0.01, 0.01}) // m
                 {
                     next = std::min({next, compare(FakeHeadset::at(by, 0.0, 0.0), 1.0).first,
@@ -1292,32 +1440,40 @@ void test_mode(const VulkanContext& ctx)
         }
         check(chosen == dir / file, "a mesh chosen in the menu: " + (chosen ? chosen->string() : "none"));
 
-        // the resolution there: more pixels than recommended need larger images
+        // the resolution there: more pixels than recommended, but the headset gets no larger pictures
         mode.settings.auto_resolution = true;
         mode.settings.resolution = 0.8f;
-        click(0.58, 0.04);
+        click(0.64, 0.04);
         for (double down = 0.35; down < 0.75 && mode.settings.auto_resolution; down += 0.015)
         {
             click(0.75, down);
         }
-        const RgbaImage sharper = fake.picture(ctx, 0);
-        check(!mode.settings.auto_resolution && mode.settings.resolution > 1.1f && sharper.width > 280 &&
-                  std::abs(double(sharper.width) - 256.0 * mode.settings.resolution) <= 4.0,
+        const auto handed_over = [&](uint32_t w, uint32_t h) {
+            const RgbaImage picture = fake.picture(ctx, 0);
+            return picture.width == w && picture.height == h && problem().empty();
+        };
+        const uint32_t sharper = mode.status().picture_width;
+        check(!mode.settings.auto_resolution && mode.settings.resolution > 1.1f && sharper > 280 &&
+                  std::abs(double(sharper) - 256.0 * mode.settings.resolution) <= 4.0 && handed_over(256, 272),
               std::format("the slider in the menu: {:.0f} %, {} pixels wide", 100.0f * mode.settings.resolution,
-                          sharper.width));
-        check(mode.status().info.eye_width == sharper.width && problem().empty(), "in images of this size");
+                          sharper));
         mode.settings.resolution = 1.02f;
         mode.settings.auto_resolution = true;
         draw(2);
-        check(mode.status().info.eye_width >= 264 && fake.picture(ctx, 0).width == 264 && problem().empty(),
-              std::format("the automatic goes above 100 %, too: {} of {} pixels", fake.picture(ctx, 0).width,
-                          mode.status().info.eye_width));
+        check(mode.status().picture_width == 264 && handed_over(256, 272),
+              std::format("the automatic goes above 100 %, too: {} pixels", mode.status().picture_width));
         mode.settings.resolution = 1.5f;
         draw(3);
-        check(fake.picture(ctx, 0).width == 384 && mode.settings.resolution == 1.5f, "up to 150 %");
+        check(mode.status().picture_width == 384 && mode.status().picture_height == 408 &&
+                  mode.settings.resolution == 1.5f && handed_over(256, 272),
+              "up to 150 %");
         mode.settings.auto_resolution = false;
+        mode.settings.resolution = 0.75f;
+        draw(2);
+        check(mode.status().picture_width == 192 && handed_over(192, 208), "with fewer pixels it gets just those");
         mode.settings.resolution = 1.0f;
         draw(2);
+        check(mode.status().picture_width == 256 && handed_over(256, 272), "and all of them again");
         std::filesystem::remove_all(dir);
 
         mode.set_enabled(false);
@@ -1328,6 +1484,119 @@ void test_mode(const VulkanContext& ctx)
         draw(2);
     }
     check_clean("after the end");
+}
+
+// Meshes that are added while somebody looks at the scene.
+void test_added_mesh(const VulkanContext& ctx)
+{
+    std::cout << "headset: a mesh is added to the scene\n";
+    FakeHeadset& fake = fake_headset();
+    fake.reset();
+    ImageFrame window(ctx);
+    const ImGuiLayer ui(ctx, window.render_pass());
+    Scene scene(ctx);
+    View view;
+    Selection selection;
+    View* views[] = {&view};
+    const ObjectId first = scene.add_mesh("first", proc::gen::uv_sphere(48, 24)).id;
+    {
+        HeadsetMode mode(ctx, scene, selection, 5ms);
+        mode.settings.auto_resolution = false;
+        mode.settings.hints = Hints::Never;
+        mode.settings.floor = false;
+        const auto draw = [&](int frames) {
+            for (int i = 0; i < frames; ++i)
+            {
+                mode.update();
+                scene.update({});
+                scene.sync_views(views);
+                mode.frame(view);
+            }
+        };
+        mode.set_enabled(true);
+        check(wait_for([&] {
+                  mode.update();
+                  return mode.running();
+              }),
+              "connected");
+        fake.hands[0].tracked = fake.hands[1].tracked = true;
+        fake.hands[0].grip = fake.hands[0].aim = FakeHeadset::at(-0.3, 1.0, 0.3);
+        fake.hands[1].grip = fake.hands[1].aim = FakeHeadset::at(0.3, 1.0, 0.3);
+        draw(3);
+        // Where a mesh is drawn, in the room, and its radius
+        const auto drawn_at = [&](ObjectId id) {
+            ViewDrawLists lists = scene.draw_lists(view, {});
+            mode.move_parts(lists);
+            const auto it = std::find_if(lists.items.begin(), lists.items.end(),
+                                         [&](const DrawItem& item) { return item.object == id; });
+            check(it != lists.items.end(), "it is drawn");
+            // (its geometry is relative to `origin`, the middle)
+            const Vector3d middle = it->model.topRightCorner<3, 1>();
+            return std::pair{mode.hands().placement().to_room(middle),
+                             double(scene.find(id)->world_radius()) * mode.hands().placement().scale};
+        };
+        // moved a bit: the scene stays where it is from now on
+        fake.hands[1].stick = {1.0f, 0.0f};
+        draw(5);
+        fake.hands[1].stick = {0.0f, 0.0f};
+        draw(3);
+        const Vector3d before = drawn_at(first).first;
+
+        const Vector3d far(400.0, -30.0, 1200.0);
+        const ObjectId other = scene.add_mesh("from another file", proc::gen::uv_sphere(24, 12), far).id;
+        draw(3);
+        const auto [a, a_radius] = drawn_at(first);
+        const auto [b, b_radius] = drawn_at(other);
+        const Vector3d way = b - a;
+        check((a - before).norm() < 1e-4, "the scene stays where it is");
+        check(way.norm() > a_radius + b_radius && way.norm() < 1.3 * (a_radius + b_radius) &&
+                  way.x() > 0.99 * way.norm() && std::abs(way.y()) < 1e-3,
+              std::format("it stands to the right of the other one, {:.2f} m from it", way.norm()));
+        fake.hands[1].aim = looking({0.4, 1.2, 0.1}, b);
+        fake.hands[1].grip = fake.hands[1].aim;
+        draw(3);
+        const auto hit = mode.hands().looks()[1].hit;
+        check(hit && hit->part == other, "a hand finds it there");
+
+        // taken out from there, and back
+        fake.hands[1].trigger = 1.0f;
+        draw(3);
+        for (int i = 0; i < 8; ++i) // pulled
+        {
+            fake.hands[1].grip.translation().z() += 0.03;
+            fake.hands[1].aim.translation().z() += 0.03;
+            draw(1);
+        }
+        draw(60);
+        check(mode.hands().parts().contains(other) && (drawn_at(other).first - b).norm() > 0.2, "taken");
+        fake.hands[1].grip.translation() += Vector3d(0.3, 0.3, 0.2);
+        fake.hands[1].aim.translation() += Vector3d(0.3, 0.3, 0.2);
+        draw(5);
+        fake.hands[1].trigger = 0.0f;
+        draw(5);
+        fake.hands[1].secondary = true;
+        draw(1);
+        fake.hands[1].secondary = false;
+        draw(40);
+        check((drawn_at(other).first - b).norm() < 1e-3, "B brings it back beside the first one");
+
+        // Close to the others in its file, it belongs there.
+        const ObjectId part = scene.add_mesh("a part", proc::gen::uv_sphere(24, 12), Vector3d(0.0, 2.5, 0.0)).id;
+        draw(3);
+        const Vector3d wanted = mode.hands().placement().to_room(Vector3d(0.0, 2.5, 0.0));
+        check((drawn_at(part).first - wanted).norm() < 1e-4, "a mesh that belongs to the others is in its own place");
+
+        scene.remove(first);
+        scene.remove(part);
+        draw(3);
+        check(mode.status().problem.empty() && mode.running(), "the others are removed");
+        mode.set_enabled(false);
+        mode.update();
+        ViewDrawLists lists = scene.draw_lists(view, {});
+        mode.move_parts(lists);
+        check((lists.items[0].model.topRightCorner<3, 1>() - far).norm() < 1e-3, "without VR it is in its own place");
+    }
+    check_clean("after that");
 }
 
 } // namespace
@@ -1341,14 +1610,17 @@ void test_headset_mode(const VulkanContext& ctx)
     test_part_of_picture(ctx);
     test_light(ctx);
     test_beside_viewer(ctx);
+    test_floor(ctx);
     test_menu_in_huge_scene(ctx);
     test_mode(ctx);
+    test_added_mesh(ctx);
 }
 
 void test_headset_application(const std::filesystem::path& out_dir)
 {
     std::cout << "headset: the application with it\n";
     namespace fs = std::filesystem;
+    using enum stereo::Glasses;
     FakeHeadset& fake = fake_headset();
     fake.reset();
     {
@@ -1362,9 +1634,18 @@ void test_headset_application(const std::filesystem::path& out_dir)
     const fs::path own = fs::temp_directory_path() / std::format("mesh_viewer_test_{:08x}", std::random_device{}());
     const fs::path dir = out_dir.empty() ? own : out_dir;
     fs::create_directories(dir);
-    for (const auto& [name, monitor] : {std::pair{std::string("vr_both"), MonitorView::BothEyes},
-                                        std::pair{std::string("vr_spectator"), MonitorView::Scene},
-                                        std::pair{std::string("vr_off"), MonitorView::Off}})
+    struct Case
+    {
+        std::string name;
+        MonitorView monitor;
+        std::optional<stereo::Glasses> glasses; // stereo on the monitor: compared with the case before
+    };
+    ColorFringes flat;
+    for (const auto& [name, monitor, glasses] :
+         {Case{"vr_both", MonitorView::BothEyes, {}}, Case{"vr_both_stereo", MonitorView::BothEyes, RedCyan},
+          Case{"vr_right", MonitorView::RightEye, {}}, Case{"vr_right_stereo", MonitorView::RightEye, GreenMagenta},
+          Case{"vr_spectator", MonitorView::Scene, {}}, Case{"vr_spectator_stereo", MonitorView::Scene, RedCyan},
+          Case{"vr_off", MonitorView::Off, {}}})
     {
         const fs::path files[] = {dir / (name + ".png"), dir / (name + "_left_eye.png"),
                                   dir / (name + "_right_eye.png")};
@@ -1380,6 +1661,7 @@ void test_headset_application(const std::filesystem::path& out_dir)
         config.log_file = false;
         config.headset = true;
         config.monitor_view = monitor;
+        config.stereo = glasses;
         config.screenshot = files[0];
         {
             Application application(config);
@@ -1390,6 +1672,11 @@ void test_headset_application(const std::filesystem::path& out_dir)
         {
             check(fs::exists(file) && fs::file_size(file) > 1000, "a picture: " + file.filename().string());
         }
+        const ColorFringes fringes = color_fringes(files[0]);
+        check(!glasses || (fringes.red > flat.red + 300 && fringes.green > flat.green + 300),
+              std::format("{}: things for one eye only, {} and {} pixels (without stereo {} and {})", name, fringes.red,
+                          fringes.green, flat.red, flat.green));
+        flat = fringes;
         const auto hands = fake.hands;
         check_clean(name);
         fake.hands = hands;

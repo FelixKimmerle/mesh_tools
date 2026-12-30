@@ -24,13 +24,17 @@ GpuMesh shape(const VulkanContext& ctx, const proc::Mesh64& mesh)
     return GpuMesh(ctx, build_mesh_geometry(mesh, proc::TopologyMode::Boundary, /*origin=*/Vector3d::Zero()));
 }
 
+constexpr double floor_step = 0.5; // m, between its lines (as in tunnel.frag)
+constexpr float floor_ends = 3.5f; // m, from the person
+
 std::vector<WireVertex> floor_lines()
 {
     std::vector<WireVertex> lines;
-    constexpr int half = 6; // 6 m x 6 m
+    constexpr int half = 8;
+    static_assert((half - 0.5) * floor_step >= floor_ends);
     for (int i = -half; i <= half; ++i)
     {
-        const float at = 0.5f * float(i), end = 0.5f * float(half);
+        const float at = float(floor_step * i), end = float(floor_step * half);
         add_line(lines, {at, 0.0f, -end}, {at, 0.0f, end});
         add_line(lines, {-end, 0.0f, at}, {end, 0.0f, at});
     }
@@ -95,15 +99,22 @@ std::array<float, 4> HeadsetProps::line_color(const RenderSettings& look, float 
                   : std::array<float, 4>{0.62f, 0.70f, 0.76f, opacity};
 }
 
-void HeadsetProps::add_floor(const Placement& place, const RenderSettings& look, std::vector<MarkItem>& marks) const
+void HeadsetProps::add_floor(const Placement& place, const Isometry3d& head, const RenderSettings& look,
+                             std::vector<MarkItem>& marks) const
 {
+    // It moves with the person by whole steps, so that its lines stay where they are; nobody sees them come and go,
+    // because they fade out around the person.
+    const Vector3d person(head.translation().x(), 0.0, head.translation().z());
+    Isometry3d there = Isometry3d::Identity();
+    there.translation() = floor_step * (person / floor_step).array().round().matrix();
     MarkItem floor;
     floor.vertices = &m_floor;
     floor.count = m_floor_vertices;
     floor.edges = floor.smooth = true;
     floor.color = line_color(look, 0.22f);
     floor.size = 1.5f;
-    floor.model = place.model_of(Isometry3d::Identity());
+    floor.model = place.model_of(there);
+    floor.fade = {(person - there.translation()).cast<float>(), 0.3f * floor_ends, floor_ends};
     marks.push_back(floor);
 }
 
@@ -158,9 +169,26 @@ void HeadsetProps::add_hands(const SceneHands& scene, const headset::HeadsetFram
             }
         }
     }
-    if (const auto& zoom = scene.zoom()) // what stays where it is
+    const std::array<float, 4> still{1.0f, 0.70f, 0.15f, 1.0f}; // what stays where it is
+    if (const auto& zoom = scene.zoom())
     {
-        dot(zoom->pivot, 0.006, {1.0f, 0.70f, 0.15f, 1.0f});
+        dot(zoom->pivot, 0.006, still);
+    }
+    if (const auto& turning = scene.turning()) // the axis, a bit longer than the thing
+    {
+        const double half = 1.1 * turning->radius + 0.05;
+        Isometry3d along = Isometry3d::Identity();
+        along.linear() = Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), turning->axis).toRotationMatrix();
+        along.translation() = turning->center - half * turning->axis;
+        MarkItem axis;
+        axis.vertices = &m_ray;
+        axis.count = 2;
+        axis.edges = axis.smooth = true;
+        axis.color = still;
+        axis.size = 2.0f;
+        axis.model = place.model_of(along);
+        axis.model.col(2) *= 2.0 * half;
+        room.pointers.push_back(axis);
     }
 }
 
