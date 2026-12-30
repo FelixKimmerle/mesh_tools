@@ -121,6 +121,7 @@ mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time 
 | Input | Action |
 |-------|--------|
 | left mouse drag / middle mouse drag / wheel | rotate / pan / zoom |
+| `Shift` + wheel | in the parallax view and in stereo: move the scene out of the display or into it |
 | `F` / `Ctrl+F` / `Shift+F` / `T` | focus the selection (orbit around it; nothing selected: fit all) / center on it without zooming / fit all / isometric view |
 | `Ctrl+Space` | quick launcher: search and create generators or apply filters |
 | `Shift+Space` or *Explode* | toggle the exploded view (gap in *Settings*) |

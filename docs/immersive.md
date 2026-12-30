@@ -99,7 +99,7 @@ Hover over a setting in the *Parallax* panel for what it does. The important one
 |---|---|
 | *Motion* | how much the view turns when you move. 1 is a real window, more exaggerates |
 | *Depth* | stretches the scene in depth; 1 is undistorted |
-| *Behind the glass* | 0: the front of the mesh sticks out of the display; 0.5 or more: all of it lies behind |
+| *Behind the glass* | 0: the front of the mesh sticks out of the display; 0.5 or more: all of it lies behind; less than 0: it comes out. `Shift` + mouse wheel in the 3D view changes it, too |
 | *Follow* | whose eyes count when several people are in the picture: *First stays*, *Nearest*, *Who looks at it*, *Pinned* (click a face in the camera picture) or *Middle of all* |
 | *Smoothing* | higher if the picture trembles, lower if it lags |
 | *Look ahead* | makes up for the delay of camera and display. *Automatic* follows the images per second of the camera: in the dark it needs more light per image and is late. Move the slider yourself if the scene swims after you (higher), or trembles or overshoots when you stop (lower); your value then stays |
@@ -167,18 +167,20 @@ For guests: `F11` fills the display, `Ctrl+H` hides the panels.
 | *Lenses* | *Red / cyan*, *Green / magenta*, or *Other colors* of your own |
 | *Method* | *Best match*: colors as close as possible. *Plain*: the strongest colors, but red or blue things can flicker. *Half color*: calmer. *Gray*: no colors, best for depth |
 | *Color strength* | lower if colors flicker |
-| *In front* | how much of the depth comes out of the display while the mesh just fills the view (`F`, `Shift+F`), 30 % normally |
-| *Zooming brings it closer* | zoom in, and the mesh comes out of the display towards you; zoom out, and it goes behind it. Off: it only gets larger |
+| *In front* | where the mesh stands. 0 %: just behind the display, 30 % (normal): in it, 100 %: just in front of it; more or less goes further. With the parallax view it is *Behind the glass*, the same setting as in the *Parallax* panel |
 | *Limit the depth* | keeps the depth easy to look at, however close you zoom. Off: as deep as a real thing of this size, which is soon too much |
 | *Most depth* | the limit: how far the two pictures may be apart, 2.5 % of the view's width normally. Higher is deeper and comes further out, lower is easier to look at |
 | *Eye distance* | of those who watch: 63 mm is usual, 50 to 60 for children |
 | *Field of view* | the perspective. Large: near things look much larger than far ones, as from very close. Small: calmer, as from further away. The mesh stays as large as it is. *As seen from my place* takes the angle that the view fills for you |
 
-The lines below tell where the nearest and the farthest thing are now, in cm from the display.
+**Size and depth are separate.** The mouse wheel makes the mesh larger or smaller. `Shift` + mouse wheel moves it out of
+the display, towards you, or into it, and it stays as large as it is. The view tells for a moment where the nearest and
+the farthest thing are then, in cm from the display; the *Stereo* panel always does. This works in the parallax view,
+too, with or without stereo.
 
-**To get something close to you:** zoom in until it stands in front of the display, then raise *Most depth* as far as it
-is comfortable. If the left or right edge of the view cuts off something that stands in front of the display, that
-disturbs: zoom out a bit, or switch *Zooming brings it closer* off.
+**To get something close to you:** move it out with `Shift` + mouse wheel, then raise *Most depth* as far as it is
+comfortable. If the left or right edge of the view cuts off something that stands in front of the display, that
+disturbs: zoom out a bit, or move it back.
 
 **As real as possible:** click *As seen from my place* and switch *Limit the depth* off. The mesh is then as deep as a
 real thing of its size before you. If you zoom in, switch the limit on again.
@@ -231,8 +233,8 @@ on your face helps. All displays of the parallax view are in stereo then.
 | faint doubles beside bright things | [calibrate it](#calibrate-it), steps 2 to 4; lower *Most depth*; gray background |
 | colors flicker or seem to shine | lower *Color strength*, or another *Method* |
 | no depth at all | are the right *Lenses* chosen? Some people cannot see depth from two pictures |
-| it is hard to look at | *In front* 0 %, *Zooming brings it closer* off, lower *Most depth* |
-| things do not come closer | *Zooming brings it closer* on, higher *Most depth* |
+| it is hard to look at | *In front* 0 %, lower *Most depth* |
+| things do not come closer | `Shift` + mouse wheel, higher *Most depth* |
 
 Labels, the axes and the buttons lie flat on the display, not in the scene.
 
@@ -633,7 +635,7 @@ The settings are saved for each computer when the viewer closes: `parallax.ini`,
 | `--parallax` | start with the parallax view |
 | `--camera <source>` | with this camera, or a recording (`.mjpeg` or a directory of images) |
 | `--eye <x>,<y>,<z>` | without a camera, for a fixed position of the eyes: mm from the middle of the display, right, up, towards you |
-| `--stereo <glasses>` | start in stereo, for `red-cyan` or `green-magenta` glasses |
+| `--stereo [glasses]` | start in stereo, for `red-cyan` or `green-magenta` glasses; without them: for those chosen last, red / cyan at first |
 | `--vr` | start with VR |
 | `--vr-monitor <view>` | the same, with `right`, `left`, `both`, `scene` (spectator) or `off` on the monitor |
 | `--fullscreen` | start in fullscreen |

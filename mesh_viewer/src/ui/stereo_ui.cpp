@@ -1,6 +1,7 @@
 #include "stereo_ui.hpp"
 
 #include "panel_names.hpp"
+#include "parallax_ui.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
 
@@ -35,10 +36,10 @@ void dim_text(const std::string& text)
 }
 
 // As a percentage.
-bool percent_slider(const char* label, float& share, float most, const char* format = "%.0f %%")
+bool percent_slider(const char* label, float& share, float least, float most, const char* format = "%.0f %%")
 {
     float percent = 100.0f * share;
-    const bool changed = ImGui::SliderFloat(label, &percent, 0.0f, most, format);
+    const bool changed = ImGui::SliderFloat(label, &percent, least, most, format);
     if (changed)
     {
         share = 0.01f * percent;
@@ -80,24 +81,8 @@ void colors_section(StereoSettings& s)
         "because they are bright for one eye and dark for the other\n"
         "Half color: like Plain, with shades of gray for the left eye: calmer\n"
         "Gray: no colors, the calmest and best for depth");
-    percent_slider("Color strength", s.saturation, 150.0f);
+    percent_slider("Color strength", s.saturation, 0.0f, 150.0f);
     widgets::item_tooltip("Less makes strong colors flicker less, and the depth easier to see");
-}
-
-// Where the scene is now, for those who watch.
-std::string depth_text(const StereoPanelInfo& info)
-{
-    const auto place = [&](float apart) -> std::string {
-        const std::optional<float> behind = stereo::seen_behind(apart, 63.0f, info.viewer_distance);
-        if (!behind)
-        {
-            return "too far behind";
-        }
-        const float cm = 0.1f * std::abs(*behind);
-        return cm < 0.5f ? "on the display" : std::format("{:.0f} cm {}", cm, *behind < 0.0f ? "in front" : "behind");
-    };
-    return std::format("Now, seen from {:.0f} cm:\nnearest {}\nfarthest {}", 0.1f * info.viewer_distance,
-                       place(info.figures.nearest), place(info.figures.farthest));
 }
 
 void depth_section(StereoSettings& s, const StereoPanelInfo& info)
@@ -105,25 +90,26 @@ void depth_section(StereoSettings& s, const StereoPanelInfo& info)
     ImGui::SeparatorText("Depth");
     stereo::DepthSettings& d = s.depth;
     const bool camera = !info.parallax && !info.headset; // the view is that of the camera
-    ImGui::BeginDisabled(info.parallax);
-    percent_slider("In front", d.in_front, 100.0f);
-    ImGui::EndDisabled();
-    widgets::item_tooltip(
-        "How much of the depth comes out of the display when the mesh just fills the view "
-        "(F or Shift+F); the rest lies behind it. (In the parallax view, \"Behind the glass\" decides it.)");
-    ImGui::BeginDisabled(!camera);
-    widgets::checkbox("Zooming brings it closer", &d.comes_closer);
-    ImGui::EndDisabled();
-    widgets::item_tooltip(
-        "Zoom in, and the mesh comes out of the display towards you; zoom out, and it goes behind it. "
-        "Off: it only gets larger, and as much of it is in front as set above");
+    if (info.behind_glass)
+    {
+        behind_glass_slider(*info.behind_glass);
+    }
+    else
+    {
+        using stereo::DepthSettings;
+        percent_slider("In front", d.in_front, 100.0f * DepthSettings::least, 100.0f * DepthSettings::most);
+        widgets::item_tooltip("Where the mesh stands. Shift + mouse wheel in the 3D view changes it, too; the wheel "
+                              "alone changes the size.\n"
+                              "0 %: just behind the display\n"
+                              "30 %: in the display, a bit of it comes out\n"
+                              "100 %: just in front of the display\n"
+                              "More or less: further out, or further behind");
+    }
     widgets::checkbox("Limit the depth", &d.limited);
     widgets::item_tooltip("The eyes move closer together in the scene when the nearest and the farthest thing would be "
                           "too far apart on the display to be seen as one. Off: as deep as a real thing of this size, "
                           "which is soon too much to look at when you zoom in");
-    ImGui::BeginDisabled(!d.limited);
-    percent_slider("Most depth", d.most_depth, 8.0f, "%.1f %%");
-    ImGui::EndDisabled();
+    percent_slider("Most depth", d.most_depth, 0.0f, 8.0f, "%.1f %%");
     widgets::item_tooltip("How far the pictures for the two eyes may be apart, of the width of the view. More: deeper, "
                           "and things come further out of the display. Less: easier to look at, with weaker ghosts");
     ImGui::SliderFloat("Eye distance", &d.eye_distance, 0.0f, 100.0f, "%.0f mm");
@@ -144,18 +130,16 @@ void depth_section(StereoSettings& s, const StereoPanelInfo& info)
         s.field_of_view = std::clamp(seen, stereo::least_field_of_view, stereo::most_field_of_view);
     }
     ImGui::EndDisabled();
-    widgets::item_tooltip(
-        std::format("{:.0f}° from {:.0f} cm (the resting position of the parallax view): the mesh has "
-                    "the shape of a real thing that stands there",
-                    seen, 0.1f * info.viewer_distance));
+    widgets::item_tooltip(std::format("{:.0f}° from {:.0f} cm (the resting position of the parallax view): the mesh "
+                                      "has the shape of a real thing that stands there",
+                                      seen, 0.1f * info.viewer_distance));
     if (info.enabled && info.figures.height > 0.0f)
     {
-        dim_text(depth_text(info));
-        widgets::item_tooltip(
-            std::format("The pictures for the eyes are {:+.1f} mm apart on the display for the nearest "
-                        "thing and {:+.1f} mm for the farthest one (less than 0: in front), as for eyes "
-                        "that are {:.0f} mm apart",
-                        info.figures.nearest, info.figures.farthest, info.figures.eye_distance));
+        dim_text(std::format("Now, seen from {:.0f} cm: {}", 0.1f * info.viewer_distance,
+                             stereo_depth_text(info.figures, info.viewer_distance)));
+        widgets::item_tooltip(std::format("The pictures for the eyes are {:+.1f} mm apart on the display for the "
+                                          "nearest thing and {:+.1f} mm for the farthest one (less than 0: in front)",
+                                          info.figures.nearest, info.figures.farthest));
     }
 }
 
@@ -196,12 +180,12 @@ void calibration_section(StereoSettings& s, const StereoPanelInfo& info, std::op
     ImGui::BeginDisabled(!info.enabled);
     test_button("3  Ghosts for the left eye", Test::GhostsLeft, test);
     ImGui::EndDisabled();
-    percent_slider("Remove, left", lens.left_leak, 50.0f, "%.1f %%");
+    percent_slider("Remove, left", lens.left_leak, 0.0f, 50.0f, "%.1f %%");
     widgets::item_tooltip("How bright the right eye's picture shines through the left lens");
     ImGui::BeginDisabled(!info.enabled);
     test_button("4  Ghosts for the right eye", Test::GhostsRight, test);
     ImGui::EndDisabled();
-    percent_slider("Remove, right", lens.right_leak, 50.0f, "%.1f %%");
+    percent_slider("Remove, right", lens.right_leak, 0.0f, 50.0f, "%.1f %%");
     widgets::item_tooltip("How bright the left eye's picture shines through the right lens");
     ImGui::BeginDisabled(!info.enabled);
     test_button("5  Brightness for each eye", Test::Balance, test);
@@ -219,7 +203,7 @@ void calibration_section(StereoSettings& s, const StereoPanelInfo& info, std::op
     test_button("6  How much depth is comfortable", Test::Depth, test);
     ImGui::EndDisabled();
     ImGui::Spacing();
-    percent_slider("Brighter black", lens.lift_black, 100.0f);
+    percent_slider("Brighter black", lens.lift_black, 0.0f, 100.0f);
     widgets::item_tooltip("Ghosts can only be taken away from something that is not black. 100 %: no ghosts in dark "
                           "places, but less contrast. Judge it with the scene; a gray background (Settings) does the "
                           "same");
@@ -250,6 +234,20 @@ void calibration_section(StereoSettings& s, const StereoPanelInfo& info, std::op
 }
 
 } // namespace
+
+std::string stereo_depth_text(const StereoFigures& figures, float viewer_distance)
+{
+    const auto place = [&](float apart) -> std::string {
+        const std::optional<float> behind = stereo::seen_behind(apart, 63.0f, viewer_distance);
+        if (!behind)
+        {
+            return "too far behind";
+        }
+        const float cm = 0.1f * std::abs(*behind);
+        return cm < 0.5f ? "on the display" : std::format("{:.0f} cm {}", cm, *behind < 0.0f ? "in front" : "behind");
+    };
+    return std::format("nearest {}, farthest {}", place(figures.nearest), place(figures.farthest));
+}
 
 std::string stereo_test_text(Test test)
 {
@@ -302,7 +300,7 @@ bool draw_stereo_panel(StereoSettings& settings, const StereoPanelInfo& info, st
         {
             dim_text("With VR: those without a headset see what \"On the monitor\" in the VR panel says, in depth.");
         }
-        ImGui::PushItemWidth(widgets::item_width_for_labels({"Color strength"}));
+        ImGui::PushItemWidth(widgets::item_width_for_labels({"Color strength", "Behind the glass"}));
         glasses_section(settings);
         colors_section(settings);
         depth_section(settings, info);

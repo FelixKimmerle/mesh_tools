@@ -31,7 +31,7 @@ struct StereoView
     }
     StereoPicture picture;
     stereo::SteadyDepths depths;
-    stereo::EyePair eyes{.distance = 0.0f, .screen = 0.0f};
+    stereo::EyePair eyes; // distance 0: not yet
     StereoFigures figures;
 };
 
@@ -56,6 +56,7 @@ class StereoMode
     {
         settings.swap_eyes = !settings.swap_eyes;
     }
+    void move_out(float steps); // of the mouse wheel: the scene comes out of the display (< 0: goes into it)
 
     // The settings file. `save`: save_settings() writes it if something changed.
     void load_settings(const std::filesystem::path& file, bool save);

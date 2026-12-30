@@ -191,13 +191,6 @@ class Camera
     // Another perspective: the camera moves, so that what is in the middle stays as large as it was. A framed scene
     // stays framed.
     void set_field_of_view(float fov_y);
-    // The scene got larger or smaller around the camera (not a zoom).
-    void scale_distance(float factor);
-    // How far the camera has come closer since the scene (or a part of it) was framed. < 0: further away.
-    float closer() const
-    {
-        return m_framed_distance - distance;
-    }
     // Goes where another one is, which may have another field of view.
     void go_to(Camera other);
 
@@ -215,11 +208,11 @@ class Camera
     }
     // Distance per radius that fits a sphere into the view in both directions (with a margin).
     float fit_factor() const;
+    void scale_distance(float factor); // also of the running animation
     void animate_to(const Eigen::Vector3f& target, float distance, const Eigen::Quaternionf& orientation, bool animate);
 
     bool m_anim_active = false;
     bool m_framed = false; // the distance is a fit (frame / fit / preset), not the user's
-    float m_framed_distance = 4.0f; // at the last fit
     bool m_keep_direction = false; // the running animation keeps the orientation (focus / center)
     float m_anim_time = 0.0f;
     float m_anim_duration = 0.35f;

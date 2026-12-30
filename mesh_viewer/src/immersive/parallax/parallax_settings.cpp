@@ -17,7 +17,7 @@ template <typename Io> void visit(Io& io, ParallaxSettings& s)
 {
     io("motion", s.motion, 0.0f, 5.0f);
     io("relief", s.relief, 0.1f, 5.0f);
-    io("behind", s.behind, -1.0f, 3.0f);
+    io("behind", s.behind, least_behind, most_behind);
     io("rest_distance", s.rest_distance, 100.0f, 10000.0f);
     io("centered_at_rest", s.centered_at_rest);
     io("rest_x", s.rest.x(), -5000.0f, 5000.0f);

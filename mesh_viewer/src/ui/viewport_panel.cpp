@@ -430,7 +430,7 @@ float draw_toolbar(RenderSettings& settings, const ViewportPanelState& state, Im
     result.toggle_parallax = result.toggle_parallax || parallax != state.parallax;
     row.next(button_width("Stereo"));
     bool stereo = state.stereo;
-    toggle_button("Stereo", stereo, "In depth, for everybody with glasses with colored lenses (S)");
+    toggle_button("Stereo", stereo, "In depth, for everybody with glasses with colored lenses (S)\nShift + mouse wheel: out of the display or into it");
     result.toggle_stereo = result.toggle_stereo || stereo != state.stereo;
     row.next(button_width("VR"));
     bool headset = state.headset;
@@ -750,9 +750,16 @@ ViewportInputState handle_viewport_input(Camera& camera, RenderSettings& setting
 
     const ImGuiIO& io = ImGui::GetIO();
     const bool own_camera = !camera.head && shows_view(state); // else somebody's head is the camera
-    if (own_camera && input.hovered && io.MouseWheel != 0.0f)
+    if (input.hovered && io.MouseWheel != 0.0f)
     {
-        camera.zoom(io.MouseWheel);
+        if (io.KeyShift && (state.parallax || state.stereo))
+        {
+            result.moved_out = io.MouseWheel;
+        }
+        else if (own_camera)
+        {
+            camera.zoom(io.MouseWheel);
+        }
     }
     // left drag rotates, middle drag pans, right click selects (handled after overlays)
     if (own_camera && input.active && ImGui::IsMouseDragging(ImGuiMouseButton_Left))

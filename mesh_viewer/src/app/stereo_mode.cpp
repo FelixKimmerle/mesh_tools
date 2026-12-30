@@ -44,7 +44,6 @@ StereoFigures figures(const stereo::EyePair& eyes, const Frustum& middle, const 
 {
     const float width = place.height * middle.half.x() / middle.half.y();
     return {.height = place.height,
-            .eye_distance = eyes.distance / (2.0f * middle.half.y() * eyes.screen) * place.height,
             .nearest = width * eyes.parallax(visible.near, middle),
             .farthest = width * eyes.parallax(visible.far, middle)};
 }
@@ -62,6 +61,12 @@ void StereoMode::set_enabled(bool enabled)
         panel_open = m_focus_panel = true;
     }
     m_wanted = enabled;
+}
+
+void StereoMode::move_out(float steps)
+{
+    float& in_front = settings.depth.in_front;
+    in_front = std::clamp(in_front + 0.1f * steps, stereo::DepthSettings::least, stereo::DepthSettings::most);
 }
 
 void StereoMode::load_settings(const std::filesystem::path& file, bool save)
@@ -193,10 +198,6 @@ void StereoMode::record(VkCommandBuffer cb, StereoView& view, const ViewportRend
     }
     const DepthRange visible = depths(middle, camera, shown);
     m_moving = !view.depths.update(middle, visible, m_dt) || m_moving;
-    if (settings.depth.comes_closer && !camera.window && !camera.head)
-    {
-        screen = stereo::choose_screen(view.depths.range(), settings.depth.in_front, camera.closer());
-    }
     view.eyes = stereo::choose_eyes(middle, place.height, view.depths.range(), settings.depth, screen);
     const std::array eyes{stereo::eye_of(middle, view.eyes, -1.0f, across),
                           stereo::eye_of(middle, view.eyes, 1.0f, across)};
@@ -216,12 +217,16 @@ void StereoMode::record_pair(VkCommandBuffer cb, StereoView& view, const Viewpor
     const float apart = float((pair.eyes[1].eye - pair.eyes[0].eye).norm());
     const float usual = 15.0f * apart; // about a meter for people
     const Frustum middle =
-        stereo::common_picture(pair.eyes, view.eyes.screen > 0.0f ? view.eyes.screen : usual, left.aspect()).middle;
+        stereo::common_picture(pair.eyes, view.eyes.distance > 0.0f ? view.eyes.convergence : 1.0f / usual,
+                               left.aspect())
+            .middle;
     const float shrink = 1.0f - shown.settings.explode_value();
     const DepthRange visible = visible_depths(middle, shown.lists.items, shrink).value_or(DepthRange{usual, usual});
     m_moving = !view.depths.update(middle, visible, m_dt) || m_moving;
-    view.eyes = {.distance = apart, .screen = stereo::choose_screen(view.depths.range(), settings.depth.in_front)};
-    view.picture.record_pair(cb, pair, stereo::common_picture(pair.eyes, view.eyes.screen, left.aspect()).places,
+    const float width = place.height * left.aspect();
+    view.eyes = {.distance = apart,
+                 .convergence = stereo::choose_convergence(middle, width, apart, view.depths.range(), settings.depth)};
+    view.picture.record_pair(cb, pair, stereo::common_picture(pair.eyes, view.eyes.convergence, left.aspect()).places,
                              settings.mix(place.display));
     view.figures = figures(view.eyes, middle, visible, place);
 }

@@ -11,31 +11,47 @@ using Eigen::Vector3f;
 
 float EyePair::parallax(float depth, const Frustum& middle) const
 {
-    return distance * (1.0f / screen - 1.0f / depth) / (2.0f * middle.half.x());
+    return distance * (convergence - 1.0f / depth) / (2.0f * middle.half.x());
 }
 
-float choose_screen(const DepthRange& visible, float in_front, float closer)
+float choose_convergence(const Frustum& middle, float picture_width, float eye_distance, const DepthRange& visible,
+                         const DepthSettings& settings)
 {
-    const float near = std::max(visible.near + closer, 0.05f * visible.near); // where it was
-    const float far = std::max(visible.far + closer, near);
+    constexpr float usual = DepthSettings::usual;
+    constexpr float widest = 50.0f; // mm: further apart, people would have to turn their eyes outwards
     // Halfway between two depths on the screen is halfway between 1 / depth.
-    const float screen = 1.0f / std::lerp(1.0f / near, 1.0f / far, std::clamp(in_front, 0.0f, 1.0f));
-    return std::clamp(screen, visible.near, std::max(visible.near, visible.far));
+    const float per_depth = eye_distance / (2.0f * middle.half.x());
+    if (!(per_depth > 0.0f))
+    {
+        return std::lerp(1.0f / visible.near, 1.0f / visible.far, usual);
+    }
+    const float depth = per_depth * (1.0f / visible.near - 1.0f / visible.far);
+    const float in_front = usual * depth + (settings.in_front - usual) * settings.most_depth;
+    return 1.0f / visible.near - std::max(in_front, depth - widest / picture_width) / per_depth;
 }
 
 EyePair choose_eyes(const Frustum& middle, float picture_height, const DepthRange& visible,
                     const DepthSettings& settings, const std::optional<float>& screen)
 {
+    const float nearest = 1.0f / visible.near, farthest = 1.0f / visible.far;
     EyePair pair;
-    pair.screen = std::max(screen.value_or(choose_screen(visible, settings.in_front)), 1e-6f * middle.z_far);
+    pair.convergence =
+        screen ? 1.0f / std::max(*screen, 1e-6f * middle.z_far) : std::lerp(nearest, farthest, DepthSettings::usual);
     // As large as the scene is on the screen, the eyes are apart in it.
-    const float height = 2.0f * middle.half.y() * pair.screen;
+    const float height = 2.0f * middle.half.y() / pair.convergence;
     pair.distance = settings.eye_distance * height / std::max(picture_height, 1.0f);
     if (settings.limited)
     {
-        const float near = std::min(visible.near, pair.screen), far = std::max(visible.far, pair.screen);
         const float most = settings.most_depth * 2.0f * middle.half.x();
-        pair.distance = std::min(pair.distance, most / std::max(1.0f / near - 1.0f / far, 1e-12f / far));
+        // (a window may be far from everything: up to as far as the settings can move the scene)
+        const float off = std::max(std::abs(pair.convergence - nearest), std::abs(pair.convergence - farthest));
+        pair.distance = std::min(pair.distance,
+                                 most / std::max({nearest - farthest, off / DepthSettings::most, 1e-12f * farthest}));
+    }
+    if (!screen)
+    {
+        const float width = std::max(picture_height, 1.0f) * middle.half.x() / middle.half.y();
+        pair.convergence = choose_convergence(middle, width, pair.distance, visible, settings);
     }
     return pair;
 }
@@ -76,15 +92,15 @@ bool SteadyDepths::update(const Frustum& view, const DepthRange& visible, float 
 Frustum eye_of(const Frustum& middle, const EyePair& pair, float side, const Vector3f& across)
 {
     const Vector3f offset = 0.5f * side * pair.distance * across;
-    const float depth = std::max(pair.screen + offset.z(), 0.05f * pair.screen); // of the screen, from there
+    const float depth = std::max(1.0f + offset.z() * pair.convergence, 0.05f); // of the screen, from there
     Frustum eye = middle;
     eye.eye += (middle.orientation * offset).cast<double>();
-    eye.center = (middle.center * pair.screen - offset.head<2>()) / depth;
-    eye.half = middle.half * pair.screen / depth;
+    eye.center = (middle.center - offset.head<2>() * pair.convergence) / depth;
+    eye.half = middle.half / depth;
     return eye;
 }
 
-CommonPicture common_picture(const std::array<Frustum, 2>& eyes, float screen, float aspect)
+CommonPicture common_picture(const std::array<Frustum, 2>& eyes, float convergence, float aspect)
 {
     CommonPicture out;
     Frustum& middle = out.middle;
@@ -92,10 +108,11 @@ CommonPicture common_picture(const std::array<Frustum, 2>& eyes, float screen, f
     middle.eye = 0.5 * (eyes[0].eye + eyes[1].eye);
     middle.orientation = eyes[0].orientation.slerp(0.5f, eyes[1].orientation).normalized();
 
-    // A point of the screen (at depth 1 from the middle, x right, y up) in the picture of an eye.
+    // A point of the screen (as at depth 1 from the middle, x right, y up) in the picture of an eye.
     const auto see = [&](const Frustum& eye, const Vector2f& at) {
-        const Vector3f p = middle.orientation * Vector3f(at.x() * screen, at.y() * screen, -screen);
-        const Vector3f q = eye.orientation.conjugate() * Vector3f(p + (middle.eye - eye.eye).cast<float>());
+        const Vector3f p = middle.orientation * Vector3f(at.x(), at.y(), -1.0f);
+        const Vector3f q =
+            eye.orientation.conjugate() * Vector3f(p + convergence * (middle.eye - eye.eye).cast<float>());
         const Vector2f there = (q.head<2>() / -q.z() - eye.center).cwiseQuotient(eye.half);
         return Vector2f(there.x(), -there.y());
     };

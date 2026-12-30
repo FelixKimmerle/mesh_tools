@@ -1661,7 +1661,8 @@ void test_headset_application(const std::filesystem::path& out_dir)
         config.log_file = false;
         config.headset = true;
         config.monitor_view = monitor;
-        config.stereo = glasses;
+        config.stereo = glasses.has_value();
+        config.glasses = glasses;
         config.screenshot = files[0];
         {
             Application application(config);

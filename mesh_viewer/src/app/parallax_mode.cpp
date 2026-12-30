@@ -329,6 +329,12 @@ void ParallaxMode::update_outputs(VkSampleCountFlagBits samples)
     }
 }
 
+void ParallaxMode::move_out(float steps)
+{
+    float& behind = m_parallax.settings.behind;
+    behind = std::clamp(behind - 0.05f * steps, parallax::least_behind, parallax::most_behind);
+}
+
 void ParallaxMode::draw_outputs(
     Camera& main, VkSampleCountFlagBits samples, const StereoMode& stereo,
     const std::function<void(VkCommandBuffer, const Output&)>& record)
@@ -346,10 +352,10 @@ void ParallaxMode::draw_outputs(
             const DisplayInfo* display = find_display(m_outputs[i]->display());
             const StereoMode::Place place{display ? display->name : std::string(),
                                           m_parallax.settings.outputs[i].pose.size.y()};
-            m_outputs[i]->draw(main, "Esc closes this window, P ends the parallax view", stereo,
-                               [&](VkCommandBuffer cb, const ViewportRenderer& renderer, StereoView* view) {
-                                   record(cb, {renderer, camera, view, place, m_parallax.across(i + 1)});
-                               });
+            move_out(m_outputs[i]->draw(main, "Esc closes this window, P ends the parallax view", stereo,
+                                        [&](VkCommandBuffer cb, const ViewportRenderer& renderer, StereoView* view) {
+                                            record(cb, {renderer, camera, view, place, m_parallax.across(i + 1)});
+                                        }));
         }
     }
     m_ui.make_current();

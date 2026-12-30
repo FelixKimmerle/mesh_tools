@@ -31,8 +31,7 @@ template <typename Io> void visit(Io& io, StereoSettings& s)
     io("eye_distance", s.depth.eye_distance, 0.0f, 200.0f);
     io("automatic_depth", s.depth.limited);
     io("most_depth", s.depth.most_depth, 0.0f, 0.2f);
-    io("in_front", s.depth.in_front, 0.0f, 1.0f);
-    io("comes_closer", s.depth.comes_closer);
+    io("in_front", s.depth.in_front, DepthSettings::least, DepthSettings::most);
     int displays = int(s.displays.size());
     io("displays", displays, 0, 32);
     s.displays.resize(size_t(displays));

@@ -253,7 +253,6 @@ void Camera::set_field_of_view(float new_fov_y)
 void Camera::scale_distance(float factor)
 {
     distance *= factor;
-    m_framed_distance *= factor;
     m_to_distance *= factor;
     m_from_distance *= factor;
 }
@@ -264,7 +263,6 @@ void Camera::go_to(Camera other)
     target = other.target;
     distance = other.distance;
     orientation = other.orientation;
-    m_framed_distance = other.m_framed_distance;
 }
 
 void Camera::fit(bool animate)
@@ -274,8 +272,8 @@ void Camera::fit(bool animate)
 
 void Camera::frame(const Eigen::Vector3f& center, float radius, bool animate)
 {
-    m_framed_distance = std::max(radius, 1e-6f) * fit_factor();
-    animate_to(center, m_framed_distance, orientation, animate);
+    const float fit_distance = std::max(radius, 1e-6f) * fit_factor();
+    animate_to(center, fit_distance, orientation, animate);
     m_framed = true;
 }
 
@@ -296,8 +294,7 @@ Camera::FrustumFitter Camera::make_frustum_fitter(const Eigen::Vector3f& center,
 
 void Camera::frame_distance(const Eigen::Vector3f& center, float dist, bool animate)
 {
-    m_framed_distance = std::max(dist, 1e-6f);
-    animate_to(center, m_framed_distance, orientation, animate);
+    animate_to(center, std::max(dist, 1e-6f), orientation, animate);
     m_framed = true;
 }
 
@@ -361,8 +358,8 @@ void Camera::set_view(ViewPreset preset, bool animate)
         break;
     }
     // Presets also re-center on the scene, like ParaView.
-    m_framed_distance = scene_radius * fit_factor();
-    animate_to(scene_center, m_framed_distance, q, animate);
+    const float fit_distance = scene_radius * fit_factor();
+    animate_to(scene_center, fit_distance, q, animate);
     m_framed = true;
 }
 

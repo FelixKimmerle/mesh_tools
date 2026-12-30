@@ -68,7 +68,7 @@ void HeadsetSpectator::stand_beside(const Room& room, View& view)
     {
         const Placement& was = *m_beside;
         camera.target = place.to_scene(was.to_room(camera.target.cast<double>())).cast<float>();
-        camera.scale_distance(static_cast<float>(was.scale / place.scale));
+        camera.distance = static_cast<float>(double(camera.distance) * was.scale / place.scale);
         camera.orientation =
             (place.rotation.conjugate() * was.rotation * camera.orientation.cast<double>()).normalized().cast<float>();
     }

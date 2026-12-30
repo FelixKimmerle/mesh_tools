@@ -14,6 +14,7 @@ Controls (3D viewport):
 | left mouse drag | rotate (free trackball rotation, no pole lock) |
 | middle mouse drag | pan |
 | wheel | zoom |
+| `Shift` + wheel | in the parallax view and in stereo: move the scene out of the display or into it, as large as it is |
 | `F` | focus the selection: frame the selected meshes, blocks and cells and orbit around their center (nothing selected: fit all) |
 | `Ctrl+F` | center on the selection: orbit around its center without zooming (only the target moves) |
 | `Shift+F` | fit all |
@@ -133,10 +134,11 @@ green / magenta, or others): everybody who wears them sees it in depth. Off by d
 **The eyes** (`immersive/stereo/stereo_eyes`) look in parallel, with their pictures shifted so that they agree at the
 depth of the screen; eyes turned towards each other would see the corners at different heights. How near and far the
 visible things are comes from a few rays into the scene (`visible_depths()`), a bit of it trimmed at both ends. The
-screen goes where 30 % of the depth is in front of it when the scene is framed. A zoom keeps the screen at this distance
-from the eyes (`Camera::closer()`), so the scene comes out through it, until all of it is in front. The eyes are 63 mm
-apart in the scale of the picture, or closer, so that the pictures of the nearest and the farthest thing differ by at
-most 2.5 % of the width. When a part comes into view or leaves it, this glides (`SteadyDepths`); a zoom counts at once.
+screen goes where 30 % of the depth is in front of it. The eyes are 63 mm apart in the scale of the picture, or closer,
+so that the pictures of the nearest and the farthest thing differ by at most 2.5 % of the width. `Shift` + wheel only
+shifts the two pictures against each other (`choose_convergence()`): the scene moves out of the screen or into it, as
+large and as deep as it was. When a part comes into view or leaves it, this glides (`SteadyDepths`); a zoom counts at
+once, so the screen stays where it is in the scene.
 The field of view is a setting of its own: the camera moves with it, so that the middle of the picture keeps its size
 (`Camera::set_field_of_view()`). In the parallax view, the screen is the real display and the eyes are where the camera
 sees them, along the tilt of the head.
@@ -287,7 +289,7 @@ mesh_viewer [--screenshot out.png] [--size WxH] [--zoom steps] [--explode] [--no
             [--select-cell id] [--mouse fx,fy] [--color field] [--step k] [--lock-range]
             [--harmonic n] [--back-faces] [--filter Type ...] [--benchmark frames]
             [--view +x|-x|+y|-y|+z|-z|iso] [--no-edges] [--fullscreen]
-            [--parallax] [--camera source] [--eye x,y,z] [--stereo red-cyan|green-magenta] [--vr]
+            [--parallax] [--camera source] [--eye x,y,z] [--stereo [red-cyan|green-magenta]] [--vr]
             [--vr-monitor right|left|both|scene|off] [--screenshot-delay s] [mesh files...]
 ```
 
@@ -305,7 +307,7 @@ paused at step k), `--back-faces` tints faces seen from behind (see below). `--f
 chains filters on the first mesh (each on the first output of the previous one). `--view` looks along an
 axis, `--no-edges` leaves out the mesh's lines, `--fullscreen` fills the display. `--parallax` starts with the
 parallax view, `--camera` with this camera or recording, `--eye` for a fixed eye position. `--stereo`
-starts in stereo for these glasses. `--vr`
+starts in stereo, for these glasses or those chosen last. `--vr`
 starts with VR, `--vr-monitor` with this view on the monitor; a screenshot then also saves the pictures of both
 eyes (`out_left_eye.png`, `out_right_eye.png`), `--screenshot-delay` waits a while first. Interactively,
 `F12` saves the 3D view to `screenshots/` next to the executable.
