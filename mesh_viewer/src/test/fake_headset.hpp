@@ -45,6 +45,7 @@ struct FakeHeadset
     double rate = 72.0;                 // pictures per second it pretends to show
     std::function<void()> wait;         // until the next one is due (empty: it never waits)
     std::vector<float> rates;           // that can be asked for; empty: it does not know that extension
+    bool halves = false;                // it wants only every second picture, whatever the rate
 
     // --- The person, in the room
     Eigen::Isometry3d head = at(0.0, 1.6, 0.0);

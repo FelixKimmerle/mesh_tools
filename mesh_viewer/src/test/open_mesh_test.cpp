@@ -341,7 +341,7 @@ void test_picture_page(const VulkanContext& ctx)
                    .late = late});
     }
     menu.status.gpu_share = 0.81;
-    menu.status.info = {.runtime = "WiVRn 26.11.0", .recommended_width = 2200, .recommended_height = 2420};
+    menu.status.info = {.runtime = "WiVRn 26.11.0", .eye_width = 2200, .eye_height = 2420};
     menu.status.info.rates = {72.0f, 80.0f, 90.0f, 120.0f};
     menu.status.picture_width = 2112;
     menu.status.picture_height = 2320;

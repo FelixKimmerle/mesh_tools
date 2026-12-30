@@ -268,7 +268,7 @@ void test_session(const VulkanContext& ctx)
     FakeHeadset& fake = fake_headset();
     fake.reset();
     {
-        HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+        HeadsetSession session(ctx, HeadsetRuntime::find());
         check(session.info().headset == "Test headset" && session.info().runtime == "Pretended 1.2.3",
               "names of headset and runtime: " + session.info().headset + ", " + session.info().runtime);
         check(session.info().eye_width == 256 && session.info().eye_height == 272, "the size that is recommended");
@@ -327,15 +327,13 @@ void test_session(const VulkanContext& ctx)
         session.vibrate(1, 0.6f, 0.03f);
         check(fake.vibration[0] == 0.0f && fake.vibration[1] == 0.6f, "vibration of the right hand");
 
-        const size_t objects = fake.open_objects();
-        session.set_resolution(0.5f);
-        check(session.info().eye_width == 128 && session.info().eye_height == 136 && fake.open_objects() == objects,
-              "smaller pictures in place of the others");
-        ColoredEyes small(ctx, session.info());
+        HeadsetInfo half = session.info();
+        half.eye_width /= 2, half.eye_height /= 2;
+        ColoredEyes small(ctx, half);
         frame = session.begin_frame();
         session.end_frame(*frame, {128, 136},
                           [&](VkCommandBuffer cb, const auto& images) { small.record(cb, images); });
-        check(is_color(fake.picture(ctx, 1), 128, 136, {0, 255, 124}), "a smaller picture");
+        check(is_color(fake.picture(ctx, 1), 128, 136, {0, 255, 124}), "a smaller picture, in the same images");
 
         fake.change_state(XR_SESSION_STATE_VISIBLE);
         check(session.poll() == State::Visible, "the headset's own menu is open");
@@ -365,7 +363,7 @@ void test_session(const VulkanContext& ctx)
     // How many pictures per second
     fake.rates = {72.0f, 80.0f, 90.0f, 120.0f};
     {
-        HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+        HeadsetSession session(ctx, HeadsetRuntime::find());
         check(session.info().rates == fake.rates, "what the headset offers");
         session.poll();
         ColoredEyes eyes(ctx, session.info());
@@ -397,10 +395,14 @@ void test_session(const VulkanContext& ctx)
         fake.change_state(XR_SESSION_STATE_READY);
         draw(2);
         check(fake.requested_rates == std::vector{120.0f, 90.0f, 90.0f}, "asked for again after a break");
-        session.set_resolution(1.0f);
+        fake.halves = true;
+        draw(2);
         const int then = fake.pictures;
-        draw(1);
-        check(fake.pictures == then + 1, "nothing to show again after a change of the size");
+        check(is(draw(3), 45.0) && fake.pictures == then + 3,
+              "45 if the headset leaves out every second one by itself");
+        fake.halves = false;
+        draw(2);
+        check(is(draw(3), 45.0), "and if it no longer does");
         session.set_rate(0.0f);
         check(is(draw(3), 72.0) && fake.requested_rates.back() == 0.0f, "as it likes");
         fake.sees_room = false;
@@ -417,7 +419,7 @@ void test_session(const VulkanContext& ctx)
 
     fake.knows_floor = false;
     {
-        HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+        HeadsetSession session(ctx, HeadsetRuntime::find());
         session.poll();
         const std::optional<HeadsetFrame> frame = session.begin_frame();
         check(frame && std::abs(frame->head.translation().y() - 1.3) < 1e-5,
@@ -434,7 +436,7 @@ void test_unavailable(const VulkanContext& ctx)
     const auto expect = [&](Reason reason, const std::string& text) {
         try
         {
-            HeadsetSession session(ctx, HeadsetRuntime::find(), 1.0f);
+            HeadsetSession session(ctx, HeadsetRuntime::find());
             check(false, "no headset expected: " + text);
         }
         catch (const HeadsetUnavailable& e)
@@ -487,8 +489,8 @@ void test_connection(const VulkanContext& ctx)
     using Change = HeadsetConnection::Change;
     {
         HeadsetConnection c(ctx, 5ms);
-        const auto wait_until = [&](Change wanted) { return wait_for([&] { return c.update(1.0f) == wanted; }); };
-        check(c.update(1.0f) == Change::None && !c.session() && fake.sessions == 0, "off: it looks for nothing");
+        const auto wait_until = [&](Change wanted) { return wait_for([&] { return c.update() == wanted; }); };
+        check(c.update() == Change::None && !c.session() && fake.sessions == 0, "off: it looks for nothing");
 
         fake.installed = false;
         c.set_wanted(true);
@@ -500,27 +502,27 @@ void test_connection(const VulkanContext& ctx)
               "a runtime without a headset: " + c.problem());
         fake.connected = true;
         check(wait_until(Change::Connected) && c.session() && c.problem().empty(), "it is there");
-        check(c.update(1.0f) == Change::State && c.state() == State::Active && c.update(1.0f) == Change::None, "worn");
+        check(c.update() == Change::State && c.state() == State::Active && c.update() == Change::None, "worn");
 
         fake.lose_instance();
-        check(c.update(1.0f) == Change::Disconnected && !c.session() && c.wanted() &&
+        check(c.update() == Change::Disconnected && !c.session() && c.wanted() &&
                   c.problem() == "The connection to the headset was lost.",
               "gone: " + c.problem());
         check(wait_until(Change::Connected) && fake.sessions == 2, "and back again");
         fake.fail("xrPollEvent", XR_ERROR_SESSION_LOST);
-        check(c.update(1.0f) == Change::Disconnected && c.wanted() &&
+        check(c.update() == Change::Disconnected && c.wanted() &&
                   contains(c.problem(), "was lost (xrPollEvent: XR_ERROR_SESSION_LOST)"),
               "gone in the middle of it: " + c.problem());
         fake.fail("xrCreateSession", XR_ERROR_RUNTIME_FAILURE);
         check(wait_until(Change::Problem) && c.wanted() &&
                   c.problem() == "VR could not start: xrCreateSession: XR_ERROR_RUNTIME_FAILURE",
               "does not start: " + c.problem());
-        check(wait_until(Change::Connected) && c.update(1.0f) == Change::State, "starts the next time");
+        check(wait_until(Change::Connected) && c.update() == Change::State, "starts the next time");
 
         fake.change_state(XR_SESSION_STATE_STOPPING);
         fake.change_state(XR_SESSION_STATE_IDLE);
         fake.change_state(XR_SESSION_STATE_EXITING);
-        check(c.update(1.0f) == Change::Disconnected && !c.wanted() && !c.session() && c.problem().empty(),
+        check(c.update() == Change::Disconnected && !c.wanted() && !c.session() && c.problem().empty(),
               "closed in the headset: off");
 
         // An error that comes back every time must not go on forever.
@@ -536,7 +538,7 @@ void test_connection(const VulkanContext& ctx)
         c.set_wanted(true);
         check(c.problem().empty() && wait_until(Change::Connected), "switched on again");
         c.set_wanted(false);
-        check(c.update(1.0f) == Change::Disconnected && !c.session(), "switched off");
+        check(c.update() == Change::Disconnected && !c.session(), "switched off");
 
         fake.vulkan = false;
         c.set_wanted(true);
@@ -1325,7 +1327,7 @@ void test_mode(const VulkanContext& ctx)
         }
         check(chosen == dir / file, "a mesh chosen in the menu: " + (chosen ? chosen->string() : "none"));
 
-        // the resolution there: more pixels than recommended need larger images
+        // the resolution there: more pixels than recommended, but the headset gets no larger pictures
         mode.settings.auto_resolution = true;
         mode.settings.resolution = 0.8f;
         click(0.58, 0.04);
@@ -1333,24 +1335,32 @@ void test_mode(const VulkanContext& ctx)
         {
             click(0.75, down);
         }
-        const RgbaImage sharper = fake.picture(ctx, 0);
-        check(!mode.settings.auto_resolution && mode.settings.resolution > 1.1f && sharper.width > 280 &&
-                  std::abs(double(sharper.width) - 256.0 * mode.settings.resolution) <= 4.0,
+        const auto handed_over = [&](uint32_t w, uint32_t h) {
+            const RgbaImage picture = fake.picture(ctx, 0);
+            return picture.width == w && picture.height == h && problem().empty();
+        };
+        const uint32_t sharper = mode.status().picture_width;
+        check(!mode.settings.auto_resolution && mode.settings.resolution > 1.1f && sharper > 280 &&
+                  std::abs(double(sharper) - 256.0 * mode.settings.resolution) <= 4.0 && handed_over(256, 272),
               std::format("the slider in the menu: {:.0f} %, {} pixels wide", 100.0f * mode.settings.resolution,
-                          sharper.width));
-        check(mode.status().info.eye_width == sharper.width && problem().empty(), "in images of this size");
+                          sharper));
         mode.settings.resolution = 1.02f;
         mode.settings.auto_resolution = true;
         draw(2);
-        check(mode.status().info.eye_width >= 264 && fake.picture(ctx, 0).width == 264 && problem().empty(),
-              std::format("the automatic goes above 100 %, too: {} of {} pixels", fake.picture(ctx, 0).width,
-                          mode.status().info.eye_width));
+        check(mode.status().picture_width == 264 && handed_over(256, 272),
+              std::format("the automatic goes above 100 %, too: {} pixels", mode.status().picture_width));
         mode.settings.resolution = 1.5f;
         draw(3);
-        check(fake.picture(ctx, 0).width == 384 && mode.settings.resolution == 1.5f, "up to 150 %");
+        check(mode.status().picture_width == 384 && mode.status().picture_height == 408 &&
+                  mode.settings.resolution == 1.5f && handed_over(256, 272),
+              "up to 150 %");
         mode.settings.auto_resolution = false;
+        mode.settings.resolution = 0.75f;
+        draw(2);
+        check(mode.status().picture_width == 192 && handed_over(192, 208), "with fewer pixels it gets just those");
         mode.settings.resolution = 1.0f;
         draw(2);
+        check(mode.status().picture_width == 256 && handed_over(256, 272), "and all of them again");
         std::filesystem::remove_all(dir);
 
         mode.set_enabled(false);

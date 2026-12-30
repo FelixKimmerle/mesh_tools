@@ -460,6 +460,12 @@ The viewer keeps the pictures on time by itself: with *Auto* beside *Resolution*
 resolution* in the *VR* panel), it moves this slider between 60 and 150 %, so that the graphics card has as much to do as
 *GPU budget* says. Move the slider yourself, and your value stays until you switch *Auto* on again.
 
+100 % is what the headset's software asks for, and the headset never gets more than that: what is drawn above it only
+makes the picture smoother. That helps with transparent surfaces and without *Calm lines: over time*, and hardly with
+it. For more details in the middle, let WiVRn ask for more: *Render resolution* on the page *Video* of the settings of
+its app in the headset (disconnect first). The headset then has more to do as well. If small colored blocks flicker in
+the picture, it is too much for it.
+
 **_GPU budget_** is how much of the time for a picture the viewer may use at most, 85 % normally. The headset's software
 needs the same graphics card: WiVRn alone can take 40 % of a laptop's graphics chip. If there is not enough time for both,
 the viewer uses less by itself, and tries more again later; how much it uses now is written below the settings. Higher is
@@ -484,7 +490,10 @@ If the picture gets too blurred, or there are still many late ones and the view 
    twice, but still turns it with your head, so looking around stays smooth. Only what moves in the picture, and near
    things when you walk, move in larger steps. There is nothing in between, because the displays only know a few rates:
    for fine steps, use *GPU budget*. 60 needs a headset with 120 Hz, like a Quest 2, because at 60 Hz its displays
-   flicker; its software then has to send 120 pictures, so on a laptop 72 or 45 may be the better choice.
+   flicker; its software then has to send 120 pictures, so on a laptop 72 or 45 may be the better choice. WiVRn can do
+   this better by itself: in its app in the headset, on the page *Video* of the settings, set *Refresh rate* to 120 and
+   switch *Application SpaceWarp* on. The displays still show 120, but only 60 are drawn, sent and unpacked, and each
+   of them gets twice as much of the bit rate. Leave *Pictures/s* here at *Auto* or 60 then.
    If the headset's software does not let the viewer choose, only its own rate and half of it are offered.
 2. *Save outside* higher (menu, page *Picture*). Around the middle, the lenses blur the picture and WiVRn sends fewer
    pixels of it. Up to 50 %, the default, that part only has no anti-aliasing, and in the headset you should hardly see a
@@ -515,7 +524,8 @@ If the picture is blocky, freezes or lags behind, but no picture is late, it is 
 - Without a cable: 5 GHz Wi-Fi, close to the access point, and the computer on a network cable. If the computer is on
   the same Wi-Fi as well, every picture goes through the air twice. A laptop can open a
   [hotspot of its own](#a-hotspot-for-the-headset) for the headset instead, which also works where there is no network.
-- Lower the bit rate in the software of the headset.
+- Lower the bit rate in the software of the headset. If the picture is only blocky while you move, and nothing freezes,
+  try the opposite: a higher one, or fewer pictures per second, which leave more for each of them.
 
 ### A hotspot for the headset
 

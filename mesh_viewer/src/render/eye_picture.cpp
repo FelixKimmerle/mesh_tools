@@ -25,11 +25,10 @@ struct Push // eye_picture.frag
     float border = 1.0f;
     float everywhere = 0.0f;
     float half_outer = 0.5f;
-    float calm = 0.0f;
-    float sharpness = 0.0f;
+    float sharpness = -1.0f;
     float over_time = 0.0f;
     float outlined = 0.0f;
-    float unused = 0.0f;
+    Eigen::Vector2f scale = Eigen::Vector2f::Ones();
     std::array<Eigen::Vector4f, 4> outline{};
 };
 static_assert(sizeof(Push) == 128); // (all that every device has)
@@ -151,9 +150,15 @@ Frustum EyePicture::part_of(const Frustum& eye, const Vector2f& picture, const V
 
 void EyePicture::resize(uint32_t width, uint32_t height)
 {
+    resize({width, height}, {width, height});
+}
+
+void EyePicture::resize(VkExtent2D most, VkExtent2D images)
+{
     m_ctx.wait_idle();
     drop_copy();
-    m_size = m_part = {width, height};
+    m_size = m_part = most;
+    m_images = images;
     const VkExtent2D middle = middle_of(Frustum{}, m_size, m_quality.middle).extent;
     m_middle.resize(middle.width, middle.height);
     m_middle_image.set_image(m_middle.view());
@@ -180,6 +185,11 @@ void EyePicture::draw_part(uint32_t width, uint32_t height, float pixel_scale)
 Vector2f EyePicture::size() const
 {
     return to_vector(m_part);
+}
+
+VkExtent2D EyePicture::handed_over() const
+{
+    return {std::min(m_part.width, m_images.width), std::min(m_part.height, m_images.height)};
 }
 
 void EyePicture::look_at(const Vector2f& point)
@@ -250,9 +260,10 @@ void EyePicture::put_together(VkCommandBuffer cb, VkFramebuffer target) const
     VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     info.renderPass = m_pass;
     info.framebuffer = target;
-    info.renderArea.extent = m_part;
+    info.renderArea.extent = handed_over();
     vkCmdBeginRenderPass(cb, &info, VK_SUBPASS_CONTENTS_INLINE);
-    const VkViewport viewport{0.0f, 0.0f, float(m_part.width), float(m_part.height), 0.0f, 1.0f};
+    const Vector2f pixels = to_vector(info.renderArea.extent);
+    const VkViewport viewport{0.0f, 0.0f, pixels.x(), pixels.y(), 0.0f, 1.0f};
     vkCmdSetViewport(cb, 0, 1, &viewport);
     vkCmdSetScissor(cb, 0, 1, &info.renderArea);
     m_pipeline.bind(cb);
@@ -263,11 +274,15 @@ void EyePicture::put_together(VkCommandBuffer cb, VkFramebuffer target) const
     Push push;
     push.middle << from, to;
     push.border = std::max(m_quality.border, 1e-3f);
+    push.scale = size().cwiseQuotient(pixels);
     push.half_outer = m_outer && m_outer->samples() == VK_SAMPLE_COUNT_1_BIT ? 0.5f / m_quality.outer_scale : 0.0f;
+    if (push.scale.maxCoeff() > 1.0f)
+    {
+        push.half_outer = std::max(push.half_outer, 0.25f * push.scale.maxCoeff());
+    }
     push.everywhere = m_outer ? 0.0f : 1.0f;
-    push.calm = m_calm ? 1.0f : 0.0f;
     push.over_time = m_history && m_middle_shown == m_history->result() ? 1.0f : 0.0f;
-    push.sharpness = std::clamp(m_calm.value_or(0.0f), 0.0f, 1.0f);
+    push.sharpness = m_calm ? std::clamp(*m_calm, 0.0f, 1.0f) : -1.0f;
     if (m_outline)
     {
         push.outlined = 1.0f;
@@ -300,8 +315,8 @@ VkFramebuffer EyePicture::framebuffer(VkImageView view)
     info.renderPass = m_pass;
     info.attachmentCount = 1;
     info.pAttachments = &view;
-    info.width = m_size.width;
-    info.height = m_size.height;
+    info.width = m_images.width;
+    info.height = m_images.height;
     info.layers = 1;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VK_CHECK(vkCreateFramebuffer(m_ctx.device(), &info, nullptr, &framebuffer));
@@ -314,8 +329,8 @@ void EyePicture::record_copy(VkCommandBuffer cb)
     if (!m_copy.valid())
     {
         // Written as light, shown by the user interface as display values.
-        m_copy = Image(m_ctx, {.width = m_size.width,
-                               .height = m_size.height,
+        m_copy = Image(m_ctx, {.width = m_images.width,
+                               .height = m_images.height,
                                .format = VK_FORMAT_R8G8B8A8_UNORM,
                                .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -362,7 +377,8 @@ RgbaImage EyePicture::read()
 {
     m_ctx.wait_idle();
     m_ctx.immediate_submit([this](VkCommandBuffer cb) { record_copy(cb); });
-    return read_image(m_ctx, m_copy.handle(), m_part.width, m_part.height, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    const VkExtent2D pixels = handed_over();
+    return read_image(m_ctx, m_copy.handle(), pixels.width, pixels.height, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 double EyePicture::gpu_ms() const

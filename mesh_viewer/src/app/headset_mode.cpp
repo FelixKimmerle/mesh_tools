@@ -34,6 +34,13 @@ constexpr double still = 0.003;
 constexpr float most_pixels = 1.5f; // the largest resolution, like the slider's
 constexpr int slider_rests = 8;     // pictures, until it is worth to make other images
 
+// Of a picture, along one side of the headset's that is so long.
+uint32_t pixels(uint32_t side, float resolution)
+{
+    const uint32_t wanted = uint32_t(std::lround(double(side) * resolution / 8.0)) * 8u;
+    return resolution == 1.0f ? side : resolution < 1.0f ? std::clamp(wanted, 1u, side) : std::max(wanted, side);
+}
+
 EyeQuality eye_quality(const headset::HeadsetSettings& settings)
 {
     EyeQuality q{.samples = settings.msaa_samples, .over_time = settings.calm_lines == headset::CalmLines::OverTime};
@@ -114,15 +121,14 @@ bool HeadsetMode::worn() const
 bool HeadsetMode::update()
 {
     const HeadsetSession::State before = m_connection.state();
-    const float resolution = image_resolution();
-    switch (m_connection.update(resolution))
+    switch (m_connection.update())
     {
     case HeadsetConnection::Change::None:
         return false;
     case HeadsetConnection::Change::Connected:
         try
         {
-            m_image_resolution = resolution;
+            m_image_resolution = image_resolution();
             prepare();
         }
         catch (const std::exception& e)
@@ -198,7 +204,8 @@ void HeadsetMode::create_renderers()
     for (auto& eye : m_eyes)
     {
         eye = std::make_unique<EyePicture>(m_ctx, m_quality, HeadsetSession::format);
-        eye->resize(info.eye_width, info.eye_height);
+        eye->resize({pixels(info.eye_width, m_image_resolution), pixels(info.eye_height, m_image_resolution)},
+                    {info.eye_width, info.eye_height});
     }
     m_order = std::make_unique<SurfaceOrder>(m_ctx);
     m_pace.restart();
@@ -211,28 +218,11 @@ float HeadsetMode::image_resolution() const
     return settings.resolution <= 1.0f ? 1.0f : settings.auto_resolution ? most_pixels : settings.resolution;
 }
 
-float HeadsetMode::most_resolution() const
-{
-    // The headset may not take images as large as that.
-    const headset::HeadsetInfo& info = m_connection.session()->info();
-    const float largest = float(info.eye_width) / float(std::max(info.recommended_width, 1u));
-    return m_image_resolution < most_pixels ? most_pixels : std::min(most_pixels, largest);
-}
-
 bool HeadsetMode::outer_saving_moves()
 {
     m_outer_saving = {settings.outer_saving,
                       settings.outer_saving == m_outer_saving.first ? m_outer_saving.second + 1 : 0};
     return m_outer_saving.second < slider_rests && m_drawn;
-}
-
-void HeadsetMode::resize_images()
-{
-    m_image_resolution = image_resolution();
-    m_connection.session()->set_resolution(m_image_resolution);
-    create_renderers();
-    const headset::HeadsetInfo& info = m_connection.session()->info();
-    viewer_log.info("VR: {}x{} per eye", info.eye_width, info.eye_height);
 }
 
 // =============================================================================
@@ -528,14 +518,10 @@ HeadsetMode::Done HeadsetMode::frame(View& view, double window_gpu_ms)
 void HeadsetMode::choose_size()
 {
     const headset::HeadsetInfo& info = m_connection.session()->info();
-    const auto part = [&](uint32_t recommended, uint32_t all) {
-        const auto wanted = uint32_t(std::lround(double(recommended) * settings.resolution / 8.0)) * 8u;
-        return settings.resolution < m_image_resolution ? std::min(wanted, all) : all;
-    };
+    const float resolution = std::min(settings.resolution, m_image_resolution);
     for (auto& eye : m_eyes)
     {
-        eye->draw_part(part(info.recommended_width, info.eye_width), part(info.recommended_height, info.eye_height),
-                       settings.resolution);
+        eye->draw_part(pixels(info.eye_width, resolution), pixels(info.eye_height, resolution), resolution);
     }
 }
 
@@ -551,7 +537,7 @@ std::optional<HeadsetSession::Inset> HeadsetMode::menu_pictures(const headset::H
     }
     const headset::HeadsetInfo& info = m_connection.session()->info();
     const auto seen = headset::panel_view(m_tools->panel.pose(), m_tools->panel.size(), frame.eyes,
-                                          {int(info.recommended_width), int(info.recommended_height)}, m_menu_pixels);
+                                          {int(info.eye_width), int(info.eye_height)}, m_menu_pixels);
     if (!seen)
     {
         return std::nullopt;
@@ -562,7 +548,7 @@ std::optional<HeadsetSession::Inset> HeadsetMode::menu_pictures(const headset::H
         for (auto& eye : m_menu_eyes)
         {
             eye = std::make_unique<EyePicture>(m_ctx, EyeQuality{.samples = 1}, HeadsetSession::format);
-            eye->resize(info.recommended_width, info.recommended_height);
+            eye->resize(info.eye_width, info.eye_height);
         }
     }
     RenderSettings look = view.settings;
@@ -590,7 +576,8 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
     if ((std::exchange(m_resize, false) && m_image_resolution != image_resolution()) ||
         (settings.auto_resolution && settings.resolution > m_image_resolution))
     {
-        resize_images();
+        m_image_resolution = image_resolution();
+        create_renderers();
     }
     else if (m_quality != eye_quality(settings) && !moves)
     {
@@ -644,7 +631,6 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
     Done done;
     const int interval = m_pace.window_interval(settings.monitor_interval);
     done.draw_window = !f->draw || m_frames % uint64_t(interval) == 0;
-    const Eigen::Vector2f size = m_eyes[0]->size();
     bool drawn = false;
     const Vector3d between = place.to_scene(0.5 * (f->eyes[0].pose.translation() + f->eyes[1].pose.translation()));
     room.between_eyes = between.cast<float>();
@@ -680,12 +666,12 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
         }
         m_drawn = drawn = true;
     };
-    session.end_frame(*f, {uint32_t(size.x()), uint32_t(size.y())}, draw_eyes, menu ? &*menu : nullptr);
+    session.end_frame(*f, m_eyes[0]->handed_over(), draw_eyes, menu ? &*menu : nullptr);
     m_menu_drawn = drawn && menu;
     m_parts_before = m_hands.parts();
     if (drawn)
     {
-        m_pace.set_budget(settings.gpu_budget, most_resolution());
+        m_pace.set_budget(settings.gpu_budget, most_pixels);
         m_pace.set_others(m_runtime_load ? 1e-3 * m_runtime_load->load().drawing : 0.0);
         m_pace.add(gpu_ms(), 1e3 * f->period, f->late, window_gpu_ms);
         if (settings.auto_resolution)
@@ -822,7 +808,8 @@ Eigen::Vector2f HeadsetMode::picture_part() const
     }
     const headset::HeadsetInfo& info = m_connection.session()->info();
     const Eigen::Vector2f all{float(info.eye_width), float(info.eye_height)};
-    const Eigen::Vector2f part = m_eyes[0]->size();
+    const VkExtent2D filled = m_eyes[0]->handed_over();
+    const Eigen::Vector2f part{float(filled.width), float(filled.height)};
     // (what is beside the part must not show at its edge)
     return ((part.array() < all.array()).select(part.array() - 0.5f, all.array()) / all.array()).matrix();
 }

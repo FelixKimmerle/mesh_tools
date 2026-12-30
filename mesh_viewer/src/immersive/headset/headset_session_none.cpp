@@ -27,8 +27,7 @@ std::unique_ptr<HeadsetRuntime> HeadsetRuntime::find()
 }
 
 // (never called: a session needs a runtime)
-HeadsetSession::HeadsetSession(const VulkanContext&, std::unique_ptr<HeadsetRuntime>, float)
-    : m(std::make_unique<Impl>())
+HeadsetSession::HeadsetSession(const VulkanContext&, std::unique_ptr<HeadsetRuntime>) : m(std::make_unique<Impl>())
 {
 }
 HeadsetSession::~HeadsetSession() = default;
@@ -36,10 +35,6 @@ HeadsetSession::~HeadsetSession() = default;
 const HeadsetInfo& HeadsetSession::info() const
 {
     return m->info;
-}
-
-void HeadsetSession::set_resolution(float)
-{
 }
 
 void HeadsetSession::set_rate(float)

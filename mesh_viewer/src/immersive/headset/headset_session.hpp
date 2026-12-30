@@ -51,9 +51,11 @@ struct HeadsetInfo
 {
     std::string runtime; // "WiVRn 26.11.0"
     std::string headset;
-    // Of the pictures (0 without a session): at most, and as the runtime recommends them.
+    // Of the pictures, as the runtime recommends them (0 without a session). It gets no larger ones: whoever draws more
+    // pixels makes them smaller before. WiVRn sends a video of the same size anyway, with less and less of what is
+    // around the middle, and its app in the headset has to blow it up to the size of the picture again: with 1.5 times
+    // the pixels in each direction, 120 times per second, a Quest 2 shows small colored blocks.
     uint32_t eye_width = 0, eye_height = 0;
-    uint32_t recommended_width = 0, recommended_height = 0;
     std::vector<float> rates; // pictures per second it can show (HeadsetSession::set_rate())
 };
 
@@ -104,16 +106,13 @@ struct HeadsetFrame
 class HeadsetSession
 {
   public:
-    // `resolution`: size of the pictures relative to what the runtime recommends.
     // Throws HeadsetUnavailable (or std::runtime_error).
-    HeadsetSession(const VulkanContext& ctx, std::unique_ptr<HeadsetRuntime> runtime, float resolution);
+    HeadsetSession(const VulkanContext& ctx, std::unique_ptr<HeadsetRuntime> runtime);
     ~HeadsetSession();
     HeadsetSession(const HeadsetSession&) = delete;
     HeadsetSession& operator=(const HeadsetSession&) = delete;
 
     const HeadsetInfo& info() const;
-    // Another size of the pictures, between two frames.
-    void set_resolution(float resolution);
 
     // Pictures per second, as close to this as the headset can: see nearest_rate(). 0: as it likes. At any time.
     void set_rate(float wanted);
@@ -134,13 +133,11 @@ class HeadsetSession
     std::optional<HeadsetFrame> begin_frame();
     // `record`: draws the pictures for both eyes into the headset's own images, color attachments of this format and
     // of info()'s size, whatever is in them. They are in COLOR_ATTACHMENT_OPTIMAL afterwards. Not called if
-    // nobody would see it. `size`: the picture is the top left part of them. The views stay the same until
-    // set_resolution().
+    // nobody would see it. `size`: the picture is the top left part of them. The views stay the same.
     static constexpr VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
     using Targets = std::array<VkImageView, 2>;
     using Record = std::function<void(VkCommandBuffer, const Targets&)>;
-    // Pictures of a panel in the room, over the others, at most as large as info().recommended_width x
-    // recommended_height. With premultiplied alpha.
+    // Pictures of a panel in the room, over the others, at most of info()'s size. With premultiplied alpha.
     struct Inset
     {
         PanelView view;

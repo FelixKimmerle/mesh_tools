@@ -184,7 +184,8 @@ void rate_choice(HeadsetSettings& s, const HeadsetStatus& status)
         "so that looking around stays smooth. Nothing in between: its displays know only these. Fewer pictures leave "
         "more time for each of them: a larger mesh, or more resolution. More: calmer to look at, if the computer is "
         "fast enough.\n"
-        "60 is half of 120, and the headset's software has the work of 120 with it");
+        "60 is half of 120, and the headset's software has the work of 120 with it. WiVRn does that better by itself: "
+        "in its app in the headset, 'Refresh rate' 120 and 'Application SpaceWarp'");
 }
 
 void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanelActions& actions)
@@ -205,7 +206,7 @@ void picture_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPan
     widgets::item_tooltip(
         "100 %: what the headset's software asks for. That is more than its displays have, because the "
         "lenses distort the picture: it is stretched in the middle, where it has to be sharp. Lower it "
-        "on a slow computer");
+        "on a slow computer. The headset never gets more: above 100 %, the picture only becomes smoother");
     widgets::checkbox("Automatic resolution", &s.auto_resolution);
     widgets::item_tooltip(
         "Moves the slider between 60 % and 150 %, so that the graphics card uses its budget. Moving it yourself "
@@ -370,9 +371,9 @@ const char* monitor_view_name(MonitorView view)
 std::string picture_size_text(const HeadsetStatus& s)
 {
     std::string out = std::format("{} x {} per eye", s.picture_width, s.picture_height);
-    if (s.info.recommended_width > 0)
+    if (s.info.eye_width > 0)
     {
-        out += std::format(" ({:.0f} %)", 100.0 * s.picture_width / s.info.recommended_width);
+        out += std::format(" ({:.0f} %)", 100.0 * s.picture_width / s.info.eye_width);
     }
     return out;
 }

@@ -166,9 +166,21 @@ also when the connection is lost in between. After three errors in a row it swit
 is drawn with every second picture of the headset, which always goes first.
 
 `PicturePace` moves the resolution (the setting itself, unless the user has set it), up to 150 %, so that the GPU needs
-the share of the time that *GPU budget* says (85 % normally), for the headset and the window together. Up to a resolution
-of 100 %, only a part of the images is drawn and given to the headset, so it can change at any time without allocating
-anything. The first time that more is possible, larger images are made, once.
+the share of the time that *GPU budget* says (85 % normally), for the headset and the window together. Only a part of the
+images is drawn, so it can change at any time without allocating anything. The first time that more than 100 % is
+possible, larger images are made, once.
+
+**The headset gets at most 100 %**, the size its software recommends. Above it, `EyePicture` averages the pixels in its
+last step (0.17 to 0.28 ms per eye on an RX 9070 XT instead of 0.07). At first it got all of them, and on a Quest 2 with
+WiVRn small colored blocks popped up at 150 % and 120 pictures per second, but only while the menu was closed. With the
+menu there are several layers, which WiVRn puts together in an image of 100 % first. Without it, WiVRn takes the picture
+as it is. Its video has the same size either way (1152 x 1216 per eye), but its app in the headset unpacks it to the
+size of the picture: 2.4 billion pixels per second instead of 1.1. The video itself is not worse with larger pictures
+(measured with the same encoder and bit rate).
+
+With *Calm lines: over time*, 150 % looks the same as 100 % then: flicker 3.0 and 3.0, contrast of details 37 and 39
+(torus and sphere with lines, a head that turns slowly). With the filter alone, the flicker goes from 5.1 to 4.4 and the
+contrast from 29 to 34, and with transparent surfaces about as much.
 
 The runtime warps and encodes on the same GPU. With WiVRn, a laptop's graphics chip is busy with that for 40 % of the
 time. Once both do not fit one after the other, they run at the same time and slow each other down: with a few more

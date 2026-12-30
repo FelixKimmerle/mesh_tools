@@ -110,8 +110,8 @@ struct HeadsetSession::Impl
     void create_space();
     void create_actions();
     struct Eye;
-    void create_images(float resolution);
-    void create_images(Eye& eye, uint32_t width, uint32_t height);
+    void create_images();
+    void create_images(Eye& eye);
     VkImageView next_image(Eye& eye);
     void destroy_images();
     void create_commands();
@@ -402,7 +402,10 @@ void HeadsetSession::Impl::ask_for_rate()
     // Without a choice there is at least the headset's own rate, and half of it.
     const float own[] = {rate.headset};
     const PictureRate chosen = nearest_rate(info.rates.empty() ? std::span<const float>(own) : info.rates, wanted_rate);
-    rate.every = chosen.every;
+    // The headset's software may leave out every second picture by itself (WiVRn: "Application SpaceWarp"). That is the
+    // better way, as then it does not have to send them, either.
+    const bool halved = !info.rates.empty() && std::abs(2.0f * rate.headset - chosen.headset) < 1.0f;
+    rate.every = halved ? 1 : chosen.every;
     if (!info.rates.empty() && chosen.headset != requested_rate)
     {
         requested_rate = chosen.headset;
@@ -554,7 +557,7 @@ void HeadsetSession::Impl::create_actions()
     }
 }
 
-void HeadsetSession::Impl::create_images(float resolution)
+void HeadsetSession::Impl::create_images()
 {
     uint32_t count = 0;
     check(xrEnumerateViewConfigurationViews(instance, system, stereo, 0, &count, nullptr),
@@ -566,16 +569,8 @@ void HeadsetSession::Impl::create_images(float resolution)
     {
         throw HeadsetUnavailable(HeadsetUnavailable::Reason::Unsuitable, "The headset has no stereo picture.");
     }
-    info.recommended_width = views[0].recommendedImageRectWidth;
-    info.recommended_height = views[0].recommendedImageRectHeight;
-    // (if one side cannot get that large, the other does not, either: the pixels stay as they are)
-    resolution = std::min({resolution, float(views[0].maxImageRectWidth) / float(std::max(info.recommended_width, 1u)),
-                           float(views[0].maxImageRectHeight) / float(std::max(info.recommended_height, 1u))});
-    const auto scaled = [&](uint32_t recommended, uint32_t largest) {
-        return std::clamp(uint32_t(std::lround(float(recommended) * resolution / 4.0f)) * 4u, 64u, largest);
-    };
-    info.eye_width = scaled(info.recommended_width, views[0].maxImageRectWidth);
-    info.eye_height = scaled(info.recommended_height, views[0].maxImageRectHeight);
+    info.eye_width = std::max(views[0].recommendedImageRectWidth, 1u);
+    info.eye_height = std::max(views[0].recommendedImageRectHeight, 1u);
 
     check(xrEnumerateSwapchainFormats(session, 0, &count, nullptr), "xrEnumerateSwapchainFormats");
     std::vector<int64_t> formats(count);
@@ -586,19 +581,19 @@ void HeadsetSession::Impl::create_images(float resolution)
     }
     for (Eye& eye : eyes)
     {
-        create_images(eye, info.eye_width, info.eye_height);
+        create_images(eye);
     }
 }
 
-void HeadsetSession::Impl::create_images(Eye& eye, uint32_t width, uint32_t height)
+void HeadsetSession::Impl::create_images(Eye& eye)
 {
     uint32_t count = 0;
     XrSwapchainCreateInfo create{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     create.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
     create.format = format;
     create.sampleCount = 1;
-    create.width = width;
-    create.height = height;
+    create.width = info.eye_width;
+    create.height = info.eye_height;
     create.faceCount = 1;
     create.arraySize = 1;
     create.mipCount = 1;
@@ -708,7 +703,7 @@ void HeadsetSession::Impl::read_hands(XrTime time, HeadsetFrame& frame)
     }
 }
 
-HeadsetSession::HeadsetSession(const VulkanContext& ctx, std::unique_ptr<HeadsetRuntime> runtime, float resolution)
+HeadsetSession::HeadsetSession(const VulkanContext& ctx, std::unique_ptr<HeadsetRuntime> runtime)
     : m(std::make_unique<Impl>(ctx, std::move(runtime)))
 {
     m->check_device();
@@ -716,7 +711,7 @@ HeadsetSession::HeadsetSession(const VulkanContext& ctx, std::unique_ptr<Headset
     m->find_rates();
     m->create_space();
     m->create_actions();
-    m->create_images(resolution);
+    m->create_images();
     m->create_commands();
 }
 
@@ -725,13 +720,6 @@ HeadsetSession::~HeadsetSession() = default;
 const HeadsetInfo& HeadsetSession::info() const
 {
     return m->info;
-}
-
-void HeadsetSession::set_resolution(float resolution)
-{
-    m->ctx.wait_idle();
-    m->destroy_images();
-    m->create_images(resolution);
 }
 
 void HeadsetSession::set_rate(float wanted)
@@ -914,7 +902,7 @@ void HeadsetSession::end_frame(const HeadsetFrame& frame, VkExtent2D size, const
                 Impl::Eye& eye = m->inset[i];
                 if (!eye.swapchain)
                 {
-                    m->create_images(eye, m->info.recommended_width, m->info.recommended_height);
+                    m->create_images(eye);
                 }
                 inset_targets[i] = m->next_image(eye);
             }

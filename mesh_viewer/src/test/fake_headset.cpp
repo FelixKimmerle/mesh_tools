@@ -397,6 +397,7 @@ void FakeHeadset::reset()
     rate = 72.0;
     wait = nullptr;
     rates.clear();
+    halves = false;
     requested_rates.clear();
     srgb = knows_floor = worn = sees_room = true;
     head = at(0.0, 1.6, 0.0);
@@ -907,7 +908,7 @@ extern "C"
         {
             g_headset.wait();
         }
-        const auto period = XrDuration(std::llround(1e9 / g_headset.rate));
+        const auto period = XrDuration(std::llround((g_headset.halves ? 2e9 : 1e9) / g_headset.rate));
         g_runtime.time += period;
         out->predictedDisplayTime = g_runtime.time;
         out->predictedDisplayPeriod = period;
@@ -1140,8 +1141,8 @@ extern "C"
                     Isometry3d pose = Isometry3d::Identity();
                     const XrQuaternionf& q = quad->pose.orientation;
                     pose.linear() = Eigen::Quaterniond(q.w, q.x, q.y, q.z).normalized().toRotationMatrix();
-                    pose.translation() = Eigen::Vector3d(quad->pose.position.x, quad->pose.position.y,
-                                                         quad->pose.position.z);
+                    pose.translation() =
+                        Eigen::Vector3d(quad->pose.position.x, quad->pose.position.y, quad->pose.position.z);
                     g_runtime.inset[eye] = number(quad->subImage.swapchain);
                     g_runtime.inset_size[eye] = quad->subImage.imageRect.extent;
                     g_headset.quads[eye] = {*from * pose, {quad->size.width, quad->size.height}};

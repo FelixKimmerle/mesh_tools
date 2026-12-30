@@ -134,11 +134,9 @@ class HeadsetMode
     void prepare(); // for a new session
     void release(); // it is gone
     void create_renderers();
-    float image_resolution() const; // that the images must have for settings.resolution
-    void resize_images();           // to it
-    void choose_size();             // of the next pictures, in the images
+    float image_resolution() const; // that m_eyes must have room for, with settings.resolution
+    void choose_size();             // of the next pictures
     bool outer_saving_moves();      // somebody drags its slider right now
-    float most_resolution() const;  // that the automatic may choose
     std::optional<headset::HeadsetSession::Inset> menu_pictures(const headset::HeadsetFrame& frame, const View& view,
                                                                 const RoomItems& room);
     Done draw_next(View& view, double window_gpu_ms);
@@ -164,8 +162,8 @@ class HeadsetMode
     bool m_focus_panel = false;
 
     headset::HeadsetConnection m_connection;
-    bool m_resize = false;                                   // the images, if they do not fit
-    float m_image_resolution = 1.0f;                         // of m_eyes
+    bool m_resize = false;                                   // m_eyes, if they do not fit
+    float m_image_resolution = 1.0f;                         // that they have room for
     EyeQuality m_quality;                                    // of m_eyes
     std::array<std::unique_ptr<EyePicture>, 2> m_eyes;       // left, right
     std::array<std::unique_ptr<EyePicture>, 2> m_menu_eyes;  // the menu alone, from the first time on that it is open
