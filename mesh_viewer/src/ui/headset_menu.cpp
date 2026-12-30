@@ -224,32 +224,6 @@ void scene_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
         look.explode.value = std::min(look.explode.value, look.explode.gap);
     }
     slider("Opacity", look.surface_opacity, 0.05f, 1.0f, "%.2f");
-    if (state.colored)
-    {
-        label("Color by");
-        const float width = share_of_row(2);
-        // (the rows of an open list as far apart as buttons)
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.75f * unit()));
-        draw_color_by_combos(*state.colored, &state.view, width, width);
-        ImGui::PopStyleVar();
-    }
-    if (Transport* time = state.time; time && time->num_steps() > 1)
-    {
-        label("Time");
-        if (toggle(time->playing ? "Pause" : "Play", time->playing, 4.0f * unit()))
-        {
-            time->toggle_play();
-        }
-        ImGui::SameLine();
-        int step = static_cast<int>(time->current_step);
-        ImGui::SetNextItemWidth(-1.0f);
-        const std::string text = std::format("{} / {}", step + 1, time->num_steps());
-        if (ImGui::SliderInt("##step", &step, 0, static_cast<int>(time->num_steps()) - 1, text.c_str(),
-                             ImGuiSliderFlags_NoInput))
-        {
-            actions.time_step = static_cast<size_t>(step);
-        }
-    }
 
     heading("IDs");
     IdLabelSettings& ids = look.labels;
@@ -314,16 +288,223 @@ std::string fitted(const std::string& text, float width, double start)
     return out;
 }
 
+// `draw`: widgets with lists that open, whose rows are as far apart as buttons.
+template <typename Draw> void with_wide_lists(Draw&& draw)
+{
+    const float usual = ImGui::GetStyle().ItemSpacing.y, wide = 0.75f * unit();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, wide));
+    draw();
+    // (what is below them is not)
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - (wide - usual));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    ImGui::PopStyleVar(2);
+}
+
+// One of many: a list that opens. `items`: draws them, with ImGui::Selectable().
+template <typename Items> void list_choice(const char* id, const std::string& now, Items&& items)
+{
+    ImGui::SetNextItemWidth(-1.0f);
+    with_wide_lists([&] {
+        if (ImGui::BeginCombo(id, now.c_str(), ImGuiComboFlags_HeightLarge))
+        {
+            items();
+            ImGui::EndCombo();
+        }
+    });
+}
+
+// Which mesh the page is about, if there are several.
+void mesh_choice(const HeadsetMenuState& state, HeadsetMenuActions& actions)
+{
+    const auto& objects = state.scene.objects();
+    if (objects.size() < 2)
+    {
+        return;
+    }
+    label("Mesh");
+    const std::string now = state.colored ? state.colored->name : "choose one ...";
+    list_choice("##mesh", fitted(now, ImGui::GetContentRegionAvail().x - 4.0f * unit(), 0.6), [&] {
+        for (const auto& object : objects)
+        {
+            ImGui::PushID(int(object->id));
+            if (state.view.shows(object->id, object->visible) &&
+                ImGui::Selectable(object->name.c_str(), object.get() == state.colored))
+            {
+                actions.select = object->id;
+            }
+            ImGui::PopID();
+        }
+    });
+}
+
+void time_rows(HeadsetMenuState& state, HeadsetMenuActions& actions)
+{
+    SceneObject* const mesh = state.colored;
+    const bool animated = mesh && mesh->time_series && mesh->time_series->harmonic;
+    if (animated || (mesh && !mesh->time_series && mesh->info.has_complex_fields()))
+    {
+        constexpr int steps_per_period = 48; // (from so close one sees each of the 24 that are usual on the monitor)
+        int now = animated ? 1 : 0;
+        if (choice("Complex data", {"amplitudes", "animated"}, now))
+        {
+            mesh->harmonic_request = now == 1 ? steps_per_period : 0;
+        }
+    }
+    Transport* const time = state.time;
+    if (!time || time->num_steps() < 2)
+    {
+        return;
+    }
+    label("Time");
+    if (toggle(time->playing ? "Pause" : "Play", time->playing, 4.0f * unit()))
+    {
+        time->toggle_play();
+    }
+    ImGui::SameLine();
+    int step = static_cast<int>(time->current_step);
+    ImGui::SetNextItemWidth(-1.0f);
+    const std::string text = std::format("{} / {}", step + 1, time->num_steps());
+    if (ImGui::SliderInt("##step", &step, 0, static_cast<int>(time->num_steps()) - 1, text.c_str(),
+                         ImGuiSliderFlags_NoInput))
+    {
+        actions.time_step = static_cast<size_t>(step);
+    }
+    slider("Speed", time->fps, 1.0f, 60.0f, "%.0f steps per second", ImGuiSliderFlags_Logarithmic);
+}
+
+// Arrows for a vector field.
+void arrow_rows(const HeadsetMenuState& state, HeadsetMenuActions& actions)
+{
+    const MeshInfo& info = state.colored->info;
+    const MeshArrows& arrows = state.arrows;
+    std::vector<std::pair<std::string, proc::FieldLocation>> fields;
+    for (const auto& [list, location] : {std::pair{&info.point_fields, proc::FieldLocation::Point},
+                                         std::pair{&info.cell_fields, proc::FieldLocation::Cell}})
+    {
+        for (const FieldInfo& field : *list)
+        {
+            if (field.components == 2 || field.components == 3)
+            {
+                fields.emplace_back(field.name, location);
+            }
+        }
+    }
+    if (fields.empty())
+    {
+        note("This mesh has no vectors.");
+        return;
+    }
+    GlyphParameters wanted = arrows.parameters;
+    bool changed = false;
+    label("Show");
+    list_choice("##vectors", arrows.filter ? wanted.field : "none", [&] {
+        if (ImGui::Selectable("none", !arrows.filter) && arrows.filter)
+        {
+            wanted.field.clear();
+            changed = true;
+        }
+        for (const auto& [name, location] : fields)
+        {
+            const bool now = arrows.filter && wanted.field == name && wanted.location == location;
+            ImGui::PushID(int(location));
+            if (ImGui::Selectable(name.c_str(), now) && !now)
+            {
+                if (!arrows.filter)
+                {
+                    wanted.max_glyphs = 600; // (as many as on the monitor hide each other)
+                }
+                wanted.field = name;
+                wanted.location = location;
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+    });
+    if (arrows.filter && !changed)
+    {
+        if (arrows.glyphs)
+        {
+            GlyphStyle& style = arrows.glyphs->style;
+            slider("Size", style.size, 0.2f, 10.0f, "%.1f x", ImGuiSliderFlags_Logarithmic);
+            choice_of("Length", {"like the value", "all the same"}, style.length);
+        }
+        // (they are made again when the slider is let go)
+        static int number = 0;
+        number = ImGui::IsAnyItemActive() ? number : wanted.max_glyphs;
+        label("Number");
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::SliderInt("##number", &number, 100, 50000, "about %d",
+                         ImGuiSliderFlags_NoInput | ImGuiSliderFlags_Logarithmic);
+        if (ImGui::IsItemDeactivatedAfterEdit())
+        {
+            wanted.max_glyphs = number;
+            wanted.thinning = proc::GlyphThinning::Even;
+            changed = true;
+        }
+        if (wanted.location == proc::FieldLocation::Point)
+        {
+            int where = wanted.surface_only ? 0 : 1;
+            if (choice("Where", {"on the surface", "inside as well"}, where))
+            {
+                wanted.surface_only = where == 0;
+                changed = true;
+            }
+            if (!wanted.surface_only && state.view.settings.show_surface) // (it hides those inside)
+            {
+                slider("Opacity", state.view.settings.surface_opacity, 0.05f, 1.0f, "%.2f");
+            }
+        }
+        if (!arrows.problem.empty() || !arrows.glyphs || !arrows.glyphs->data)
+        {
+            note(arrows.problem.empty() ? "Making them ..." : arrows.problem);
+        }
+        else
+        {
+            const ValueRange range = arrows.glyphs->auto_range();
+            note(std::format("{} arrows, {:.3g} to {:.3g}", arrows.glyphs->data->size(), range.min, range.max));
+        }
+    }
+    if (changed)
+    {
+        actions.arrows = wanted;
+    }
+}
+
+// What the simulation has calculated.
+void data_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
+{
+    mesh_choice(state, actions);
+    if (state.colored)
+    {
+        label("Color by");
+        const float width = share_of_row(2);
+        with_wide_lists([&] { draw_color_by_combos(*state.colored, &state.view, width, width); });
+    }
+    else
+    {
+        const bool empty = state.scene.objects().empty();
+        note(empty ? "Nothing is open." : "Choose a mesh, or point at one and press the trigger shortly.");
+    }
+    time_rows(state, actions); // (of any mesh)
+    if (!state.colored)
+    {
+        return;
+    }
+    heading("Arrows");
+    arrow_rows(state, actions);
+}
+
 std::string file_size_text(uint64_t bytes)
 {
     return bytes >= 1'000'000 ? std::format("{:.1f} MB", double(bytes) / 1e6)
                               : std::format("{:.0f} kB", std::ceil(double(bytes) / 1e3));
 }
 
-// A button as wide as the page: `text` to the left, `beside` to the right.
-bool list_row(const std::string& text, const std::string& beside, const ImVec4& color, bool on)
+// A wide button: `text` to the left, `beside` to the right.
+bool list_row(const std::string& text, const std::string& beside, const ImVec4& color, bool on, float width)
 {
-    const bool clicked = toggle("##row", on, ImGui::GetContentRegionAvail().x);
+    const bool clicked = toggle("##row", on, width);
     const ImVec2 pad = ImGui::GetStyle().FramePadding, min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
     const float right = max.x - pad.x - ImGui::CalcTextSize(beside.c_str()).x;
     const std::string shown = fitted(text, right - min.x - 2.0f * pad.x, 0.6);
@@ -375,11 +556,15 @@ void open_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     const std::string path = to_utf8(here);
     ImGui::TextUnformatted(fitted(path, ImGui::GetContentRegionAvail().x, 0.0).c_str());
 
-    std::vector<std::filesystem::path> open;
+    std::vector<std::pair<std::filesystem::path, ObjectId>> open;
     for (const auto& object : state.scene.objects())
     {
-        open.push_back(object->source.empty() ? object->source : full_path(object->source));
+        if (!object->source.empty())
+        {
+            open.emplace_back(full_path(object->source), object->id);
+        }
     }
+    const bool something = !state.scene.objects().empty(), reading = state.scene.pending_imports() > 0;
     std::filesystem::path next; // (opened after the list has been drawn, which it changes)
     const float below = 2.6f * ImGui::GetTextLineHeightWithSpacing();
     // (a list for each folder, which keeps its place)
@@ -394,18 +579,46 @@ void open_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
             {
                 const MeshFolder::Entry& entry = entries[size_t(i)];
                 ImGui::PushID(i);
+                const float all = ImGui::GetContentRegionAvail().x;
                 if (entry.folder)
                 {
-                    if (list_row(entry.name + "/", "", action_color(), false))
+                    if (list_row(entry.name + "/", "", action_color(), false, all))
                     {
                         next = entry.path;
                     }
+                    ImGui::PopID();
+                    continue;
                 }
-                else if (list_row(entry.name, file_size_text(entry.size), ImGui::GetStyleColorVec4(ImGuiCol_Text),
-                                  std::find(open.begin(), open.end(), entry.path) != open.end()))
+                const auto shown =
+                    std::find_if(open.begin(), open.end(), [&](const auto& o) { return o.first == entry.path; });
+                const float add = 5.0f * unit();
+                if (list_row(entry.name, file_size_text(entry.size), ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                             shown != open.end(), something ? all - add - ImGui::GetStyle().ItemSpacing.x : all))
                 {
                     actions.open = entry.path;
                     state.settings.mesh_folder = path;
+                }
+                if (something)
+                {
+                    ImGui::SameLine();
+                    if (shown != open.end())
+                    {
+                        if (ImGui::Button("Remove", ImVec2(add, 0.0f)))
+                        {
+                            actions.remove = shown->second;
+                        }
+                    }
+                    else
+                    {
+                        ImGui::BeginDisabled(reading); // (it would come twice)
+                        if (ImGui::Button("Add", ImVec2(add, 0.0f)))
+                        {
+                            actions.open = entry.path;
+                            actions.add = true;
+                            state.settings.mesh_folder = path;
+                        }
+                        ImGui::EndDisabled();
+                    }
                 }
                 ImGui::PopID();
             }
@@ -435,7 +648,9 @@ void open_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
     }
     ImGui::PushStyleColor(ImGuiCol_Text,
                           problem.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : error_text_color());
-    widgets::wrapped_text(problem.empty() ? "A mesh from this list replaces everything that is open." : problem);
+    widgets::wrapped_text(!problem.empty() ? problem
+                          : something      ? "Click on a mesh to see only that one, on \"Add\" to see it as well."
+                                           : "Click on a mesh to open it.");
     ImGui::PopStyleColor();
 }
 
@@ -588,12 +803,12 @@ HeadsetMenuActions draw_headset_menu(HeadsetMenuState state, HeadsetMenuPage& pa
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoDocking))
     {
-        const std::pair<const char*, HeadsetMenuPage> pages[] = {{"Scene", HeadsetMenuPage::Scene},
-                                                                 {"Open", HeadsetMenuPage::Open},
-                                                                 {"Moving", HeadsetMenuPage::Moving},
-                                                                 {"Picture", HeadsetMenuPage::Picture},
-                                                                 {"Controls", HeadsetMenuPage::Controls}};
+        const std::pair<const char*, HeadsetMenuPage> pages[] = {
+            {"Scene", HeadsetMenuPage::Scene},     {"Data", HeadsetMenuPage::Data},
+            {"Open", HeadsetMenuPage::Open},       {"Moving", HeadsetMenuPage::Moving},
+            {"Picture", HeadsetMenuPage::Picture}, {"Controls", HeadsetMenuPage::Controls}};
         const float width = share_of_row(std::size(pages) + 1);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.1f * unit(), ImGui::GetStyle().FramePadding.y));
         for (const auto& [name, which] : pages)
         {
             if (toggle(name, page == which, width))
@@ -603,6 +818,7 @@ HeadsetMenuActions draw_headset_menu(HeadsetMenuState state, HeadsetMenuPage& pa
             ImGui::SameLine();
         }
         actions.close = ImGui::Button("Close", ImVec2(width, 0.0f));
+        ImGui::PopStyleVar();
         ImGui::Separator();
         if (ImGui::BeginChild("##page")) // (scrolls)
         {
@@ -610,6 +826,9 @@ HeadsetMenuActions draw_headset_menu(HeadsetMenuState state, HeadsetMenuPage& pa
             {
             case HeadsetMenuPage::Scene:
                 scene_page(state, actions);
+                break;
+            case HeadsetMenuPage::Data:
+                data_page(state, actions);
                 break;
             case HeadsetMenuPage::Open:
                 open_page(state, actions);

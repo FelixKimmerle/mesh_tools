@@ -1400,7 +1400,7 @@ void test_mode(const VulkanContext& ctx)
         // the resolution there: more pixels than recommended, but the headset gets no larger pictures
         mode.settings.auto_resolution = true;
         mode.settings.resolution = 0.8f;
-        click(0.58, 0.04);
+        click(0.64, 0.04);
         for (double down = 0.35; down < 0.75 && mode.settings.auto_resolution; down += 0.015)
         {
             click(0.75, down);
@@ -1443,6 +1443,119 @@ void test_mode(const VulkanContext& ctx)
     check_clean("after the end");
 }
 
+// Meshes that are added while somebody looks at the scene.
+void test_added_mesh(const VulkanContext& ctx)
+{
+    std::cout << "headset: a mesh is added to the scene\n";
+    FakeHeadset& fake = fake_headset();
+    fake.reset();
+    ImageFrame window(ctx);
+    const ImGuiLayer ui(ctx, window.render_pass());
+    Scene scene(ctx);
+    View view;
+    Selection selection;
+    View* views[] = {&view};
+    const ObjectId first = scene.add_mesh("first", proc::gen::uv_sphere(48, 24)).id;
+    {
+        HeadsetMode mode(ctx, scene, selection, 5ms);
+        mode.settings.auto_resolution = false;
+        mode.settings.hints = Hints::Never;
+        mode.settings.floor = false;
+        const auto draw = [&](int frames) {
+            for (int i = 0; i < frames; ++i)
+            {
+                mode.update();
+                scene.update({});
+                scene.sync_views(views);
+                mode.frame(view);
+            }
+        };
+        mode.set_enabled(true);
+        check(wait_for([&] {
+                  mode.update();
+                  return mode.running();
+              }),
+              "connected");
+        fake.hands[0].tracked = fake.hands[1].tracked = true;
+        fake.hands[0].grip = fake.hands[0].aim = FakeHeadset::at(-0.3, 1.0, 0.3);
+        fake.hands[1].grip = fake.hands[1].aim = FakeHeadset::at(0.3, 1.0, 0.3);
+        draw(3);
+        // Where a mesh is drawn, in the room, and its radius
+        const auto drawn_at = [&](ObjectId id) {
+            ViewDrawLists lists = scene.draw_lists(view, {});
+            mode.move_parts(lists);
+            const auto it = std::find_if(lists.items.begin(), lists.items.end(),
+                                         [&](const DrawItem& item) { return item.object == id; });
+            check(it != lists.items.end(), "it is drawn");
+            // (its geometry is relative to `origin`, the middle)
+            const Vector3d middle = it->model.topRightCorner<3, 1>();
+            return std::pair{mode.hands().placement().to_room(middle),
+                             double(scene.find(id)->world_radius()) * mode.hands().placement().scale};
+        };
+        // moved a bit: the scene stays where it is from now on
+        fake.hands[1].stick = {1.0f, 0.0f};
+        draw(5);
+        fake.hands[1].stick = {0.0f, 0.0f};
+        draw(3);
+        const Vector3d before = drawn_at(first).first;
+
+        const Vector3d far(400.0, -30.0, 1200.0);
+        const ObjectId other = scene.add_mesh("from another file", proc::gen::uv_sphere(24, 12), far).id;
+        draw(3);
+        const auto [a, a_radius] = drawn_at(first);
+        const auto [b, b_radius] = drawn_at(other);
+        const Vector3d way = b - a;
+        check((a - before).norm() < 1e-4, "the scene stays where it is");
+        check(way.norm() > a_radius + b_radius && way.norm() < 1.3 * (a_radius + b_radius) &&
+                  way.x() > 0.99 * way.norm() && std::abs(way.y()) < 1e-3,
+              std::format("it stands to the right of the other one, {:.2f} m from it", way.norm()));
+        fake.hands[1].aim = looking({0.4, 1.2, 0.1}, b);
+        fake.hands[1].grip = fake.hands[1].aim;
+        draw(3);
+        const auto hit = mode.hands().looks()[1].hit;
+        check(hit && hit->part == other, "a hand finds it there");
+
+        // taken out from there, and back
+        fake.hands[1].trigger = 1.0f;
+        draw(3);
+        for (int i = 0; i < 8; ++i) // pulled
+        {
+            fake.hands[1].grip.translation().z() += 0.03;
+            fake.hands[1].aim.translation().z() += 0.03;
+            draw(1);
+        }
+        draw(60);
+        check(mode.hands().parts().contains(other) && (drawn_at(other).first - b).norm() > 0.2, "taken");
+        fake.hands[1].grip.translation() += Vector3d(0.3, 0.3, 0.2);
+        fake.hands[1].aim.translation() += Vector3d(0.3, 0.3, 0.2);
+        draw(5);
+        fake.hands[1].trigger = 0.0f;
+        draw(5);
+        fake.hands[1].secondary = true;
+        draw(1);
+        fake.hands[1].secondary = false;
+        draw(40);
+        check((drawn_at(other).first - b).norm() < 1e-3, "undo brings it back beside the first one");
+
+        // Close to the others in its file, it belongs there.
+        const ObjectId part = scene.add_mesh("a part", proc::gen::uv_sphere(24, 12), Vector3d(0.0, 2.5, 0.0)).id;
+        draw(3);
+        const Vector3d wanted = mode.hands().placement().to_room(Vector3d(0.0, 2.5, 0.0));
+        check((drawn_at(part).first - wanted).norm() < 1e-4, "a mesh that belongs to the others is in its own place");
+
+        scene.remove(first);
+        scene.remove(part);
+        draw(3);
+        check(mode.status().problem.empty() && mode.running(), "the others are removed");
+        mode.set_enabled(false);
+        mode.update();
+        ViewDrawLists lists = scene.draw_lists(view, {});
+        mode.move_parts(lists);
+        check((lists.items[0].model.topRightCorner<3, 1>() - far).norm() < 1e-3, "without VR it is in its own place");
+    }
+    check_clean("after that");
+}
+
 } // namespace
 
 void test_headset_mode(const VulkanContext& ctx)
@@ -1457,6 +1570,7 @@ void test_headset_mode(const VulkanContext& ctx)
     test_floor(ctx);
     test_menu_in_huge_scene(ctx);
     test_mode(ctx);
+    test_added_mesh(ctx);
 }
 
 void test_headset_application(const std::filesystem::path& out_dir)

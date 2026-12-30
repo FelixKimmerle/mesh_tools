@@ -20,6 +20,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -193,6 +194,9 @@ class Scene
     // World-space bounding sphere of the visible objects (in `view`, or anywhere without one;
     // nullopt if empty).
     std::optional<std::pair<Eigen::Vector3f, float>> bounds(const View* view = nullptr) const;
+    // The sphere around spheres, as bounds() has it (nullopt if there are none).
+    static std::optional<std::pair<Eigen::Vector3f, float>> around(
+        std::span<const std::pair<Eigen::Vector3f, float>> spheres);
     // Bounding sphere of `view`'s visible objects, falling back to the whole scene when none are visible.
     std::optional<std::pair<Eigen::Vector3f, float>> bounds_or_all(const View* view) const
     {

@@ -192,6 +192,7 @@ void HeadsetMode::release()
     m_drawn = m_seen = m_placed = false;
     m_hands.forget_parts_if([](ObjectId) { return true; });
     m_hands.forget_history();
+    m_beside.clear();
 }
 
 void HeadsetMode::create_renderers()
@@ -229,7 +230,27 @@ bool HeadsetMode::outer_saving_moves()
 // The headset's pictures
 // =============================================================================
 
-void HeadsetMode::move_parts(ViewDrawLists& lists) const
+void HeadsetMode::set_beside(ViewDrawLists& lists) const
+{
+    const auto set = [&](auto& items) {
+        for (auto& item : items)
+        {
+            if (const auto it = m_beside.find(item.object); it != m_beside.end())
+            {
+                item.model.template topRightCorner<3, 1>() += it->second;
+            }
+        }
+    };
+    if (!m_beside.empty())
+    {
+        set(lists.items);
+        set(lists.glyphs);
+        set(lists.highlight);
+        set(lists.marks);
+    }
+}
+
+void HeadsetMode::move_by_hand(ViewDrawLists& lists) const
 {
     const auto& parts = m_hands.parts();
     if (parts.empty())
@@ -258,14 +279,85 @@ void HeadsetMode::move_parts(ViewDrawLists& lists) const
     move(lists.marks);
 }
 
+void HeadsetMode::move_parts(ViewDrawLists& lists) const
+{
+    set_beside(lists);
+    move_by_hand(lists);
+}
+
 void HeadsetMode::move_parts(std::vector<LabelSource>& sources) const
 {
     for (LabelSource& source : sources)
     {
-        if (const auto it = m_hands.parts().find(source.object); it != m_hands.parts().end())
+        const auto beside = m_beside.find(source.object);
+        const auto part = m_hands.parts().find(source.object);
+        if (beside == m_beside.end() && part == m_hands.parts().end())
         {
-            source.model = (it->second.matrix() * source.model.cast<double>()).cast<float>();
+            continue;
         }
+        Eigen::Matrix4d model = source.model.cast<double>();
+        model.topRightCorner<3, 1>() += beside == m_beside.end() ? Vector3d(Vector3d::Zero()) : beside->second;
+        source.model = (part == m_hands.parts().end() ? model : part->second.matrix() * model).cast<float>();
+    }
+}
+
+std::pair<Vector3d, double> HeadsetMode::stand(const SceneObject& object) const
+{
+    const auto it = m_beside.find(object.id);
+    const Vector3d own = object.world_center().cast<double>();
+    return {it == m_beside.end() ? own : Vector3d(own + it->second), double(object.world_radius())};
+}
+
+// Meshes from different files need not have anything to do with each other: at their own places they could be so far
+// apart that one sees only one of them, or two dots. Then a new one stands to the right of the others, as the viewer
+// sees it.
+void HeadsetMode::find_place(const std::vector<ObjectId>& known, const View& view)
+{
+    std::vector<std::pair<Eigen::Vector3f, float>> others;
+    const auto shown = [&](const SceneObject& object) {
+        return view.shows(object.id, object.visible) && object.info.bounds.valid();
+    };
+    const auto is_known = [&](ObjectId id) { return std::find(known.begin(), known.end(), id) != known.end(); };
+    for (const auto& object : m_scene.objects())
+    {
+        if (is_known(object->id) && shown(*object))
+        {
+            const auto [center, radius] = stand(*object);
+            others.emplace_back(center.cast<float>(), float(radius));
+        }
+    }
+    for (const auto& object : m_scene.objects())
+    {
+        if (is_known(object->id))
+        {
+            continue;
+        }
+        if (const FilterNode* producer = m_scene.find_filter(object->producer)) // it takes the place of its input
+        {
+            const auto input = producer->inputs.empty() ? m_beside.end() : m_beside.find(producer->inputs[0]);
+            if (input != m_beside.end())
+            {
+                m_beside[object->id] = Vector3d(input->second);
+            }
+            continue;
+        }
+        const auto all = Scene::around(others);
+        if (!shown(*object) || !all)
+        {
+            continue;
+        }
+        const auto [own, radius] = stand(*object);
+        const Vector3d center = all->first.cast<double>();
+        const double size = double(all->second);
+        if ((own - center).norm() > SceneHands::together * (radius + size))
+        {
+            const Vector3d right = m_hands.placement().rotation.conjugate() *
+                                   (headset::heading(m_frame.head) * Vector3d(Vector3d::UnitX()));
+            m_beside[object->id] = center + (size + radius + 0.2 * std::min(size, radius)) * right - own;
+            viewer_log.info("VR: {} lies far away from the other meshes, and is shown beside them", object->name);
+        }
+        const auto [center_now, radius_now] = stand(*object);
+        others.emplace_back(center_now.cast<float>(), float(radius_now));
     }
 }
 
@@ -278,7 +370,8 @@ headset::SceneProbe HeadsetMode::probe(const View& view, const ViewDrawLists& li
     {
         if (view.shows(object->id, object->visible) && object->info.bounds.valid())
         {
-            out.parts.push_back({object->id, object->world_center().cast<double>(), double(object->world_radius())});
+            const auto [center, radius] = stand(*object);
+            out.parts.push_back({object->id, center, radius});
         }
     }
     return out;
@@ -292,9 +385,9 @@ std::pair<Eigen::Vector3f, float> HeadsetMode::drawn_bounds() const
     {
         if (const SceneObject* object = std::as_const(m_scene).find(id))
         {
-            const Vector3d center = pose * object->world_center().cast<double>();
-            const double off = (center - m_bounds.first.cast<double>()).norm();
-            out.second = std::max(out.second, float(off) + object->world_radius());
+            const auto [center, radius] = stand(*object);
+            const double off = (pose * center - m_bounds.first.cast<double>()).norm();
+            out.second = std::max(out.second, float(off + radius));
         }
     }
     return out;
@@ -304,14 +397,26 @@ std::pair<Eigen::Vector3f, float> HeadsetMode::drawn_bounds() const
 void HeadsetMode::see(const headset::HeadsetFrame& frame, const View& view)
 {
     const std::pair<Eigen::Vector3f, float> before = m_bounds;
-    m_bounds = m_scene.bounds_or_all(&view).value_or(std::pair{Eigen::Vector3f(Eigen::Vector3f::Zero()), 0.0f});
     const bool replaced = !m_objects.empty() && std::none_of(m_objects.begin(), m_objects.end(),
                                                              [this](ObjectId id) { return m_scene.contains(id); });
+    std::erase_if(m_beside, [this](const auto& b) { return !m_scene.contains(b.first); });
+    if (m_placed && !m_objects.empty() && !replaced)
+    {
+        find_place(m_objects, view);
+    }
     m_objects.clear();
+    std::vector<std::pair<Eigen::Vector3f, float>> spheres;
     for (const auto& object : m_scene.objects())
     {
         m_objects.push_back(object->id);
+        if (view.shows(object->id, object->visible) && object->info.bounds.valid())
+        {
+            const auto [center, radius] = stand(*object);
+            spheres.emplace_back(center.cast<float>(), float(radius));
+        }
     }
+    const auto shown = spheres.empty() ? m_scene.bounds() : Scene::around(spheres);
+    m_bounds = shown.value_or(std::pair{Eigen::Vector3f(Eigen::Vector3f::Zero()), 0.0f});
     if (m_bounds != before || replaced)
     {
         const float ratio = m_bounds.second / std::max(before.second, 1e-30f);
@@ -365,13 +470,16 @@ HeadsetMode::Wishes HeadsetMode::use_hands(View& view, const headset::SceneProbe
         view.settings.explode.toggle();
     }
     const HeadsetStatus now = status();
+    SceneObject* const mesh = m_scene.colored_object(view, m_selection);
+    const ObjectId mesh_id = mesh ? mesh->id : 0;
     const HeadsetMenuActions menu = m_tools->draw_menu(m_frame.dt,
                                                        {.settings = settings,
                                                         .status = now,
                                                         .view = view,
                                                         .scene = m_scene,
                                                         .folder = m_folder,
-                                                        .colored = m_scene.colored_object(view, m_selection),
+                                                        .colored = mesh,
+                                                        .arrows = arrows_on(m_scene, mesh_id),
                                                         .time = transport(view),
                                                         .can_undo = m_hands.can_undo(),
                                                         .labels_waiting = m_labels_waiting,
@@ -405,7 +513,7 @@ HeadsetMode::Wishes HeadsetMode::use_hands(View& view, const headset::SceneProbe
             m_connection.session()->vibrate(i, feedback.pulse[size_t(i)], 0.03f);
         }
     }
-    return {feedback.click, menu.time_step, menu.open};
+    return {feedback.click, menu, mesh_id};
 }
 
 Transport* HeadsetMode::transport(const View& view)
@@ -421,22 +529,46 @@ Transport* HeadsetMode::transport(const View& view)
 
 bool HeadsetMode::fulfill(const Wishes& wishes, const View& view)
 {
-    if (wishes.time_step)
+    const HeadsetMenuActions& menu = wishes.menu;
+    if (menu.time_step)
     {
         if (transport(view) == &m_scene.timeline())
         {
-            m_scene.set_timeline_step(*wishes.time_step);
+            m_scene.set_timeline_step(*menu.time_step);
         }
         else if (const SceneObject* object = m_scene.time_object(view, m_selection))
         {
-            m_scene.set_time_step(object->id, *wishes.time_step);
+            m_scene.set_time_step(object->id, *menu.time_step);
         }
+    }
+    const Selection before = m_selection;
+    const auto forget = [this](ObjectId id) { // and what is made from it
+        for (const ObjectId gone : m_scene.dependents(id))
+        {
+            m_selection.remove_object(gone);
+        }
+    };
+    if (menu.arrows && m_scene.find(wishes.mesh))
+    {
+        if (const ObjectId filter = arrows_on(m_scene, wishes.mesh).filter; filter && menu.arrows->field.empty())
+        {
+            forget(filter);
+        }
+        set_arrows(m_scene, wishes.mesh, *menu.arrows);
+    }
+    if (menu.remove && m_scene.find(*menu.remove))
+    {
+        forget(*menu.remove);
+        m_scene.remove(*menu.remove);
+    }
+    if (menu.select && m_scene.find(*menu.select))
+    {
+        m_selection.set(SelectionItem::make_object(*menu.select));
     }
     if (!wishes.click)
     {
-        return false;
+        return m_selection != before;
     }
-    const Selection before = m_selection;
     const std::optional<headset::PartHit>& hit = wishes.click->hit;
     if (hit && view.settings.labels.any()) // the element at once: that is what gets labels
     {
@@ -623,10 +755,14 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
     }
 
     ViewDrawLists lists = m_scene.draw_lists(view, m_selection);
-    Wishes wishes;
     if (f->valid)
     {
         see(*f, view);
+    }
+    set_beside(lists);
+    Wishes wishes;
+    if (f->valid)
+    {
         const headset::SceneProbe finder = probe(view, lists);
         place_scene(view, finder);
         wishes = use_hands(view, finder);
@@ -638,7 +774,7 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
         m_tunnel = m_tunnel < 0.01 && wanted == 0.0 ? 0.0 : m_tunnel;
     }
 
-    move_parts(lists);
+    move_by_hand(lists);
     const Placement& place = m_hands.placement();
     RoomItems room;
     if (m_seen)
@@ -705,7 +841,8 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
         }
     }
     done.selected = fulfill(wishes, view);
-    done.open = wishes.open;
+    done.open = wishes.menu.open;
+    done.add = wishes.menu.add;
     if (f->dt > 0.0 && m_frames > 30) // (the first ones are late by nature)
     {
         double gpu = 0.0;

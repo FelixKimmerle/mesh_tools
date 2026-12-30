@@ -73,7 +73,8 @@ class HeadsetMode
     {
         bool draw_window = true;                   // after it
         bool selected = false;                     // the selection has changed
-        std::optional<std::filesystem::path> open; // they want to see this mesh, instead of the scene
+        std::optional<std::filesystem::path> open; // they want to see this mesh ...
+        bool add = false;                          // ... in the scene, rather than instead of it
     };
     // Waits until the headset needs its next picture and draws `view` there (after Scene::sync_views()).
     // `window_gpu_ms`: what the 3D views in the window cost, to see if there is time for it.
@@ -127,8 +128,8 @@ class HeadsetMode
     struct Wishes
     {
         std::optional<headset::SceneHands::Click> click;
-        std::optional<size_t> time_step;
-        std::optional<std::filesystem::path> open;
+        HeadsetMenuActions menu;
+        ObjectId mesh = 0; // that the menu was about
     };
 
     void prepare(); // for a new session
@@ -140,6 +141,11 @@ class HeadsetMode
     std::optional<headset::HeadsetSession::Inset> menu_pictures(const headset::HeadsetFrame& frame, const View& view,
                                                                 const RoomItems& room);
     Done draw_next(View& view, double window_gpu_ms);
+    // Where the meshes stand in the scene before a hand moves them (m_beside), and how it has moved them.
+    void set_beside(ViewDrawLists& lists) const;
+    void move_by_hand(ViewDrawLists& lists) const;
+    std::pair<Eigen::Vector3d, double> stand(const SceneObject& object) const; // its bounding sphere there
+    void find_place(const std::vector<ObjectId>& known, const View& view);     // for the meshes that are new
     void see(const headset::HeadsetFrame& frame, const View& view);
     void place_scene(const View& view, const headset::SceneProbe& probe);
     Wishes use_hands(View& view, const headset::SceneProbe& probe);
@@ -202,6 +208,9 @@ class HeadsetMode
     Eigen::Quaterniond m_facing = Eigen::Quaterniond::Identity();
     Eigen::Vector3d m_light = Eigen::Vector3d::UnitY(); // in the room, where it stays
     std::pair<Eigen::Vector3f, float> m_bounds{Eigen::Vector3f::Zero(), 0.0f};
+    // Meshes that were added to the others although they lie far away in the coordinates of their file: they stand
+    // beside them as long as VR is on, moved by this (scene).
+    std::unordered_map<ObjectId, Eigen::Vector3d> m_beside;
     std::vector<ObjectId> m_objects; // of the scene, in the last picture
     uint64_t m_frames = 0;
     double m_seconds_per_frame = 0.0; // smoothed

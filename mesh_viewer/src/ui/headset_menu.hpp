@@ -1,6 +1,8 @@
 #pragma once
 
 #include "headset_ui.hpp"
+#include "scene/mesh_arrows.hpp"
+#include "scene/selection.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -20,6 +22,7 @@ struct View;
 enum class HeadsetMenuPage
 {
     Scene,
+    Data,
     Open,
     Moving,
     Picture,
@@ -34,7 +37,8 @@ struct HeadsetMenuState
     View& view;
     const Scene& scene;             // what is open, and being opened
     MeshFolder& folder;             // to open others from
-    SceneObject* colored = nullptr; // the mesh "Color by" is about, if it is clear which
+    SceneObject* colored = nullptr; // the mesh that the page about data is about, if it is clear which
+    MeshArrows arrows;              // on that mesh
     Transport* time = nullptr;      // the time steps, if there are any
     bool can_undo = false;
     bool labels_waiting = false; // for the numbering of edges and faces
@@ -51,7 +55,11 @@ struct HeadsetMenuActions
     bool resolution = false;         // changed, and let go
     std::optional<double> true_size; // meters per unit
     std::optional<size_t> time_step;
-    std::optional<std::filesystem::path> open; // this mesh, instead of what there is
+    std::optional<std::filesystem::path> open; // this mesh, instead of what there is ...
+    bool add = false;                          // ... or together with it
+    std::optional<ObjectId> remove;            // a mesh
+    std::optional<ObjectId> select;            // a mesh, instead of what is selected
+    std::optional<GlyphParameters> arrows;     // on the colored mesh; without a field: none
 };
 
 // Fills the current ImGui display (a Canvas) with the menu. Made for pointing at from a distance: everything is

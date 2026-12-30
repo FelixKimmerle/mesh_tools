@@ -649,7 +649,7 @@ bool Application::headset_frame()
     m_reveal_selection = m_reveal_selection || done.selected;
     if (done.open)
     {
-        import_file(*done.open, /*replace=*/true);
+        import_file(*done.open, /*replace=*/!done.add);
     }
     return done.draw_window;
 }

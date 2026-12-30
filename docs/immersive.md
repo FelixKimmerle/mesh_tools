@@ -438,15 +438,28 @@ The menu hangs in the room to your left. Point at it: the trigger clicks, the st
 elsewhere. It is always drawn with all pixels, however low the resolution of the rest is.
 
 - **Scene:** in front of you, *Go inside*, undo, life size (choose what one unit of the mesh is: mm, cm, m or km),
-  *Keep level*, faces, edges, nodes, exploded view, opacity, coloring, time steps, ID labels.
-- **Open:** the meshes in a folder. The one you choose takes the place of everything that is open, once it has been
-  read; if it cannot be read, everything stays. The list begins beside the mesh that is open, or in the folder you used
-  the last time. Several meshes at once: open them on the monitor.
+  *Keep level*, faces, edges, nodes, exploded view, opacity, ID labels.
+- **Data:** what one mesh shows (if there are several, choose it at the top): its coloring, time steps and how fast they
+  play, [complex fields and arrows](#fields-that-oscillate-and-arrows).
+- **Open:** the meshes in a folder. The one you click takes the place of everything that is open, once it has been
+  read; if it cannot be read, everything stays. *Add* shows it together with the others, *Remove* takes it away again.
+  The list begins beside the mesh that is open, or in the folder you used the last time.
 - **Moving:** smoothing, comfort, speed, which stick flies, start size, *push close walls away*, the grid on the floor,
   hints.
 - **Picture:** how long the last pictures took, pictures per second, resolution, *GPU budget*, anti-aliasing, *Calm
   lines* and *Sharpness*, *Save outside*, and what the monitor shows. More is in the *VR* panel on the monitor.
 - **Controls:** the table above.
+
+**Meshes from different files** often have nothing to do with each other, and their coordinates can lie far apart. A mesh
+that you add in VR and that lies far away from the others is therefore shown to the right of them, in its true size
+beside theirs. This is only so while VR is on: the data does not change, and on the monitor it is in its own place
+afterwards. If it belongs to the others, it is where it belongs.
+
+<a id="fields-that-oscillate-and-arrows"></a>**Fields that oscillate, and arrows** (page *Data*). If a mesh has complex
+data, *amplitudes* shows it as it is, and *animated* plays one period of the oscillation again and again. *Arrows* shows
+a field of vectors, also while it oscillates or its time steps play. You can set how long they are, how many, and
+whether there are some inside of the mesh as well; for those, lower the *Opacity* below. Arrows go with their mesh when
+you take it out. Meshes without vectors need a filter first, such as *Gradient* (on the monitor).
 
 **Feeling dizzy?** While a stick or button moves you, the edge of the view fades to the floor of your real room.
 *Comfort: much narrower* makes this stronger. Moving the scene with the grip and walking yourself are the calmest ways

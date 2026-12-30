@@ -3,6 +3,7 @@
 #include "check.hpp"
 #include "platform/paths.hpp"
 #include "render/view.hpp"
+#include "scene/mesh_arrows.hpp"
 #include "scene/mesh_folder.hpp"
 #include "scene/mesh_loader.hpp"
 #include "scene/scene.hpp"
@@ -17,6 +18,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -26,6 +28,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace proc = mesh_tools::proc;
@@ -213,11 +216,25 @@ struct Menu
         {
             canvas.set_mouse(at, pressed, 0.0f);
             canvas.draw(1.0 / 72.0, [&] {
+                SceneObject* const mesh = scene.colored_object(view, selection);
+                SceneObject* const timed = scene.time_object(view, selection);
                 const HeadsetMenuActions now = draw_headset_menu(
                     {.settings = settings, .status = status, .view = view, .scene = scene, .folder = folder,
+                     .colored = mesh, .arrows = arrows_on(scene, mesh ? mesh->id : 0),
+                     .time = timed ? &*timed->time_series : nullptr,
                      .window_in_stereo = stereo}, page);
                 opened = now.open ? now.open : opened;
+                added = now.open ? now.add : added;
+                removed = now.remove ? now.remove : removed;
                 closed = closed || now.close;
+                if (now.arrows)
+                {
+                    set_arrows(scene, mesh->id, *now.arrows);
+                }
+                if (now.select)
+                {
+                    selection.set(SelectionItem::make_object(*now.select));
+                }
             });
         }
     }
@@ -229,11 +246,11 @@ struct Menu
         draw(2);
     }
     // Down the list until something happens.
-    bool click_list(const std::function<bool()>& done, float from = 220.0f)
+    bool click_list(const std::function<bool()>& done, float from = 220.0f, float x = 400.0f)
     {
         for (float y = from; y < 1150.0f; y += 30.0f)
         {
-            click(400.0f, y);
+            click(x, y);
             if (done())
             {
                 return true;
@@ -248,10 +265,13 @@ struct Menu
     HeadsetStatus status;
     bool stereo = false;
     View view;
+    Selection selection;
     MeshFolder folder{20ms};
     HeadsetMenuPage page = HeadsetMenuPage::Scene;
     ImVec2 at{-1.0f, -1.0f};
     std::optional<fs::path> opened;
+    bool added = false;
+    std::optional<ObjectId> removed;
     bool closed = false;
 };
 
@@ -282,6 +302,9 @@ void test_page(const VulkanContext& ctx, const fs::path& dir)
     check(menu.click_list([&] { return menu.opened.has_value(); }) && *menu.opened == inside / "##plate %s.vtu",
           "a click chooses a mesh");
     check(from_utf8(menu.settings.mesh_folder) == inside, "the folder is remembered");
+    menu.opened.reset();
+    check(!menu.click_list([&] { return menu.opened && menu.added; }, 220.0f, 1200.0f) && menu.opened,
+          "without a scene there is nothing to add it to");
 
     menu.click(80.0f, 145.0f); // Up
     check(wait_until_read(menu.folder) && menu.folder.path() == dir / "a folder", "up");
@@ -298,6 +321,14 @@ void test_page(const VulkanContext& ctx, const fs::path& dir)
     other.settings.mesh_folder = to_utf8(inside);
     other.draw();
     check(wait_until_read(other.folder) && other.folder.path() == dir, "beside the mesh that is open");
+    // (below the folder, which has no button)
+    check(other.click_list([&] { return other.opened.has_value(); }, 265.0f, 1200.0f) && other.added &&
+              *other.opened == dir / "broken.vtu",
+          "a button adds a mesh to it");
+    check(other.removed == scene.objects()[0]->id, "and one removes the mesh that is open");
+    other.opened.reset();
+    check(other.click_list([&] { return other.opened == dir / "plate.vtu"; }, 265.0f) && !other.added,
+          "a click beside the button opens one instead of it");
     // a long list, long names, no list
     for (int i = 0; i < 300; ++i)
     {
@@ -365,6 +396,94 @@ void test_picture_page(const VulkanContext& ctx)
     menu.draw(3);
 }
 
+// The page about the data: which mesh, what oscillates, arrows.
+void test_data_page(const VulkanContext& ctx)
+{
+    std::cout << "the menu: the page about the data\n";
+    ImageFrame image(ctx);
+    ImGuiLayer window(ctx, image.render_pass());
+    Scene scene(ctx);
+    Menu menu(ctx, scene);
+    menu.page = HeadsetMenuPage::Data;
+    menu.draw(3); // nothing is open
+    const ObjectId plain = scene.add_mesh("no data", proc::gen::uv_sphere(24, 12)).id;
+    menu.draw(3);
+    proc::Mesh64 mesh = proc::gen::uv_sphere(48, 24);
+    std::vector<std::complex<double>> field;
+    for (size_t i = 0; i + 2 < mesh.points.size(); i += 3)
+    {
+        field.insert(field.end(), {std::polar(1.0, 3.0 * mesh.points[i]), 1.0, 0.25});
+    }
+    mesh.point_data["field"] = mesh_tools::Field{"field", 3, std::move(field)};
+    const ObjectId complex = scene.add_mesh("complex", std::move(mesh)).id;
+    // Everything on the page, until `done`. (Rows are 75 px apart, and a list that opens covers some of them.)
+    const auto click_until = [&](const std::function<bool()>& done, float x, float from, float to) {
+        for (float y = from; y < to && !done(); y += 25.0f)
+        {
+            menu.click(x, y);
+            scene.update({});
+            scene.update_time_series(0.0f);
+        }
+        return done();
+    };
+    const auto chosen = [&] { return scene.colored_object(menu.view, menu.selection); };
+    check(!chosen(), "two meshes: it is not clear which is meant");
+    menu.click(600.0f, 145.0f);
+    check(click_until([&] { return chosen() && chosen()->id == complex; }, 500.0f, 270.0f, 400.0f), "one is chosen");
+    menu.draw(2);
+
+    const auto animated = [&] {
+        const SceneObject* object = scene.find(complex);
+        return object->time_series && object->time_series->harmonic;
+    };
+    check(click_until(animated, 1100.0f, 200.0f, 400.0f), "its complex field oscillates");
+    check(scene.find(complex)->time_series->num_steps() == 48, "smoothly");
+    const auto plays = [&] { return scene.find(complex)->time_series->playing; };
+    const bool before_click = plays();
+    check(click_until([&] { return plays() != before_click; }, 420.0f, 350.0f, 420.0f) && animated(),
+          "it can be stopped");
+
+    const Selection meant = std::exchange(menu.selection, {});
+    menu.draw(3);
+    const bool stopped = plays();
+    check(!chosen() && click_until([&] { return plays() != stopped; }, 420.0f, 200.0f, 420.0f),
+          "also while no mesh is chosen");
+    menu.selection = meant;
+    menu.draw(2);
+
+    const auto arrows = [&] { return arrows_on(scene, complex); };
+    check(!arrows().filter, "no arrows");
+    for (float y = 420.0f; y < 700.0f && !arrows().filter; y += 25.0f)
+    {
+        for (float below = 60.0f; below < 170.0f && !arrows().filter; below += 25.0f) // the list opens, and is clicked
+        {
+            menu.click(600.0f, y);
+            menu.click(600.0f, y + below);
+            menu.click(100.0f, 1250.0f); // (closed again)
+        }
+    }
+    check(arrows().filter && arrows().parameters.field == "field", "then they show the field");
+    check(wait_for([&] {
+              scene.update({});
+              return arrows().glyphs && !arrows().working;
+          }) && arrows().glyphs->data->size() > 100,
+          "arrows");
+    ViewDrawLists lists = scene.draw_lists(menu.view, {});
+    check(lists.glyphs.size() == 1 && lists.glyphs[0].object == complex, "which belong to the mesh");
+    menu.draw(3);
+    const bool before = arrows().parameters.surface_only;
+    check(click_until([&] { return arrows().parameters.surface_only != before; }, 1100.0f, 500.0f, 1100.0f),
+          "inside of it as well");
+    const float opacity = menu.view.settings.surface_opacity;
+    check(click_until([&] { return menu.view.settings.surface_opacity != opacity; }, 1200.0f, 720.0f, 1200.0f),
+          "where one sees them if the mesh is transparent");
+    // Not of another mesh, and gone with their own
+    check(!arrows_on(scene, plain).filter, "the other mesh has none");
+    set_arrows(scene, complex, {});
+    check(!arrows().filter && scene.glyph_objects().empty() && scene.contains(complex), "and off");
+    ctx.wait_idle();
+}
+
 } // namespace
 
 void test_open_mesh(const VulkanContext& ctx)
@@ -381,4 +500,5 @@ void test_open_mesh(const VulkanContext& ctx)
     test_replace(ctx, meshes);
     test_page(ctx, meshes);
     test_picture_page(ctx);
+    test_data_page(ctx);
 }

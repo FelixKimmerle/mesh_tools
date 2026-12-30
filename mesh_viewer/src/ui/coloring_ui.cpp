@@ -251,14 +251,6 @@ void draw_coloring_section(SceneObject& obj, View* view)
 
     // --- Complex (time-harmonic) fields: play one period as time steps ---
     const bool harmonic = obj.time_series && obj.time_series->harmonic;
-    bool any_complex = false;
-    for (const auto* list : {&obj.info.point_fields, &obj.info.cell_fields})
-    {
-        for (const auto& f : *list)
-        {
-            any_complex = any_complex || f.complex;
-        }
-    }
     if (harmonic)
     {
         if (ImGui::Button("Show complex amplitudes"))
@@ -267,7 +259,7 @@ void draw_coloring_section(SceneObject& obj, View* view)
         }
         widgets::item_tooltip("Stop the time steps and color by the complex fields again");
     }
-    else if (any_complex && !obj.time_series)
+    else if (obj.info.has_complex_fields() && !obj.time_series)
     {
         static int steps = 24;
         if (ImGui::Button("Animate one period"))

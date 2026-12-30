@@ -5,6 +5,7 @@
 #include "field_values.hpp"
 #include "time_series.hpp"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,13 @@ struct MeshInfo
             }
         }
         return nullptr;
+    }
+    // Point or cell data that oscillates (Scene::animate_harmonic()).
+    bool has_complex_fields() const
+    {
+        const auto complex = [](const FieldInfo& f) { return f.complex; };
+        return std::any_of(point_fields.begin(), point_fields.end(), complex) ||
+               std::any_of(cell_fields.begin(), cell_fields.end(), complex);
     }
     proc::Aabb bounds;
 };
