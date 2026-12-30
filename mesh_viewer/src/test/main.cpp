@@ -17,6 +17,7 @@
 #include "picking/ray_picker.hpp"
 #include "render/png.hpp"
 #include "scene/harmonic_series.hpp"
+#include "scene/mesh_info.hpp"
 #include "scene/scene.hpp"
 #include "scene/selection.hpp"
 #include "stereo_test.hpp"
@@ -239,6 +240,32 @@ int run_tests(int argc, char** argv)
         {
             check(t.values.size() >= 2 && t.values.size() <= 6, "between 2 and max_ticks ticks");
         }
+    }
+
+    std::cout << "the size of a mesh\n";
+    {
+        // Points that nothing uses are not drawn, and do not count. (They would be the middle of the scene.)
+        proc::Mesh64 box = proc::gen::box({10.0, 20.0, 30.0}, {12.0, 22.0, 32.0}, 2, 2, 2);
+        const proc::Aabb without = describe_mesh(box).bounds;
+        box.points.insert(box.points.end(), {0.0, 0.0, 0.0, -500.0, 0.0, 0.0});
+        const proc::Aabb with = describe_mesh(box).bounds;
+        check((with.center() - Eigen::Vector3d(11.0, 21.0, 31.0)).norm() < 1e-12 && with.radius() == without.radius(),
+              "points that no cell uses do not count");
+        box.cell_blocks[0].connectivity[3] = 1'000'000;
+        std::string error;
+        try
+        {
+            describe_mesh(box);
+        }
+        catch (const std::exception& e)
+        {
+            error = e.what();
+        }
+        check(error.find("out of range") != std::string::npos, "a cell with a point that does not exist: " + error);
+        proc::Mesh64 cloud;
+        cloud.points = {1.0, 1.0, 1.0, 3.0, 1.0, 1.0};
+        check((describe_mesh(cloud).bounds.center() - Eigen::Vector3d(2.0, 1.0, 1.0)).norm() < 1e-12,
+              "only points: all of them");
     }
 
     test_parallax();

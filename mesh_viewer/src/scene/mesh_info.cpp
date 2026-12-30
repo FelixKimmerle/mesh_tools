@@ -1,6 +1,7 @@
 #include "mesh_info.hpp"
 
 #include "core/topology/element_topology.hpp"
+#include "core/topology/extraction.hpp"
 
 #include <algorithm>
 #include <complex>
@@ -133,7 +134,22 @@ MeshInfo describe_mesh(const proc::Mesh64& mesh)
         info.blocks.push_back(std::move(b));
     }
     update_mesh_fields_info(info, describe_fields(mesh));
-    info.bounds = proc::compute_bounds(mesh);
+    // Of what is drawn: files can have points that no cell uses (the centers of arcs, for example), and they may be far
+    // away from everything else.
+    proc::validate_connectivity(mesh);
+    for (size_t block = 0; block < mesh.cell_blocks.size(); ++block)
+    {
+        const proc::Aabb part = proc::compute_bounds(mesh, block);
+        if (part.valid())
+        {
+            info.bounds.extend(part.min);
+            info.bounds.extend(part.max);
+        }
+    }
+    if (!info.bounds.valid())
+    {
+        info.bounds = proc::compute_bounds(mesh);
+    }
     return info;
 }
 
