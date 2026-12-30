@@ -40,9 +40,8 @@ struct HeadsetMenuState
     SceneObject* colored = nullptr; // the mesh that the page about data is about, if it is clear which
     MeshArrows arrows;              // on that mesh
     Transport* time = nullptr;      // the time steps, if there are any
-    bool can_undo = false;
-    bool labels_waiting = false; // for the numbering of edges and faces
-    bool& window_in_stereo;      // for the others in the room, with colored glasses
+    bool labels_waiting = false;    // for the numbering of edges and faces
+    bool& window_in_stereo;         // for the others in the room, with colored glasses
 };
 
 struct HeadsetMenuActions
@@ -50,7 +49,6 @@ struct HeadsetMenuActions
     bool close = false;
     bool place = false; // the scene in front of the viewer
     bool go_inside = false;
-    bool undo = false;
     bool return_parts = false;
     bool resolution = false;         // changed, and let go
     std::optional<double> true_size; // meters per unit

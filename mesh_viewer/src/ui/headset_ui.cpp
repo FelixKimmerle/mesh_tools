@@ -115,7 +115,7 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
         actions.return_parts = true;
     }
     ImGui::EndDisabled();
-    widgets::item_tooltip("All meshes back to their places in the scene");
+    widgets::item_tooltip("All meshes back to their places in the scene, like B on a controller");
     ImGui::SliderFloat("Size", &s.hands.size, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Of the scene when it is put in front of the viewer");
     widgets::checkbox("Push close walls away", &s.hands.grow_inside);
@@ -349,7 +349,7 @@ std::vector<ControlHint> headset_controls(const HeadsetSettings& settings)
             {"Trigger, short", "select a mesh, again: its element; with ID labels the element at once"},
             {"Trigger, held", "take the mesh out; far away: flick the wrist up or pull, and it comes"},
             {right ? "X" : "A", "the scene in front of you again"},
-            {right ? "Y" : "B", "undo the last movement"},
+            {right ? "Y" : "B", "all meshes that were taken out back to their places"},
             {"Menu (left)", "this menu; the grip carries it elsewhere"}};
 }
 

@@ -191,7 +191,6 @@ void HeadsetMode::release()
     m_work.reset();
     m_drawn = m_seen = m_placed = false;
     m_hands.forget_parts_if([](ObjectId) { return true; });
-    m_hands.forget_history();
     m_beside.clear();
 }
 
@@ -423,10 +422,6 @@ void HeadsetMode::see(const headset::HeadsetFrame& frame, const View& view)
         const bool another_scene =
             replaced || ratio > 3.0f || ratio < 0.33f || (m_bounds.first - before.first).norm() > 3.0f * before.second;
         m_placed = m_placed && !another_scene && !m_hands.untouched();
-        if (another_scene)
-        {
-            m_hands.forget_history();
-        }
     }
     m_hands.forget_parts_if([this](ObjectId id) { return !m_scene.contains(id); });
     m_frame = frame;
@@ -481,7 +476,6 @@ HeadsetMode::Wishes HeadsetMode::use_hands(View& view, const headset::SceneProbe
                                                         .colored = mesh,
                                                         .arrows = arrows_on(m_scene, mesh_id),
                                                         .time = transport(view),
-                                                        .can_undo = m_hands.can_undo(),
                                                         .labels_waiting = m_labels_waiting,
                                                         .window_in_stereo = window_in_stereo},
                                                        feedback.pulse);
@@ -492,10 +486,6 @@ HeadsetMode::Wishes HeadsetMode::use_hands(View& view, const headset::SceneProbe
     if (std::exchange(m_go_inside, false) || menu.go_inside)
     {
         m_hands.go_inside(m_frame.head, probe);
-    }
-    if (menu.undo)
-    {
-        m_hands.undo(probe);
     }
     if (menu.return_parts)
     {

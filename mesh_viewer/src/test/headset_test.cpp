@@ -570,8 +570,6 @@ void test_from_afar()
         r.step(60);
         check((r.part_in_room(2) - r.state[1].grip.translation() - in_hand).norm() < 0.02, "walking does not pull");
         r.squeeze(1, false);
-        r.secondary(1);
-        check((r.part_in_room(2) - target).norm() < 1e-9 && r.hands.untouched(), "B / Y takes it back");
     }
     {
         // A landscape in life size.
@@ -684,10 +682,6 @@ void test_level()
         check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9, "the hands do not tilt it any more");
         r.primary(1);
         check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9 && r.hands.untouched(), "A puts it there lying");
-        r.secondary(1);
-        r.secondary(1);
-        r.step(180);
-        check(up_in_room(r, Vector3d::UnitZ()) > 1.0 - 1e-9, "undo does not tilt it either");
         r.hands.settings.keep_level = false;
         turn_with(r, roll);
         check(up_in_room(r, Vector3d::UnitZ()) < 0.9, "switched off, it can be tilted again");
@@ -801,6 +795,7 @@ void test_sticks()
         r.step(40);
         r.state[0].up_down = r.state[1].up_down = true;
         const Placement start = r.hands.placement();
+        const SceneHands standing = r.hands;
         const auto risen = [&]() -> Vector3d { return start.to_room(r.center) - r.in_room(r.center); };
         r.state[0].secondary = true;
         r.step(90);
@@ -818,19 +813,19 @@ void test_sticks()
         check(risen().y() < top - 0.5 && r.hands.motion() == 1.0, "X: down");
         r.state[0].primary = false;
         r.step();
-        r.secondary(1);
-        check(r.difference(start) < 1e-6, "B takes both back");
         r.primary(1);
         check(r.hands.untouched(), "A still puts the scene in front of the viewer");
-        r.secondary(1);
+        r.hands = standing;
         r.hands.settings.swap_sticks = true;
         r.state[1].secondary = true;
         r.step(30);
         r.state[1].secondary = false;
         r.step();
         check(risen().y() > 0.05, "the other hand flies: its buttons are up and down");
-        r.secondary(0);
-        check(r.difference(start) < 1e-6, "and undo is on the left then");
+        r.primary(0);
+        check(r.hands.untouched(), "and X does what A did");
+        r.hands = standing;
+        r.hands.settings.swap_sticks = true;
         r.state[1].secondary = r.state[1].busy = true;
         r.step(30);
         check(r.difference(start) < 1e-6, "not while it is with the menu");
@@ -888,7 +883,7 @@ void test_pressed_stick()
         press(r, 1, true);
         push(r, 1, 0.3f, -0.3f, 10); // (a thumb that presses it moves it a bit)
         push(r, 1, 0.0f, 0.0f, 1);
-        check(press(r, 1, false) && r.difference(before) == 0.0 && !r.hands.can_undo(), "nothing moves with it");
+        check(press(r, 1, false) && r.difference(before) == 0.0, "nothing moves with it");
         r.state[1].busy = true;
         press(r, 1, true);
         check(!press(r, 1, false), "not while it is with the menu");
@@ -912,6 +907,7 @@ void test_pressed_stick()
         ahead.y() = 0.0;
         ahead.normalize();
         const Placement before = r.hands.placement();
+        const SceneHands start = r.hands;
         const Vector3d top = before.to_scene(middle + 0.2 * Vector3d::UnitY());
         const Vector3d front = before.to_scene(middle - 0.2 * ahead);
         press(r, 1, true);
@@ -930,16 +926,17 @@ void test_pressed_stick()
         check((r.in_room(r.center) - middle).norm() < 1e-9 && now.dot(ahead) > 0.05 && now.y() > 0.0 &&
                   (r.in_room(front) - middle).y() > 0.05,
               std::format("the top goes {:.2f} m away from the viewer", now.dot(ahead)));
-        r.secondary(1);
-        check(r.difference(before) < 1e-6, "B takes it back");
+        r.primary(1);
+        check((r.hands.placement().rotation * Vector3d::UnitY()).y() > 1.0 - 1e-9, "A puts it upright again");
+        r.hands = start;
 
         const auto turned = [&](float x, float y) -> Vector3d {
-            const Quaterniond from = r.hands.placement().rotation;
+            const SceneHands saved = r.hands;
+            const Quaterniond from = saved.placement().rotation;
             push(r, 0, x, y, 20);
             push(r, 0, 0.0f, 0.0f, 2);
             const Eigen::AngleAxisd turn(r.hands.placement().rotation * from.conjugate());
-            r.secondary(1);
-            r.step(60);
+            r.hands = saved;
             return turn.angle() * turn.axis();
         };
         press(r, 1, true);
@@ -1402,22 +1399,13 @@ void test_soft_movements()
         check(std::abs(turned() - 0.5 * std::numbers::pi) < 1e-3, std::format("turned: {:.4f}", turned()));
     }
 
-    // Caught while it glides: it stays with the hand. Taken back: it stays there.
-    for (const bool taken_back : {false, true})
+    // Caught while it glides: it stays with the hand.
     {
         Rig r = rig(5.0f);
-        const Placement start = r.hands.placement();
         r.squeeze(0, true);
         r.move(0, pose({0.5, 0.0, 0.0}) * r.state[0].grip, 0.4);
         r.squeeze(0, false);
         r.step(5);
-        if (taken_back)
-        {
-            r.secondary(0);
-            r.step(300);
-            check(r.difference(start) < 1e-6, std::format("back where it was: {:.4f} m", r.difference(start)));
-            continue;
-        }
         const Placement caught = r.hands.placement();
         r.squeeze(0, true);
         r.step(200);
@@ -1485,6 +1473,7 @@ void test_inside()
     };
     hands.place(head, Quaterniond::Identity(), probe);
     step(1);
+    const SceneHands start = hands;
     const Placement outside = hands.placement();
     hands.go_inside(head, probe);
     step(90);
@@ -1495,9 +1484,6 @@ void test_inside()
     hands.go_inside(head, probe);
     step(90);
     check(same(hands.placement(), inside), "whoever is there already stays");
-    hands.undo(probe);
-    step(200);
-    check(same(hands.placement(), outside), "outside again, and it stays like that");
 
     // Somebody pulls themselves to a wall.
     const auto to_the_wall = [&] {
@@ -1529,12 +1515,11 @@ void test_inside()
     check(hands.placement().scale > 1.3 * held.scale,
           std::format("let go, it grows {:.2f} times", hands.placement().scale / held.scale));
     check(moved < 1e-6, std::format("the viewer stays where they are in it: {:.1e} m", moved));
-    hands.undo(probe);
+    const Placement grown = hands.placement();
     step(200);
-    check(same(hands.placement(), inside), "both are one step to take back, and nothing grows again");
-    hands.undo(probe);
-    step(90);
+    check(same(hands.placement(), grown), "once");
 
+    hands = start;
     hands.settings.grow_inside = false;
     state[0].grip.translation().x() -= 0.9;
     state[0].aim = state[0].grip;
@@ -1565,51 +1550,6 @@ void test_inside()
     check(std::abs(on.scale * land.radius - 10.0) < 1e-6,
           std::format("a landscape of {:.1f} m", on.scale * land.radius));
     check(ground && std::abs(on.to_room(ground->point).y()) < 0.05, "they stand on it");
-}
-
-void test_undo()
-{
-    std::cout << "headset: taking movements back\n";
-    Rig r;
-    const Placement start = r.hands.placement();
-    check(!r.hands.can_undo(), "nothing to take back in the beginning");
-    r.put(1, r.in_room(r.center));
-    r.step();
-    r.squeeze(1, true);
-    r.move(1, pose({0.4, 1.0, -0.3}, random_turn(1.0)), 0.2);
-    r.squeeze(1, false);
-    const Placement moved = r.hands.placement();
-    // two pushes shortly after one another are one step
-    r.put(1, {0.4, 1.2, 0.6});
-    r.step(90);
-    r.stick(1, 0.0f, 1.0f, 20);
-    r.stick(1, 0.0f, 1.0f, 20);
-    const Placement enlarged = r.hands.placement();
-    r.step(90);
-    r.primary(1);
-    check(r.difference(enlarged) > 0.05 && r.hands.untouched(), "in front of the viewer");
-    r.secondary(1);
-    check(r.difference(enlarged) < 1e-6, "back where it was enlarged");
-    r.secondary(1);
-    check(r.difference(moved) < 1e-6, "back to its size");
-    r.secondary(0);
-    check(r.difference(start) < 1e-6 && r.hands.untouched() && !r.hands.can_undo(), "back to the start");
-    r.squeeze(1, true); // pressed without a movement
-    r.squeeze(1, false);
-    check(!r.hands.undo(r.probe()), "a press alone is not worth a step");
-    // right after a push was taken back, or the scene put in front of the viewer, the next one is a step of its own
-    r.stick(1, 0.0f, 1.0f, 20);
-    r.secondary(1);
-    r.stick(1, 1.0f, 0.0f, 20);
-    check(r.difference(start) > 0.05, "turned");
-    r.secondary(1);
-    check(r.difference(start) < 1e-6 && !r.hands.can_undo(), "a push right after taking one back");
-    r.stick(1, 0.0f, 1.0f, 20);
-    r.primary(1);
-    const Placement front = r.hands.placement();
-    r.stick(1, 1.0f, 0.0f, 20);
-    r.secondary(1);
-    check(r.difference(front) < 1e-6 && r.hands.can_undo(), "and right after putting it in front");
 }
 
 void test_parts()
@@ -1657,19 +1597,46 @@ void test_parts()
         r.trigger(0, false);
         r.step(60);
         check(r.hands.parts().contains(1) && !r.feedback.click, "let go far away, it stays there");
-        const Vector3d there = r.part_in_room(1);
-        r.hands.return_parts();
-        r.step(60);
-        check(r.hands.parts().empty(), "all parts back in their places");
+        const Placement scene = r.hands.placement();
+        r.state[0].up_down = true;
         r.secondary(0);
-        check((r.part_in_room(1) - there).norm() < 1e-9, "that can be taken back, too");
-        for (int i = 0; i < 10 && r.hands.can_undo(); ++i)
-        {
-            r.secondary(0);
-        }
-        check(r.hands.parts().empty() && (r.part_in_room(1) - home).norm() < 1e-9 &&
-                  (r.part_in_room(2) - other).norm() < 1e-9,
-              "step by step everything goes back");
+        check(r.hands.parts().contains(1), "up is not back");
+        r.state[0].up_down = false;
+        const Placement risen = r.hands.placement();
+        r.secondary(1);
+        check(r.hands.parts().empty() && r.difference(risen) == 0.0 && scene.scale == risen.scale,
+              "B: all parts back in their places, and the scene stays where it is");
+    }
+    {
+        // B while a hand holds one: it goes back all the same. And while the scene is on its way: that goes on.
+        Rig r;
+        const Vector3d home = r.part_in_room(1);
+        r.put(1, at_part(r, 1));
+        r.step();
+        r.trigger(1, true);
+        r.move(1, pose({0.6, 1.0, 0.0}), 0.2);
+        r.secondary(1);
+        r.trigger(1, false);
+        check(r.hands.parts().empty() && !r.feedback.click && (r.part_in_room(1) - home).norm() < 1e-9,
+              "back out of the hand");
+        r.put(1, at_part(r, 1));
+        r.step();
+        r.trigger(1, true);
+        r.move(1, pose({0.6, 1.0, 0.0}), 0.2);
+        r.trigger(1, false);
+        r.squeeze(0, true);
+        r.move(0, pose({-0.6, 1.0, 0.4}), 0.2);
+        r.squeeze(0, false);
+        const Placement before = r.hands.placement();
+        r.state[1].primary = true;
+        r.step(2);
+        r.state[1].primary = false;
+        r.state[1].secondary = true;
+        r.step();
+        const double jump = r.difference(before);
+        r.step(60);
+        check(r.hands.parts().empty() && r.hands.untouched() && jump < 0.3 * r.difference(before),
+              std::format("A and B one after the other: {:.3f} of {:.3f} m", jump, r.difference(before)));
     }
     {
         Rig r;
@@ -2578,7 +2545,6 @@ void test_headset()
     test_smoothing();
     test_soft_movements();
     test_inside();
-    test_undo();
     test_parts();
     test_clicks();
     test_panel();

@@ -1535,7 +1535,7 @@ void test_added_mesh(const VulkanContext& ctx)
         draw(1);
         fake.hands[1].secondary = false;
         draw(40);
-        check((drawn_at(other).first - b).norm() < 1e-3, "undo brings it back beside the first one");
+        check((drawn_at(other).first - b).norm() < 1e-3, "B brings it back beside the first one");
 
         // Close to the others in its file, it belongs there.
         const ObjectId part = scene.add_mesh("a part", proc::gen::uv_sphere(24, 12), Vector3d(0.0, 2.5, 0.0)).id;

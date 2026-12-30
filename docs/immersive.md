@@ -358,7 +358,7 @@ Cards beside the controllers explain the buttons in the first seconds and while 
 | Trigger, short | select a mesh, again: its element. With ID labels the element at once |
 | Trigger, held | take one mesh out. If it is far away, flick the wrist up and it flies to your hand. Let go near its place and it slips back |
 | `A` | bring the scene in front of you again |
-| `B` | undo the last movement, step by step |
+| `B` | put all meshes that you took out back in their places |
 | `☰` (left) | the menu |
 
 **Lost?** Press `A`.
@@ -370,7 +370,7 @@ one you look at. Only if you stand *in* the scene, on a landscape or inside of s
 To turn an object in every direction, hold the right stick pressed in and push the left one: left / right turns it as
 always, up tips the top away from you, down towards you. That is around a horizontal axis across your view. You can let
 go of the right stick while you go on pushing the left one. With *Keep level* on, up / down does nothing, and in a scene
-you stand in, the left stick flies as always. `A` makes everything upright again, `B` takes the turn back.
+you stand in, the left stick flies as always. `A` makes everything upright again.
 
 **The grid on the floor** is at the height of your real floor. It is always around you, but its lines do not walk with
 you: they are every 50 cm in your room.
@@ -379,11 +379,11 @@ The ring around a hand shows what it can do: blue, something is in reach; orange
 holds something.
 
 If the right stick flies (*Fly with* in the menu), the sticks and buttons change sides: `B` / `A` are up / down, `X`
-brings the scene in front of you, `Y` is undo, and it is the left stick that you press in.
+brings the scene in front of you, `Y` puts the meshes back, and it is the left stick that you press in.
 
 Other controllers: on an Index, press the stick for the menu, and `B` / `A` on the left are up / down. Vive and Windows
 Mixed Reality controllers have too few buttons for up / down. There, pressing the touchpad brings the scene in front
-of you; undo is also in the menu. On all three, pressing the stick already does something else: the exploded view is in
+of you; *Meshes back* is also in the menu. On all three, pressing the stick already does something else: the exploded view is in
 the menu, and you tilt an object by twisting it with the grip.
 
 Nothing you move in VR changes the data or the other views.
@@ -405,7 +405,7 @@ meter.
 let go inside a mesh and the walls are less than a meter around you, the scene grows around your head until they are 1.5 m
 away. The picture stays the same, because everything gets larger and moves away at once. You only notice that the walls
 feel further away and that a step takes you less far through the mesh. Switch it off if you want to put your head close
-to a wall. Undo takes a single step back.
+to a wall.
 
 **The light** stays where it is in the room. It does not turn with your head as it does with the camera on the monitor,
 so a surface keeps its brightness while you look around. To see something from its bright side, turn the scene.
@@ -437,7 +437,7 @@ upright. You then drag it by the ground you point at, and twisting the wrist tur
 The menu hangs in the room to your left. Point at it: the trigger clicks, the stick scrolls, the grip carries it
 elsewhere. It is always drawn with all pixels, however low the resolution of the rest is.
 
-- **Scene:** in front of you, *Go inside*, undo, life size (choose what one unit of the mesh is: mm, cm, m or km),
+- **Scene:** in front of you, *Go inside*, *Meshes back*, life size (choose what one unit of the mesh is: mm, cm, m or km),
   *Keep level*, faces, edges, nodes, exploded view, opacity, ID labels.
 - **Data:** what one mesh shows (if there are several, choose it at the top): its coloring, time steps and how fast they
   play, [complex fields and arrows](#fields-that-oscillate-and-arrows).

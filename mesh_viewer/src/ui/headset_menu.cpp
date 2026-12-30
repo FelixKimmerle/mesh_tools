@@ -182,17 +182,13 @@ void note(const std::string& text)
 void scene_page(HeadsetMenuState& state, HeadsetMenuActions& actions)
 {
     RenderSettings& look = state.view.settings;
-    const float width = share_of_row(4);
+    const float width = share_of_row(3);
     actions.place = ImGui::Button("In front (A)", ImVec2(width, 0.0f));
     ImGui::SameLine();
     actions.go_inside = ImGui::Button("Go inside", ImVec2(width, 0.0f));
     ImGui::SameLine();
-    ImGui::BeginDisabled(!state.can_undo);
-    actions.undo = ImGui::Button("Undo (B)", ImVec2(width, 0.0f));
-    ImGui::EndDisabled();
-    ImGui::SameLine();
     ImGui::BeginDisabled(state.status.moved_parts == 0);
-    actions.return_parts = ImGui::Button("Meshes back", ImVec2(width, 0.0f));
+    actions.return_parts = ImGui::Button("Meshes back (B)", ImVec2(width, 0.0f));
     ImGui::EndDisabled();
     label("Life size, in");
     const std::pair<const char*, double> units[] = {{"mm", 1e-3}, {"cm", 1e-2}, {"m", 1.0}, {"km", 1e3}};
@@ -885,7 +881,7 @@ std::vector<ControlHint> control_hints(size_t hand, const HeadsetSettings& setti
     else
     {
         out.push_back({left ? "X" : "A", "in front of me"});
-        out.push_back({left ? "Y" : "B", "undo"});
+        out.push_back({left ? "Y" : "B", "meshes back"});
     }
     if (left)
     {

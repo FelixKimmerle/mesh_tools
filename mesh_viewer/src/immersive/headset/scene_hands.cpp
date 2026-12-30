@@ -30,10 +30,8 @@ constexpr double knob_rest = 10.0 * degree;          // a wrist turns that much 
 constexpr double stick_rest = 0.2;                   // deflection
 constexpr double stick_in_rest = 0.5;                // the same while it is pressed in, which moves it a bit
 constexpr double both_sticks = 0.3;                  // s; one is pushed and the other pressed in: at the same time
-constexpr double stick_pause = 0.8;                  // s; movements closer together are taken back as one
 constexpr double turn_speed = 110.0 * degree;        // per second
 constexpr double zoom_speed = 1.2;                   // e-folds per second
-constexpr size_t most_history = 60;
 constexpr double steady_seconds = 0.2; // a trembling hand is followed with this delay (Settings::smoothing = 1)
 constexpr double tremble = 0.005;      // m; a hand that is further away than it trembles is followed faster
 constexpr double tremble_turn = 1.0 * degree;
@@ -367,7 +365,6 @@ void SceneHands::bring_back(const Eigen::Isometry3d& head, const SceneProbe& pro
     if (probe.radius > 0.0)
     {
         arrive();
-        remember();
         travel(
             in_front(0.5 * double(settings.size) / probe.radius, (heading(head) * m_facing).normalized(), head, probe),
             /*untouched=*/true, middle(probe));
@@ -381,7 +378,6 @@ void SceneHands::true_size(double scale, const Eigen::Isometry3d& head, const Sc
         return;
     }
     arrive();
-    remember();
     scale = std::clamp(scale, 0.01 / probe.radius, 2000.0 / probe.radius);
     const bool around = scale * probe.radius > 0.75 * place_size;
     Placement to = in_front(scale, around ? straightened().first : m_placement.rotation, head, probe);
@@ -491,98 +487,29 @@ void SceneHands::go_inside(const Eigen::Isometry3d& head, const SceneProbe& prob
         true_size(stand_on / probe.radius, head, probe);
         return;
     }
-    remember();
     Placement to = m_placement;
     to.move(m_placement.to_room(at), head.translation(), Eigen::Quaterniond::Identity(),
             limited(std::max(spacious / std::max(*space * m_placement.scale, 1e-9), 1.0), probe));
     travel(to, /*untouched=*/false, at);
 }
 
-void SceneHands::remember()
-{
-    m_since_stick = 1e9;
-    if (m_history.size() >= most_history)
-    {
-        m_history.erase(m_history.begin());
-    }
-    m_history.push_back({m_placement, m_parts, m_untouched});
-}
-
-bool SceneHands::undo(const SceneProbe& probe)
-{
-    arrive();
-    m_since_stick = 1e9; // (what a stick does from now on is a new step)
-    for (Hand& h : m_hands)
-    {
-        h.phase = Phase::Free;
-        h.may_click = false;
-    }
-    const auto pose_in = [](const Parts& parts, ObjectId id) {
-        const auto it = parts.find(id);
-        return it == parts.end() ? Eigen::Isometry3d(Eigen::Isometry3d::Identity()) : it->second;
-    };
-    while (!m_history.empty())
-    {
-        const State last = std::move(m_history.back());
-        m_history.pop_back();
-        // (a grip that was pressed without a movement, for example, is not worth a step)
-        const Placement& to = last.placement;
-        const bool moved = (to.to_room(probe.center) - m_placement.to_room(probe.center)).norm() > 2e-3 ||
-                           std::abs(std::log(to.scale / m_placement.scale)) > 2e-3 ||
-                           to.rotation.angularDistance(m_placement.rotation) > 0.3 * degree;
-        std::vector<ObjectId> parts;
-        const auto compare = [&](const Parts& some) {
-            for (const auto& [id, pose] : some)
-            {
-                const Eigen::Isometry3d a = pose_in(last.parts, id), b = pose_in(m_parts, id);
-                const SceneProbe::Part* const part = probe.part(id);
-                const Eigen::Vector3d at = part ? part->center : probe.center;
-                if (std::find(parts.begin(), parts.end(), id) == parts.end() &&
-                    ((a * at - b * at).norm() * m_placement.scale > 2e-3 ||
-                     Eigen::Quaterniond(a.linear()).angularDistance(Eigen::Quaterniond(b.linear())) > 0.3 * degree))
-                {
-                    parts.push_back(id);
-                }
-            }
-        };
-        compare(last.parts);
-        compare(m_parts);
-        if (!moved && parts.empty())
-        {
-            continue;
-        }
-        if (moved)
-        {
-            travel(to, last.untouched, middle(probe));
-        }
-        for (const ObjectId id : parts)
-        {
-            const auto it = last.parts.find(id);
-            send_part(id, it == last.parts.end() ? std::nullopt : std::optional(it->second));
-        }
-        return true;
-    }
-    return false;
-}
-
 void SceneHands::return_parts()
 {
-    if (m_parts.empty())
+    if (m_gliding && m_gliding->hand.part)
     {
-        return;
-    }
-    arrive();
-    remember();
-    for (const auto& [part, pose] : Parts(m_parts))
-    {
-        send_part(part, std::nullopt);
+        m_gliding.reset();
     }
     for (Hand& h : m_hands)
     {
-        if (h.part)
+        if (h.part && h.phase != Phase::Free)
         {
             h.phase = Phase::Free;
+            h.may_click = false;
         }
+    }
+    for (const auto& [part, pose] : m_parts)
+    {
+        send_back(part);
     }
 }
 
@@ -599,10 +526,9 @@ void SceneHands::travel(const Placement& to, bool untouched, const Eigen::Vector
     }
 }
 
-void SceneHands::send_part(ObjectId part, const std::optional<Eigen::Isometry3d>& to)
+void SceneHands::send_back(ObjectId part)
 {
-    m_part_trips.insert_or_assign(
-        part, PartTrip{m_parts.try_emplace(part, Eigen::Isometry3d::Identity()).first->second, to, 0.0});
+    m_part_trips.insert_or_assign(part, PartTrip{part_pose(part), 0.0});
 }
 
 void SceneHands::move_travellers(double dt)
@@ -628,24 +554,16 @@ void SceneHands::move_travellers(double dt)
         PartTrip& trip = it->second;
         trip.time += dt;
         const double t = smooth(trip.time / trip_seconds);
-        const Eigen::Isometry3d to = trip.to.value_or(Eigen::Isometry3d::Identity());
         if (t >= 1.0)
         {
-            if (trip.to)
-            {
-                m_parts[it->first] = to;
-            }
-            else
-            {
-                m_parts.erase(it->first);
-            }
+            m_parts.erase(it->first);
             it = m_part_trips.erase(it);
             continue;
         }
         Eigen::Isometry3d& pose = m_parts[it->first];
         pose.linear() =
-            Eigen::Quaterniond(trip.from.linear()).slerp(t, Eigen::Quaterniond(to.linear())).toRotationMatrix();
-        pose.translation() = (1.0 - t) * trip.from.translation() + t * to.translation();
+            Eigen::Quaterniond(trip.from.linear()).slerp(t, Eigen::Quaterniond::Identity()).toRotationMatrix();
+        pose.translation() = (1.0 - t) * trip.from.translation();
         ++it;
     }
 }
@@ -725,10 +643,6 @@ void SceneHands::press_grip(int i, const HandState& state, const Eigen::Isometry
     }
     Hand& hand = m_hands[size_t(i)];
     arrive();
-    if (!holds_scene(size_t(1 - i)))
-    {
-        remember();
-    }
     hand.phase = Phase::Holding;
     hand.part = 0;
     hand.twisted = 0.0;
@@ -778,7 +692,6 @@ void SceneHands::press_trigger(int i, const HandState& state, const SceneProbe& 
     {
         if (const auto hit = probe.touch(m_placement.to_scene(palm(state)), part_reach / m_placement.scale))
         {
-            remember();
             if (other.part == hit->part) // from one hand to the other
             {
                 other.phase = Phase::Free;
@@ -853,7 +766,7 @@ void SceneHands::let_part_go(ObjectId part, const SceneProbe& probe, float& puls
     const double turned = Eigen::AngleAxisd(it->second.linear()).angle();
     if (off < std::max(0.05, 0.15 * own->radius * m_placement.scale) && turned < 25.0 * degree)
     {
-        send_part(part, std::nullopt);
+        send_back(part);
         pulse = std::max(pulse, 0.6f);
     }
 }
@@ -1123,21 +1036,16 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
 {
     m_motion = 0.0;
     m_turning.reset();
-    m_since_stick += dt;
     const bool holding = holds_scene(0) || holds_scene(1);
     const auto in_use = [&](size_t i) {
         const bool lifts = !holding && flies(i) && !hands[i].busy && lift(hands[i]) != 0.0;
         const bool pushed = hands[i].stick.cast<double>().norm() > stick_rest && !m_hands[i].stick_rests;
         return hands[i].tracked && (pushed || lifts) && probe.radius > 0.0;
     };
-    if (in_use(0) || in_use(1))
+    m_sticks = in_use(0) || in_use(1);
+    if (m_sticks)
     {
         arrive();
-        if (m_since_stick > stick_pause && !holding)
-        {
-            remember();
-        }
-        m_since_stick = 0.0;
     }
     const double turntable = double(settings.speed) * turn_speed * dt;
     // Something small turns like on a turntable. Large things turn slower: their surface comes closer and faster.
@@ -1426,7 +1334,6 @@ SceneHands::Feedback SceneHands::update(double dt, const Eigen::Isometry3d& head
             hand.pull += blend * (pulling - hand.pull);
             if (hand.flick > flick_speed || hand.pull > pull_speed)
             {
-                remember();
                 hand.may_click = false;
                 hand.phase = Phase::Flying;
                 hand.from = drawn(hand);
@@ -1478,7 +1385,8 @@ SceneHands::Feedback SceneHands::update(double dt, const Eigen::Isometry3d& head
         }
         if (state.secondary && !hand.secondary && !lifts)
         {
-            feedback.pulse[size_t(i)] = undo(probe) ? 0.5f : 0.1f;
+            feedback.pulse[size_t(i)] = m_parts.empty() ? 0.1f : 0.5f;
+            return_parts();
         }
         // A click of the stick ends when it is let go: until then the other stick can still turn something. (A hand
         // that only holds it pressed in may get out of sight.)
@@ -1505,8 +1413,7 @@ SceneHands::Feedback SceneHands::update(double dt, const Eigen::Isometry3d& head
         hand.aim = calm[size_t(i)].aim;
     }
     use_sticks(dt, calm, head, probe, feedback);
-    const bool moving =
-        holds_scene(0) || holds_scene(1) || m_since_stick == 0.0 || (m_gliding && !m_gliding->hand.part);
+    const bool moving = holds_scene(0) || holds_scene(1) || m_sticks || (m_gliding && !m_gliding->hand.part);
     if (std::exchange(m_moving, moving) && !moving && settings.grow_inside && !m_trip)
     {
         grow_around(head.translation(), probe);

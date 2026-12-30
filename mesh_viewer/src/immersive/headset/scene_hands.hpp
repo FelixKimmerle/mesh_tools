@@ -85,7 +85,7 @@ struct SceneProbe
 //             steps) when they stand in the scene; up / down enlarges around the place pointed at.
 //             While that other one is pressed in, the first one turns the object every way: left / right as above,
 //             up / down around a horizontal axis across the view. Only pressed in: Feedback::stick_click.
-//   A         puts the scene in front of the viewer again; B takes back what was done last. The same two
+//   A         puts the scene in front of the viewer again; B the parts that were taken out into it. The same two
 //             buttons of the hand that flies: down and up (HandState::up_down).
 //
 // What is held follows the hand without its trembling (Settings::smoothing), or like something heavy that glides on
@@ -193,28 +193,13 @@ class SceneHands
     {
         return m_parts;
     }
-    void return_parts(); // all of them, in a short animation
+    void return_parts(); // all of them, in a short animation, also out of the hands
     template <typename Pred> void forget_parts_if(Pred&& gone)
     {
         std::erase_if(m_parts, [&](const auto& p) { return gone(p.first); });
         std::erase_if(m_part_trips, [&](const auto& p) { return !m_parts.contains(p.first); });
-        for (State& s : m_history)
-        {
-            std::erase_if(s.parts, [&](const auto& p) { return gone(p.first); });
-        }
     }
 
-    // Takes back the last movement (of the scene or parts). False: there is nothing to take back.
-    bool undo(const SceneProbe& probe);
-    void forget_history()
-    {
-        m_history.clear();
-    }
-
-    bool can_undo() const
-    {
-        return !m_history.empty();
-    }
     // This hand holds something, or is about to.
     bool occupied(size_t hand) const
     {
@@ -336,12 +321,6 @@ class SceneHands
         Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
     };
     using Parts = std::unordered_map<ObjectId, Eigen::Isometry3d>;
-    struct State
-    {
-        Placement placement;
-        Parts parts;
-        bool untouched = false;
-    };
 
     // The rotation that is the smallest turn away and has one of the scene's axes upright; that axis.
     std::pair<Eigen::Quaterniond, Eigen::Vector3d> straightened() const;
@@ -397,10 +376,9 @@ class SceneHands
     static std::optional<double> space_around(const Eigen::Vector3d& at, const SceneProbe& probe);
     void grow_around(const Eigen::Vector3d& head, const SceneProbe& probe);
 
-    void remember(); // before something moves
     // `center` (scene) moves on a straight line.
     void travel(const Placement& to, bool untouched, const Eigen::Vector3d& center);
-    void send_part(ObjectId part, const std::optional<Eigen::Isometry3d>& to); // none: to its own place
+    void send_back(ObjectId part); // to its own place
     void move_travellers(double dt);
     void arrive(); // at once, before somebody takes over
     Placement in_front(double scale, const Eigen::Quaterniond& rotation, const Eigen::Isometry3d& head,
@@ -414,10 +392,9 @@ class SceneHands
     std::optional<Eigen::Vector3d> m_head; // last frame's
     std::array<Look, 2> m_looks;
     Parts m_parts;
-    struct PartTrip
+    struct PartTrip // back to its own place
     {
         Eigen::Isometry3d from;
-        std::optional<Eigen::Isometry3d> to;
         double time = 0.0;
     };
     std::unordered_map<ObjectId, PartTrip> m_part_trips;
@@ -436,9 +413,8 @@ class SceneHands
         HandState state;
     };
     std::optional<Gliding> m_gliding;
-    std::vector<State> m_history; // the last one last
-    double m_since_stick = 1e9;   // s
-    bool m_moving = false;        // the hands move the scene
+    bool m_sticks = false; // move the scene
+    bool m_moving = false; // the hands do, in whatever way
     std::optional<Zoom> m_zoom;
     std::optional<Turning> m_turning;
     double m_motion = 0.0;

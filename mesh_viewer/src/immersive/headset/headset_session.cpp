@@ -467,7 +467,7 @@ void HeadsetSession::Impl::create_actions()
     action(trigger, XR_ACTION_TYPE_FLOAT_INPUT, "select", "Select, hold a part");
     action(stick, XR_ACTION_TYPE_VECTOR2F_INPUT, "move", "Fly / turn and enlarge");
     action(primary, XR_ACTION_TYPE_BOOLEAN_INPUT, "bring_back", "Scene in front of me / down");
-    action(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "undo", "Undo / up");
+    action(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "meshes_back", "Meshes back / up");
     action(menu, XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu");
     action(stick_in, XR_ACTION_TYPE_BOOLEAN_INPUT, "stick_in", "Exploded view / turn every way");
     action(vibration, XR_ACTION_TYPE_VIBRATION_OUTPUT, "vibration", "Vibration");
