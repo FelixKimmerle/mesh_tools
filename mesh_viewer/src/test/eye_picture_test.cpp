@@ -19,6 +19,7 @@
 #include <format>
 #include <functional>
 #include <iostream>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -778,6 +779,56 @@ void test_over_time(const VulkanContext& ctx)
     ctx.wait_idle();
 }
 
+// Lines of the room (the grid on the floor) keep still while the scene turns, however faint they are.
+void test_room_lines(const VulkanContext& ctx)
+{
+    std::vector<WireVertex> vertices;
+    for (int i = -4; i <= 4; ++i)
+    {
+        const float at = 0.5f * float(i);
+        add_line(vertices, {at, 0.0f, -2.0f}, {at, 0.0f, 2.0f});
+        add_line(vertices, {-2.0f, 0.0f, at}, {2.0f, 0.0f, at});
+    }
+    const Buffer lines =
+        Buffer::create_device_local(ctx, std::span<const WireVertex>(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    const Frustum in_room = looking({0.1f, 1.6f, 1.5f}, {0.0f, 0.2f, 0.0f});
+    const RenderSettings settings;
+    Headset headset(ctx);
+    EyePicture alone(ctx, {.samples = 1}, format), mixed(ctx, {.samples = 1, .over_time = true}, format);
+    alone.resize(width, height);
+    mixed.resize(width, height);
+    int most = 0;
+    size_t drawn = 0;
+    for (int i = 0; i < 24; ++i)
+    {
+        // The scene turns around a point below the middle of the picture: seen from the scene, everything else does.
+        const Eigen::Vector3d axis(0.0, 0.0, 0.3);
+        const Eigen::Affine3d to_scene = Eigen::Translation3d(axis) *
+                                         Eigen::AngleAxisd(-0.02 * i, Eigen::Vector3d::UnitY()) *
+                                         Eigen::Translation3d(-axis);
+        Frustum eye = in_room;
+        eye.eye = to_scene * in_room.eye;
+        eye.orientation = Eigen::Quaternionf(to_scene.linear().cast<float>()) * in_room.orientation;
+        ViewDrawLists lists;
+        MarkItem grid;
+        grid.vertices = &lines;
+        grid.count = uint32_t(vertices.size());
+        grid.edges = grid.smooth = true;
+        grid.color = {0.62f, 0.70f, 0.76f, 0.22f};
+        grid.model = to_scene.matrix();
+        lists.marks.push_back(grid);
+        const RgbaImage a = headset.draw(alone, eye, lists, settings, {});
+        const RgbaImage b = headset.draw(mixed, eye, lists, settings, {});
+        for (size_t p = 0; p < a.rgba.size() / 4; ++p)
+        {
+            most = std::max(most, difference(a, b, p));
+            drawn += difference(a, a, p) + std::abs(int(a.rgba[4 * p]) - int(a.rgba[0])) > 10;
+        }
+    }
+    check(drawn > 24 * 2000 && most <= 3, std::format("lines of the room, {} px: at most {} off", drawn / 24, most));
+    ctx.wait_idle();
+}
+
 // An element that shows its edges to one eye shows them to the other, too, also seen from the side.
 void test_both_eyes(const VulkanContext& ctx)
 {
@@ -937,5 +988,6 @@ void test_eye_picture(const VulkanContext& ctx)
     test_made_smaller(ctx);
     test_way_back();
     test_over_time(ctx);
+    test_room_lines(ctx);
     test_pictures(ctx);
 }

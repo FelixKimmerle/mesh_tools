@@ -2,6 +2,7 @@
 
 #include "app/application.hpp"
 #include "app/headset_mode.hpp"
+#include "app/headset_props.hpp"
 #include "check.hpp"
 #include "fake_headset.hpp"
 #include "immersive/headset/headset_connection.hpp"
@@ -778,6 +779,62 @@ void test_beside_viewer(const VulkanContext& ctx)
     ctx.wait_idle();
 }
 
+// The lines on the floor are around the person, wherever they are, but do not walk with them.
+void test_floor(const VulkanContext& ctx)
+{
+    std::cout << "headset: the floor\n";
+    ImageFrame window(ctx);
+    const ImGuiLayer ui(ctx, window.render_pass());
+    ViewportRenderer renderer(ctx, VK_SAMPLE_COUNT_1_BIT);
+    constexpr int size = 400;
+    renderer.resize(size, size);
+    const HeadsetProps props(ctx);
+    Placement place; // (the scene does not matter)
+    place.scale = 37.0;
+    place.rotation = Eigen::AngleAxisd(1.1, Vector3d(1.0, 2.0, -0.5).normalized());
+    place.position = {3.0, -20.0, 11.0};
+    const RenderSettings settings;
+    const Vector3d person(7.1, 1.7, -4.3);
+    // From 4 m above: 2 cm per pixel. Looking down, up in the picture is away (-z).
+    EyeView eye;
+    eye.pose = Eigen::Translation3d(person.x(), 4.0, person.z()) *
+               Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vector3d::UnitX());
+    const auto picture_with = [&](const Vector3d& head) {
+        Isometry3d pose = Isometry3d::Identity();
+        pose.translation() = head;
+        std::vector<MarkItem> marks;
+        props.add_floor(place, pose, settings, marks);
+        const Frustum frustum = eye_frustum(eye, place, ClipRange{});
+        ctx.immediate_submit(
+            [&](VkCommandBuffer cb) { renderer.record(cb, frustum, {}, {}, {}, settings, marks, RoomItems{}); });
+        return read_image(ctx, renderer.image(), size, size, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    };
+    const RgbaImage here = picture_with(person), walked = picture_with(person + Vector3d(0.31, 0.1, -0.22));
+    double nearby = 0.0, outside = 0.0, off_the_lines = 0.0, changed = 0.0;
+    const auto background = here.rgba[0];
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            const size_t at = 4 * (size_t(y) * size + size_t(x));
+            const Eigen::Vector2d floor(person.x() + 8.0 * ((x + 0.5) / size - 0.5),
+                                        person.z() + 8.0 * ((y + 0.5) / size - 0.5));
+            const double distance = (floor - Eigen::Vector2d(person.x(), person.z())).norm();
+            const double light = std::abs(int(here.rgba[at]) - int(background));
+            const Eigen::Array2d to_line = (2.0 * floor.array() - (2.0 * floor.array()).round()).abs() / 2.0;
+            nearby = distance < 1.0 ? std::max(nearby, light) : nearby;
+            outside = distance > 3.55 ? std::max(outside, light) : outside;
+            off_the_lines = to_line.minCoeff() > 0.05 ? std::max(off_the_lines, light) : off_the_lines;
+            changed =
+                distance < 0.6 ? std::max(changed, std::abs(double(here.rgba[at]) - double(walked.rgba[at]))) : changed;
+        }
+    }
+    check(nearby > 20.0 && outside == 0.0, std::format("lines around the person: {}, far away: {}", nearby, outside));
+    check(off_the_lines == 0.0, std::format("every 50 cm in the room, whoever stands where: {}", off_the_lines));
+    check(changed <= 1.0, std::format("they stay when the person walks: {}", changed));
+    ctx.wait_idle();
+}
+
 // The same with everything that a head sees: the menu stays as it is while the scene around it is as large as it gets.
 void test_menu_in_huge_scene(const VulkanContext& ctx)
 {
@@ -1384,6 +1441,7 @@ void test_headset_mode(const VulkanContext& ctx)
     test_part_of_picture(ctx);
     test_light(ctx);
     test_beside_viewer(ctx);
+    test_floor(ctx);
     test_menu_in_huge_scene(ctx);
     test_mode(ctx);
 }

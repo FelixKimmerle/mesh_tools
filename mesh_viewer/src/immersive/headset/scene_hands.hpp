@@ -6,6 +6,7 @@
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -46,14 +47,25 @@ struct PartHit
 // What the hands can find in the scene as it is drawn (moved parts included), scene coordinates.
 struct SceneProbe
 {
-    Eigen::Vector3d center = Eigen::Vector3d::Zero(); // bounding sphere
+    struct Part
+    {
+        ObjectId id = 0;
+        Eigen::Vector3d center = Eigen::Vector3d::Zero(); // bounding sphere
+        double radius = 0.0;
+    };
+    Eigen::Vector3d center = Eigen::Vector3d::Zero(); // bounding sphere of all parts in their own places
     double radius = 0.0;                              // 0: empty scene
+    std::vector<Part> parts;                          // what is shown, each in its own place
     // The first surface from `origin` along the unit vector `direction`.
     std::function<std::optional<PartHit>(const Eigen::Vector3d& origin, const Eigen::Vector3d& direction)> ray;
     // A surface within `reach` of `point`.
     std::function<std::optional<PartHit>(const Eigen::Vector3d& point, double reach)> touch;
-    // Bounding sphere of a part in its own place.
-    std::function<std::pair<Eigen::Vector3d, double>(ObjectId part)> part_sphere;
+
+    const Part* part(ObjectId id) const
+    {
+        const auto it = std::find_if(parts.begin(), parts.end(), [&](const Part& p) { return p.id == id; });
+        return it == parts.end() ? nullptr : &*it;
+    }
 };
 
 // Moving around and in the scene with two hand controllers.
@@ -67,8 +79,8 @@ struct SceneProbe
 //   Trigger   pressed shortly: a click on what the hand points at or touches. Held: takes the part (mesh)
 //             out. Far away it waits for a flick of the wrist or a pull, and comes flying.
 //   Stick     of one hand: to fly where that hand points, the faster the further away that is. Of the
-//             other: left / right turns an object, or the viewer (in steps) when they stand in the scene;
-//             up / down enlarges around the place pointed at.
+//             other: left / right turns what it points at around itself (see turned_by()), or the viewer (in
+//             steps) when they stand in the scene; up / down enlarges around the place pointed at.
 //   A         puts the scene in front of the viewer again; B takes back what was done last. The same two
 //             buttons of the hand that flies: down and up (HandState::up_down).
 //
@@ -218,6 +230,28 @@ class SceneHands
     {
         return m_zoom;
     }
+    // Meshes that lie together, as they are drawn: the bounding sphere, in the scene. Usually that is all of it. There
+    // are several if meshes lie far apart (from files with different coordinates), or were taken out.
+    struct Thing
+    {
+        Eigen::Vector3d center = Eigen::Vector3d::Zero();
+        double radius = 0.0;
+        std::vector<ObjectId> parts;
+        bool moved = false; // one of them is not in its own place
+    };
+    // What a stick of this hand turns, around itself: what the hand points at, else what the viewer looks at. None:
+    // they stand in the scene, and turn themselves.
+    std::optional<Thing> turned_by(const HandState& hand, const Eigen::Isometry3d& head, const SceneProbe& probe) const;
+    // While a stick turns it (in the room).
+    struct Turning
+    {
+        Eigen::Vector3d center = Eigen::Vector3d::Zero();
+        double radius = 0.0;
+    };
+    const std::optional<Turning>& turning() const
+    {
+        return m_turning;
+    }
     // Size of the scene relative to `settings.size`.
     double magnification(const SceneProbe& probe) const;
     // How fast a scene around the viewer goes past them because of a stick, 0..1 (see Tunnel).
@@ -281,6 +315,8 @@ class SceneHands
             Fly,
         } axis = Axis::None;                             // until it is back in the middle
         bool stepped = false;                            // Turn: the step is done
+        bool pushed = false;                             // since when `thing` is known
+        std::optional<Thing> thing;                      // turned_by(), when the stick left the middle
         Eigen::Vector3d pivot = Eigen::Vector3d::Zero(); // Zoom: scene
         double distance = 0.0;                           // flying about: smoothed, 0: not yet
         Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
@@ -296,6 +332,12 @@ class SceneHands
     // The rotation that is the smallest turn away and has one of the scene's axes upright; that axis.
     std::pair<Eigen::Quaterniond, Eigen::Vector3d> straightened() const;
     bool in_reach(const Eigen::Vector3d& room, const SceneProbe& probe) const;
+    // Without those the hands hold.
+    std::vector<Thing> things(const SceneProbe& probe) const;
+    // In the scene: of the whole scene, or of the largest thing in it, if something was moved.
+    Eigen::Vector3d middle(const SceneProbe& probe) const;
+    bool beside(const Eigen::Isometry3d& head, const Eigen::Vector3d& center, double radius) const; // see is_object()
+    bool stands_in(const Eigen::Isometry3d& head, const Thing& thing, const SceneProbe& probe) const;
     Eigen::Isometry3d part_pose(ObjectId part) const;
     Eigen::Vector3d drawn(const Hand& hand) const; // Hand::point as drawn, room
     std::optional<PartHit> pointed_at(const HandState& state, const SceneProbe& probe) const;
@@ -320,14 +362,15 @@ class SceneHands
     void hold_scene(Hand& hand, double dt, const HandState& state, double pull); // by one hand
     void glide(double dt, const Placement& before, const SceneProbe& probe, Feedback& feedback);
     void drag_from_afar(Hand& hand, double dt, const HandState& state, double pull);
-    void level_out(double dt, const Eigen::Vector3d& pivot);
+    void level_out(double dt, const Eigen::Isometry3d& head, const SceneProbe& probe);
     void hold_part(Hand& hand, const HandState& state, const Placement& before);
     void fetch(int i, double dt, const HandState& state, Feedback& feedback);
     void use_sticks(double dt, const std::array<HandState, 2>& hands, const Eigen::Isometry3d& head,
                     const SceneProbe& probe, Feedback& feedback);
     void fly_about(Hand& hand, double dt, const HandState& state, const Eigen::Isometry3d& head,
                    const SceneProbe& probe);
-    double room_above_and_below(const Eigen::Isometry3d& head, const SceneProbe& probe) const;
+    double room_above_and_below(const std::optional<Thing>& thing, const Eigen::Isometry3d& head,
+                                const SceneProbe& probe) const;
     // The hand that flies; its two buttons are up and down.
     bool flies(size_t hand) const
     {
@@ -383,6 +426,7 @@ class SceneHands
     double m_since_stick = 1e9;   // s
     bool m_moving = false;        // the hands move the scene
     std::optional<Zoom> m_zoom;
+    std::optional<Turning> m_turning;
     double m_motion = 0.0;
 };
 

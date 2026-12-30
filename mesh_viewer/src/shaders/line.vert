@@ -9,6 +9,7 @@ layout(location = 0) in vec3 in_a;
 layout(location = 1) in vec3 in_b;
 
 layout(location = 0) noperspective out float out_offset; // px from the middle of the line
+layout(location = 1) out vec3 out_position;              // in the model
 
 void main()
 {
@@ -18,14 +19,24 @@ void main()
     if (w_min <= 0.0) // behind the camera
     {
         out_offset = 0.0;
+        out_position = vec3(0.0);
         gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
         return;
     }
     // the part behind the camera has no place on the screen
+    vec3 from = in_a, to = in_b;
     if (a.w < w_min)
-        a = mix(a, b, (w_min - a.w) / (b.w - a.w));
+    {
+        const float t = (w_min - a.w) / (b.w - a.w);
+        a = mix(a, b, t);
+        from = mix(in_a, in_b, t);
+    }
     else if (b.w < w_min)
-        b = mix(b, a, (w_min - b.w) / (a.w - b.w));
+    {
+        const float t = (w_min - b.w) / (a.w - b.w);
+        b = mix(b, a, t);
+        to = mix(in_b, in_a, t);
+    }
 
     const vec2 half_viewport = pc.depth.zw;
     vec2 along = (b.xy / b.w - a.xy / a.w) * half_viewport;
@@ -37,6 +48,7 @@ void main()
     const float side = gl_VertexIndex == 2 || gl_VertexIndex == 3 || gl_VertexIndex == 4 ? 1.0 : -1.0;
     out_offset = side * (half_width + 1.5);
     const vec4 p = at_b ? b : a;
+    out_position = at_b ? to : from;
     const vec2 shift = across * out_offset + along * (at_b ? half_width : -half_width); // (corners meet)
     gl_Position = vec4(p.xy + shift / half_viewport * p.w, p.zw);
 }

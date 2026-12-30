@@ -274,11 +274,29 @@ headset::SceneProbe HeadsetMode::probe(const View& view, const ViewDrawLists& li
 {
     headset::SceneProbe out = headset::make_probe(lists.items, m_hands.parts(), 1.0f - view.settings.explode_value(),
                                                   m_bounds.first.cast<double>(), double(m_bounds.second));
-    out.part_sphere = [this](ObjectId id) -> std::pair<Vector3d, double> {
-        const SceneObject* object = std::as_const(m_scene).find(id);
-        return object ? std::pair{Vector3d(object->world_center().cast<double>()), double(object->world_radius())}
-                      : std::pair{Vector3d(Vector3d::Zero()), 0.0};
-    };
+    for (const auto& object : m_scene.objects())
+    {
+        if (view.shows(object->id, object->visible) && object->info.bounds.valid())
+        {
+            out.parts.push_back({object->id, object->world_center().cast<double>(), double(object->world_radius())});
+        }
+    }
+    return out;
+}
+
+// Of the scene as it is drawn: meshes that were taken out may be far away.
+std::pair<Eigen::Vector3f, float> HeadsetMode::drawn_bounds() const
+{
+    std::pair<Eigen::Vector3f, float> out = m_bounds;
+    for (const auto& [id, pose] : m_hands.parts())
+    {
+        if (const SceneObject* object = std::as_const(m_scene).find(id))
+        {
+            const Vector3d center = pose * object->world_center().cast<double>();
+            const double off = (center - m_bounds.first.cast<double>()).norm();
+            out.second = std::max(out.second, float(off) + object->world_radius());
+        }
+    }
     return out;
 }
 
@@ -462,15 +480,15 @@ void HeadsetMode::write_texts(const View& view, const headset::SceneProbe& probe
     const bool hints =
         settings.hints == headset::Hints::Always ||
         (settings.hints == headset::Hints::WithMenu && (m_tools->panel.open() || m_seconds < hint_seconds));
-    const bool object = m_hands.is_object(m_frame.head, probe);
     const bool holds = std::any_of(m_hands.looks().begin(), m_hands.looks().end(),
                                    [](const SceneHands::Look& look) { return look.scene; });
     for (size_t i = 0; i < 2; ++i)
     {
         if (hints)
         {
-            texts.cards[i] =
-                control_hints(i, settings, {holds, m_hands.looks()[i].scene, object, m_frame.hands[i].up_down});
+            const headset::HandState& hand = m_frame.hands[i];
+            const bool object = m_hands.turned_by(hand, m_frame.head, probe).has_value();
+            texts.cards[i] = control_hints(i, settings, {holds, m_hands.looks()[i].scene, object, hand.up_down});
         }
         if (m_hands.zoom() && m_hands.zoom()->hands[i])
         {
@@ -554,13 +572,14 @@ std::optional<HeadsetSession::Inset> HeadsetMode::menu_pictures(const headset::H
     RenderSettings look = view.settings;
     look.background[3] = 0.0f;
     look.show_surface = look.show_edges = look.show_nodes = false;
-    const auto record = [this, items = *menu, view = *seen, look](VkCommandBuffer cb, const auto& targets) {
+    const auto record = [this, items = *menu, view = *seen, look, bounds = drawn_bounds()](VkCommandBuffer cb,
+                                                                                           const auto& targets) {
         const Placement& place = m_hands.placement();
         for (size_t i = 0; i < 2; ++i)
         {
             const headset::EyeView& eye = view.eyes[i];
             const headset::ClipRange clip =
-                headset::clip_range(place, eye.pose.translation(), m_bounds.first.cast<double>(), m_bounds.second);
+                headset::clip_range(place, eye.pose.translation(), bounds.first.cast<double>(), bounds.second);
             EyePicture& picture = *m_menu_eyes[i];
             picture.draw_part(uint32_t(view.pixels.x()), uint32_t(view.pixels.y()), view.pixel_scale);
             picture.set_outline(view.outline);
@@ -622,7 +641,7 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
         room.light = light();
         if (settings.floor)
         {
-            m_props->add_floor(place, view.settings, lists.marks);
+            m_props->add_floor(place, m_frame.head, view.settings, lists.marks);
         }
         m_props->add_hands(m_hands, m_frame, m_tools->panel, view.settings, room);
         m_tools->add(place, m_frame.head, m_frame.hands, /*labels=*/true, room, lists.marks);
@@ -639,6 +658,7 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
     {
         room.pictures.pop_back(); // (the window has only the pictures below it)
     }
+    const std::pair<Eigen::Vector3f, float> bounds = drawn_bounds();
     const auto draw_eyes = [&](VkCommandBuffer cb, const auto& targets) {
         m_tools->record(cb);
         if (view.settings.show_surface && view.settings.surface_opacity < 1.0f)
@@ -652,7 +672,7 @@ HeadsetMode::Done HeadsetMode::draw_next(View& view, double window_gpu_ms)
         {
             const headset::EyeView& eye = f->eyes[i];
             const headset::ClipRange clip =
-                headset::clip_range(place, eye.pose.translation(), m_bounds.first.cast<double>(), m_bounds.second);
+                headset::clip_range(place, eye.pose.translation(), bounds.first.cast<double>(), bounds.second);
             room.tunnel = tunnel(view, i);
             m_eyes[i]->look_at(headset::resting_gaze(eye, f->head));
             m_eyes[i]->set_calm(settings.calm_lines == headset::CalmLines::Off ? std::nullopt
@@ -727,7 +747,7 @@ RoomItems HeadsetMode::add_room(const View& view, std::vector<MarkItem>& marks) 
         const Placement& place = m_hands.placement();
         if (settings.floor)
         {
-            m_props->add_floor(place, view.settings, marks);
+            m_props->add_floor(place, m_frame.head, view.settings, marks);
         }
         m_props->add_hands(m_hands, m_frame, m_tools->panel, view.settings, room);
         m_tools->add(place, m_frame.head, m_frame.hands, shows_labels(view), room, marks);
@@ -753,7 +773,7 @@ void HeadsetMode::update_cameras(float dt, const std::vector<View*>& views)
     std::optional<HeadsetSpectator::Room> room;
     if (worn())
     {
-        room.emplace(m_frame, m_hands.placement(), m_bounds);
+        room.emplace(m_frame, m_hands.placement(), drawn_bounds());
     }
     m_spectator.update(dt, settings, room, views);
 }
@@ -781,6 +801,7 @@ std::optional<StereoPicture::Pair> HeadsetMode::stereo_pair() const
     }
     StereoPicture::Pair pair;
     pair.part = picture_part();
+    const std::pair<Eigen::Vector3f, float> bounds = drawn_bounds();
     for (size_t i = 0; i < 2; ++i)
     {
         const headset::EyeView& eye = m_frame.eyes[i];
@@ -788,8 +809,7 @@ std::optional<StereoPicture::Pair> HeadsetMode::stereo_pair() const
         pair.images[i] = m_eyes[i]->copy_view();
         pair.numbers[i] = m_eyes[i]->copy_number();
         pair.eyes[i] = headset::eye_frustum(
-            eye, place,
-            headset::clip_range(place, eye.pose.translation(), m_bounds.first.cast<double>(), m_bounds.second));
+            eye, place, headset::clip_range(place, eye.pose.translation(), bounds.first.cast<double>(), bounds.second));
     }
     return pair;
 }

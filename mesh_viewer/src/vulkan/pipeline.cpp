@@ -245,7 +245,9 @@ Pipeline PipelineBuilder::build(VkRenderPass render_pass, uint32_t subpass) cons
         blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
         blend_attachment.srcAlphaBlendFactor = m_alpha == Alpha::Cover ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO;
         blend_attachment.dstAlphaBlendFactor =
-            m_alpha == Alpha::Keep ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            m_alpha == Alpha::Keep    ? VK_BLEND_FACTOR_ONE
+            : m_alpha == Alpha::Clear ? VK_BLEND_FACTOR_ZERO
+                                      : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};

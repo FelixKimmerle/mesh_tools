@@ -126,12 +126,14 @@ ViewportRenderer::ViewportRenderer(const VulkanContext& ctx, VkSampleCountFlagBi
                           .shaders(shader_path("node.vert.spv"), shader_path("node.frag.spv"))
                           .vertex_input(wire_vertex_layout())
                           .build(pass);
-    // The soft edges hide nothing: no depth written, drawn after everything opaque.
+    // The soft edges hide nothing: no depth written, drawn after everything opaque. (Faint lines as well move on their
+    // own: mixed with the pictures before while the scene moves, they would break into dashes.)
+    const Alpha of_lines = for_history ? Alpha::Clear : Alpha::Cover;
     const auto line_pipeline = [&](VkCompareOp compare) {
         return PipelineBuilder(ctx)
             .topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
             .alpha_blending(true)
-            .blended_alpha(of_room)
+            .blended_alpha(of_lines)
             .depth(true, false, compare)
             .samples(samples)
             .push_constant_size(sizeof(DrawPushConstants))
@@ -501,7 +503,10 @@ void ViewportRenderer::record_smooth_lines(VkCommandBuffer cb, const FrameContex
         set_place(pc, frame.steady.to_picture(m.model));
         std::copy_n(settings.background.begin(), 3, pc.light_dir.begin());
         pc.color = m.color;
-        pc.params[2] = (m.size > 0.0f ? m.size : 1.5f) * m_pixel_scale;
+        pc.params = {m.fade.around.x(), m.fade.around.y(), (m.size > 0.0f ? m.size : 1.5f) * m_pixel_scale,
+                     m.fade.around.z()};
+        pc.light_dir[3] = m.fade.begin;
+        pc.depth[1] = m.fade.end;
         pc.depth[2] = 0.5f * size().x();
         pc.depth[3] = 0.5f * size().y();
         pipeline.push_constants(cb, pc);

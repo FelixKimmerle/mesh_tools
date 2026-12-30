@@ -350,9 +350,9 @@ Cards beside the controllers explain the buttons in the first seconds and while 
 | Grip | hold the whole scene, near or far. It moves and turns with your hand, also when you twist the wrist. Pull your hand back and it comes closer |
 | Both grips | pull apart: larger, together: smaller; turn |
 | Grip + a stick | up / down: larger / smaller around the hand; left / right: turn |
-| Left stick | up / down: fly where this hand points, the further away that is, the faster; left / right: turn the scene, or step aside when you stand in it |
+| Left stick | up / down: fly where this hand points, the further away that is, the faster; left / right: turn an object, or step aside when you stand in the scene |
 | `Y` / `X` | up / down |
-| Right stick | left / right: turn the scene, or yourself when you stand in it; up / down: larger / smaller around what you point at |
+| Right stick | left / right: turn an object around itself, or yourself when you stand in the scene; up / down: larger / smaller around what you point at |
 | Trigger, short | select a mesh, again: its element. With ID labels the element at once |
 | Trigger, held | take one mesh out. If it is far away, flick the wrist up and it flies to your hand. Let go near its place and it slips back |
 | `A` | bring the scene in front of you again |
@@ -360,6 +360,14 @@ Cards beside the controllers explain the buttons in the first seconds and while 
 | `☰` (left) | the menu |
 
 **Lost?** Press `A`.
+
+**What a stick turns, and around what.** An orange line shows the axis. It goes through the middle of the object, also
+if that lies far from the origin of its file, or if you took it out and put it down somewhere else. Meshes that lie
+together turn as one. If the scene has several things that are far apart, the one your hand points at counts, else the
+one you look at. Only if you stand *in* the scene, on a landscape or inside of something, you turn yourself, in steps.
+
+**The grid on the floor** is at the height of your real floor. It is always around you, but its lines do not walk with
+you: they are every 50 cm in your room.
 
 The ring around a hand shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it
 holds something.

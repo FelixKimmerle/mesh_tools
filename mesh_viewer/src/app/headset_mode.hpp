@@ -150,9 +150,10 @@ class HeadsetMode
     Tunnel tunnel(const View& view, size_t eye) const;
     Eigen::Vector3f light() const; // the direction to it, in the scene as it stands
     headset::SceneProbe probe(const View& view, const ViewDrawLists& lists) const;
-    double gpu_ms() const; // for the pictures of both eyes, and the menu's
-    void finish_work();    // m_work
-    bool worn() const;     // somebody looks into the headset, and it knows where they are
+    std::pair<Eigen::Vector3f, float> drawn_bounds() const; // m_bounds, and meshes that were taken out
+    double gpu_ms() const;                                  // for the pictures of both eyes, and the menu's
+    void finish_work();                                     // m_work
+    bool worn() const; // somebody looks into the headset, and it knows where they are
 
     const VulkanContext& m_ctx;
     Scene& m_scene;

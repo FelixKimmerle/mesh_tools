@@ -157,7 +157,7 @@ void scene_section(HeadsetSettings& s, const HeadsetStatus& status, HeadsetPanel
     s.hints = static_cast<headset::Hints>(hints);
     widgets::item_tooltip("What the buttons do, on a card beside each controller");
     widgets::checkbox("Grid on the floor", &s.floor);
-    widgets::item_tooltip("At the height of the real floor, lines every 50 cm");
+    widgets::item_tooltip("Around you, at the height of the real floor, lines every 50 cm");
 }
 
 void rate_choice(HeadsetSettings& s, const HeadsetStatus& status)

@@ -33,8 +33,10 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace proc = mesh_tools::proc;
 using namespace mesh_tools::viewer;
@@ -196,7 +198,7 @@ double hills(double x, double y)
     return 3.0 * std::sin(x / 9.0) * std::cos(y / 7.0);
 }
 
-// A scene of two spheres (parts 1 and 2), or a landscape, and somebody with two hands.
+// A scene of spheres (parts 1, 2, ...), or a landscape, and somebody with two hands.
 struct Rig
 {
     struct Part
@@ -204,8 +206,9 @@ struct Rig
         ObjectId id;
         Vector3d center;
         double radius;
+        double corners = 0.0; // its bounding sphere is that much larger, as around a box
     };
-    std::array<Part, 2> parts{{{1, {10.0, 0.0, 0.0}, 3.0}, {2, {-4.0, 0.0, 0.0}, 5.0}}};
+    std::vector<Part> parts{{1, {10.0, 0.0, 0.0}, 3.0}, {2, {-4.0, 0.0, 0.0}, 5.0}};
     Vector3d center{2.0, 0.0, 0.0}; // of the scene, and its size
     double radius = 11.0;
     SceneHands hands;
@@ -222,6 +225,26 @@ struct Rig
             center = Vector3d::Zero();
             radius = country->probe().radius;
         }
+        begin();
+    }
+    explicit Rig(std::vector<Part> some) : parts(std::move(some))
+    {
+        Eigen::AlignedBox3d box;
+        for (const Part& part : parts)
+        {
+            box.extend(Vector3d(part.center.array() - part.radius - part.corners));
+            box.extend(Vector3d(part.center.array() + part.radius + part.corners));
+        }
+        center = box.center();
+        radius = 0.0;
+        for (const Part& part : parts)
+        {
+            radius = std::max(radius, (part.center - center).norm() + part.radius + part.corners);
+        }
+        begin();
+    }
+    void begin()
+    {
         hands.settings.smoothing = 0.0f; // (the tests look at every single step; test_smoothing())
         state[0].tracked = state[1].tracked = true;
         put(0, {-0.3, 1.2, -0.1});
@@ -273,10 +296,10 @@ struct Rig
             }
             return std::nullopt;
         };
-        p.part_sphere = [this](ObjectId id) {
-            const Part& part = parts[id == 1 ? 0 : 1];
-            return std::pair{part.center, part.radius};
-        };
+        for (const Part& part : parts)
+        {
+            p.parts.push_back({part.id, part.center, part.radius + part.corners});
+        }
         return p;
     }
     void step(int frames = 1)
@@ -351,7 +374,7 @@ struct Rig
     }
     Vector3d part_in_room(ObjectId id) const
     {
-        const Part& part = parts[id == 1 ? 0 : 1];
+        const Part& part = parts[id - 1];
         const auto it = hands.parts().find(id);
         return in_room(it == hands.parts().end() ? part.center : Vector3d(it->second * part.center));
     }
@@ -834,6 +857,190 @@ void test_sticks()
 }
 
 // What is held follows the hand, but not its trembling.
+// A ball with a hollow in it, not in its middle.
+struct Cave
+{
+    double radius = 10.0, hollow = 2.5;
+    Vector3d middle{3.0, 1.0, -2.0};
+
+    SceneProbe probe() const
+    {
+        SceneProbe p;
+        p.radius = radius;
+        p.ray = [*this](const Vector3d& o, const Vector3d& d) -> std::optional<PartHit> {
+            double nearest = 1e30;
+            for (const auto& [center, r] : {std::pair{Vector3d(Vector3d::Zero()), radius}, std::pair{middle, hollow}})
+            {
+                const double b = (o - center).dot(d), disc = b * b - (o - center).squaredNorm() + r * r;
+                for (const double t : {-b - std::sqrt(std::max(disc, 0.0)), -b + std::sqrt(std::max(disc, 0.0))})
+                {
+                    nearest = disc > 0.0 && t > 1e-9 ? std::min(nearest, t) : nearest;
+                }
+            }
+            return nearest < 1e30 ? std::optional(PartHit{1, o + nearest * d}) : std::nullopt;
+        };
+        p.touch = [*this](const Vector3d& at, double reach) -> std::optional<PartHit> { // (also in what is solid)
+            const bool solid = at.norm() < radius + reach && (at - middle).norm() > hollow - reach;
+            return solid ? std::optional(PartHit{1, at}) : std::nullopt;
+        };
+        p.parts.push_back({1, Vector3d::Zero(), radius});
+        return p;
+    }
+    // m, from the viewer's head to the wall; negative: they are somewhere else
+    double space(const Placement& placement, const Isometry3d& head) const
+    {
+        return (hollow - (placement.to_scene(head.translation()) - middle).norm()) * placement.scale;
+    }
+};
+
+// Things turn around themselves, wherever they are, and stay where they are meanwhile.
+void test_turning_center()
+{
+    std::cout << "headset: what a stick turns, and around what\n";
+    // Turns with both sticks. How far the part goes away from its place (m), and by how much it is turned (degrees).
+    struct Turned
+    {
+        double away = 0.0, angle = 0.0;
+    };
+    const auto turn = [](Rig& r, ObjectId part, int hand, int frames = 20) {
+        const Vector3d before = r.part_in_room(part);
+        const Quaterniond from = r.hands.placement().rotation;
+        Turned out;
+        r.state[size_t(hand)].stick = {1.0f, 0.0f};
+        for (int i = 0; i < frames; ++i)
+        {
+            r.step();
+            out.away = std::max(out.away, (r.part_in_room(part) - before).norm());
+        }
+        r.stick(hand, 0.0f, 0.0f, 1);
+        out.angle = from.angularDistance(r.hands.placement().rotation) * 180.0 / std::numbers::pi;
+        return out;
+    };
+    const auto check_turns = [&](Rig& r, ObjectId part, const std::string& name) {
+        for (const int hand : {1, 0})
+        {
+            const Turned t = turn(r, part, hand);
+            check(t.away < 1e-6 && t.angle > 3.0,
+                  std::format("{}, {} stick: it goes {:.2f} m away, turned by {:.0f} degrees", name,
+                              hand ? "right" : "left", t.away, t.angle));
+        }
+    };
+    {
+        // The only mesh, taken out with the trigger and put down somewhere else.
+        Rig r({{1, {500.0, 20.0, -90.0}, 3.0}});
+        const Vector3d in_front = r.part_in_room(1);
+        check_turns(r, 1, "a mesh far from the origin of its file");
+        r.put(1, in_front + Vector3d(0.0, 0.0, 3.0 * r.hands.placement().scale + 0.04));
+        r.step();
+        r.trigger(1, true);
+        r.move(1, pose(r.state[1].grip.translation() + Vector3d(1.2, 0.3, 0.8), random_turn(0.5)), 0.5);
+        r.trigger(1, false);
+        r.put(1, {0.3, 1.2, -0.1});
+        r.step(30);
+        check((r.part_in_room(1) - in_front).norm() > 1.0, "it was put down over there");
+        check_turns(r, 1, "a mesh that was taken out");
+        r.primary(1);
+        check((r.part_in_room(1) - in_front).norm() < 1e-6,
+              std::format("A brings that mesh, not its empty place: {:.2f} m", (r.part_in_room(1) - in_front).norm()));
+    }
+    {
+        // Two meshes with other coordinates: far apart, and what is of interest is a small part of the scene.
+        Rig r({{1, {3.0, -18.0, -1314.0}, 29.0}, {2, {1.5, 1.5, 1.5}, 2.6}});
+        r.aim_at(1, {0.3, 1.2, -0.1}, r.part_in_room(1));
+        while (r.hands.placement().scale * 29.0 < 0.3) // enlarged where the hand points
+        {
+            r.aim_at(1, {0.3, 1.2, -0.1}, r.part_in_room(1));
+            r.stick(1, 0.0f, 1.0f, 5);
+        }
+        r.aim_at(1, {0.3, 1.2, -0.1}, r.part_in_room(1));
+        r.aim_at(0, {-0.3, 1.2, -0.1}, r.part_in_room(1));
+        check_turns(r, 1, "one of two meshes that are far apart");
+        r.put(0, {-0.3, 1.2, -0.1}, random_turn(0.0));
+        r.put(1, {0.3, 1.2, -0.1}, Quaterniond(Eigen::AngleAxisd(2.0, Vector3d::UnitX())));
+        r.head.linear() = Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), r.part_in_room(1) - r.head.translation())
+                              .toRotationMatrix();
+        r.step();
+        check_turns(r, 1, "the one the viewer looks at");
+    }
+    for (const auto& [size, distance] : {std::pair{1.6, 0.8}, std::pair{3.0, 0.8}, std::pair{3.0, 1.2}})
+    {
+        // Enlarged (m, its radius). A box, seen from beside it: the head may be in its bounding sphere, but not in it.
+        Rig r({{1, {0.0, 0.0, 0.0}, 1.0, 0.8}});
+        r.hands.true_size(size / 1.8, r.head, r.probe());
+        r.step(40);
+        const Vector3d middle = r.part_in_room(1);
+        r.head.translation() = middle + Vector3d(0.0, 0.0, distance * size);
+        for (const int hand : {0, 1})
+        {
+            r.aim_at(hand, r.head.translation() + Vector3d(hand ? 0.3 : -0.3, -0.4, -0.2), middle);
+        }
+        check_turns(r, 1, std::format("an object of {:.1f} m, the viewer {:.1f} m away", 2.0 * size, distance * size));
+        r.state[1].stick = {1.0f, 0.0f};
+        r.step();
+        check(r.hands.turning() && (r.hands.turning()->center - middle).norm() < 1e-6 && r.hands.motion() > 0.9,
+              "the axis is shown, and the view narrows");
+        r.stick(1, 0.0f, 0.0f, 1);
+        check(!r.hands.turning(), "until the stick is let go");
+    }
+    {
+        // The scene of two balls: what turns is all of it, wherever the hands point, until one is taken out.
+        Rig r;
+        const auto axis = [&](int hand) {
+            const auto thing = r.hands.turned_by(r.state[size_t(hand)], r.head, r.probe());
+            return thing ? thing->center : Vector3d(1e9, 0.0, 0.0);
+        };
+        r.aim_at(1, {0.4, 1.2, 0.5}, r.part_in_room(1));
+        r.aim_at(0, {-0.4, 1.2, 0.5}, r.part_in_room(2));
+        check((axis(0) - r.center).norm() < 1e-12 && (axis(1) - r.center).norm() < 1e-12,
+              "they lie together: one axis");
+        r.put(1, r.part_in_room(1) + Vector3d(0.0, 0.0, 3.0 * r.hands.placement().scale + 0.04));
+        r.step();
+        r.trigger(1, true);
+        r.move(1, pose(r.state[1].grip.translation() + Vector3d(0.5, 0.0, 0.0)), 0.3);
+        check((axis(1) - r.parts[1].center).norm() < 1e-9, "one held in the hand: the axis is that of the other one");
+        r.trigger(1, false);
+        const Vector3d out = r.hands.parts().at(1) * r.parts[0].center;
+        r.aim_at(1, {0.4, 1.2, 0.5}, r.part_in_room(1));
+        check((axis(1) - out).norm() < 1e-9 && (axis(0) - r.parts[1].center).norm() < 1e-9,
+              "taken out: each around itself, as the hand points");
+
+        // It points somewhere else while it turns: the axis stays.
+        r.state[1].stick = {1.0f, 0.0f};
+        r.step(3);
+        const Vector3d there = r.part_in_room(1);
+        r.put(1, {0.4, 1.2, 0.5}, Quaterniond(Eigen::AngleAxisd(1.5, Vector3d::UnitX())));
+        r.step(20);
+        check((r.part_in_room(1) - there).norm() < 1e-9, "the axis stays while it turns");
+        r.stick(1, 0.0f, 0.0f, 1);
+    }
+    {
+        // Somebody who stands in the scene turns themselves, whatever they point at: a landscape, a cave.
+        const Country country(1, hills);
+        Rig r(&country);
+        for (const double radius : {3.0, 80.0})
+        {
+            r.hands.true_size(radius / r.radius, r.head, r.probe());
+            r.step(40);
+            check(!r.hands.turned_by(r.state[1], r.head, r.probe()),
+                  std::format("they stand in a landscape of {:.0f} m", radius));
+        }
+        const Cave cave;
+        SceneHands hands;
+        hands.place(r.head, Quaterniond::Identity(), cave.probe());
+        check(hands.turned_by(r.state[1], r.head, cave.probe()).has_value(), "a ball in front of the viewer");
+        for (const double radius : {1.2, 8.0})
+        {
+            hands.true_size(radius / cave.radius, r.head, cave.probe());
+            hands.go_inside(r.head, cave.probe());
+            for (int i = 0; i < 60; ++i)
+            {
+                hands.update(Rig::dt, r.head, {}, cave.probe());
+            }
+            check(!hands.turned_by(r.state[1], r.head, cave.probe()), "they are in its hollow");
+        }
+    }
+}
+
 void test_smoothing()
 {
     std::cout << "headset: a calm hand\n";
@@ -1076,42 +1283,6 @@ void test_soft_movements()
               std::format("a part moved by {} m: {:.3f} m, later {:.3f} m", away, soon, later));
     }
 }
-
-// A ball with a hollow in it, not in its middle.
-struct Cave
-{
-    double radius = 10.0, hollow = 2.5;
-    Vector3d middle{3.0, 1.0, -2.0};
-
-    SceneProbe probe() const
-    {
-        SceneProbe p;
-        p.radius = radius;
-        p.ray = [*this](const Vector3d& o, const Vector3d& d) -> std::optional<PartHit> {
-            double nearest = 1e30;
-            for (const auto& [center, r] : {std::pair{Vector3d(Vector3d::Zero()), radius}, std::pair{middle, hollow}})
-            {
-                const double b = (o - center).dot(d), disc = b * b - (o - center).squaredNorm() + r * r;
-                for (const double t : {-b - std::sqrt(std::max(disc, 0.0)), -b + std::sqrt(std::max(disc, 0.0))})
-                {
-                    nearest = disc > 0.0 && t > 1e-9 ? std::min(nearest, t) : nearest;
-                }
-            }
-            return nearest < 1e30 ? std::optional(PartHit{1, o + nearest * d}) : std::nullopt;
-        };
-        p.touch = [*this](const Vector3d& at, double reach) -> std::optional<PartHit> { // (also in what is solid)
-            const bool solid = at.norm() < radius + reach && (at - middle).norm() > hollow - reach;
-            return solid ? std::optional(PartHit{1, at}) : std::nullopt;
-        };
-        p.part_sphere = [this](ObjectId) { return std::pair{Vector3d(Vector3d::Zero()), radius}; };
-        return p;
-    }
-    // m, from the viewer's head to the wall; negative: they are somewhere else
-    double space(const Placement& placement, const Isometry3d& head) const
-    {
-        return (hollow - (placement.to_scene(head.translation()) - middle).norm()) * placement.scale;
-    }
-};
 
 void test_inside()
 {
@@ -2052,12 +2223,14 @@ void test_panel_view()
                                               Eigen::Vector2d(0.5, 0.5), Eigen::Vector2d(-0.5, 0.5)})
         {
             const auto place = [&](const Eigen::Vector2d& all) -> Eigen::Vector2d { // in the picture: -1..1, y up
-                const Vector3d p = part.pose.inverse() * (seen->pose * Vector3d(corner.x() * all.x(), corner.y() * all.y(), 0.0));
+                const Vector3d p =
+                    part.pose.inverse() * (seen->pose * Vector3d(corner.x() * all.x(), corner.y() * all.y(), 0.0));
                 return (p.head<2>() / -p.z() - part.center.cast<double>()).cwiseQuotient(part.half.cast<double>());
             };
             outside = std::max(outside, (place(seen->size) - 2.0 * corner).cwiseAbs().maxCoeff());
             const Eigen::Vector2d in = place(size);
-            const Eigen::Vector2d px = Eigen::Vector2d(in.x() + 1.0, 1.0 - in.y()).cwiseProduct(0.5 * seen->pixels.cast<double>());
+            const Eigen::Vector2d px =
+                Eigen::Vector2d(in.x() + 1.0, 1.0 - in.y()).cwiseProduct(0.5 * seen->pixels.cast<double>());
             double nearest = 1e9;
             for (const Eigen::Vector3f& line : seen->outline)
             {
@@ -2080,8 +2253,9 @@ void test_panel_view()
     check(most && at(0.0, -0.26, Eigen::Vector2i(4000, 3300))->pixels.x() <= 1000, "also after a larger headset");
     check(at(-1.25, -1.0).has_value(), "partly beside the picture, or seen by one eye only");
     check(!at(4.0, -1.0) && !at(0.0, 1.0) && !at(0.0, -0.05), "beside it, behind, or too close");
-    check(!panel_view(pose({0.0, 1.5, -1.0}, Quaterniond(Eigen::AngleAxisd(3.0, Vector3d::UnitY()))), size, eyes, pixels),
-          "nor from behind");
+    check(
+        !panel_view(pose({0.0, 1.5, -1.0}, Quaterniond(Eigen::AngleAxisd(3.0, Vector3d::UnitY()))), size, eyes, pixels),
+        "nor from behind");
 }
 
 void test_picture_rates()
@@ -2209,6 +2383,7 @@ void test_headset()
     test_from_afar();
     test_level();
     test_sticks();
+    test_turning_center();
     test_smoothing();
     test_soft_movements();
     test_inside();
