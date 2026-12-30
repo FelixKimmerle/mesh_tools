@@ -177,16 +177,16 @@ void HeadsetProps::add_hands(const SceneHands& scene, const headset::HeadsetFram
     if (const auto& turning = scene.turning()) // the axis, a bit longer than the thing
     {
         const double half = 1.1 * turning->radius + 0.05;
-        Isometry3d upright = Isometry3d::Identity();
-        upright.linear() = Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), Vector3d::UnitY()).toRotationMatrix();
-        upright.translation() = turning->center - half * Vector3d::UnitY();
+        Isometry3d along = Isometry3d::Identity();
+        along.linear() = Quaterniond::FromTwoVectors(-Vector3d::UnitZ(), turning->axis).toRotationMatrix();
+        along.translation() = turning->center - half * turning->axis;
         MarkItem axis;
         axis.vertices = &m_ray;
         axis.count = 2;
         axis.edges = axis.smooth = true;
         axis.color = still;
         axis.size = 2.0f;
-        axis.model = place.model_of(upright);
+        axis.model = place.model_of(along);
         axis.model.col(2) *= 2.0 * half;
         room.pointers.push_back(axis);
     }

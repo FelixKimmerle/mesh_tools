@@ -360,6 +360,10 @@ HeadsetMode::Wishes HeadsetMode::use_hands(View& view, const headset::SceneProbe
     }
     SceneHands::Feedback feedback = m_hands.update(m_frame.dt, m_frame.head, m_frame.hands, probe);
 
+    if (feedback.stick_click)
+    {
+        view.settings.explode.toggle();
+    }
     const HeadsetStatus now = status();
     const HeadsetMenuActions menu = m_tools->draw_menu(m_frame.dt,
                                                        {.settings = settings,
@@ -488,7 +492,8 @@ void HeadsetMode::write_texts(const View& view, const headset::SceneProbe& probe
         {
             const headset::HandState& hand = m_frame.hands[i];
             const bool object = m_hands.turned_by(hand, m_frame.head, probe).has_value();
-            texts.cards[i] = control_hints(i, settings, {holds, m_hands.looks()[i].scene, object, hand.up_down});
+            texts.cards[i] =
+                control_hints(i, settings, {holds, m_hands.looks()[i].scene, object, hand.up_down, hand.stick_presses});
         }
         if (m_hands.zoom() && m_hands.zoom()->hands[i])
         {

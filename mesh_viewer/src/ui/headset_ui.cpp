@@ -343,6 +343,9 @@ std::vector<ControlHint> headset_controls(const HeadsetSettings& settings)
             {right ? "B, A" : "Y, X", "up, down"},
             {turn, "left, right: turn the scene, or yourself when you stand in it; up, down: larger, smaller "
                    "around what you point at"},
+            {"  pressed in", std::format("shortly: the exploded view, and back; held: the {} stick turns the scene in "
+                                         "every direction (not on every controller)",
+                                         right ? "right" : "left")},
             {"Trigger, short", "select a mesh, again: its element; with ID labels the element at once"},
             {"Trigger, held", "take the mesh out; far away: flick the wrist up or pull, and it comes"},
             {right ? "X" : "A", "the scene in front of you again"},

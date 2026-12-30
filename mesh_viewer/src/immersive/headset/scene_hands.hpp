@@ -29,9 +29,11 @@ struct HandState
     Eigen::Vector2f stick = Eigen::Vector2f::Zero(); // x right, y forward
     bool primary = false;                            // A / X
     bool secondary = false;                          // B / Y
-    bool up_down = false; // these two lie one above the other (Quest, Index): up and down for the hand that flies
-    bool menu = false;    // the menu button (Quest: on the left controller)
-    bool busy = false;    // with something else than the scene (a menu): it does nothing here, nor points
+    bool stick_in = false;                           // the stick is pressed in ...
+    bool stick_presses = false; // ... which it can be for the scene: elsewhere that is one of the other buttons
+    bool up_down = false;       // these two lie one above the other (Quest, Index): up and down for the hand that flies
+    bool menu = false;          // the menu button (Quest: on the left controller)
+    bool busy = false;          // with something else than the scene (a menu): it does nothing here, nor points
 };
 
 // The part of the scene (a mesh) something was found on: `point` as drawn, scene coordinates.
@@ -81,6 +83,8 @@ struct SceneProbe
 //   Stick     of one hand: to fly where that hand points, the faster the further away that is. Of the
 //             other: left / right turns what it points at around itself (see turned_by()), or the viewer (in
 //             steps) when they stand in the scene; up / down enlarges around the place pointed at.
+//             While that other one is pressed in, the first one turns the object every way: left / right as above,
+//             up / down around a horizontal axis across the view. Only pressed in: Feedback::stick_click.
 //   A         puts the scene in front of the viewer again; B takes back what was done last. The same two
 //             buttons of the hand that flies: down and up (HandState::up_down).
 //
@@ -159,6 +163,7 @@ class SceneHands
     {
         std::array<float, 2> pulse{}; // vibration, 0: none
         std::optional<Click> click;
+        bool stick_click = false; // the stick that turns was pressed in, and no stick turned the object meanwhile
     };
     // Once per frame. `dt`: seconds since the last one.
     Feedback update(double dt, const Eigen::Isometry3d& head, const std::array<HandState, 2>& hands,
@@ -230,6 +235,8 @@ class SceneHands
     {
         return m_zoom;
     }
+    // Meshes that are no further apart than this, times the sum of their radii, belong together.
+    static constexpr double together = 2.0;
     // Meshes that lie together, as they are drawn: the bounding sphere, in the scene. Usually that is all of it. There
     // are several if meshes lie far apart (from files with different coordinates), or were taken out.
     struct Thing
@@ -247,6 +254,7 @@ class SceneHands
     {
         Eigen::Vector3d center = Eigen::Vector3d::Zero();
         double radius = 0.0;
+        Eigen::Vector3d axis = Eigen::Vector3d::UnitY(); // through the center
     };
     const std::optional<Turning>& turning() const
     {
@@ -313,12 +321,18 @@ class SceneHands
             Turn,
             Zoom,
             Fly,
-        } axis = Axis::None;                             // until it is back in the middle
-        bool stepped = false;                            // Turn: the step is done
-        bool pushed = false;                             // since when `thing` is known
-        std::optional<Thing> thing;                      // turned_by(), when the stick left the middle
-        Eigen::Vector3d pivot = Eigen::Vector3d::Zero(); // Zoom: scene
-        double distance = 0.0;                           // flying about: smoothed, 0: not yet
+            EveryWay,
+        } axis = Axis::None;          // until it is back in the middle
+        double on_axis = 0.0;         // for so long, s
+        bool stick_in = false;        // pressed in: the stick of the other hand turns every way
+        bool may_stick_click = false; // but it did not since then
+        bool stick_rests = false;     // pressed in: does nothing else until it is back in the middle
+        Eigen::Vector3d across = Eigen::Vector3d::Zero(); // EveryWay: up / down is around this axis, room
+        bool stepped = false;                             // Turn: the step is done
+        bool pushed = false;                              // since when `thing` is known
+        std::optional<Thing> thing;                       // turned_by(), when the stick left the middle
+        Eigen::Vector3d pivot = Eigen::Vector3d::Zero();  // Zoom: scene
+        double distance = 0.0;                            // flying about: smoothed, 0: not yet
         Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
     };
     using Parts = std::unordered_map<ObjectId, Eigen::Isometry3d>;

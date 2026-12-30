@@ -856,6 +856,183 @@ void test_sticks()
     }
 }
 
+// The stick that turns, pressed in.
+void test_pressed_stick()
+{
+    std::cout << "headset: a stick that is pressed in\n";
+    const auto press = [](Rig& r, int hand, bool on) {
+        r.state[size_t(hand)].stick_in = on;
+        bool clicked = false;
+        for (int i = 0; i < 5; ++i)
+        {
+            r.step();
+            clicked = clicked || r.feedback.stick_click;
+        }
+        return clicked;
+    };
+    const auto push = [](Rig& r, int hand, float x, float y, int frames) {
+        r.state[size_t(hand)].stick = {x, y};
+        bool clicked = false;
+        for (int i = 0; i < frames; ++i)
+        {
+            r.step();
+            clicked = clicked || r.feedback.stick_click;
+        }
+        return clicked;
+    };
+    {
+        Rig r;
+        const Placement before = r.hands.placement();
+        check(!press(r, 1, true) && press(r, 1, false), "a click, when it is let go");
+        check(!press(r, 0, true) && !press(r, 0, false), "not with the stick that flies");
+        press(r, 1, true);
+        push(r, 1, 0.3f, -0.3f, 10); // (a thumb that presses it moves it a bit)
+        push(r, 1, 0.0f, 0.0f, 1);
+        check(press(r, 1, false) && r.difference(before) == 0.0 && !r.hands.can_undo(), "nothing moves with it");
+        r.state[1].busy = true;
+        press(r, 1, true);
+        check(!press(r, 1, false), "not while it is with the menu");
+        r.state[1].busy = false;
+        press(r, 1, true);
+        r.state[1].tracked = false;
+        r.step();
+        r.state[1].tracked = true;
+        check(!press(r, 1, false), "nor if the controller got lost");
+        r.hands.settings.swap_sticks = true;
+        press(r, 0, true);
+        check(press(r, 0, false), "the left one if the right one flies");
+    }
+    {
+        // Meanwhile the other stick turns it. Pushed up, the top goes away from the viewer and the front goes up:
+        // around an axis across the view.
+        Rig r;
+        r.head = pose({0.4, 1.7, 0.6});
+        const Vector3d middle = r.in_room(r.center);
+        Vector3d ahead = middle - r.head.translation();
+        ahead.y() = 0.0;
+        ahead.normalize();
+        const Placement before = r.hands.placement();
+        const Vector3d top = before.to_scene(middle + 0.2 * Vector3d::UnitY());
+        const Vector3d front = before.to_scene(middle - 0.2 * ahead);
+        press(r, 1, true);
+        push(r, 0, 0.0f, 1.0f, 30);
+        const auto turning = r.hands.turning();
+        check(turning && std::abs(turning->axis.dot(ahead)) < 1e-9 && std::abs(turning->axis.y()) < 1e-9 &&
+                  std::abs(turning->axis.norm() - 1.0) < 1e-9 && (turning->center - middle).norm() < 1e-9,
+              "the axis is horizontal, across the view, and shown");
+        check(!press(r, 1, false), "that was no click");
+        const Quaterniond then = r.hands.placement().rotation;
+        push(r, 0, 0.0f, 1.0f, 5);
+        check(then.angularDistance(r.hands.placement().rotation) > 0.01 && r.hands.placement().scale == before.scale,
+              "it goes on when the pressed one is let go");
+        push(r, 0, 0.0f, 0.0f, 2);
+        const Vector3d now = r.in_room(top) - middle;
+        check((r.in_room(r.center) - middle).norm() < 1e-9 && now.dot(ahead) > 0.05 && now.y() > 0.0 &&
+                  (r.in_room(front) - middle).y() > 0.05,
+              std::format("the top goes {:.2f} m away from the viewer", now.dot(ahead)));
+        r.secondary(1);
+        check(r.difference(before) < 1e-6, "B takes it back");
+
+        const auto turned = [&](float x, float y) -> Vector3d {
+            const Quaterniond from = r.hands.placement().rotation;
+            push(r, 0, x, y, 20);
+            push(r, 0, 0.0f, 0.0f, 2);
+            const Eigen::AngleAxisd turn(r.hands.placement().rotation * from.conjugate());
+            r.secondary(1);
+            r.step(60);
+            return turn.angle() * turn.axis();
+        };
+        press(r, 1, true);
+        const Vector3d side = turned(1.0f, 0.0f), up = turned(0.0f, 1.0f), both = turned(0.7f, 0.7f);
+        press(r, 1, false);
+        const Vector3d alone = turned(1.0f, 0.0f);
+        check((side - alone).norm() < 1e-9 && side.y() > 0.1 && side.cross(Vector3d::UnitY()).norm() < 1e-9,
+              "to the side as always");
+        check(std::abs(up.norm() - side.norm()) < 1e-9 && both.normalized().dot((side + up).normalized()) > 1.0 - 1e-9,
+              "and every way between");
+        r.step(60);
+        push(r, 0, 0.0f, 1.0f, 30);
+        push(r, 0, 0.0f, 0.0f, 2);
+        check(r.hands.placement().rotation.angularDistance(before.rotation) < 1e-6 && r.difference(before) > 0.05,
+              "without the other one it flies");
+    }
+    {
+        // The pressed one does nothing itself, until it is back in the middle.
+        Rig r;
+        const Placement before = r.hands.placement();
+        press(r, 1, true);
+        push(r, 1, 0.3f, 0.9f, 20);
+        check(!press(r, 1, false) && r.difference(before) == 0.0, "the pressed one is pushed: nothing, and no click");
+        push(r, 1, 0.0f, 0.0f, 1);
+        push(r, 1, 0.0f, 1.0f, 10);
+        check(r.hands.placement().scale > 1.02 * before.scale, "then it enlarges as always");
+        const double scale = r.hands.placement().scale;
+        check(!press(r, 1, true) && !press(r, 1, false) && r.hands.placement().scale > scale,
+              "it goes on with that when it gets pressed in on the way");
+        push(r, 1, 0.0f, 0.0f, 2);
+        r.state[1].tracked = false;
+        r.state[1].stick_in = true;
+        r.step(5);
+        r.state[1].tracked = true;
+        check(!press(r, 1, false), "pressed in out of sight: no click");
+        press(r, 1, true);
+        r.state[1].tracked = false;
+        push(r, 0, 0.0f, 1.0f, 10);
+        check(r.hands.turning() && r.hands.turning()->axis.y() == 0.0, "but it can be held there");
+    }
+    {
+        // Both at the same time, in either order. But who flies and clicks goes on flying.
+        Rig r;
+        push(r, 0, 0.0f, 1.0f, 8);
+        press(r, 1, true);
+        check(r.hands.turning().has_value(), "pushed a moment before the other one is pressed in");
+        press(r, 1, false);
+        Rig flying;
+        push(flying, 0, 0.0f, 0.5f, 40);
+        const Placement before = flying.hands.placement();
+        check(!press(flying, 1, true) && !flying.hands.turning() && press(flying, 1, false) &&
+                  flying.difference(before) > 0.01,
+              "a click while flying");
+        Rig swapped;
+        swapped.hands.settings.swap_sticks = true;
+        press(swapped, 0, true);
+        push(swapped, 1, 0.0f, 1.0f, 10);
+        check(swapped.hands.turning() && !press(swapped, 0, false), "the other way round if the right one flies");
+    }
+    {
+        // Straight below the viewer there is no direction to it: across their view then.
+        Rig r;
+        r.head = pose(r.in_room(r.center) + Vector3d(0.0, 1.0, 0.0));
+        press(r, 1, true);
+        push(r, 0, 0.0f, -1.0f, 10);
+        check(r.hands.turning() && (r.hands.turning()->axis - Vector3d::UnitX()).norm() < 1e-9, "below the viewer");
+    }
+    {
+        // The world around the viewer stays upright, and what is kept level.
+        Rig r;
+        r.hands.true_size(2.0, r.head, r.probe());
+        r.step(40);
+        const Placement before = r.hands.placement();
+        press(r, 1, true);
+        push(r, 0, 0.0f, 1.0f, 20);
+        check(before.rotation.angularDistance(r.hands.placement().rotation) < 1e-9 && r.difference(before) > 0.05,
+              "in the scene it flies");
+        push(r, 0, 0.0f, 0.0f, 2);
+        check(press(r, 1, false), "and that is still a click");
+        Rig level;
+        level.hands.settings.keep_level = true;
+        level.step(60);
+        const Placement start = level.hands.placement();
+        press(level, 1, true);
+        push(level, 0, 0.0f, 1.0f, 20);
+        check(level.difference(start) < 1e-9, "one that is kept level does not tilt");
+        push(level, 0, 0.0f, 0.0f, 2);
+        push(level, 0, 1.0f, 0.5f, 20);
+        const Vector3d up = level.hands.placement().rotation * Vector3d::UnitY();
+        check(up.y() > 1.0 - 1e-9 && level.difference(start) > 0.05, "but it turns");
+    }
+}
+
 // What is held follows the hand, but not its trembling.
 // A ball with a hollow in it, not in its middle.
 struct Cave
@@ -1420,6 +1597,19 @@ void test_undo()
     r.squeeze(1, true); // pressed without a movement
     r.squeeze(1, false);
     check(!r.hands.undo(r.probe()), "a press alone is not worth a step");
+    // right after a push was taken back, or the scene put in front of the viewer, the next one is a step of its own
+    r.stick(1, 0.0f, 1.0f, 20);
+    r.secondary(1);
+    r.stick(1, 1.0f, 0.0f, 20);
+    check(r.difference(start) > 0.05, "turned");
+    r.secondary(1);
+    check(r.difference(start) < 1e-6 && !r.hands.can_undo(), "a push right after taking one back");
+    r.stick(1, 0.0f, 1.0f, 20);
+    r.primary(1);
+    const Placement front = r.hands.placement();
+    r.stick(1, 1.0f, 0.0f, 20);
+    r.secondary(1);
+    check(r.difference(front) < 1e-6 && r.hands.can_undo(), "and right after putting it in front");
 }
 
 void test_parts()
@@ -2383,6 +2573,7 @@ void test_headset()
     test_from_afar();
     test_level();
     test_sticks();
+    test_pressed_stick();
     test_turning_center();
     test_smoothing();
     test_soft_movements();

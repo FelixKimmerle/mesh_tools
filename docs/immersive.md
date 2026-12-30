@@ -353,6 +353,8 @@ Cards beside the controllers explain the buttons in the first seconds and while 
 | Left stick | up / down: fly where this hand points, the further away that is, the faster; left / right: turn an object, or step aside when you stand in the scene |
 | `Y` / `X` | up / down |
 | Right stick | left / right: turn an object around itself, or yourself when you stand in the scene; up / down: larger / smaller around what you point at |
+| Right stick, pressed in | shortly: the exploded view, and back |
+| Right stick held in + left stick | turn the object in every direction |
 | Trigger, short | select a mesh, again: its element. With ID labels the element at once |
 | Trigger, held | take one mesh out. If it is far away, flick the wrist up and it flies to your hand. Let go near its place and it slips back |
 | `A` | bring the scene in front of you again |
@@ -365,6 +367,10 @@ Cards beside the controllers explain the buttons in the first seconds and while 
 if that lies far from the origin of its file, or if you took it out and put it down somewhere else. Meshes that lie
 together turn as one. If the scene has several things that are far apart, the one your hand points at counts, else the
 one you look at. Only if you stand *in* the scene, on a landscape or inside of something, you turn yourself, in steps.
+To turn an object in every direction, hold the right stick pressed in and push the left one: left / right turns it as
+always, up tips the top away from you, down towards you. That is around a horizontal axis across your view. You can let
+go of the right stick while you go on pushing the left one. With *Keep level* on, up / down does nothing, and in a scene
+you stand in, the left stick flies as always. `A` makes everything upright again, `B` takes the turn back.
 
 **The grid on the floor** is at the height of your real floor. It is always around you, but its lines do not walk with
 you: they are every 50 cm in your room.
@@ -372,12 +378,13 @@ you: they are every 50 cm in your room.
 The ring around a hand shows what it can do: blue, something is in reach; orange, it waits for the flick; green, it
 holds something.
 
-If the right stick flies (*Fly with* in the menu), the buttons change sides as well: `B` / `A` are up / down, `X`
-brings the scene in front of you, and `Y` is undo.
+If the right stick flies (*Fly with* in the menu), the sticks and buttons change sides: `B` / `A` are up / down, `X`
+brings the scene in front of you, `Y` is undo, and it is the left stick that you press in.
 
 Other controllers: on an Index, press the stick for the menu, and `B` / `A` on the left are up / down. Vive and Windows
 Mixed Reality controllers have too few buttons for up / down. There, pressing the touchpad brings the scene in front
-of you; undo is also in the menu.
+of you; undo is also in the menu. On all three, pressing the stick already does something else: the exploded view is in
+the menu, and you tilt an object by twisting it with the grip.
 
 Nothing you move in VR changes the data or the other views.
 

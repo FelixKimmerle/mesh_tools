@@ -28,6 +28,8 @@ constexpr double pull_length = 0.3;                  // m; pulling something clo
 constexpr double most_pull = 12.0;                   // times as far as the hand moves
 constexpr double knob_rest = 10.0 * degree;          // a wrist turns that much without meaning it
 constexpr double stick_rest = 0.2;                   // deflection
+constexpr double stick_in_rest = 0.5;                // the same while it is pressed in, which moves it a bit
+constexpr double both_sticks = 0.3;                  // s; one is pushed and the other pressed in: at the same time
 constexpr double stick_pause = 0.8;                  // s; movements closer together are taken back as one
 constexpr double turn_speed = 110.0 * degree;        // per second
 constexpr double zoom_speed = 1.2;                   // e-folds per second
@@ -41,8 +43,6 @@ constexpr double narrow = 1.0;        // m, to the walls: less is enlarged ...
 constexpr double spacious = 1.5;      // m, ... to this
 constexpr double stand_on = 10.0;     // m, radius of a scene without an inside, to stand on
 constexpr double small_hollow = 0.03; // of the scene's radius: a room of a house is not the inside of a city
-// Meshes that are no further apart than this, times the sum of their radii, are one thing to turn.
-constexpr double together = 2.0;
 
 bool pressed(float value, bool before)
 {
@@ -500,6 +500,7 @@ void SceneHands::go_inside(const Eigen::Isometry3d& head, const SceneProbe& prob
 
 void SceneHands::remember()
 {
+    m_since_stick = 1e9;
     if (m_history.size() >= most_history)
     {
         m_history.erase(m_history.begin());
@@ -510,6 +511,7 @@ void SceneHands::remember()
 bool SceneHands::undo(const SceneProbe& probe)
 {
     arrive();
+    m_since_stick = 1e9; // (what a stick does from now on is a new step)
     for (Hand& h : m_hands)
     {
         h.phase = Phase::Free;
@@ -1125,7 +1127,8 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
     const bool holding = holds_scene(0) || holds_scene(1);
     const auto in_use = [&](size_t i) {
         const bool lifts = !holding && flies(i) && !hands[i].busy && lift(hands[i]) != 0.0;
-        return hands[i].tracked && (hands[i].stick.cast<double>().norm() > stick_rest || lifts) && probe.radius > 0.0;
+        const bool pushed = hands[i].stick.cast<double>().norm() > stick_rest && !m_hands[i].stick_rests;
+        return hands[i].tracked && (pushed || lifts) && probe.radius > 0.0;
     };
     if (in_use(0) || in_use(1))
     {
@@ -1136,20 +1139,27 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
         }
         m_since_stick = 0.0;
     }
-    const auto turntable = [&](double x) { return double(settings.speed) * turn_speed * curve(x) * dt; };
+    const double turntable = double(settings.speed) * turn_speed * dt;
     // Something small turns like on a turntable. Large things turn slower: their surface comes closer and faster.
-    const auto turn = [&](const Thing& thing, double x) {
+    // `spin`: the axis, as long as the stick is pushed (curve()).
+    const auto turn = [&](const Thing& thing, const Eigen::Vector3d& spin) {
+        const double push = spin.norm();
+        if (push <= 0.0)
+        {
+            return;
+        }
         const double radius = thing.radius * m_placement.scale;
-        const Eigen::Vector3d pivot = m_placement.to_room(thing.center);
+        const Eigen::Vector3d pivot = m_placement.to_room(thing.center), axis = spin / push;
         const double slower = std::sqrt(std::min(1.0, place_size / std::max(radius, 1e-9)));
-        m_placement.move(pivot, pivot, around(Eigen::Vector3d::UnitY(), slower * turntable(x)));
-        m_turning = Turning{pivot, radius};
+        m_placement.move(pivot, pivot, around(axis, slower * turntable * push));
+        m_turning = Turning{pivot, radius, axis};
         m_untouched = false;
         if (!beside(head, thing.center, thing.radius))
         {
-            m_motion = std::max(m_motion, std::min(1.0, 1.5 * std::abs(curve(x))));
+            m_motion = std::max(m_motion, std::min(1.0, 1.5 * push));
         }
     };
+    const auto to_the_side = [](double x) -> Eigen::Vector3d { return curve(x) * Eigen::Vector3d::UnitY(); };
     // Where the hands hold it, if they do.
     const auto held_at = [&]() -> Eigen::Vector3d {
         const size_t i = holds_scene(0) ? 0 : 1;
@@ -1162,6 +1172,7 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
         if (!in_use(i))
         {
             hand.axis = Hand::Axis::None;
+            hand.on_axis = 0.0;
             hand.stepped = hand.pushed = false;
             hand.distance = 0.0;
             hand.velocity.setZero();
@@ -1173,8 +1184,22 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
         }
         const std::optional<Thing>& thing = hand.thing;
         const double x = state.stick.x(), y = state.stick.y();
+        hand.on_axis = hand.axis == Hand::Axis::None ? 0.0 : hand.on_axis + dt;
         if (!holding && flies(i))
         {
+            // While the other stick is pressed in: every way around what is seen from outside. Its front follows the
+            // stick. (Around somebody the world stays upright, and so does a scene that is kept level.)
+            Hand& other = m_hands[1 - i];
+            if (other.stick_in && other.stick_rests && thing && std::hypot(x, y) > stick_rest &&
+                hand.axis != Hand::Axis::EveryWay && hand.on_axis < both_sticks)
+            {
+                hand.axis = Hand::Axis::EveryWay;
+                other.may_stick_click = false;
+                Eigen::Vector3d ahead = m_placement.to_room(thing->center) - head.translation();
+                ahead.y() = 0.0;
+                hand.across = ahead.norm() > 0.2 ? Eigen::Vector3d(ahead.normalized().cross(Eigen::Vector3d::UnitY()))
+                                                 : Eigen::Vector3d(heading(head) * Eigen::Vector3d::UnitX());
+            }
             // To the side: around an object that is seen from outside, as with the other stick. (In a scene: a step
             // to the side.)
             HandState flying = state;
@@ -1184,9 +1209,10 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
                 {
                     hand.axis = std::abs(x) > std::abs(y) ? Hand::Axis::Turn : Hand::Axis::Fly;
                 }
-                if (hand.axis == Hand::Axis::Turn)
+                if (hand.axis == Hand::Axis::Turn || hand.axis == Hand::Axis::EveryWay)
                 {
-                    turn(*thing, x);
+                    const bool tilts = hand.axis == Hand::Axis::EveryWay && !settings.keep_level;
+                    turn(*thing, to_the_side(x) - (tilts ? curve(y) : 0.0) * hand.across);
                     flying.stick.setZero();
                 }
                 else if (hand.axis == Hand::Axis::None)
@@ -1195,7 +1221,8 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
                 }
             }
             fly_about(hand, dt, flying, head, probe);
-            if (hand.axis != Hand::Axis::Turn && !(thing && beside(head, thing->center, thing->radius)))
+            if (hand.axis != Hand::Axis::Turn && hand.axis != Hand::Axis::EveryWay &&
+                !(thing && beside(head, thing->center, thing->radius)))
             {
                 const double push = std::hypot(curve(x), curve(y), lift(state));
                 m_motion = std::max(m_motion, std::min(1.0, 1.5 * push));
@@ -1230,12 +1257,12 @@ void SceneHands::use_sticks(double dt, const std::array<HandState, 2>& hands, co
             Eigen::Vector3d pivot = head.translation();
             if (holding)
             {
-                angle = turntable(x);
+                angle = turntable * curve(x);
                 pivot = held_at();
             }
             else if (thing)
             {
-                turn(*thing, x);
+                turn(*thing, to_the_side(x));
             }
             else if (std::abs(x) > 0.7 && !hand.stepped)
             {
@@ -1453,6 +1480,22 @@ SceneHands::Feedback SceneHands::update(double dt, const Eigen::Isometry3d& head
         {
             feedback.pulse[size_t(i)] = undo(probe) ? 0.5f : 0.1f;
         }
+        // A click of the stick ends when it is let go: until then the other stick can still turn something. (A hand
+        // that only holds it pressed in may get out of sight.)
+        const bool stick_in = state.stick_in && !flies(size_t(i));
+        const double pushed = state.stick.cast<double>().norm();
+        if (stick_in && !hand.stick_in)
+        {
+            hand.stick_rests = hand.may_stick_click = state.tracked && !state.busy && hand.axis == Hand::Axis::None;
+        }
+        hand.stick_rests = hand.stick_rests && (stick_in || pushed > stick_rest);
+        hand.may_stick_click = hand.may_stick_click && state.tracked && !state.busy && pushed <= stick_in_rest;
+        if (hand.stick_in && !stick_in && std::exchange(hand.may_stick_click, false))
+        {
+            feedback.stick_click = true;
+            feedback.pulse[size_t(i)] = 0.4f;
+        }
+        hand.stick_in = stick_in;
         hand.primary = state.primary;
         hand.secondary = state.secondary;
         hand.tracked = state.tracked;

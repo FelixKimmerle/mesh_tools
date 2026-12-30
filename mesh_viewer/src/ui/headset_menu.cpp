@@ -651,6 +651,12 @@ std::vector<ControlHint> control_hints(size_t hand, const HeadsetSettings& setti
     out.push_back({"Stick", flies        ? now.object ? "fly, turn it" : "fly where you point"
                             : now.object ? "turn it, zoom"
                                          : "look around, zoom"});
+    if (!flies && now.stick_presses)
+    {
+        out.push_back({"Stick in", !now.object ? "explode"
+                                   : left      ? "explode; hold: right stick turns it"
+                                               : "explode; hold: left stick turns it"});
+    }
     out.push_back({"Trigger", "select; hold: take it"});
     out.push_back({"Grip", "hold the scene"});
     if (flies && now.up_down)

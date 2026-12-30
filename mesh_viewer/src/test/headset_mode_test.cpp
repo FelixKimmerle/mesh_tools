@@ -284,6 +284,7 @@ void test_session(const VulkanContext& ctx)
                          .trigger = 0.5f,
                          .stick = {0.1f, -0.2f},
                          .primary = true,
+                         .stick_in = true,
                          .menu = true};
         fake.hands[1] = {.tracked = true,
                          .grip = FakeHeadset::at(0.3, 1.2, -0.3),
@@ -312,6 +313,7 @@ void test_session(const VulkanContext& ctx)
             check(got.stick == set.stick, hand + "stick");
             check(got.primary == set.primary && got.secondary == set.secondary && got.menu == set.menu,
                   hand + "buttons");
+            check(got.stick_in == set.stick_in && got.stick_presses, hand + "the stick is pressed in");
             check(got.up_down, hand + "a controller with two buttons above each other");
         }
 
@@ -997,6 +999,17 @@ void test_mode(const VulkanContext& ctx)
         fake.hands[1].trigger = 0.0f;
         const bool selected = draw(3).selected;
         check(selected && selection.items == std::vector{SelectionItem::make_object(sphere)}, "a click selects it");
+
+        // the stick pressed in: the exploded view, and back
+        for (const bool on : {true, false})
+        {
+            fake.hands[1].stick_in = true;
+            draw(3);
+            check(view.settings.explode.enabled != on, "nothing yet");
+            fake.hands[1].stick_in = false;
+            draw(2);
+            check(view.settings.explode.enabled == on, on ? "the exploded view" : "and back");
+        }
 
         // looking through it
         const RgbaImage opaque = fake.picture(ctx, 0);

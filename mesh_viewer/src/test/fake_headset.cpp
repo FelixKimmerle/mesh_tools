@@ -208,6 +208,10 @@ Eigen::Vector2f input_value(const std::string& path)
     {
         return h.stick;
     }
+    if (input == "input/thumbstick/click")
+    {
+        return on(h.stick_in);
+    }
     if (input == "input/x/click" || input == "input/a/click")
     {
         return on(h.primary);

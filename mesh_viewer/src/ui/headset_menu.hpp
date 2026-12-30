@@ -61,10 +61,11 @@ HeadsetMenuActions draw_headset_menu(HeadsetMenuState state, HeadsetMenuPage& pa
 // What a controller does now, for a card beside it. `hand`: 0 left, 1 right.
 struct ControlSituation
 {
-    bool held = false;    // the scene, by a hand
-    bool by_this = false; // by this one
-    bool object = true;   // the scene is one, rather than a place around the viewer
-    bool up_down = false; // headset::HandState::up_down
+    bool held = false;          // the scene, by a hand
+    bool by_this = false;       // by this one
+    bool object = true;         // the scene is one, rather than a place around the viewer
+    bool up_down = false;       // headset::HandState::up_down
+    bool stick_presses = false; // headset::HandState::stick_presses
 };
 std::vector<ControlHint> control_hints(size_t hand, const headset::HeadsetSettings& settings,
                                        const ControlSituation& now);
