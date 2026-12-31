@@ -172,7 +172,7 @@ For guests: `F11` fills the display, `Ctrl+H` hides the panels.
 | *Limit the depth* | keeps the depth easy to look at, however close you zoom. Off: as deep as a real thing of this size, which is soon too much |
 | *Most depth* | the limit: how far the two pictures may be apart, 2.5 % of the view's width normally. Higher is deeper and comes further out, lower is easier to look at |
 | *Eye distance* | of those who watch: 63 mm is usual, 50 to 60 for children |
-| *Distance* | from this display to those who watch, saved for each display. The cm values and *As seen from my place* use it; nothing else changes. At first: the resting position of the parallax view, 65 cm |
+| *Distance* | from this display to those who watch, saved for each display. The cm values and *As seen from my place* use it; nothing else changes. At first: the resting position of the parallax view, 65 cm if you have not set one. While the parallax view is on and its camera sees you, the measured distance stands here and counts instead |
 | *Field of view* | the perspective. Large: near things look much larger than far ones, as from very close. Small: calmer, as from further away. The mesh stays as large as it is. *As seen from my place* takes the angle that the view fills from this distance |
 
 **Size and depth are separate.** The mouse wheel makes the mesh larger or smaller. `Shift` + mouse wheel moves it out of

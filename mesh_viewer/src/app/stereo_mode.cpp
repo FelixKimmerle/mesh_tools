@@ -147,8 +147,12 @@ stereo::Mix StereoMode::window_mix() const
     return settings.mix(in_window(0.0f).display);
 }
 
-float StereoMode::viewer_distance(float usual) const
+float StereoMode::viewer_distance(std::optional<float> seen, float usual) const
 {
+    if (seen)
+    {
+        return *seen;
+    }
     const float known = settings.calibration(m_display ? m_display->name : std::string()).distance;
     return known > 0.0f ? known : usual;
 }
@@ -251,7 +255,7 @@ void StereoMode::draw_ui(bool panels, StereoPanelInfo about)
     }
     about.enabled = enabled();
     about.display = m_display;
-    about.viewer_distance = viewer_distance(about.viewer_distance);
+    about.viewer_distance = viewer_distance(about.seen_distance, about.viewer_distance);
     if (draw_stereo_panel(settings, about, m_test, &panel_open))
     {
         set_enabled(!enabled());

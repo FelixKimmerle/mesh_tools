@@ -1023,6 +1023,7 @@ void Application::draw_ui()
                                                           ? &m_parallax->controller().settings.behind
                                                           : nullptr,
                                       .viewer_distance = m_parallax->controller().settings.rest_distance,
+                                      .seen_distance = seen_distance(),
                                       .figures = active().stereo ? active().stereo->figures : StereoFigures{}});
     m_headset->draw_ui(!m_reduced_ui);
 
@@ -1180,9 +1181,15 @@ std::string Application::depth_note(const StereoView* stereo) const
     const parallax::ParallaxSettings& settings = m_parallax->controller().settings;
     if (stereo)
     {
-        return stereo_depth_text(stereo->figures, m_stereo->viewer_distance(settings.rest_distance));
+        return stereo_depth_text(stereo->figures, m_stereo->viewer_distance(seen_distance(), settings.rest_distance));
     }
     return m_parallax->enabled() ? std::format("Behind the glass: {:.2f}", settings.behind) : std::string();
+}
+
+std::optional<float> Application::seen_distance() const
+{
+    // (with VR on, the camera sees the person with the headset, not those who watch the display)
+    return m_parallax->enabled() && !m_headset->enabled() ? m_parallax->controller().seen_distance() : std::nullopt;
 }
 
 void Application::sync_linked_cameras()

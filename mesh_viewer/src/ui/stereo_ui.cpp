@@ -115,16 +115,27 @@ void depth_section(StereoSettings& s, const StereoPanelInfo& info)
     ImGui::SliderFloat("Eye distance", &d.eye_distance, 0.0f, 100.0f, "%.0f mm");
     widgets::item_tooltip("Of those who watch: 63 mm on average, children 50 to 60. The scene never gets deeper than "
                           "real things of its size would be. More exaggerates");
-    float distance = 0.1f * info.viewer_distance;
-    if (ImGui::SliderFloat("Distance", &distance, 30.0f, 1000.0f, "%.0f cm", ImGuiSliderFlags_Logarithmic))
+    if (info.seen_distance)
     {
-        DisplayCalibration c = s.calibration(info.display ? info.display->name : std::string());
-        c.distance = 10.0f * std::max(distance, 1.0f);
-        s.set_calibration(c);
+        ImGui::LabelText("Distance", "%.0f cm (camera)", 0.1f * *info.seen_distance);
+        widgets::item_tooltip("From the display to your eyes, as the camera of the parallax view sees it, for what is "
+                              "told below and in the view. Not right? See \"Calibration\" in the Parallax panel.\n"
+                              "Without the parallax view, or with nobody in front of the camera, you set it here");
     }
-    widgets::item_tooltip("From this display to those who watch, saved for each display. It changes only what is told "
-                          "below and in the view, and \"As seen from my place\". Until it is set: the resting position "
-                          "of the parallax view");
+    else
+    {
+        float distance = 0.1f * info.viewer_distance;
+        if (ImGui::SliderFloat("Distance", &distance, 30.0f, 1000.0f, "%.0f cm", ImGuiSliderFlags_Logarithmic))
+        {
+            DisplayCalibration c = s.calibration(info.display ? info.display->name : std::string());
+            c.distance = 10.0f * std::max(distance, 1.0f);
+            s.set_calibration(c);
+        }
+        widgets::item_tooltip("From this display to those who watch, saved for each display. It changes only what is "
+                              "told below and in the view, and \"As seen from my place\". Until it is set: the resting "
+                              "position of the parallax view. While the camera of the parallax view sees you, its "
+                              "distance counts");
+    }
     ImGui::BeginDisabled(!camera);
     ImGui::SliderFloat("Field of view", &s.field_of_view, stereo::least_field_of_view, stereo::most_field_of_view,
                        "%.0f°");

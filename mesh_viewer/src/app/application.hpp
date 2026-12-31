@@ -136,6 +136,7 @@ class Application
     void set_up_immersive(const ApplicationConfig& config); // the parallax view, stereo and VR
     void move_out(float steps); // the scene out of the display, in the parallax view or in stereo
     std::string depth_note(const StereoView* stereo) const; // (null: not in stereo)
+    std::optional<float> seen_distance() const; // of the eyes from the display, by the parallax view's camera (mm)
     void frame();
     // Draws the headset's next picture, once it wants one. False: the window can wait.
     bool headset_frame();
