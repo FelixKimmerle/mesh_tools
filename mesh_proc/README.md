@@ -14,9 +14,10 @@ no knowledge of GPUs or rendering. A guided tour: [TUTORIAL.ipynb](../TUTORIAL.i
 | `cell_geometry.hpp` | bounds, cell centers, cell boxes, polygon normals, mean edge length |
 | `spatial/` | BVH over boxes, rays, ray-triangle and ray-element tests |
 | `field_values.hpp`, `field_utils.hpp` | values / ranges of data arrays (components, magnitude, complex parts, phase), `real_at_phase` |
-| `filters/` | gradient of a point field, glyph sampling |
+| `filters/` | gradient, curl and divergence of point fields, magnitude, point data <-> cell data, warp by a vector field, glyph sampling |
 | `surface/surface_mesh.hpp` | line / triangle / quad meshes with domains (`dom_minus` / `dom_plus`): geometry, enclosed volume, flip / merge / transform / refine |
 | `surface/surface_topology.hpp` | oriented facets, components, Euler characteristic, genus, incidence matrices |
+| `surface/bodies.hpp` | solid bodies and their cavities of a closed surface, from the geometry alone |
 | `surface/cohomology.hpp` | homology generators, linking numbers, cohomology (current) fields of closed surfaces |
 | `generators/surface_generators.hpp` | icosphere, cubesphere, box, torus, uv sphere, circle, annulus, rectangle |
 | `harmonic.hpp` | complex amplitudes -> time steps / series, DFT / inverse DFT, harmonics of a series |

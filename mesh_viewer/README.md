@@ -39,12 +39,12 @@ Controls (3D viewport):
 | `F12` | save a cropped PNG screenshot to `screenshots/` |
 | `Esc` | clear the selection (a second `Esc` quits) |
 | axis triad (top right) | click an axis to look along it |
+| *View > Camera* | look along ±X/±Y/±Z (ParaView conventions), isometric; lists the mouse controls |
+| toolbar (top left) | Explode, ID labels (`N`/`E`/`G`/`C`), hover mode (*Face* / *Element*), coloring of the selected object |
 
 *Reset layout* (Settings > Application) gives Scene and Settings / Properties a fixed width of 17
 font heights each and the Log 8 lines, at most a third of the window each, whatever the window
 size: ImGui keeps panel sizes when the window is resized, and the 3D views take the difference.
-| *View > Camera* | look along ±X/±Y/±Z (ParaView conventions), isometric; lists the mouse controls |
-| toolbar (top left) | Explode, ID labels (`N`/`E`/`G`/`C`), hover mode (*Face* / *Element*), coloring of the selected object |
 
 Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per mesh / block),
 **Properties** (coloring; details of the selected mesh, block or cell incl. data ranges), **Settings** (display, explode, style, id labels, selection),
@@ -61,9 +61,9 @@ Panels: **Scene** (entity browser: meshes and their cell blocks, visibility per 
 | `tracking/` | Where the viewers' eyes are, from camera images (library `mesh_viewer_tracking`, no Vulkan or UI, always optimized): `CameraSource` (V4L2, SDL on Windows, recordings), `Network` (runs the two small face networks, AVX2 / SSE2), `FaceModels` (face detector and landmarks: `models/face_models.bin`, built into the executable), head pose, `HeadTracker` (several people, ids), `TrackingService` (its thread) |
 | `immersive/parallax/` | The geometry of the parallax view: `room` (displays, camera and eyes in one frame; eye -> `WindowView` of a camera), `EyeFilter` (Kalman filter, prediction), `ParallaxController` (whose eyes each display follows), settings and their file, the grid box |
 | `immersive/stereo/` | Stereo: `choose_eyes()` (how far apart the eyes are in the scene, and where the screen is in it), `eye_of()`, `common_picture()` (a headset's two pictures as one on the monitor), settings, the calibration of each display, and their file |
-| `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `HeadsetConnection` (looks for it, notices when it is gone and why, tries again), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, flying, scaling, clicks, undo; plain math on poses, no OpenXR), `RoomPanel` (a menu in the room as a mouse surface for the hands), `panel_view()` (the part of the view with the menu, for a sharp picture of its own), `make_probe()` (what a hand touches or points at), `PicturePace` (the automatic resolution), `PictureTimes` (how long the last pictures took), settings and their file |
+| `immersive/headset/` | VR: `HeadsetRuntime` / `HeadsetSession` (all of OpenXR: finding the headset, its pictures, poses and buttons), `HeadsetConnection` (looks for it, notices when it is gone and why, tries again), `Placement` (where the scene stands in the room, eye -> `Frustum`), `SceneHands` (holding, flying, scaling, clicks; plain math on poses, no OpenXR), `RoomPanel` (a menu in the room as a mouse surface for the hands), `panel_view()` (the part of the view with the menu, for a sharp picture of its own), `make_probe()` (what a hand touches or points at), `PicturePace` (the automatic resolution), `PictureTimes` (how long the last pictures took), settings and their file |
 | `scene/`    | `Scene` (+ the pipeline scheduling in `scene_pipeline.cpp`), `SceneObject` (a mesh), `GlyphObject`, `PreparedMesh`, `MeshInfo` (sizes, blocks, data ranges), `Selection` + click rules, mesh loading via mesh_io, background jobs with progress (`JobProgress`), `MeshFolder` (the list to open meshes from in VR), `MeshArrows` (arrows on a mesh without knowing about filters, for VR), coloring (`ColorBy`, `vertex_scalars()`, `mesh_scalars()`) |
-| `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; one file per filter (`gradient_filter.cpp`, `glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
+| `pipeline/` | `Filter` interface (typed ports, parameters + UI, background job), `FilterNode`; the filters (`gradient_filter.cpp`, `vector_calculus_filters.cpp`, `geometry_filters.cpp`, `glyph_filter.cpp`, `normal_glyph_filter.cpp`), their registry (`filter_registry.cpp`) and shared parameter widgets (`filter_ui.hpp`) |
 | `labels/`   | Id labels (`compute_id_labels()`): Selection + Hover (surface face vs whole 3D element with hover wireframe and inspector card), Selection only, and camera-only zoomed-in Everywhere; radial callout nudging with leader lines, oriented-box collision avoidance, and zero-allocation cache check (`IdLabelCache`). `screen_geometry.*`: centroids and rotated-box overlap. `compute_spatial_labels()`: labels with a place in space, for VR |
 | `picking/`  | `Picker` interface, `RayPicker` (CPU ray tracing), `GpuPicker` (ID buffer), `visible_depths()` (how near and far what a view shows is) |
 | `offscreen/`| `OffscreenRenderer`: a scene and a `View` (camera + settings) rendered into an image without a window, overlays (legends) included, through the app's ImGui path (`ImageFrame`: offscreen color image + readback); `settle()` |
@@ -285,12 +285,13 @@ the colors dark; the headlight (`fig.lighting`) is on.
 
 ```
 mesh_viewer [--screenshot out.png] [--size WxH] [--zoom steps] [--explode] [--nodes]
-            [--labels nodes,edges,faces,cells] [--labels-everywhere] [--labels-element]
-            [--select-cell id] [--mouse fx,fy] [--color field] [--step k] [--lock-range]
+            [--labels nodes,edges,faces,cells] [--labels-everywhere] [--labels-element] [--labels-hover]
+            [--select-cell id] [--focus] [--mouse fx,fy] [--color field] [--step k] [--lock-range]
             [--harmonic n] [--back-faces] [--filter Type ...] [--benchmark frames]
             [--view +x|-x|+y|-y|+z|-z|iso] [--no-edges] [--fullscreen]
             [--parallax] [--camera source] [--eye x,y,z] [--stereo [red-cyan|green-magenta]] [--vr]
-            [--vr-monitor right|left|both|scene|off] [--screenshot-delay s] [mesh files...]
+            [--vr-monitor right|left|both|scene|off] [--screenshot-delay s] [--screenshot-window]
+            [--offscreen] [--compare] [--device name] [--list-devices] [--help] [mesh files...]
 ```
 
 `--screenshot` saves the 3D view with its overlays (labels, legends, toolbar, timeline) as PNG once
@@ -299,7 +300,9 @@ e.g. to check rendering changes without clicking. It captures the window image a
 3D view. `--zoom` zooms in by mouse wheel steps after fitting; `--explode` / `--nodes` start with
 the exploded view / nodes on; `--labels` switches ID labels on (`nodes,edges,faces,cells`);
 `--labels-element` switches hover mode to *Whole element* and `--select-cell` selects a cell in
-block 0; `--mouse` places a virtual cursor for hover screenshots (fractions of the view).
+block 0 (`--focus` frames it); `--mouse` places a virtual cursor for hover screenshots (fractions of the view), and
+`--labels-hover` labels what is under it. `--offscreen` does this without a window, `--screenshot-window` saves the
+whole window instead of the 3D view. `--device` chooses the graphics card (`--list-devices` lists them).
 `--color` colors the first loaded mesh by a point or cell field, `--step` jumps to a 0-based time
 step, and `--lock-range` keeps the color bar range fixed across steps. `--harmonic n` plays the
 complex fields of the first mesh as n time steps per period (with `--step k` / `--screenshot`:
@@ -316,7 +319,8 @@ eyes (`out_left_eye.png`, `out_right_eye.png`), `--screenshot-delay` waits a whi
 
 All components log through **mesh_common** (`logging::info(...)`, or a `logging::Channel` such as
 `mesh_io`, `viewer`, `vulkan`). The application installs three sinks: terminal (colored), a log file
-in `<executable dir>/logs/mesh_viewer_<timestamp>.log`, and the Log panel (filter by level / text,
+in `<executable dir>/logs/mesh_viewer_<timestamp>.log` (installed or in a read-only folder: `logs/` in the per-user
+data directory), and the Log panel (filter by level / text,
 hover a line for its source location). Libraries never decide where messages go.
 
 ## From file to pixels
@@ -461,7 +465,7 @@ How it works, and where to extend it:
 3. `surface.frag` maps the interpolated value (smooth for point data, "interpolate scalars before
    mapping") through the range (push constants) into the color map lookup texture.
 4. Color maps (`render/color_map.cpp`: Cool to Warm, Viridis, Inferno, Blue to Red Rainbow, Jet,
-   Grayscale) are control points interpolated in RGB; all presets are baked into one texture
+   Grayscale, Twilight for phases) are control points interpolated in RGB; all presets are baked into one texture
    (`ColorMapTexture`, one row per map plus a NaN texel). A new preset is one entry in the list; the
    combos, legend and texture pick it up.
 
@@ -503,14 +507,20 @@ rebuilding the surface mesh, per-cell buffers, or BVH.
 
 * **Playback bar**: appears under the top-left viewport toolbar whenever the selected (or only) mesh has
   multiple time steps — First / Prev / Play-Pause / Next / Last buttons, step scrubber with timestamp,
-  FPS selector, loop toggle, and *Lock range* (keeps the color map min/max fixed across steps).
+  FPS selector, loop toggle, *Lock range* (keeps the color map min/max fixed across steps) and, with several time
+  series, *Sync* (one timeline for all of them).
 * **Shortcuts**: `Space` plays/pauses, `Left` / `Right` (or `[` / `]`) steps backward / forward.
 * **Downstream pipeline**: changing the time step bumps the mesh's `data_version`, so attached filters
   (such as `Gradient` and `Glyphs`) automatically re-run on the new step in the background.
 
+## Field data
+
+Field data (VTK `FieldData`: arrays of the whole dataset, any tuple count, not tied to points / cells)
+is plotted with ImPlot under *Properties > Field data* (`ui/field_data_plot.cpp`).
+
 ## Id labels
 
-Four independent levels, toggled in the toolbar (*IDs: `N` `E` `F` `C`*), in Settings > Id Labels,
+Four independent levels, toggled in the toolbar (*IDs: Nodes, Edges, Faces, Cells*), in Settings > Id Labels,
 or with viewport keys: **nodes** (`N`), **edges** (`E`), **faces** (`G`), and **cells / elements** (`C`).
 Every label has a distinct shape and theme accent color:
 
@@ -607,7 +617,7 @@ to profile CPU frame phases and GPU render passes on any mesh.
 * mesh_io: zlib blocks are inflated in parallel, base64 is decoded in bulk (in parallel), cell types
   are looked up once per VTK type instead of once per cell.
 * Threads: `mesh_common/src/core/parallel/parallel.hpp` (`parallel::for_chunks`, `for_each_index`),
-  plain `std::thread`, no dependencies; `parallel::set_thread_count(1)` makes everything serial.
+  plain `std::jthread`, no dependencies; `parallel::set_thread_count(1)` makes everything serial.
 
 The exploded view stores nothing per face (vertex pulling, see "Exploded view"): ~80 MB on the GPU
 for 2.5 M tets instead of 2.5 GB.
@@ -800,38 +810,4 @@ Higher-order elements (skipped while reading, with a warning), polyhedra, pickin
 hover highlight. Polygons are read as triangles (mesh_io), so in the exploded
 view they come apart into their triangles.
 
-### Todo
-
-* **Node data of the selection**: show the node data of the selected element, grouped by the picked
-  face (the 2D convex hull element) and the volume element. Open question: how rendered triangles
-  map back to the original face types (a wedge has 2 quads): keep quads as quads in the selection or
-  split them into triangles?
-* **Rectangle selection**: right mouse drag (currently unused) spans a 2D rectangle and selects the
-  contained nodes / cells.
-* **Glyph UI**: rethink it, it feels unnatural. Showing a vector field as arrows takes a right click
-  on the mesh in the Scene panel, *Add filter > Glyphs*, selecting the filter row and picking the field in
-  Properties: the pipeline's mechanics instead of "show this field as arrows". Ideas: an *Arrows* choice
-  where a vector field is picked for coloring, or a per-object *Show vectors* control that creates the
-  filter behind the scenes (see [TODO.md](../TODO.md)).
-* **Pipeline**: more filters (divergence, curl, normals, basis functions + their scaling vectors),
-  multi-input filters, a *Filters* main menu, glyph shapes other than arrows, mesh
-  outputs that share the input mesh instead of copying it (memory), picking of glyphs, scripting.
-* **Publication screenshots**: export publication-ready images for Typst / LaTeX (builds on the
-  `--screenshot` / F12 readback): chosen resolution / DPI independent of the window (offscreen
-  render at e.g. 4x), transparent or white background, vector-friendly options (PDF / SVG for
-  legends and axes, or a separate legend image), light theme colors, consistent camera presets.
-
-### Todo: field data
-
-Field data (VTK `FieldData`: arrays of the whole dataset, any tuple count, not tied to points / cells)
-is plotted with ImPlot under *Properties > Field data* (`field_data_plot()` in `ui/properties_panel.cpp`).
-First version, still to do:
-
-* UX decision: with *Overlay same shape* on (the default) every array of the same shape is drawn, so
-  switching between `ecg_init` / `ecg_final` / `ecg_gt` changes nothing visible. Options: make the
-  overlay opt-in, or emphasize the selected array and fade the others.
-* Meaning of the axes is unknown (e.g. 65 tuples x 31 components: time samples x leads?); *Transpose*
-  is a workaround. Link a time axis to the viewer's timeline when appropriate.
-* Arrays are converted to double every frame; cache them per object.
-* Own panel / window instead of the properties panel (bigger plot), component selection by name / list
-  instead of a slider, export (CSV / image).
+What is planned is in [TODO.md](../TODO.md).

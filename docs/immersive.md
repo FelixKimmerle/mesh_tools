@@ -38,11 +38,13 @@ On such a laptop, Linux is the better choice. With Steam Link, the button `☰` 
 
 ## Getting the viewer
 
+- **Ready to start:** the newest [release](https://github.com/FelixKimmerle/mesh_tools/releases) has
+  `mesh_viewer-windows-x64.zip` and `mesh_viewer-linux-x86_64.tar.gz`. Unpack it and start `mesh_viewer`. If Windows
+  warns about an unknown app, choose *More info > Run anyway*: the program is not signed.
 - **Build it** as described in the [main README](../README.md#building). Nothing extra is needed for any of them.
   `./nobcpp --no-vr` leaves VR out.
-- **Test builds** of a branch: on GitHub under *Actions > Preview*, open the newest run and scroll down to
-  *Artifacts*: `viewer-windows` or `viewer-linux` (needs a GitHub login). Unpack it and start `mesh_viewer`. If
-  Windows warns about an unknown app, choose *More info > Run anyway*: the program is not signed.
+- **Test builds** of a branch, newer than the release: on GitHub under *Actions > Preview*, open the newest run and
+  scroll down to *Artifacts*: `viewer-windows` or `viewer-linux` (needs a GitHub login).
 
 The graphics card needs a Vulkan driver. On Windows it comes with the normal driver of the card. On Linux it is
 usually there already, else install `vulkan-radeon`, `vulkan-intel` or `nvidia-utils` (Arch), or
@@ -184,8 +186,8 @@ too, with or without stereo.
 comfortable. If the left or right edge of the view cuts off something that stands in front of the display, that
 disturbs: zoom out a bit, or move it back.
 
-**As real as possible:** click *As seen from my place* and switch *Limit the depth* off. The mesh is then as deep as a
-real thing of its size before you. If you zoom in, switch the limit on again.
+**As real as possible:** set *Distance* to how far away you sit, click *As seen from my place* and switch *Limit the
+depth* off. The mesh is then as deep as a real thing of its size before you. If you zoom in, switch the limit on again.
 
 **What looks best:** light or gray surfaces, or a color map that also changes its brightness. An eye that sees only red
 or only cyan cannot see all colors as they are. The color bar is shown in the colors that the mesh has through the

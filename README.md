@@ -40,15 +40,17 @@ Selection and hover ID labels distinguish surface faces from whole 3D elements, 
 | [`mesh_io`](mesh_io/README.md) | Core mesh data structures and file I/O (**VTU**, **Legacy VTK**, **Exodus II**, **Gmsh** v2.2/v4.1, **ParaView PVD**, **STL**, **OBJ**), including streaming time series. |
 | [`mesh_proc`](mesh_proc/README.md) | Parallel computational geometry, topology, BVH ray queries, filters (gradient, curl, divergence, glyphs, warp, threshold), surface generators, incidence matrices, surface cohomology, and time-harmonic helpers. |
 | [`mesh_bem`](mesh_bem/README.md) | Boundary element solvers (Galerkin P0 / P1 / RWG, Laplace / Helmholtz / Maxwell, Sauter–Schwab quadrature, H-matrices with ACA + GMRES, 2D eddy currents and scalar transmission, 3D eddy currents as explicit drivers in two formulations (H-ψ and the E-based BEM–BEM coupling E-φ, cross-checked against each other), optional HIP / CUDA offload). Validated against analytic references; manual in [`mesh_bem/doc/manual`](mesh_bem/doc/manual/manual.pdf). |
-| [`mesh_viewer`](mesh_viewer/README.md) | Lightweight Vulkan / SDL3 / Dear ImGui viewer: multi-viewport docking, streaming time-series and harmonic playback, live filter pipeline, exploded view, ray-traced / GPU picking, ID labels, and field-data plots. |
+| [`mesh_viewer`](mesh_viewer/README.md) | Lightweight Vulkan / SDL3 / Dear ImGui viewer: multi-viewport docking, streaming time-series and harmonic playback, live filter pipeline, exploded view, ray-traced / GPU picking, ID labels, field-data plots, and three ways to see a mesh in 3D: parallax view (webcam), stereo for colored glasses, and VR ([guide](docs/immersive.md)). |
 
 ## Python
 
 `mesh-tools` bundles all four modules (`mesh_io`, `mesh_proc`, `mesh_bem`, `mesh_viewer`) and depends on **NumPy** and **SciPy** (`mesh-io` is also available standalone, depending only on NumPy):
 
+They are not on PyPI yet. Download the wheels for your system (Linux or Windows, x64) from the newest [release](https://github.com/FelixKimmerle/mesh_tools/releases), into an empty folder:
+
 ```sh
-pip install mesh-tools   # full suite + `mesh-viewer` command (also: `python -m mesh_viewer`)
-pip install mesh-io      # lightweight I/O module only
+pip install ./mesh_io-*.whl ./mesh_tools-*.whl   # full suite + `mesh-viewer` command (also: `python -m mesh_viewer`)
+pip install ./mesh_io-*.whl                      # lightweight I/O module only
 ```
 
 From this repository (or after `./nobcpp release`, set `PYTHONPATH=build/nob/release/python`):
@@ -113,6 +115,8 @@ To embed `mesh_io` into another `nobcpp` project without `mesh_proc` or `mesh_vi
 
 ## Using the viewer
 
+The newest [release](https://github.com/FelixKimmerle/mesh_tools/releases) has the viewer ready to start, without Python: `mesh_viewer-linux-x86_64.tar.gz` and `mesh_viewer-windows-x64.zip`.
+
 ```sh
 mesh_viewer res/heart_coarse.vtu               # or File > Open (Ctrl+O)
 mesh_viewer res/heart_wave.exo --color wave    # opens an 8-step Exodus II time series
@@ -170,6 +174,7 @@ c++ -std=c++20 -o nobcpp nobcpp.cpp    # once; afterwards ./nobcpp keeps itself 
 ./nobcpp run mesh_viewer               # build and start the viewer
 ./nobcpp release run mesh_io_test      # release build + run mesh_io tests
 ./nobcpp stats                         # per-file compile times
+./nobcpp list                          # targets and profiles, and what is built
 ./nobcpp help                          # all commands and options
 ```
 
