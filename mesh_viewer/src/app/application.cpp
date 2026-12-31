@@ -1180,7 +1180,7 @@ std::string Application::depth_note(const StereoView* stereo) const
     const parallax::ParallaxSettings& settings = m_parallax->controller().settings;
     if (stereo)
     {
-        return stereo_depth_text(stereo->figures, settings.rest_distance);
+        return stereo_depth_text(stereo->figures, m_stereo->viewer_distance(settings.rest_distance));
     }
     return m_parallax->enabled() ? std::format("Behind the glass: {:.2f}", settings.behind) : std::string();
 }

@@ -16,7 +16,8 @@ struct DisplayCalibration
 {
     std::string display; // DisplayInfo::name
     float gamma = 2.2f;
-    float width = 0.0f; // mm, of its picture; 0: what the display says (a projector does not know)
+    float width = 0.0f;    // mm, of its picture; 0: what the display says (a projector does not know)
+    float distance = 0.0f; // mm, from there to those who watch; 0: the usual
     std::array<LensCalibration, kinds_of_glasses> lenses = {
         usual_calibration(Glasses::RedCyan), usual_calibration(Glasses::GreenMagenta), usual_calibration(Glasses::Own)};
 
@@ -27,7 +28,7 @@ struct DisplayCalibration
     bool operator==(const DisplayCalibration&) const = default;
 };
 
-constexpr float least_field_of_view = 10.0f, most_field_of_view = 90.0f; // degrees
+constexpr float least_field_of_view = 5.0f, most_field_of_view = 90.0f; // degrees
 
 struct StereoSettings
 {

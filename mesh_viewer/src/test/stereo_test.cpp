@@ -11,6 +11,7 @@
 #include "render/stereo_picture.hpp"
 #include "scene/scene.hpp"
 #include "ui/imgui_layer.hpp"
+#include "ui/stereo_ui.hpp"
 #include "vulkan/context.hpp"
 #include "vulkan/image_frame.hpp"
 
@@ -382,6 +383,9 @@ void test_placement()
           "eyes that cross halfway to the display");
     check(std::abs(*seen_behind(31.5f, 63.0f, 650.0f) - 650.0f) < 0.01f && !seen_behind(63.0f, 63.0f, 650.0f),
           "as far behind the display, and endlessly far");
+    check(stereo_depth_text({.nearest = -8.3f, .farthest = 19.4f}, 4000.0f) ==
+              "nearest 47 cm in front, farthest 1.8 m behind",
+          "on a TV: " + stereo_depth_text({.nearest = -8.3f, .farthest = 19.4f}, 4000.0f));
 }
 
 void test_field_of_view()
@@ -443,6 +447,7 @@ void test_settings()
     DisplayCalibration c = s.calibration("TV = \"big\"");
     c.gamma = 2.45f;
     c.width = 1430.0f;
+    c.distance = 4200.0f;
     c.with(Glasses::GreenMagenta) = {.left_leak = 0.13f, .right_leak = 0.04f, .lift_black = 0.5f, .balance = -0.2f};
     s.set_calibration(c);
     s.set_calibration({.display = "as usual"});

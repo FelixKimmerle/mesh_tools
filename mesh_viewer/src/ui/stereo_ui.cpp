@@ -115,6 +115,16 @@ void depth_section(StereoSettings& s, const StereoPanelInfo& info)
     ImGui::SliderFloat("Eye distance", &d.eye_distance, 0.0f, 100.0f, "%.0f mm");
     widgets::item_tooltip("Of those who watch: 63 mm on average, children 50 to 60. The scene never gets deeper than "
                           "real things of its size would be. More exaggerates");
+    float distance = 0.1f * info.viewer_distance;
+    if (ImGui::SliderFloat("Distance", &distance, 30.0f, 1000.0f, "%.0f cm", ImGuiSliderFlags_Logarithmic))
+    {
+        DisplayCalibration c = s.calibration(info.display ? info.display->name : std::string());
+        c.distance = 10.0f * std::max(distance, 1.0f);
+        s.set_calibration(c);
+    }
+    widgets::item_tooltip("From this display to those who watch, saved for each display. It changes only what is told "
+                          "below and in the view, and \"As seen from my place\". Until it is set: the resting position "
+                          "of the parallax view");
     ImGui::BeginDisabled(!camera);
     ImGui::SliderFloat("Field of view", &s.field_of_view, stereo::least_field_of_view, stereo::most_field_of_view,
                        "%.0f°");
@@ -130,13 +140,13 @@ void depth_section(StereoSettings& s, const StereoPanelInfo& info)
         s.field_of_view = std::clamp(seen, stereo::least_field_of_view, stereo::most_field_of_view);
     }
     ImGui::EndDisabled();
-    widgets::item_tooltip(std::format("{:.0f}° from {:.0f} cm (the resting position of the parallax view): the mesh "
-                                      "has the shape of a real thing that stands there",
-                                      seen, 0.1f * info.viewer_distance));
+    widgets::item_tooltip(
+        std::format("{:.0f}°, the angle that the view fills from the distance above: the mesh has the "
+                    "shape of a real thing that stands there",
+                    seen));
     if (info.enabled && info.figures.height > 0.0f)
     {
-        dim_text(std::format("Now, seen from {:.0f} cm: {}", 0.1f * info.viewer_distance,
-                             stereo_depth_text(info.figures, info.viewer_distance)));
+        dim_text(std::format("Now: {}", stereo_depth_text(info.figures, info.viewer_distance)));
         widgets::item_tooltip(std::format("The pictures for the eyes are {:+.1f} mm apart on the display for the "
                                           "nearest thing and {:+.1f} mm for the farthest one (less than 0: in front)",
                                           info.figures.nearest, info.figures.farthest));
@@ -244,7 +254,10 @@ std::string stereo_depth_text(const StereoFigures& figures, float viewer_distanc
             return "too far behind";
         }
         const float cm = 0.1f * std::abs(*behind);
-        return cm < 0.5f ? "on the display" : std::format("{:.0f} cm {}", cm, *behind < 0.0f ? "in front" : "behind");
+        const char* side = *behind < 0.0f ? "in front" : "behind";
+        return cm < 0.5f    ? "on the display"
+               : cm < 99.5f ? std::format("{:.0f} cm {}", cm, side)
+                            : std::format("{:.1f} m {}", 0.01f * cm, side);
     };
     return std::format("nearest {}, farthest {}", place(figures.nearest), place(figures.farthest));
 }
