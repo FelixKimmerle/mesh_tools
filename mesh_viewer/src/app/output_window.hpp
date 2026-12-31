@@ -45,9 +45,10 @@ class OutputWindow
 
     // Draws one frame: `record` renders the 3D view into the renderer it gets (before the window's
     // own pass), or with the StereoView if there is one. `hint`: shown at the bottom for the first
-    // seconds. Mouse input turns, pans and zooms `camera`. Leaves this window's ImGui context current.
-    void draw(Camera& camera, const std::string& hint, const StereoMode& stereo,
-              const std::function<void(VkCommandBuffer, const ViewportRenderer&, StereoView*)>& record);
+    // seconds. Mouse input turns, pans and zooms `camera`. Leaves this window's ImGui context current. Returns the
+    // steps of the mouse wheel with Shift: out of the display.
+    float draw(Camera& camera, const std::string& hint, const StereoMode& stereo,
+               const std::function<void(VkCommandBuffer, const ViewportRenderer&, StereoView*)>& record);
     // After every window has been drawn.
     void present();
     // The image of the next frame (Swapchain::request_capture()).

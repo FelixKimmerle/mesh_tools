@@ -235,11 +235,34 @@ void Camera::set_aspect(float new_aspect)
     aspect = new_aspect;
     if (m_framed)
     {
-        const float scale = fit_factor() / before;
-        distance *= scale;
-        m_to_distance *= scale;
-        m_from_distance *= scale;
+        scale_distance(fit_factor() / before);
     }
+}
+
+void Camera::set_field_of_view(float new_fov_y)
+{
+    if (!(new_fov_y > 0.0f) || new_fov_y == fov_y)
+    {
+        return;
+    }
+    const float fit_before = fit_factor(), height_before = std::tan(fov_y / 2.0f);
+    fov_y = new_fov_y;
+    scale_distance(m_framed ? fit_factor() / fit_before : height_before / std::tan(fov_y / 2.0f));
+}
+
+void Camera::scale_distance(float factor)
+{
+    distance *= factor;
+    m_to_distance *= factor;
+    m_from_distance *= factor;
+}
+
+void Camera::go_to(Camera other)
+{
+    other.set_field_of_view(fov_y);
+    target = other.target;
+    distance = other.distance;
+    orientation = other.orientation;
 }
 
 void Camera::fit(bool animate)

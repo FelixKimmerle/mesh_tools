@@ -104,7 +104,8 @@ class Camera
     Eigen::Vector3f target = {0.0f, 0.0f, 0.0f};
     float distance = 4.0f;
     Eigen::Quaternionf orientation = Eigen::Quaternionf::Identity();
-    float fov_y = 45.0f * std::numbers::pi_v<float> / 180.0f;
+    static constexpr float usual_fov_y = 45.0f * std::numbers::pi_v<float> / 180.0f;
+    float fov_y = usual_fov_y; // (set_field_of_view() keeps the size of things)
     // Width / height of the view. Framing fits the narrower direction (a tall view: the width).
     float aspect = 1.0f;
 
@@ -187,6 +188,12 @@ class Camera
     // by hand it stays.
     void set_aspect(float aspect);
 
+    // Another perspective: the camera moves, so that what is in the middle stays as large as it was. A framed scene
+    // stays framed.
+    void set_field_of_view(float fov_y);
+    // Goes where another one is, which may have another field of view.
+    void go_to(Camera other);
+
     // Advances a running animation. Returns true while animating.
     bool update(float dt);
     bool animating() const
@@ -201,6 +208,7 @@ class Camera
     }
     // Distance per radius that fits a sphere into the view in both directions (with a margin).
     float fit_factor() const;
+    void scale_distance(float factor); // also of the running animation
     void animate_to(const Eigen::Vector3f& target, float distance, const Eigen::Quaternionf& orientation, bool animate);
 
     bool m_anim_active = false;

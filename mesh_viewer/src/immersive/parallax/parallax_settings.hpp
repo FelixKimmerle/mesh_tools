@@ -38,6 +38,8 @@ struct OutputSettings
     bool operator==(const OutputSettings&) const = default;
 };
 
+constexpr float least_behind = -1.0f, most_behind = 2.0f; // ParallaxSettings::behind
+
 struct ParallaxSettings
 {
     // The effect (WindowEffect)

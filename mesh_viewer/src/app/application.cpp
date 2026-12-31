@@ -251,8 +251,8 @@ void Application::set_up_immersive(const ApplicationConfig& config)
     {
         m_stereo->load_settings(stereo_file(), /*save=*/!batch);
     }
-    m_stereo->settings.glasses = config.stereo.value_or(m_stereo->settings.glasses);
-    m_stereo->set_enabled(config.stereo.has_value());
+    m_stereo->settings.glasses = config.glasses.value_or(m_stereo->settings.glasses);
+    m_stereo->set_enabled(config.stereo);
     m_headset = std::make_unique<HeadsetMode>(m_vulkan, *m_scene, m_selection);
     if (!batch)
     {
@@ -555,10 +555,12 @@ void Application::frame()
         animating = slot.view->camera.update(dt) || animating;
         animating = slot.view->settings.explode.update(dt) || animating;
     }
+    m_depth_note = std::max(m_depth_note - dt, 0.0f);
     const bool looking_around = m_parallax->update(dt, parallax_views(), m_active);
     m_stereo->update(dt);
     for (ViewSlot& slot : m_views)
     {
+        slot.view->camera.set_field_of_view(m_stereo->field_of_view().value_or(Camera::usual_fov_y));
         m_stereo->prepare(slot.stereo, static_cast<VkSampleCountFlagBits>(m_applied_msaa));
     }
     m_headset->update_cameras(dt, view_pointers(headset_view()));
@@ -617,7 +619,7 @@ void Application::frame()
         m_events_this_frame > 0 || animating || looking_around || m_scene->busy() || m_fit_pending ||
         ImGui::GetIO().WantTextInput || m_benchmark || !m_batch_screenshot.empty() || m_screenshot_requested ||
         !m_filter_chain.empty() || m_pending_step.has_value() || !m_pending_color.empty() || m_pending_focus ||
-        m_pending_zoom != 0.0f ||
+        m_pending_zoom != 0.0f || m_depth_note > 0.0f ||
         m_stereo->moving() || std::any_of(m_views.begin(), m_views.end(), [](const ViewSlot& v) {
             return v.renderer->sorting() || (v.stereo && v.stereo->picture.sorting());
         });
@@ -949,11 +951,19 @@ void Application::draw_ui()
             state.other_picture = true;
             state.caption = m_stereo->caption();
         }
+        if (state.caption.empty() && m_depth_note > 0.0f)
+        {
+            state.caption = depth_note(slot.stereo.get());
+        }
         const ViewportPanelResult viewport =
             draw_viewport_panel(*slot.renderer, slot.view->camera, slot.view->settings, state);
         if (viewport.focused)
         {
             m_active = i;
+        }
+        if (viewport.moved_out != 0.0f)
+        {
+            move_out(viewport.moved_out);
         }
         if (viewport.toggle_parallax)
         {
@@ -1007,8 +1017,13 @@ void Application::draw_ui()
     }
     sync_linked_cameras();
     m_parallax->draw_ui(!m_reduced_ui);
-    m_stereo->draw_ui(!m_reduced_ui, active().stereo ? active().stereo->figures : StereoFigures{},
-                      m_parallax->enabled(), m_headset->enabled());
+    m_stereo->draw_ui(!m_reduced_ui, {.parallax = m_parallax->enabled(),
+                                      .headset = m_headset->enabled(),
+                                      .behind_glass = m_parallax->enabled() && !m_headset->enabled()
+                                                          ? &m_parallax->controller().settings.behind
+                                                          : nullptr,
+                                      .viewer_distance = m_parallax->controller().settings.rest_distance,
+                                      .figures = active().stereo ? active().stereo->figures : StereoFigures{}});
     m_headset->draw_ui(!m_reduced_ui);
 
     focus_viewport_once(m_dock, view_names.front());
@@ -1147,6 +1162,29 @@ std::vector<ParallaxMode::View> Application::parallax_views()
     return views;
 }
 
+void Application::move_out(float steps)
+{
+    if (m_parallax->enabled() && !m_headset->enabled())
+    {
+        m_parallax->move_out(steps);
+    }
+    else if (m_stereo->enabled())
+    {
+        m_stereo->move_out(steps);
+    }
+    m_depth_note = 2.0f;
+}
+
+std::string Application::depth_note(const StereoView* stereo) const
+{
+    const parallax::ParallaxSettings& settings = m_parallax->controller().settings;
+    if (stereo)
+    {
+        return stereo_depth_text(stereo->figures, settings.rest_distance);
+    }
+    return m_parallax->enabled() ? std::format("Behind the glass: {:.2f}", settings.behind) : std::string();
+}
+
 void Application::sync_linked_cameras()
 {
     // Linked cameras follow the view the user works in.
@@ -1160,9 +1198,7 @@ void Application::sync_linked_cameras()
         Camera& c = slot.view->camera;
         if (&c != &lead && slot.view->camera_linked)
         {
-            c.target = lead.target;
-            c.distance = lead.distance;
-            c.orientation = lead.orientation;
+            c.go_to(lead);
         }
     }
 }

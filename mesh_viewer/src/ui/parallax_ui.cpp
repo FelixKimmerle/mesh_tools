@@ -204,11 +204,7 @@ void effect_section(ParallaxController& p)
                           "exaggerates it. (Ctrl + click a slider to type a number.)");
     ImGui::SliderFloat("Depth", &s.relief, 0.2f, 3.0f, "%.2f x", ImGuiSliderFlags_Logarithmic);
     widgets::item_tooltip("Stretches the scene in depth. 1: undistorted, flatter below, deeper above");
-    ImGui::SliderFloat("Behind the glass", &s.behind, -0.5f, 2.0f, "%.2f");
-    widgets::item_tooltip("Where the point you orbit around lies, in heights of the view.\n"
-                          "0: in the plane of the display, the front of the mesh sticks out of it\n"
-                          "0.5 or more: the whole mesh lies behind the display, like in a box\n"
-                          "The size of the scene is the zoom (mouse wheel), as always.");
+    behind_glass_slider(s.behind);
     widgets::checkbox("Box behind the glass (Shift+P)", &s.box);
     widgets::item_tooltip(
         "A grid box as wide and high as the 3D view and as deep as the scene, on every display. Its front edge is the "
@@ -561,6 +557,16 @@ void displays_section(ParallaxController& p, const ParallaxPanelInfo& info, Para
 }
 
 } // namespace
+
+void behind_glass_slider(float& behind)
+{
+    ImGui::SliderFloat("Behind the glass", &behind, parallax::least_behind, parallax::most_behind, "%.2f");
+    widgets::item_tooltip("Where the point you orbit around lies, in heights of the view.\n"
+                          "Less than 0: the mesh comes out of the display\n"
+                          "0: in the plane of the display, the front of the mesh sticks out of it\n"
+                          "0.5 or more: the whole mesh lies behind the display, like in a box\n"
+                          "Shift + mouse wheel in the 3D view changes it. The wheel alone changes the size.");
+}
 
 ParallaxPanelActions draw_parallax_panel(ParallaxController& p, const ParallaxPanelInfo& info,
                                          ParallaxPanelState& state, bool* open)

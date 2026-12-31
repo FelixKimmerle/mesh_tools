@@ -100,9 +100,7 @@ void HeadsetSpectator::update(float dt, const headset::HeadsetSettings& settings
         const auto it = std::find(views.begin(), views.end(), m_view);
         if (it != views.end() && m_camera_before)
         {
-            (*it)->camera.target = m_camera_before->target;
-            (*it)->camera.distance = m_camera_before->distance;
-            (*it)->camera.orientation = m_camera_before->orientation;
+            (*it)->camera.go_to(*m_camera_before);
         }
         m_beside.reset();
     }

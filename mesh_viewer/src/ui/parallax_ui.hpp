@@ -37,6 +37,9 @@ struct ParallaxPanelState
 ParallaxPanelActions draw_parallax_panel(parallax::ParallaxController& parallax, const ParallaxPanelInfo& info,
                                          ParallaxPanelState& state, bool* open);
 
+// The slider for ParallaxSettings::behind.
+void behind_glass_slider(float& behind);
+
 // The camera picture with what was found in it, in a small window of its own that starts in the
 // bottom left corner of the view [view_min, view_max]. Clicking a face makes that person the viewer.
 void draw_camera_view(parallax::ParallaxController& parallax, ImTextureID picture, ImVec2 view_min, ImVec2 view_max);

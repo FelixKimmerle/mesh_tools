@@ -6,6 +6,7 @@
 #include "immersive/stereo/stereo_settings.hpp"
 #include "picking/visible_depths.hpp"
 #include "render/anaglyph.hpp"
+#include "render/camera.hpp"
 #include "render/png.hpp"
 #include "render/stereo_picture.hpp"
 #include "scene/scene.hpp"
@@ -19,6 +20,7 @@
 #include <format>
 #include <functional>
 #include <iostream>
+#include <numbers>
 #include <random>
 #include <sstream>
 #include <string>
@@ -200,7 +202,7 @@ void test_eyes()
     for (int i = 0; i < 300; ++i)
     {
         const Frustum middle = random_view();
-        const EyePair pair{.distance = uniform(0.01f, 0.3f), .screen = uniform(1.0f, 5.0f)};
+        const EyePair pair{.distance = uniform(0.01f, 0.3f), .convergence = 1.0f / uniform(1.0f, 5.0f)};
         const bool tilted = i % 2 == 1;
         const Vector3f across = tilted ? Vector3f(1.0f, uniform(-0.5f, 0.5f), uniform(-0.5f, 0.5f)).normalized()
                                        : Vector3f(Vector3f::UnitX());
@@ -211,7 +213,7 @@ void test_eyes()
         };
         for (const Frustum& eye : eyes)
         {
-            worst_screen = std::max(worst_screen, (to_image(eye, point(pair.screen)) - at).norm());
+            worst_screen = std::max(worst_screen, (to_image(eye, point(1.0f / pair.convergence)) - at).norm());
         }
         const float depth = uniform(0.8f, 20.0f);
         const Vector2f apart = to_image(eyes[1], point(depth)) - to_image(eyes[0], point(depth));
@@ -229,8 +231,8 @@ void test_eyes()
         headset[0].eye -= (middle.orientation * Vector3f(0.5f * pair.distance, 0.0f, 0.0f)).cast<double>();
         headset[1].eye += (middle.orientation * Vector3f(0.5f * pair.distance, 0.0f, 0.0f)).cast<double>();
         const float aspect = uniform(0.6f, 2.4f);
-        const CommonPicture common = common_picture(headset, pair.screen, aspect);
-        const Vector3f there = common.middle.eye.cast<float>() + pair.screen * common.middle.ray_direction(at);
+        const CommonPicture common = common_picture(headset, pair.convergence, aspect);
+        const Vector3f there = common.middle.eye.cast<float>() + common.middle.ray_direction(at) / pair.convergence;
         for (size_t k = 0; k < 2; ++k)
         {
             const Vector2f place = common.places[k].scale.cwiseProduct(at) + common.places[k].offset;
@@ -242,8 +244,8 @@ void test_eyes()
     check(worst_parallax < 1e-3f && worst_height < 1e-3f,
           std::format("elsewhere only to the side: {}, {}", worst_parallax, worst_height));
     check(worst_pair < 2e-3f, std::format("a headset's pictures as one: {}", worst_pair));
-    check(EyePair{0.1f, 2.0f}.parallax(1.0f, random_view()) < 0.0f &&
-              EyePair{0.1f, 2.0f}.parallax(3.0f, random_view()) > 0.0f,
+    check(EyePair{0.1f, 0.5f}.parallax(1.0f, random_view()) < 0.0f &&
+              EyePair{0.1f, 0.5f}.parallax(3.0f, random_view()) > 0.0f,
           "near things are in front of the screen");
 
     // How far apart.
@@ -258,15 +260,17 @@ void test_eyes()
           std::format("a deep scene fits: {} to {}", front, back));
     const DepthRange flat{.near = 3.0f, .far = 3.001f};
     const EyePair natural = choose_eyes(view, 300.0f, flat, usual);
-    const float scene_height = 2.0f * view.half.y() * natural.screen;
+    const float scene_height = 2.0f * view.half.y() / natural.convergence;
     check(std::abs(natural.distance / scene_height - 63.0f / 300.0f) < 1e-3f, "never further apart than real eyes");
     DepthSettings by_hand = usual;
-    by_hand.automatic = false;
+    by_hand.limited = false;
     by_hand.eye_distance = 20.0f;
     const EyePair set = choose_eyes(view, 300.0f, deep, by_hand);
-    check(std::abs(set.distance / (2.0f * view.half.y() * set.screen) - 20.0f / 300.0f) < 1e-4f, "or as set by hand");
+    check(std::abs(set.distance * set.convergence / (2.0f * view.half.y()) - 20.0f / 300.0f) < 1e-4f,
+          "or as set by hand");
     const EyePair window = choose_eyes(view, 300.0f, deep, usual, 1.5f);
-    check(window.screen == 1.5f && window.parallax(deep.far, view) < usual.most_depth + 1e-4f,
+    check(std::abs(1.0f / window.convergence - 1.5f) < 1e-5f &&
+              window.parallax(deep.far, view) < 2.0f * usual.most_depth + 1e-4f,
           "a window stays where it is");
 
     // While the view moves.
@@ -274,8 +278,8 @@ void test_eyes()
     SteadyDepths depths;
     check(depths.update(view, deep, frame) && depths.range().near == deep.near, "at first the depth is there at once");
     const EyePair before = choose_eyes(view, picture, depths.range(), usual);
-    const Vector3f on_screen = view.eye.cast<float>() + before.screen * view.ray_direction({0.0f, 0.0f});
-    const float step = 0.1f * before.screen;
+    const Vector3f on_screen = view.eye.cast<float>() + view.ray_direction({0.0f, 0.0f}) / before.convergence;
+    const float step = 0.1f / before.convergence;
     view.eye += (step * view.forward()).cast<double>();
     const bool there = depths.update(view, {deep.near - step, deep.far - step}, frame);
     const EyePair zoomed = choose_eyes(view, picture, depths.range(), usual);
@@ -309,6 +313,122 @@ void test_eyes()
     check(depths.update(view, {50.0f, 60.0f}, frame) && depths.range().far == 60.0f, "another scene: at once");
 }
 
+// The scene in front of the display, in it and behind it.
+void test_placement()
+{
+    std::cout << "stereo: out of the display\n";
+    Frustum view = random_view();
+    view.half = {0.7f, 0.4f};
+    const DepthRange deep{.near = 2.0f, .far = 6.0f}, low{.near = 0.3f, .far = 90.0f}, flat{.near = 3.0f, .far = 3.0f};
+    for (const float height : {300.0f, 1500.0f}) // of the picture: a display, a projector
+    {
+        const float width = height * view.half.x() / view.half.y();
+        for (const DepthRange& range : {deep, low, flat})
+        {
+            float last = 1.0f, relief = -1.0f;
+            for (float in_front = DepthSettings::least; in_front <= DepthSettings::most; in_front += 0.25f)
+            {
+                const DepthSettings settings{.in_front = in_front};
+                const EyePair pair = choose_eyes(view, height, range, settings);
+                const float front = pair.parallax(range.near, view), back = pair.parallax(range.far, view);
+                check(front < last || back * width > 49.9f, std::format("further out: {} after {}", front, last));
+                check(relief < 0.0f || std::abs(back - front - relief) < 1e-4f, "as deep as before");
+                check(front > -DepthSettings::most * settings.most_depth - 1e-4f && back * width < 50.1f,
+                      std::format("{} to {}: not too much", front, back));
+                last = front;
+                relief = back - front;
+            }
+        }
+        const auto far_out = [&](const DepthRange& range, float in_front) {
+            const EyePair pair = choose_eyes(view, height, range, {.in_front = in_front});
+            return std::pair(pair.parallax(range.near, view), pair.parallax(range.far, view));
+        };
+        const float most = DepthSettings{}.most_depth;
+        // (On a projector, it is not that deep: the eyes would be too far apart.)
+        check(height > 1000.0f ||
+                  (std::abs(far_out(deep, 0.0f).first) < 1e-4f && std::abs(far_out(deep, 1.0f).second) < 1e-4f &&
+                   std::abs(far_out(deep, 2.0f).second + most) < 1e-4f),
+              "a deep scene: just behind the display, just in front of it, and far out");
+        check(std::abs(far_out(flat, DepthSettings::usual).first) < 1e-4f &&
+                  std::abs(far_out(flat, 1.3f).first + most) < 1e-4f,
+              "a flat one: in the display, and out of it");
+    }
+
+    // The eyes' pictures are right also if nothing is where the screen is.
+    const EyePair pair = choose_eyes(view, 300.0f, low, {.in_front = 2.0f});
+    const std::array eyes{eye_of(view, pair, -1.0f), eye_of(view, pair, 1.0f)};
+    float worst = 0.0f;
+    for (const float depth : {0.3f, 2.0f, 90.0f})
+    {
+        const Vector3f p = view.eye.cast<float>() + depth * view.ray_direction({0.2f, -0.3f});
+        const Vector2f apart = to_image(eyes[1], p) - to_image(eyes[0], p);
+        worst = std::max({worst, std::abs(0.5f * apart.x() - pair.parallax(depth, view)), std::abs(apart.y())});
+    }
+    check(pair.convergence < 0.0f && worst < 1e-3f, std::format("all of it far out: {}, {}", pair.convergence, worst));
+
+    // A window (the parallax view) stays where it is, and what comes out of it comes closer.
+    float last = 0.0f;
+    for (const float screen : {2.0f, 2.5f, 3.5f, 5.0f})
+    {
+        const EyePair window = choose_eyes(view, 300.0f, deep, {}, screen);
+        const float front = window.parallax(deep.near, view);
+        check(front <= last && std::abs(1.0f / window.convergence - screen) < 1e-4f && front > -0.0501f,
+              std::format("a window at {}: {}", screen, front));
+        last = front - 1e-6f;
+    }
+
+    // What that is for the people.
+    check(std::abs(*seen_behind(-63.0f, 63.0f, 650.0f) + 325.0f) < 0.01f && *seen_behind(0.0f, 63.0f, 650.0f) == 0.0f,
+          "eyes that cross halfway to the display");
+    check(std::abs(*seen_behind(31.5f, 63.0f, 650.0f) - 650.0f) < 0.01f && !seen_behind(63.0f, 63.0f, 650.0f),
+          "as far behind the display, and endlessly far");
+}
+
+void test_field_of_view()
+{
+    std::cout << "stereo: field of view\n";
+    constexpr float degree = std::numbers::pi_v<float> / 180.0f;
+    check(std::abs(seen_angle(336.0f, 650.0f) / degree - 29.0f) < 0.1f, "a usual display from a usual place");
+    Camera camera;
+    camera.set_scene_bounds(Vector3f(1.0f, 2.0f, 3.0f), 2.0f);
+    camera.set_aspect(1.6f);
+    camera.fit(false);
+    for (const float angle : {10.0f, 29.0f, 90.0f})
+    {
+        Camera other = camera;
+        other.set_field_of_view(angle * degree);
+        Camera fitted = other;
+        fitted.fit(false);
+        check(std::abs(other.distance / fitted.distance - 1.0f) < 1e-4f,
+              std::format("{} degrees: still framed", angle));
+        other.set_field_of_view(camera.fov_y);
+        check(std::abs(other.distance / camera.distance - 1.0f) < 1e-4f, "and back");
+
+        Camera zoomed = camera;
+        zoomed.zoom(5.0f);
+        const float height = zoomed.view_height();
+        zoomed.set_field_of_view(angle * degree);
+        check(std::abs(zoomed.view_height() / height - 1.0f) < 1e-4f && zoomed.fov_y == angle * degree,
+              std::format("{} degrees: the middle is as large as before", angle));
+        Camera follows = camera;
+        follows.go_to(zoomed);
+        check(std::abs(follows.view_height() / height - 1.0f) < 1e-4f && follows.fov_y == camera.fov_y,
+              "a camera with another field of view goes there");
+    }
+    // In the middle of a flight.
+    camera.zoom(8.0f);
+    camera.fit(/*animate=*/true);
+    camera.update(0.1f);
+    const float height = camera.view_height();
+    camera.set_field_of_view(20.0f * degree);
+    camera.update(0.0f);
+    check(camera.animating() && std::abs(camera.view_height() / height - 1.0f) < 0.12f, "nothing jumps in a flight");
+    camera.update(10.0f);
+    Camera fitted = camera;
+    fitted.fit(false);
+    check(std::abs(camera.distance / fitted.distance - 1.0f) < 1e-3f, "and it arrives");
+}
+
 void test_settings()
 {
     std::cout << "stereo: settings\n";
@@ -318,7 +438,8 @@ void test_settings()
     s.swap_eyes = true;
     s.method = ColorMethod::HalfColor;
     s.saturation = 0.7f;
-    s.depth = {.eye_distance = 58.0f, .automatic = false, .most_depth = 0.04f, .in_front = 0.6f};
+    s.field_of_view = 28.5f;
+    s.depth = {.eye_distance = 58.0f, .limited = false, .most_depth = 0.04f, .in_front = 0.6f};
     DisplayCalibration c = s.calibration("TV = \"big\"");
     c.gamma = 2.45f;
     c.width = 1430.0f;
@@ -331,6 +452,7 @@ void test_settings()
           "every display has its own calibration");
     check(stereo_settings_from_text("glasses=99\nmost_depth=-3\nin_front=nan\n").depth.most_depth == 0.0f,
           "bad values are limited");
+    check(stereo_settings_from_text("field_of_view=500\n").field_of_view == most_field_of_view, "also the angle");
     c = {.display = c.display};
     s.set_calibration(c);
     check(s.displays.empty(), "back to the usual one");
@@ -343,6 +465,8 @@ void test_stereo()
     test_colors();
     test_ghosts();
     test_eyes();
+    test_placement();
+    test_field_of_view();
     test_settings();
 }
 
@@ -463,7 +587,7 @@ void test_stereo_rendering(const VulkanContext& ctx, const std::filesystem::path
         headset[i].center = {0.2f * side, 0.05f};
         headset[i].half = {1.0f, 0.9f};
     }
-    const CommonPicture common = common_picture(headset, pair.screen, float(width) / float(height));
+    const CommonPicture common = common_picture(headset, pair.convergence, float(width) / float(height));
     const RgbaImage from_headset = as_pair(headset, common.places);
     save("headset", from_headset);
     // The same, drawn for this view.

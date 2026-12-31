@@ -80,6 +80,7 @@ struct ViewportPanelResult
     std::optional<std::pair<ObjectId, bool>> set_lock_range;
     widgets::PanelKey key = widgets::PanelKey::None; // F, Ctrl+F, Shift+F, Ctrl+A, Delete (hovered / focused)
     bool focused = false;         // the panel has the focus: menus and settings act on this view
+    float moved_out = 0.0f;       // steps of the mouse wheel with Shift: out of the display (parallax view, stereo)
     bool toggle_parallax = false; // toolbar button
     bool toggle_stereo = false;   // toolbar button
     bool toggle_headset = false;  // toolbar button
@@ -88,7 +89,7 @@ struct ViewportPanelResult
 };
 
 // The "3D Viewport" panel: sizes the offscreen target to the panel and shows it,
-// maps mouse input to the camera (RMB rotate, MMB pan, wheel zoom, F fit),
+// maps mouse input to the camera (LMB rotate, MMB pan, wheel zoom, F fit),
 // reports left clicks for selection and draws the overlays: toolbar (camera
 // presets, explode, coloring of the active object), color legends, frame time
 // and the orientation triad (click an axis to look along it).

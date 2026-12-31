@@ -58,6 +58,7 @@ class ParallaxMode
     {
         m_parallax.settings.box = !m_parallax.settings.box;
     }
+    void move_out(float steps); // of the mouse wheel: the scene comes out of the display (< 0: goes into it)
     bool panel_open = false;
 
     // The settings file. `save`: save_settings() writes it if something changed.

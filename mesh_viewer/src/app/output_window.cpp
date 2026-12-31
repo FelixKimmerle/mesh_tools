@@ -75,14 +75,14 @@ bool OutputWindow::handle_event(const SDL_Event& event)
     return true;
 }
 
-void OutputWindow::draw(Camera& camera, const std::string& hint, const StereoMode& stereo,
-                        const std::function<void(VkCommandBuffer, const ViewportRenderer&, StereoView*)>& record)
+float OutputWindow::draw(Camera& camera, const std::string& hint, const StereoMode& stereo,
+                         const std::function<void(VkCommandBuffer, const ViewportRenderer&, StereoView*)>& record)
 {
     const auto [width, height] = framebuffer_size(m_window);
     m_drawn = false;
     if (width <= 0 || height <= 0)
     {
-        return;
+        return 0.0f;
     }
     m_swapchain.update(width, height);
     m_imgui.make_current();
@@ -108,7 +108,8 @@ void OutputWindow::draw(Camera& camera, const std::string& hint, const StereoMod
     {
         camera.pan(io.MouseDelta.x, io.MouseDelta.y, io.DisplaySize.y);
     }
-    if (io.MouseWheel != 0.0f)
+    const float moved_out = io.KeyShift ? io.MouseWheel : 0.0f;
+    if (io.MouseWheel != 0.0f && !io.KeyShift)
     {
         camera.zoom(io.MouseWheel);
     }
@@ -128,6 +129,7 @@ void OutputWindow::draw(Camera& camera, const std::string& hint, const StereoMod
         m_swapchain.render(data, [&](VkCommandBuffer cb) { record(cb, *m_renderer, m_stereo.get()); });
         m_drawn = true;
     }
+    return moved_out;
 }
 
 void OutputWindow::present()

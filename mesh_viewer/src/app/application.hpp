@@ -82,8 +82,9 @@ struct ApplicationConfig
     std::string camera;                       // tracking::CameraConfig::source, instead of the saved one
     std::optional<Eigen::Vector3f> fixed_eye; // instead of a camera: the eye in mm from the middle of the display
     bool fullscreen = false;
-    // Stereo, on from the start, for these glasses (instead of the saved ones)
-    std::optional<stereo::Glasses> stereo;
+    // Stereo, on from the start; for these glasses (instead of the saved ones)
+    bool stereo = false;
+    std::optional<stereo::Glasses> glasses;
     // VR, on from the start; what the monitor shows then (instead of the saved setting)
     bool headset = false;
     std::optional<headset::MonitorView> monitor_view;
@@ -133,6 +134,8 @@ class Application
   private:
     Application(const ApplicationConfig& config, const ExternalSession* session);
     void set_up_immersive(const ApplicationConfig& config); // the parallax view, stereo and VR
+    void move_out(float steps); // the scene out of the display, in the parallax view or in stereo
+    std::string depth_note(const StereoView* stereo) const; // (null: not in stereo)
     void frame();
     // Draws the headset's next picture, once it wants one. False: the window can wait.
     bool headset_frame();
@@ -224,6 +227,7 @@ class Application
     std::unique_ptr<GpuPicker> m_gpu_picker;
     std::unique_ptr<ParallaxMode> m_parallax;
     std::unique_ptr<StereoMode> m_stereo;
+    float m_depth_note = 0.0f; // seconds: the view still tells where the scene stands, after move_out()
     std::unique_ptr<HeadsetMode> m_headset;
     std::weak_ptr<View> m_headset_view;
 

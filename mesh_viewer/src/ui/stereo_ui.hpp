@@ -10,11 +10,11 @@
 namespace mesh_tools::viewer
 {
 
-// About the last picture.
+// About the last picture: on the display, mm.
 struct StereoFigures
 {
-    float eye_distance = 0.0f; // on the display, mm
-    // How far the pictures for the eyes are apart there, as a share of the picture's width (stereo::EyePair).
+    float height = 0.0f; // of the picture; 0: there was none
+    // How far the pictures for the eyes are apart there (stereo::EyePair).
     float nearest = 0.0f;
     float farthest = 0.0f;
 };
@@ -26,6 +26,8 @@ struct StereoPanelInfo
     const DisplayInfo* display = nullptr; // that shows the window; null: unknown
     bool parallax = false;                // the parallax view is on, too
     bool headset = false;                 // VR is on, too
+    float* behind_glass = nullptr;        // the setting of the parallax view that decides where the mesh stands
+    float viewer_distance = 650.0f;       // of those who watch, from the display (mm)
     StereoFigures figures;
 };
 
@@ -33,6 +35,9 @@ struct StereoPanelInfo
 // shown instead of the scene. True: switch the mode on / off.
 bool draw_stereo_panel(stereo::StereoSettings& settings, const StereoPanelInfo& info,
                        std::optional<StereoPicture::Test>& test, bool* open);
+
+// Where the nearest and the farthest thing are for somebody at this distance from the display (mm).
+std::string stereo_depth_text(const StereoFigures& figures, float viewer_distance);
 
 // What to look for in such a picture.
 std::string stereo_test_text(StereoPicture::Test test);

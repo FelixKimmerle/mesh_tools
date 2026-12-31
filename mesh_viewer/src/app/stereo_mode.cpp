@@ -8,6 +8,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <numbers>
 #include <utility>
 
 namespace mesh_tools::viewer
@@ -38,6 +39,15 @@ DepthRange depths(const Frustum& view, const Camera& camera, const StereoMode::S
     return range.value_or(sphere(camera.scene_center, camera.scene_radius));
 }
 
+StereoFigures figures(const stereo::EyePair& eyes, const Frustum& middle, const DepthRange& visible,
+                      const StereoMode::Place& place)
+{
+    const float width = place.height * middle.half.x() / middle.half.y();
+    return {.height = place.height,
+            .nearest = width * eyes.parallax(visible.near, middle),
+            .farthest = width * eyes.parallax(visible.far, middle)};
+}
+
 } // namespace
 
 StereoMode::StereoMode(const VulkanContext& ctx, Window& window) : m_ctx(ctx), m_window(window)
@@ -51,6 +61,12 @@ void StereoMode::set_enabled(bool enabled)
         panel_open = m_focus_panel = true;
     }
     m_wanted = enabled;
+}
+
+void StereoMode::move_out(float steps)
+{
+    float& in_front = settings.depth.in_front;
+    in_front = std::clamp(in_front + 0.1f * steps, stereo::DepthSettings::least, stereo::DepthSettings::most);
 }
 
 void StereoMode::load_settings(const std::filesystem::path& file, bool save)
@@ -102,6 +118,11 @@ void StereoMode::update(float dt)
     const auto it =
         std::find_if(m_displays.begin(), m_displays.end(), [here](const DisplayInfo& d) { return d.id == here; });
     m_display = it != m_displays.end() ? &*it : nullptr;
+}
+
+std::optional<float> StereoMode::field_of_view() const
+{
+    return m_on ? std::optional(settings.field_of_view * std::numbers::pi_v<float> / 180.0f) : std::nullopt;
 }
 
 void StereoMode::prepare(std::unique_ptr<StereoView>& view, VkSampleCountFlagBits samples) const
@@ -183,9 +204,7 @@ void StereoMode::record(VkCommandBuffer cb, StereoView& view, const ViewportRend
     const ViewDrawLists& lists = shown.lists;
     view.picture.record(cb, left, middle, eyes, lists.items, lists.glyphs, lists.highlight, shown.settings, shown.marks,
                         shown.room, settings.mix(place.display));
-    view.figures = {.eye_distance = view.eyes.distance / (2.0f * middle.half.y() * view.eyes.screen) * place.height,
-                    .nearest = view.eyes.parallax(visible.near, middle),
-                    .farthest = view.eyes.parallax(visible.far, middle)};
+    view.figures = figures(view.eyes, middle, visible, place);
 }
 
 void StereoMode::record_pair(VkCommandBuffer cb, StereoView& view, const ViewportRenderer& left,
@@ -198,19 +217,21 @@ void StereoMode::record_pair(VkCommandBuffer cb, StereoView& view, const Viewpor
     const float apart = float((pair.eyes[1].eye - pair.eyes[0].eye).norm());
     const float usual = 15.0f * apart; // about a meter for people
     const Frustum middle =
-        stereo::common_picture(pair.eyes, view.eyes.screen > 0.0f ? view.eyes.screen : usual, left.aspect()).middle;
+        stereo::common_picture(pair.eyes, view.eyes.distance > 0.0f ? view.eyes.convergence : 1.0f / usual,
+                               left.aspect())
+            .middle;
     const float shrink = 1.0f - shown.settings.explode_value();
     const DepthRange visible = visible_depths(middle, shown.lists.items, shrink).value_or(DepthRange{usual, usual});
     m_moving = !view.depths.update(middle, visible, m_dt) || m_moving;
-    view.eyes = {.distance = apart, .screen = stereo::choose_screen(view.depths.range(), settings.depth.in_front)};
-    view.picture.record_pair(cb, pair, stereo::common_picture(pair.eyes, view.eyes.screen, left.aspect()).places,
+    const float width = place.height * left.aspect();
+    view.eyes = {.distance = apart,
+                 .convergence = stereo::choose_convergence(middle, width, apart, view.depths.range(), settings.depth)};
+    view.picture.record_pair(cb, pair, stereo::common_picture(pair.eyes, view.eyes.convergence, left.aspect()).places,
                              settings.mix(place.display));
-    view.figures = {.eye_distance = view.eyes.distance / (2.0f * middle.half.y() * view.eyes.screen) * place.height,
-                    .nearest = view.eyes.parallax(visible.near, middle),
-                    .farthest = view.eyes.parallax(visible.far, middle)};
+    view.figures = figures(view.eyes, middle, visible, place);
 }
 
-void StereoMode::draw_ui(bool panels, const StereoFigures& figures, bool parallax, bool headset)
+void StereoMode::draw_ui(bool panels, StereoPanelInfo about)
 {
     if (!panels || !panel_open)
     {
@@ -222,9 +243,9 @@ void StereoMode::draw_ui(bool panels, const StereoFigures& figures, bool paralla
         m_focus_panel = false;
         ImGui::SetNextWindowFocus();
     }
-    const StereoPanelInfo info{
-        .enabled = enabled(), .display = m_display, .parallax = parallax, .headset = headset, .figures = figures};
-    if (draw_stereo_panel(settings, info, m_test, &panel_open))
+    about.enabled = enabled();
+    about.display = m_display;
+    if (draw_stereo_panel(settings, about, m_test, &panel_open))
     {
         set_enabled(!enabled());
     }
