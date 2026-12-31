@@ -72,6 +72,9 @@ class ParallaxController
     {
         return display < m_displays.size() ? m_displays[display].viewer : 0;
     }
+    // How far the eyes that the main display draws for are in front of it (mm), as the camera sees it. Nobody there
+    // (for longer than ParallaxSettings::hold_seconds): nullopt.
+    std::optional<float> seen_distance() const;
     const std::vector<Viewer>& viewers() const
     {
         return m_viewers;

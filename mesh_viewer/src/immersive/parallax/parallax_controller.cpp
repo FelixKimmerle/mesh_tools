@@ -291,6 +291,16 @@ Eigen::Vector3f ParallaxController::across(size_t display) const
         .normalized();
 }
 
+std::optional<float> ParallaxController::seen_distance() const
+{
+    const DisplayState& state = m_displays[0];
+    if (!m_enabled || !state.valid || state.resting)
+    {
+        return std::nullopt;
+    }
+    return main_display.to_display(state.eye).z();
+}
+
 void ParallaxController::pin(size_t display, int viewer)
 {
     if (display < m_displays.size())

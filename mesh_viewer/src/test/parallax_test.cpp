@@ -163,6 +163,12 @@ void test_room()
     }
     check(worst < 2e-3f, std::format("all displays show one scene in the room: {} rad off", worst));
 
+    check(p.seen_distance() == 700.0f, "how far away the eyes are");
+    p.fixed_eye.reset();
+    p.set_enabled(false);
+    p.update(1.1, 0.016f);
+    check(!p.seen_distance(), "unknown without the parallax view");
+
     float round_trip = 0.0f, aimed = 0.0f;
     for (int i = 0; i < 100; ++i)
     {
@@ -315,6 +321,7 @@ void test_automatic_latency()
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         check(controller.frame() && controller.frame()->number >= 12, "the recording plays");
+        check(!controller.seen_distance(), "nobody in it: no distance");
         return controller.settings.latency_ms;
     };
     const float slow = look_ahead(15, true), fast = look_ahead(30, true), fixed = look_ahead(30, false);

@@ -42,6 +42,7 @@ template <typename Io> void visit(Io& io, StereoSettings& s)
         io(display + "name", d.display);
         io(display + "gamma", d.gamma, 1.0f, 4.0f);
         io(display + "width", d.width, 0.0f, 20000.0f);
+        io(display + "distance", d.distance, 0.0f, 20000.0f);
         constexpr std::array names{"red_cyan", "green_magenta", "own"};
         for (size_t g = 0; g < kinds_of_glasses; ++g)
         {

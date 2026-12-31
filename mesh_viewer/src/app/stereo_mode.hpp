@@ -82,6 +82,9 @@ class StereoMode
     };
     Place in_window(float height) const; // of a view in the main window (in its coordinates)
     stereo::Mix window_mix() const;      // how the two pictures are put together there
+    // From the window's display to those who watch, mm: `seen` by a camera, else what is set for that display, else
+    // `usual`.
+    float viewer_distance(std::optional<float> seen, float usual) const;
 
     // What a view shows.
     struct Shown
@@ -104,7 +107,8 @@ class StereoMode
         return m_moving;
     }
 
-    // `about`: what is not known here (all but `enabled` and `display`); the figures are those of the active view.
+    // `about`: what is not known here (all but `enabled` and `display`); the figures are those of the active view,
+    // `viewer_distance` is the usual one.
     void draw_ui(bool panels, StereoPanelInfo about);
     // The view shows a picture for the calibration, and this is what to look for in it.
     bool testing() const

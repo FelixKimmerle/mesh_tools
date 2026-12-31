@@ -19,6 +19,7 @@ Coloring, edges, time series, the exploded view and everything else stay as they
 - [Parallax view](#parallax-view): [start](#start), [set it up](#set-it-up-for-your-display), [settings](#settings),
   [several displays](#several-displays), [problems](#problems-with-the-parallax-view)
 - [Stereo](#stereo): [start](#start-stereo), [settings](#stereo-settings), [calibrate it](#calibrate-it),
+  [on a TV](#on-a-tv-or-a-projector),
   [with VR or the parallax view](#together-with-vr-or-the-parallax-view), [problems](#problems-with-stereo)
 - [VR](#vr): [install on Linux](#install-on-linux), [install on Windows](#install-on-windows),
   [start](#start-vr), [controllers](#controllers), [menu](#the-menu), [monitor](#on-the-monitor),
@@ -171,7 +172,8 @@ For guests: `F11` fills the display, `Ctrl+H` hides the panels.
 | *Limit the depth* | keeps the depth easy to look at, however close you zoom. Off: as deep as a real thing of this size, which is soon too much |
 | *Most depth* | the limit: how far the two pictures may be apart, 2.5 % of the view's width normally. Higher is deeper and comes further out, lower is easier to look at |
 | *Eye distance* | of those who watch: 63 mm is usual, 50 to 60 for children |
-| *Field of view* | the perspective. Large: near things look much larger than far ones, as from very close. Small: calmer, as from further away. The mesh stays as large as it is. *As seen from my place* takes the angle that the view fills for you |
+| *Distance* | from this display to those who watch, saved for each display. The cm values and *As seen from my place* use it; nothing else changes. At first: the resting position of the parallax view, 65 cm if you have not set one. While the parallax view is on and its camera sees you, the measured distance stands here and counts instead |
+| *Field of view* | the perspective. Large: near things look much larger than far ones, as from very close. Small: calmer, as from further away. The mesh stays as large as it is. *As seen from my place* takes the angle that the view fills from this distance |
 
 **Size and depth are separate.** The mouse wheel makes the mesh larger or smaller. `Shift` + mouse wheel moves it out of
 the display, towards you, or into it, and it stays as large as it is. The view tells for a moment where the nearest and
@@ -211,6 +213,20 @@ This is saved for each display and each kind of glasses. For a second display or
 go through it again. A projector does not know how large its picture is: switch *Size as the display says* off and enter
 the width. Switch off what changes colors by itself on the display (night light, dynamic contrast, HDR) before you
 start.
+
+### On a TV or a projector
+
+1. Move the window there and fill the display: `F11`, `Ctrl+H`. Switch the parallax view off, it is for one person.
+2. **The TV itself:** picture mode *PC* or *Game*; motion smoothing, sharpening and dynamic contrast off. If the HDMI
+   input can be set to *PC* or *4:4:4*, do that: many TVs blur the colors otherwise, and each eye sees only some of them.
+3. [Calibrate it](#calibrate-it), from where people will sit. Many TVs need a *Gamma* of about 2.4. Check the size of the
+   picture there: 1107 mm wide for 50 inches, 1218 mm for 55, 1439 mm for 65.
+4. Set *Distance* to where people sit.
+5. Start with *In front* at 30 % and move the mesh out slowly with `Shift` + mouse wheel. The same settings give much
+   more depth than on a computer: from 4 m, on 50 inches, 100 % is more than a meter in front of the TV.
+
+A *Field of view* of 20 to 30° looks natural from far away. *As seen from my place* gives the true angle, less than 10°
+for a TV across the room: right, but with little perspective.
 
 ### Together with VR or the parallax view
 

@@ -28,6 +28,7 @@ struct StereoPanelInfo
     bool headset = false;                 // VR is on, too
     float* behind_glass = nullptr;        // the setting of the parallax view that decides where the mesh stands
     float viewer_distance = 650.0f;       // of those who watch, from the display (mm)
+    std::optional<float> seen_distance;   // the same, if the camera of the parallax view sees them
     StereoFigures figures;
 };
 
