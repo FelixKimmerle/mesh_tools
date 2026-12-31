@@ -85,6 +85,10 @@ Open tasks for `mesh_tools`, organized by component.
     - Display cell/element scalar colors on 1D line segments.
   - Add tensor invariants/eigenvalues, log-scale color mapping, and custom color maps.
 - [ ] **ID labels**
+  - **Wrong place in stereo (`S`), fix this first.** `compute_id_labels()` places them for the point in the middle between the eyes, and they are drawn once, flat on the display. Each eye sees the mesh from its own place, so a label sits beside its element unless that lies exactly in the display; without stereo it fits. The same goes for the outline of the element under the mouse and the lines to the labels. They are not mixed for the glasses either (the color legends are), so their colors can flicker.
+    - Idea 1: keep the layout of the middle, but draw every label into the picture of each eye before the two are mixed, shifted by what its element is shifted there. It then stands at the depth of its element.
+    - Idea 2: labels in space as in VR (`compute_spatial_labels()`), which each eye sees from its own place. Missing there: *Everywhere*, hover with the mouse, labels fanned out with lines.
+  - **Then VR:** in the headset, and on the monitor as *Right eye*, *Left eye* and *Both eyes*, the labels have a place in space, so they should fit (from the code; check it with the headset, also with stereo). *Spectator* has the flat labels of the normal view, so with stereo it has the same fault.
   - Tune default label sizes/thresholds across coarse, dense, and laptop displays; streamline the settings UI.
 - [ ] **Selection & inspection**
   - Highlight selected elements without surface geometry (1D line segments currently show no selection highlight).
